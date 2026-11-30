@@ -25,9 +25,6 @@
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_DEV_TMP "/data/local/tmp/tinkerglass-dev"
-#define TG_PATH_VENDOR_INIT_DIR "/vendor/etc/init"
-#define TG_PATH_CAMERA_SH "/vendor/tinkerglass/camera.sh"
-#define TG_PATH_CAMERA_RC "/vendor/etc/init/tg-camera.rc"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
@@ -77,7 +74,6 @@
 #define TG_LABEL_FILE "u:object_r:vendor_file:s0"
 #define TG_LABEL_CONFIG "u:object_r:vendor_configs_file:s0"
 #define TG_LABEL_DATA "u:object_r:system_data_file:s0"
-#define TG_LABEL_CAMERA_EXEC "u:object_r:start_dji_camera_exec:s0"
 
 #define TG_TREE_VENDOR_MODE 0755
 #define TG_TREE_VENDOR_LABEL TG_LABEL_FILE
@@ -101,7 +97,6 @@
 #define TG_INIT_AGING_MODES { "aging_test", "aging_test_local", "aging_test_full_cam", "link" }
 #define TG_INIT_BUILD_PROPERTIES_COUNT 2
 #define TG_INIT_BUILD_PROPERTIES { "ro.dji.build.version", "ro.build.display.id" }
-#define TG_INIT_CAMERA_SERVICE "tg-camera"
 
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512

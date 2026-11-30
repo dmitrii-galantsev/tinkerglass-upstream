@@ -187,73 +187,6 @@ static int install_rc(const char *src) {
     return 0;
 }
 
-/* The camera service. DJI's stock camera is a shell script labelled
- * start_dji_camera_exec; init's transition on that label is what puts the process in
- * u:r:start_dji_camera:s0, the only domain allowed to do the media ioctls. Our launcher
- * is the same script with the mod preloaded, so a service that execs it lands in the
- * same domain. Both files are fixed content, at paths that do not move; the service is
- * `disabled` and has no trigger, so nothing starts it unless someone asks. */
-static const char CAMERA_SH[] =
-    "#!/system/bin/sh\n"
-    "LD_PRELOAD=" TG_PATH_CURRENT "/mods/camfov/camfov.so:libdcam_hook.so\n"
-    "export LD_PRELOAD\n"
-    "exec /system/bin/dji_camera3 -d cs -m coroutine -g\n";
-
-static const char CAMERA_RC[] =
-    "service " TG_INIT_CAMERA_SERVICE " " TG_PATH_CAMERA_SH "\n"
-    "    class late_start\n"
-    "    user root\n"
-    "    group root\n"
-    "    disabled\n";
-
-/* Write `content` to `path` atomically, with mode and label; 0 when it already matches. */
-static int write_fixed(const char *path, const char *content, mode_t mode, const char *label) {
-    char have[1024];
-    long hl = tgc_read(path, have, sizeof have);
-    if (hl == (long)strlen(content) && !memcmp(have, content, (size_t)hl)) return 0;
-    char tmp[TGC_PATH_MAX];
-    snprintf(tmp, sizeof tmp, "%s.new", path);
-    unlink(tmp);
-    if (tgc_write_str(tmp, content) < 0) { unlink(tmp); return -1; }
-    if (chmod(tmp, mode) < 0 || plat_set_label(tmp, label) < 0) { unlink(tmp); return -1; }
-    if (rename(tmp, path) < 0) { unlink(tmp); return -1; }
-    return 0;
-}
-
-static int install_camera(void) {
-    char root[TGC_PATH_MAX], dir[TGC_PATH_MAX], sh[TGC_PATH_MAX], rc[TGC_PATH_MAX];
-    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
-    tgc_path(dir, sizeof dir, TG_PATH_VENDOR_INIT_DIR);
-    tgc_path(sh, sizeof sh, TG_PATH_CAMERA_SH);
-    tgc_path(rc, sizeof rc, TG_PATH_CAMERA_RC);
-    if (write_fixed(sh, CAMERA_SH, 0755, TG_LABEL_CAMERA_EXEC) < 0) return -1;
-    tgc_fsync_dir(root);
-    char why[200];
-    if (!tgc_exists(dir) && tree_dir(dir, 0755, TG_LABEL_CONFIG, 1, 0, why, sizeof why) != 0) {
-        tgc_log('E', "tgd", "%s", why);
-        return -1;
-    }
-    if (write_fixed(rc, CAMERA_RC, 0644, TG_LABEL_CONFIG) < 0) return -1;
-    tgc_fsync_dir(dir);
-    tgc_log('I', "tgd", "installed %s and %s", TG_PATH_CAMERA_SH, TG_PATH_CAMERA_RC);
-    return 0;
-}
-
-static int remove_camera(void) {
-    int r = 0;
-    char root[TGC_PATH_MAX], dir[TGC_PATH_MAX], sh[TGC_PATH_MAX], rc[TGC_PATH_MAX];
-    tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
-    tgc_path(dir, sizeof dir, TG_PATH_VENDOR_INIT_DIR);
-    tgc_path(sh, sizeof sh, TG_PATH_CAMERA_SH);
-    tgc_path(rc, sizeof rc, TG_PATH_CAMERA_RC);
-    if (tgc_exists(rc) && unlink(rc) < 0) r = -1;
-    if (tgc_exists(sh) && unlink(sh) < 0) r = -1;
-    tgc_fsync_dir(root);
-    tgc_fsync_dir(dir);
-    if (r == 0) tgc_log('I', "tgd", "removed the camera service files");
-    return r;
-}
-
 static int remove_rc(void) {
     char rc[TGC_PATH_MAX], root[TGC_PATH_MAX];
     tgc_path(rc, sizeof rc, TG_PATH_BOOT_RC);
@@ -386,7 +319,6 @@ int cmd_commit(const char *stage_arg, int ram) {
     } else if (!fail && !ram && remove_rc() < 0) {
         fail = 1; what = "remove boot rc";
     }
-    if (!fail && !ram && install_camera() < 0) { fail = 1; what = "install camera service"; }
     if (!fail && swap_current(dirname) < 0) { fail = 1; what = "swap current"; }
     if (!fail) prune_versions(dirname, strcmp(prev, dirname) ? prev : NULL);
     int ro_fail = vendor_ro() < 0;
@@ -497,7 +429,6 @@ int cmd_uninstall(int purge) {
     if (tgc_exists(root) || tgc_exists(rc)) {
         if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
         if (remove_rc() < 0) fail = 1;
-        if (remove_camera() < 0) fail = 1;
         if (rm_vendor_tree(root) < 0) fail = 1;
         ro_fail = vendor_ro() < 0;
     }
