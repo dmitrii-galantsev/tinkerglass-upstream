@@ -1,0 +1,28 @@
+{
+  "schema": 2,
+  "id": "osdfont",
+  "name": "OSD font",
+  "version": "0.1.0",
+  "summary": "Draw the flight OSD in Atkinson Hyperlegible instead of DJI's typeface.",
+  "description": "Replaces the glyphs of the four stock OSD faces with a pre-rasterised Atkinson Hyperlegible atlas, served to the Embedded Wizard font engine as it asks for them. Only codepoints in the atlas change; everything else, including DJI's OSD symbols and all other UI fonts, falls through to the stock engine untouched. Nothing is written to disk and the stock font resources stay in place, so 'off' is exactly DJI's.",
+  "license": "AGPL-3.0-or-later",
+  "experimental": true,
+  "default": false,
+  "build": {
+    "preload": {
+      "src": ["osdfont.c"],
+      "cflags": ["-U_FORTIFY_SOURCE"]
+    }
+  },
+  "assets": ["OFL.txt"],
+  "config": {
+    "face": {
+      "type": "enum",
+      "label": "OSD font",
+      "default": "all",
+      "options": ["all", "osd22", "osd26", "osd32", "osd38", "off"]
+    }
+  },
+  "capabilities": ["changes the typeface of the flight OSD text"],
+  "requires": []
+}
