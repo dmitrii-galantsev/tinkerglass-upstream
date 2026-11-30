@@ -2,9 +2,9 @@
   "schema": 2,
   "id": "osdfont",
   "name": "OSD font",
-  "version": "0.1.0",
-  "summary": "Draw the flight OSD in Atkinson Hyperlegible instead of DJI's typeface.",
-  "description": "Replaces the glyphs of the four stock OSD faces with a pre-rasterised Atkinson Hyperlegible atlas, served to the Embedded Wizard font engine as it asks for them. Only codepoints in the atlas change; everything else, including DJI's OSD symbols and all other UI fonts, falls through to the stock engine untouched. Nothing is written to disk and the stock font resources stay in place, so 'off' is exactly DJI's.",
+  "version": "0.2.0",
+  "summary": "Choose the typeface of the flight OSD: DJI's, a bundled one, or your own.",
+  "description": "Replaces the glyphs of the four stock OSD text faces with a pre-rasterised atlas, served to the Embedded Wizard font engine as it asks for them. Bundled: DJI's own (default), INAV's 24x36 character set, and Atkinson Hyperlegible. Your own font is converted in the app to an .ofa atlas and uploaded. Only codepoints in the atlas change - DJI's OSD icons and every other UI font are untouched - and nothing is written to disk, so switching back to DJI's is exact.",
   "license": "AGPL-3.0-or-later",
   "experimental": true,
   "default": false,
@@ -14,13 +14,22 @@
       "cflags": ["-U_FORTIFY_SOURCE"]
     }
   },
-  "assets": ["OFL.txt"],
+  "assets": ["assets/*.ofa"],
+  "data": {
+    "font": {
+      "label": "OSD font file",
+      "accept": ".ofa,application/octet-stream",
+      "file": "osd.ofa",
+      "max_kb": 512,
+      "help": "Convert a font in the app; it is written here as an atlas for all four OSD sizes."
+    }
+  },
   "config": {
-    "face": {
+    "font": {
       "type": "enum",
       "label": "OSD font",
-      "default": "all",
-      "options": ["all", "osd22", "osd26", "osd32", "osd38", "off"]
+      "default": "dji",
+      "options": ["dji", "inav", "atkinson", "uploaded"]
     }
   },
   "capabilities": ["changes the typeface of the flight OSD text"],
