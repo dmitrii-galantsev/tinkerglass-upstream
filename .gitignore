@@ -19,3 +19,7 @@ build/
 host/web/static/bundle/
 host/web/build/
 host/web/.svelte-kit/
+
+# python
+__pycache__/
+*.pyc
