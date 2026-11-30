@@ -22,7 +22,10 @@
     "shell": "/system/bin/sh",
     "input_dir": "/dev/input",
     "legacy_natartos": "/vendor/natartos",
-    "dev_tmp": "/data/local/tmp/tinkerglass-dev"
+    "dev_tmp": "/data/local/tmp/tinkerglass-dev",
+    "vendor_init_dir": "/vendor/etc/init",
+    "camera_sh": "/vendor/tinkerglass/camera.sh",
+    "camera_rc": "/vendor/etc/init/tg-camera.rc"
   },
   "files": {
     "index": "index",
@@ -73,14 +76,33 @@
     "lib": "u:object_r:vendor_file:s0",
     "file": "u:object_r:vendor_file:s0",
     "config": "u:object_r:vendor_configs_file:s0",
-    "data": "u:object_r:system_data_file:s0"
+    "data": "u:object_r:system_data_file:s0",
+    "camera_exec": "u:object_r:start_dji_camera_exec:s0"
   },
   "tree": {
     "$comment": "Mode and label of every directory tinkerglass creates. tgd creates and repairs them (commit and every session start), with umask 022, so the result is the same whatever created a directory first. The host creates only the stage (with the data mode) before tgd exists on the goggles.",
-    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root" },
-    "data": { "mode": "0771", "label": "data", "$comment": "data_dirs, stage and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
-    "data_dirs": ["data_root", "config", "data", "state", "log", "run"],
-    "mod_dirs": ["run", "data"]
+    "vendor": {
+      "mode": "0755",
+      "label": "file",
+      "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root"
+    },
+    "data": {
+      "mode": "0771",
+      "label": "data",
+      "$comment": "data_dirs, stage and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)"
+    },
+    "data_dirs": [
+      "data_root",
+      "config",
+      "data",
+      "state",
+      "log",
+      "run"
+    ],
+    "mod_dirs": [
+      "run",
+      "data"
+    ]
   },
   "init": {
     "service_boot": "tinkerglass_boot",
@@ -92,11 +114,17 @@
     "cache_tag_key": "client_saved_cmd_size",
     "payload_marker": "upgrade_test",
     "bootmode_normal": "0",
-    "aging_modes": ["aging_test", "aging_test_local", "aging_test_full_cam", "link"],
+    "aging_modes": [
+      "aging_test",
+      "aging_test_local",
+      "aging_test_full_cam",
+      "link"
+    ],
     "build_properties": [
       "ro.dji.build.version",
       "ro.build.display.id"
-    ]
+    ],
+    "camera_service": "tg-camera"
   },
   "limits": {
     "log_bytes": 262144,
@@ -119,7 +147,11 @@
     "max_files": 512,
     "max_path": 200,
     "ram_bytes": 33554432,
-    "screencap_scales": [1, 2, 4],
+    "screencap_scales": [
+      1,
+      2,
+      4
+    ],
     "hub_clients_max": 16,
     "hub_restart_min_ms": 1000,
     "hub_restart_max_ms": 60000,
@@ -131,12 +163,36 @@
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {
-    "BACK": { "dev": "event0", "type": 1, "code": 158 },
-    "OK": { "dev": "event0", "type": 1, "code": 28 },
-    "UP": { "dev": "event3", "type": 1, "code": 108 },
-    "DOWN": { "dev": "event3", "type": 1, "code": 103 },
-    "LEFT": { "dev": "event3", "type": 1, "code": 106 },
-    "RIGHT": { "dev": "event3", "type": 1, "code": 105 }
+    "BACK": {
+      "dev": "event0",
+      "type": 1,
+      "code": 158
+    },
+    "OK": {
+      "dev": "event0",
+      "type": 1,
+      "code": 28
+    },
+    "UP": {
+      "dev": "event3",
+      "type": 1,
+      "code": 108
+    },
+    "DOWN": {
+      "dev": "event3",
+      "type": 1,
+      "code": 103
+    },
+    "LEFT": {
+      "dev": "event3",
+      "type": 1,
+      "code": 106
+    },
+    "RIGHT": {
+      "dev": "event3",
+      "type": 1,
+      "code": 105
+    }
   },
   "key_hold_ms": 100,
   "bypass_key": "BACK",

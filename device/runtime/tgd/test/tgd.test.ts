@@ -201,12 +201,20 @@ describe("commit", () => {
     assert.equal(triggerPresent(r), false);
   });
 
-  test("tgd never touches /vendor/etc/init", () => {
+  test("the camera service is the only file tgd puts in /vendor/etc/init, and uninstall removes it", () => {
     const r = makeRoot();
     mkdirSync(join(r.dir, "vendor/etc/init"), { recursive: true });
     installArmed(r);
+    // one disabled service of ours: the stock camera starts ours only when asked
+    assert.deepEqual(readdirSync(join(r.dir, "vendor/etc/init")), ["tg-camera.rc"]);
+    const rc = readFileSync(join(r.dir, "vendor/etc/init/tg-camera.rc"), "utf8");
+    assert.match(rc, /^service tg-camera \/vendor\/tinkerglass\/camera\.sh$/m);
+    assert.match(rc, /^    disabled$/m);
+    assert.ok(!/^on /m.test(rc));          // no trigger: nothing starts it at boot
+    assert.ok(existsSync(join(r.dir, "vendor/tinkerglass/camera.sh")));
     assert.equal(tgd(r, "uninstall").ok, true);
     assert.deepEqual(readdirSync(join(r.dir, "vendor/etc/init")), []);
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass/camera.sh")));
   });
 
   test("usb switch: refused while the mode is off, a no-op when it is active", () => {
