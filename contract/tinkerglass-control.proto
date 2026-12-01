@@ -310,11 +310,20 @@ message FileWritten {
   uint64 size = 1;                  // bytes written so far
 }
 
-// The mounted file systems and their space, as `df -k` prints it.
+// The mounted block devices and their space.
 message GetDiskUsage {}
 
 message DiskUsage {
-  string df = 1;
+  string df = 1;                    // deprecated, written until 2027-03: `mounts` as `df -k` text
+  repeated Mount mounts = 2;        // absent from servers before it
+}
+
+message Mount {
+  string device = 1;                // "/dev/block/…"
+  string path = 2;                  // where it is mounted
+  uint64 total_kb = 3;
+  uint64 used_kb = 4;
+  uint64 avail_kb = 5;
 }
 
 // ---- events -----------------------------------------------------------------------------------

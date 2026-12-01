@@ -7,6 +7,7 @@
 // The messages are coded by hand (a protobuf runtime would be most of the code); the host tests
 // run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
+import { parseDf, type Disk } from "./sysinfo.ts";
 import type { TgdStatus } from "./tgd.ts";
 
 export const FRAME_MAGIC = 0x54;          // 'T'
@@ -124,7 +125,7 @@ export interface Response {
   configSet?: ConfigSet;
   file?: FileData;
   written?: { size: number };
-  df?: string;
+  disks?: Disk[];
   schema?: ModSchema;
 }
 export type LinkEvent = { type: "status" } | { type: "config"; mod: string } | { type: "closing"; reason: string };
@@ -334,6 +335,18 @@ export function decodeTgdStatus(b: Uint8Array): TgdStatus | { ok: false; error: 
   return s;
 }
 
+function decodeMount(b: Uint8Array): Disk {
+  const d: Disk = { device: "", mount: "", totalKb: 0, usedKb: 0, freeKb: 0 };
+  for (const f of fields(b)) {
+    if (f.field === 1) d.device = text(f.value);
+    else if (f.field === 2) d.mount = text(f.value);
+    else if (f.field === 3) d.totalKb = num(f.value);
+    else if (f.field === 4) d.usedKb = num(f.value);
+    else if (f.field === 5) d.freeKb = num(f.value);
+  }
+  return d;
+}
+
 function decodeStatus(b: Uint8Array): Status {
   const s: Status = { version: "", session: "", healthy: false, apps: [], tgd: "" };
   for (const { field, value } of fields(b)) {
@@ -398,8 +411,13 @@ export function decode(b: Uint8Array): ServerMessage {
           r.written = { size: 0 };
           for (const g of fields(sub(f.value))) if (g.field === 1) r.written.size = num(g.value);
         } else if (f.field === 10) {
-          r.df = "";
-          for (const g of fields(sub(f.value))) if (g.field === 1) r.df = text(g.value);
+          let df = "";
+          const mounts: Disk[] = [];
+          for (const g of fields(sub(f.value))) {
+            if (g.field === 1) df = text(g.value);
+            else if (g.field === 2) mounts.push(decodeMount(sub(g.value)));
+          }
+          r.disks = mounts.length ? mounts : parseDf(df);   // df: a server before `mounts`
         } else if (f.field === 11) r.schema = decodeSchema(sub(f.value));
       }
       return { type: "response", response: r };
@@ -635,9 +653,9 @@ export class ControlLink {
     await this.ok((id) => encode.writeFile(id, { path, remove: true }), `deleting ${path}`);
   }
 
-  /** `df -k` of the goggles */
-  async diskUsage(): Promise<string> {
-    return (await this.ok((id) => encode.diskUsage(id), "reading the disk usage")).df ?? "";
+  /** The goggles' mounted block devices and their space */
+  async diskUsage(): Promise<Disk[]> {
+    return (await this.ok((id) => encode.diskUsage(id), "reading the disk usage")).disks ?? [];
   }
 
   /** What a mod's settings are (types, labels, choices, ranges, defaults), from the installed schema. */

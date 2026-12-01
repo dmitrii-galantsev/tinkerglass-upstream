@@ -646,16 +646,18 @@ static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r
     r->body.written.size = size;
 }
 
-/* `df -k` as toybox prints it, for the mounted block devices (statvfs of each mount point) */
+/* The mounted block devices (statvfs of each mount point); `df` repeats them as toybox's
+ * `df -k` prints them, for older clients. */
 static void do_disk_usage(response *r) {
     r->which_body = tinkerglass_control_v1_Response_disk_usage_tag;
-    char *out = r->body.disk_usage.df;
-    size_t cap = sizeof r->body.disk_usage.df, len = 0;
+    tinkerglass_control_v1_DiskUsage *du = &r->body.disk_usage;
+    char *out = du->df;
+    size_t cap = sizeof du->df, len = 0;
     len += (size_t)snprintf(out, cap, "Filesystem 1K-blocks Used Available Use%% Mounted on\n");
     FILE *f = fopen("/proc/mounts", "re");
     if (!f) return;
     char line[512];
-    while (fgets(line, sizeof line, f) && len + 160 < cap) {
+    while (fgets(line, sizeof line, f) && len + 160 < cap && du->mounts_count < sizeof du->mounts / sizeof du->mounts[0]) {
         char dev[256], mnt[256];
         if (sscanf(line, "%255s %255s", dev, mnt) != 2 || strncmp(dev, "/dev/", 5)) continue;
         struct statvfs v;
@@ -665,6 +667,12 @@ static void do_disk_usage(response *r) {
                            used = (v.f_blocks - v.f_bfree) * fr / 1024;
         unsigned pct = total ? (unsigned)((used * 100 + total - 1) / total) : 0;
         len += (size_t)snprintf(out + len, cap - len, "%s %llu %llu %llu %u%% %s\n", dev, total, used, avail, pct, mnt);
+        tinkerglass_control_v1_Mount *m = &du->mounts[du->mounts_count++];
+        snprintf(m->device, sizeof m->device, "%s", dev);
+        snprintf(m->path, sizeof m->path, "%s", mnt);
+        m->total_kb = total;
+        m->used_kb = used;
+        m->avail_kb = avail;
     }
     fclose(f);
 }
