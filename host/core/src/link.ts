@@ -60,15 +60,18 @@ class Writer {
 type Field = { field: number; value: number | Uint8Array };
 function* fields(b: Uint8Array): Generator<Field> {
   let i = 0;
+  // a negative int32/int64 is 10 bytes, beyond a double's precision: its low 32 bits, signed
   const varint = () => {
-    let v = 0, mul = 1, byte;
+    let v = 0, mul = 1, low = 0, n = 0, byte;
     do {
       if (i >= b.length) throw new Error("truncated varint");
       byte = b[i++];
       v += (byte & 0x7f) * mul;
+      if (n < 5) low |= (byte & 0x7f) << (7 * n);
       mul *= 0x80;
+      n++;
     } while (byte & 0x80);
-    return v;
+    return n === 10 ? low | 0 : v;
   };
   while (i < b.length) {
     const key = varint(), field = Math.floor(key / 8), wire = key % 8;
@@ -214,8 +217,7 @@ function decodeFile(b: Uint8Array): FileData {
   return d;
 }
 
-/** int32 from a varint (a negative one arrives as its 64-bit two's complement) */
-const int32 = (v: number | Uint8Array) => { const n = num(v); return n > 0x7fffffff ? n - 2 ** 64 : n; };
+const int32 = (v: number | Uint8Array) => num(v) | 0;
 
 function decodeSchema(b: Uint8Array): ModSchema {
   const m: ModSchema = { mod: "", name: "", fields: [] };
