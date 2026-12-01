@@ -13,9 +13,8 @@ export function buildHostTgd(repo: string, out: string): void {
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
     "-I", control, "-I", pb,
-    "-o", out, ...["boot", "tgd", "cores", "index", "install", "plat", "session", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
-    join(repo, "device/runtime/common/tgc.c"), join(control, "tinkerglass-control.pb.c"),
-    ...["pb_common", "pb_encode"].map((f) => join(pb, `${f}.c`)),
+    "-o", out, ...["boot", "tgd", "cores", "index", "install", "plat", "session", "state", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
+    join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
 
@@ -32,6 +31,9 @@ export function buildHostHub(repo: string, out: string): void {
   ], { stdio: "inherit" });
 }
 
+/** tgd's sources that core.link links in for the status (its mod.json lists the same) */
+const LINK_TGD_SRC = ["state", "index", "plat", "tree", "boot", "usb"];
+
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
  *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. */
 export function buildHostLink(repo: string, out: string): void {
@@ -40,8 +42,9 @@ export function buildHostLink(repo: string, out: string): void {
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-I", join(link, "gen"), "-I", pb,
+    "-I", join(link, "gen"), "-I", pb, "-I", join(repo, "device/runtime/tgd"),
     "-o", out, join(link, "link.c"), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
+    ...LINK_TGD_SRC.map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
     ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
   ], { stdio: "inherit" });
 }

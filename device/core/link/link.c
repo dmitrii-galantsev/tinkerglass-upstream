@@ -49,6 +49,7 @@
 #include "pb_encode.h"
 #include "tgc.h"
 #include "tinkerglass-control.pb.h"
+#include "tgd.h"
 
 #ifndef TG_BUILD_VERSION
 #define TG_BUILD_VERSION "dev"
@@ -310,7 +311,6 @@ static long session_field(const char *s, const char *key, char *word, size_t n) 
     return strtol(f, NULL, 10);
 }
 
-static void tgd_status(tinkerglass_control_v1_Status *s);
 
 static void do_status(response *r) {
     r->which_body = tinkerglass_control_v1_Response_status_tag;
@@ -322,7 +322,8 @@ static void do_status(response *r) {
         session_field(info, "mode", s->session, sizeof s->session);
         s->healthy = session_field(info, "healthy", NULL, 0) == 1;
     }
-    tgd_status(s);
+    tgd_status_fill(&s->tgd_status);     /* the same as `tgd status` (tgd's state.c) */
+    s->has_tgd_status = true;
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
@@ -335,59 +336,6 @@ static void do_status(response *r) {
         a->ready = pid && ready_pid(e[i].mod) == pid;
     }
     pthread_mutex_unlock(&g_launch_mu);
-}
-
-/* ---- status: tgd's own ------------------------------------------------------------------- */
-
-/* Runs argv (no shell) and keeps its stdout in out (NUL-terminated, may hold other NULs); the
- * number of bytes kept, -1 if it did not run or the output did not fit. */
-static long run_capture(char *const argv[], char *out, size_t n) {
-    int fd[2];
-    if (n) out[0] = 0;
-    if (pipe2(fd, O_CLOEXEC) < 0) return -1;
-    pid_t pid = fork();
-    if (pid < 0) { close(fd[0]); close(fd[1]); return -1; }
-    if (pid == 0) {
-        dup2(fd[1], 1);
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
-        execv(argv[0], argv);
-        _exit(127);
-    }
-    close(fd[1]);
-    size_t len = 0;
-    int cut = 0;
-    for (;;) {
-        ssize_t r = read(fd[0], out + len, len + 1 < n ? n - 1 - len : 0);
-        if (r < 0 && errno == EINTR) continue;
-        if (r <= 0) break;
-        len += (size_t)r;
-        if (len + 1 >= n) {             /* too long: drain the rest */
-            char sink[512];
-            while ((r = read(fd[0], sink, sizeof sink)) > 0) cut = 1;
-            break;
-        }
-    }
-    if (n) out[len < n ? len : n - 1] = 0;
-    close(fd[0]);
-    int st = 0;
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    return !WIFEXITED(st) || WEXITSTATUS(st) == 127 || cut ? -1 : (long)len;
-}
-
-/* `tgd status`, typed (--pb) */
-static void tgd_status(tinkerglass_control_v1_Status *s) {
-    char tgd[TGC_PATH_MAX];
-    const char *own = getenv("TG_LINK_TGD");          /* host tests: the host build of tgd */
-    if (own && *own) snprintf(tgd, sizeof tgd, "%s", own);
-    else snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
-    static __thread char buf[16384];
-    char *argv[] = { tgd, "status", "--pb", NULL };
-    long n = run_capture(argv, buf, sizeof buf);
-    if (n <= 0) return;
-    pb_istream_t is = pb_istream_from_buffer((const pb_byte_t *)buf, (size_t)n);
-    s->has_tgd_status = pb_decode(&is, tinkerglass_control_v1_TgdStatus_fields, &s->tgd_status);
-    if (!s->has_tgd_status) lg('W', "tgd status --pb: %s", PB_GET_ERROR(&is));
 }
 
 /* ---- settings ------------------------------------------------------------------------------ */

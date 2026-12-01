@@ -323,8 +323,7 @@ describe("core.link", { timeout: 60_000 }, () => {
 
   test("the web app's view: tgd's status, the log's last lines across its rotation, memory", async () => {
     const r = makeRoot();
-    const p = spawn(LINK, [r.version], { env: { ...r.env, TG_LINK_TGD: TGD }, stdio: "ignore" });
-    procs.push(p);
+    startLink(r);
     const log = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
     await until(() => existsSync(log), 3000, "the link's first log line");
     const l = await connect(r);
@@ -343,17 +342,25 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
-  test("tgd's status arrives typed, with what tgd's JSON says", async () => {
+  test("tgd's status arrives typed, the same as `tgd status` says", async () => {
+    const EMPTY_SHA = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const r = makeRoot();
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/last_crash"), "then; suspect=demo\n");
-    const p = spawn(LINK, [r.version], { env: { ...r.env, TG_LINK_TGD: TGD }, stdio: "ignore" });
-    procs.push(p);
+    const tgdJson = () => JSON.parse(execFileSync(TGD, ["status"], { env: r.env, encoding: "utf8" }).trim().split("\n").pop()!);
+    startLink(r);
     const l = await connect(r);
     await l.hello(ROLE.WEB_APP, "test", 4000);
-    const s = await l.status();
-    assert.ok(s.tgdStatus?.ok && s.tgdStatus.last_crash === "then; suspect=demo", JSON.stringify(s.tgdStatus));
-    const json = execFileSync(TGD, ["status"], { env: r.env, encoding: "utf8" }).trim().split("\n").pop()!;
-    assert.deepEqual(s.tgdStatus, JSON.parse(json));
+    assert.deepEqual((await l.status()).tgdStatus, tgdJson(), "an index that does not load");
+    // installed, a previous version, a crash, a battery below 0 °C (a negative int32)
+    writeFileSync(join(r.version, "index"), ["tinkerglass-index 1", "version 1.0", "id 0badc0de", "sdk 1",
+      ...["bin/tgd 0755 exec", "lib/loader.so 0644 lib"].map((f) => `file ${f} ${EMPTY_SHA} 0`), "preload lib/loader.so",
+      "mod core.link 1.1.0 core", "mod demo 2.0.0 mod", "dir demo", ""].join("\n"));
+    mkdirSync(join(r.dir, "vendor/tinkerglass/v0-old"));
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/last_crash"), "then; suspect=demo\n");
+    mkdirSync(join(r.dir, "blackbox/system"), { recursive: true });
+    writeFileSync(join(r.dir, "blackbox/system/system.log"), "I DUSS7F  : 1,10,real_soc:42,bat_on_charge:0,temperature:-15,len:43\n");
+    const json = tgdJson();
+    assert.ok(json.installed && json.other_versions.length === 1 && json.battery?.temp_c10 === -15, JSON.stringify(json));
+    assert.deepEqual((await l.status()).tgdStatus, json);
     await l.close();
   });
 

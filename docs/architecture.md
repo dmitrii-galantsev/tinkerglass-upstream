@@ -271,7 +271,7 @@ clients served.
 
 | Request | What it does |
 |---|---|
-| `status` | the session, the apps, and tgd's own status (`TgdStatus`, from `tgd status --pb`: tgd fills one struct and prints it as JSON for ADB or encodes it for the link) |
+| `status` | the session, the apps, and tgd's own status (`TgdStatus`): core.link links tgd's `state.c` and fills it with the same function `tgd status` prints as JSON for ADB |
 | `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
 | `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
 | `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
