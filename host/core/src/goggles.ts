@@ -53,8 +53,9 @@ export class LinkGoggles implements Goggles {
 
   async status(): Promise<TgdStatus | null> {
     const s = await this.link.status();
-    if (!s.tgd) throw new Error("the goggles' tinkerglass is too old to report its status here: update it");
-    const j = JSON.parse(s.tgd) as TgdStatus & { ok: boolean; error?: string };
+    // the JSON string: a server before tgdStatus (until 2027-03)
+    const j = s.tgdStatus ?? (s.tgd ? JSON.parse(s.tgd) as TgdStatus | { ok: false; error?: string } : null);
+    if (!j) throw new Error("the goggles' tinkerglass is too old to report its status here: update it");
     if (!j.ok) throw new Error(j.error ?? "tgd status failed");
     return j.installed ? j : null;
   }

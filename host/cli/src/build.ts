@@ -175,7 +175,11 @@ export async function build(
 
   // runtime
   log("runtime");
-  compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")]);
+  // tgd encodes its status for core.link with the control protocol's nanopb code (encoder only)
+  const pb = join(root, "device/lib/nanopb"), controlGen = join(root, "device/core/link/gen");
+  compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c"),
+    join(controlGen, "tinkerglass-control.pb.c"), join(pb, "pb_common.c"), join(pb, "pb_encode.c")],
+  { cflags: ["-I", pb, "-I", controlGen] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   const rcRel = device.files.boot_rc;
@@ -202,7 +206,6 @@ export async function build(
       libs.push("dl", "m");
     }
     if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
-      const pb = join(root, "device/lib/nanopb");
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
     }

@@ -8,11 +8,14 @@ import { gen } from "../../../../host/cli/src/gen.ts";
 
 export function buildHostTgd(repo: string, out: string): void {
   gen(repo, false);   // the contract header, as ./tg dev build writes it
+  const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-I", control, "-I", pb,
     "-o", out, ...["boot", "tgd", "cores", "index", "install", "plat", "session", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
-    join(repo, "device/runtime/common/tgc.c"),
+    join(repo, "device/runtime/common/tgc.c"), join(control, "tinkerglass-control.pb.c"),
+    ...["pb_common", "pb_encode"].map((f) => join(pb, `${f}.c`)),
   ], { stdio: "inherit" });
 }
 

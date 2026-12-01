@@ -4,7 +4,7 @@
  *   tgd boot                  init service at power-on: no-op unless armed
  *   tgd start [--detach]      start a session now (init service or ADB shell)
  *   tgd stop                  stop the session, stock UI back
- *   tgd status                JSON
+ *   tgd status [--pb]         JSON; --pb: the control protocol's TgdStatus (core.link)
  *   tgd log [-n N]            the ring log
  *   tgd commit <stage> [--ram]  install the staged version (atomic swap); --ram:
  *                             into a tmpfs over /vendor/tinkerglass (until reboot)
@@ -19,7 +19,7 @@
  *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *
- * Every command prints one JSON object on stdout. SPDX-License-Identifier: AGPL-3.0-or-later
+ * Every command prints one JSON object on stdout (`status --pb` protobuf instead). SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <dirent.h>
 #include <errno.h>
@@ -37,6 +37,8 @@
 
 #include "tgd.h"
 #include "boot.h"
+#include "pb_encode.h"
+#include "tinkerglass-control.pb.h"
 
 int tgd_fail(const char *fmt, ...) {
     char msg[512];
@@ -142,19 +144,12 @@ static int battery_read(int *soc, int *charging, int *temp_c10) {
     return found;
 }
 
-static void print_battery(void) {
-    int soc = 0, charging = 0, t = 0;
-    if (!battery_read(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
-    printf(",\"battery\":{\"soc\":%d,\"charging\":%s,\"temp_c10\":%d}", soc, charging ? "true" : "false", t);
-}
-
 /* ---- status --------------------------------------------------------------- */
 
-static void kv_str(const char *k, const char *v, int *first) {
-    printf("%s\"%s\":", *first ? "" : ",", k);
-    tgc_json_str(stdout, v);
-    *first = 0;
-}
+/* One fill, two outputs: JSON for the ADB shell, protobuf (the control protocol's TgdStatus) for
+ * core.link, which passes it on typed. */
+typedef tinkerglass_control_v1_TgdStatus tgd_status;
+#define SET(dst, src) snprintf((dst), sizeof(dst), "%s", (src))
 
 static void read_trim(const char *dir, const char *name, char *out, size_t n) {
     char p[TGC_PATH_MAX];
@@ -164,106 +159,163 @@ static void read_trim(const char *dir, const char *name, char *out, size_t n) {
     while (l && (out[l - 1] == '\n' || out[l - 1] == ' ')) out[--l] = 0;
 }
 
-static int cmd_status(void) {
-    char p[TGC_PATH_MAX], buf[512], cur[128];
-    int first = 1;
+static void status_fill(tgd_status *st) {
+    char p[TGC_PATH_MAX], cur[128];
+    memset(st, 0, sizeof *st);
     /* Under SELinux enforcing the ADB root shell may not even look into
      * /data/vendor: say so instead of reporting an empty state. */
     P(p, TG_PATH_DATA_ROOT);
-    if (access(p, X_OK) < 0 && errno == EACCES)
-        return tgd_fail("cannot read %s (permission denied): SELinux is enforcing for this shell; "
-                        "the app and tg switch it to permissive for their session", TG_PATH_DATA_ROOT);
-    printf("{\"ok\":true");
-    first = 0;
-    kv_str("tgd", TG_BUILD_VERSION, &first);
+    if (access(p, X_OK) < 0 && errno == EACCES) {
+        snprintf(st->error, sizeof st->error, "cannot read %s (permission denied): SELinux is enforcing for this "
+                 "shell; the app and tg switch it to permissive for their session", TG_PATH_DATA_ROOT);
+        return;
+    }
+    SET(st->tgd, TG_BUILD_VERSION);
 
-    idx_t x;
+    static idx_t x;                 /* large: not on the stack */
     char err[200];
-    int installed = tgd_load_current(&x, err, sizeof err) == 0;
+    st->installed = tgd_load_current(&x, err, sizeof err) == 0;
     tgd_current_dir(cur, sizeof cur);
-    printf(",\"installed\":%s", installed ? "true" : "false");
-    char terr[300] = "";
-    if (installed && tgd_tree_check(&x, terr, sizeof terr) == 0) terr[0] = 0;
-    if (installed) {
-        kv_str("version", x.version, &first);
-        kv_str("dir", cur, &first);
+    if (st->installed) {
+        if (tgd_tree_check(&x, st->tree, sizeof st->tree) == 0) st->tree[0] = 0;
+        SET(st->version, x.version);
+        SET(st->dir, cur);
+        for (int i = 0; i < x.nmods && st->mods_count < sizeof st->mods / sizeof st->mods[0]; i++) {
+            tinkerglass_control_v1_InstalledMod *m = &st->mods[st->mods_count++];
+            SET(m->id, x.mods[i].id);
+            SET(m->version, x.mods[i].version);
+            SET(m->kind, x.mods[i].kind);
+        }
+        idx_free(&x);
+    } else if (cur[0]) {
+        SET(st->index_error, err);
+    }
+    st->ram = tgd_is_ram();
+
+    /* other version dirs (a previous one waits for finalize/rollback) */
+    P(p, TG_PATH_VENDOR_ROOT);
+    DIR *d = opendir(p);
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d)) && st->other_versions_count < sizeof st->other_versions / sizeof st->other_versions[0])
+            if (e->d_name[0] == 'v' && strcmp(e->d_name, cur)) SET(st->other_versions[st->other_versions_count++], e->d_name);
+        closedir(d);
+    }
+
+    P(p, TG_PATH_BOOT_RC);
+    st->boot_start_installed = tgc_exists(p);
+    st->has_boot_trigger = boot_trigger_readable();     /* not from the ADB shell under enforcing */
+    st->boot_trigger = st->has_boot_trigger && boot_trigger_present();
+    PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
+    st->armed = tgc_exists(p);
+    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
+    st->disabled = tgc_exists(p);
+    PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
+    st->attempts = (uint32_t)tgc_read_long(p, 0);
+    st->attempts_max = TG_LIMIT_BOOT_ATTEMPTS_MAX;
+    st->has_usb = true;
+    st->usb.enabled = usb_mode_enabled();
+    st->usb.active = usb_mode_active();
+    st->has_build = true;
+    tgd_build_id(st->build.current, sizeof st->build.current);
+    read_trim(TG_PATH_STATE, TG_FILE_BUILD, st->build.installed, sizeof st->build.installed);
+    read_trim(TG_PATH_STATE, TG_FILE_LAST_BOOT, st->last_boot, sizeof st->last_boot);
+    read_trim(TG_PATH_STATE, TG_FILE_LAST_CRASH, st->last_crash, sizeof st->last_crash);
+    int soc = 0, charging = 0, t = 0;
+    if ((st->has_battery = battery_read(&soc, &charging, &t))) {
+        st->battery.soc = (uint32_t)soc;
+        st->battery.charging = charging;
+        st->battery.temp_c10 = t;
+    }
+    st->has_session = true;
+    st->session.running = tgd_session_running();
+    if (st->session.running) {
+        read_trim(TG_PATH_RUN, TG_FILE_SESSION, st->session.info, sizeof st->session.info);
+        read_trim(TG_PATH_RUN, TG_FILE_HEALTH, st->session.health, sizeof st->session.health);
+    }
+    plat_service_state(TG_INIT_UI_SERVICE, st->stock_ui, sizeof st->stock_ui);
+    int ro = plat_is_ro(TG_PATH_VENDOR_MOUNT);
+    st->has_vendor_ro = ro == 0 || ro == 1;
+    st->vendor_ro = ro == 1;
+}
+
+static void j_str(const char *k, const char *v) { printf(",\"%s\":", k); tgc_json_str(stdout, v); }
+static void j_opt(const char *k, const char *v) { j_str(k, v[0] ? v : NULL); }   /* "" is null */
+static void j_bool(const char *k, int v) { printf(",\"%s\":%s", k, v ? "true" : "false"); }
+static void j_tri(const char *k, int has, int v) { printf(",\"%s\":%s", k, !has ? "null" : v ? "true" : "false"); }
+
+static void status_json(const tgd_status *st) {
+    printf("{\"ok\":true");
+    j_str("tgd", st->tgd);
+    j_bool("installed", st->installed);
+    if (st->installed) {
+        j_str("version", st->version);
+        j_str("dir", st->dir);
         printf(",\"mods\":[");
-        for (int i = 0; i < x.nmods; i++) {
+        for (pb_size_t i = 0; i < st->mods_count; i++) {
             printf("%s{\"id\":", i ? "," : "");
-            tgc_json_str(stdout, x.mods[i].id);
-            printf(",\"version\":");
-            tgc_json_str(stdout, x.mods[i].version);
-            printf(",\"kind\":");
-            tgc_json_str(stdout, x.mods[i].kind);
+            tgc_json_str(stdout, st->mods[i].id);
+            j_str("version", st->mods[i].version);
+            j_str("kind", st->mods[i].kind);
             printf("}");
         }
         printf("]");
-        idx_free(&x);
-    } else if (cur[0]) {
-        kv_str("index_error", err, &first);
+    } else if (st->index_error[0]) {
+        j_str("index_error", st->index_error);
     }
-    kv_str("tree", terr[0] ? terr : NULL, &first);
-    printf(",\"ram\":%s", tgd_is_ram() ? "true" : "false");
-
-    /* other version dirs (a previous one waits for finalize/rollback) */
+    j_opt("tree", st->tree);
+    j_bool("ram", st->ram);
     printf(",\"other_versions\":[");
-    P(p, TG_PATH_VENDOR_ROOT);
-    DIR *d = opendir(p);
-    int n = 0;
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)))
-            if (e->d_name[0] == 'v' && strcmp(e->d_name, cur)) {
-                printf("%s", n++ ? "," : "");
-                tgc_json_str(stdout, e->d_name);
-            }
-        closedir(d);
+    for (pb_size_t i = 0; i < st->other_versions_count; i++) {
+        if (i) putchar(',');
+        tgc_json_str(stdout, st->other_versions[i]);
     }
     printf("]");
-
-    P(p, TG_PATH_BOOT_RC);
-    printf(",\"boot_start_installed\":%s", tgc_exists(p) ? "true" : "false");
-    /* null: not readable from this domain (the ADB shell under enforcing) */
-    printf(",\"boot_trigger\":%s", !boot_trigger_readable() ? "null" : boot_trigger_present() ? "true" : "false");
-    PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
-    printf(",\"armed\":%s", tgc_exists(p) ? "true" : "false");
-    PJ(p, TG_PATH_STATE, TG_FILE_DISABLED);
-    printf(",\"disabled\":%s", tgc_exists(p) ? "true" : "false");
-    PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
-    printf(",\"attempts\":%ld,\"attempts_max\":%d", tgc_read_long(p, 0), TG_LIMIT_BOOT_ATTEMPTS_MAX);
-    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", usb_mode_enabled() ? "true" : "false", usb_mode_active() ? "true" : "false");
-
-    char b_now[300], b_inst[300];
-    tgd_build_id(b_now, sizeof b_now);
-    read_trim(TG_PATH_STATE, TG_FILE_BUILD, b_inst, sizeof b_inst);
+    j_bool("boot_start_installed", st->boot_start_installed);
+    j_tri("boot_trigger", st->has_boot_trigger, st->boot_trigger);
+    j_bool("armed", st->armed);
+    j_bool("disabled", st->disabled);
+    printf(",\"attempts\":%u,\"attempts_max\":%u", (unsigned)st->attempts, (unsigned)st->attempts_max);
+    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", st->usb.enabled ? "true" : "false", st->usb.active ? "true" : "false");
     printf(",\"build\":{\"current\":");
-    tgc_json_str(stdout, b_now);
-    printf(",\"installed\":");
-    tgc_json_str(stdout, b_inst[0] ? b_inst : NULL);
+    tgc_json_str(stdout, st->build.current);
+    j_opt("installed", st->build.installed);
     printf("}");
-
-    read_trim(TG_PATH_STATE, TG_FILE_LAST_BOOT, buf, sizeof buf);
-    kv_str("last_boot", buf[0] ? buf : NULL, &first);
-    read_trim(TG_PATH_STATE, TG_FILE_LAST_CRASH, buf, sizeof buf);
-    kv_str("last_crash", buf[0] ? buf : NULL, &first);
-    print_battery();
-
-    int running = tgd_session_running();
-    printf(",\"session\":{\"running\":%s", running ? "true" : "false");
-    read_trim(TG_PATH_RUN, TG_FILE_SESSION, buf, sizeof buf);
-    printf(",\"info\":");
-    tgc_json_str(stdout, running && buf[0] ? buf : NULL);
-    read_trim(TG_PATH_RUN, TG_FILE_HEALTH, buf, sizeof buf);
-    printf(",\"health\":");
-    tgc_json_str(stdout, running && buf[0] ? buf : NULL);
+    j_opt("last_boot", st->last_boot);
+    j_opt("last_crash", st->last_crash);
+    if (st->has_battery)
+        printf(",\"battery\":{\"soc\":%u,\"charging\":%s,\"temp_c10\":%d}", (unsigned)st->battery.soc,
+               st->battery.charging ? "true" : "false", (int)st->battery.temp_c10);
+    else
+        printf(",\"battery\":null");
+    printf(",\"session\":{\"running\":%s", st->session.running ? "true" : "false");
+    j_opt("info", st->session.info);
+    j_opt("health", st->session.health);
     printf("}");
-
-    char svc[32];
-    plat_service_state(TG_INIT_UI_SERVICE, svc, sizeof svc);
-    kv_str("stock_ui", svc, &first);
-    int ro = plat_is_ro(TG_PATH_VENDOR_MOUNT);
-    printf(",\"vendor_ro\":%s", ro == 1 ? "true" : ro == 0 ? "false" : "null");
+    j_str("stock_ui", st->stock_ui);
+    j_tri("vendor_ro", st->has_vendor_ro, st->vendor_ro);
     printf("}\n");
+}
+
+static bool pb_write_stdout(pb_ostream_t *s, const pb_byte_t *buf, size_t n) {
+    (void)s;
+    return fwrite(buf, 1, n, stdout) == n;
+}
+
+/* tgd status [--pb]: --pb writes the TgdStatus message alone (binary, no framing) */
+static int cmd_status(int pb) {
+    static tgd_status st;
+    status_fill(&st);
+    if (pb) {
+        pb_ostream_t os = { pb_write_stdout, NULL, SIZE_MAX, 0, NULL };
+        if (!pb_encode(&os, tinkerglass_control_v1_TgdStatus_fields, &st)) {
+            tgc_log('E', "tgd", "status: cannot encode: %s", PB_GET_ERROR(&os));
+            return 1;
+        }
+        return st.error[0] ? 1 : 0;
+    }
+    if (st.error[0]) return tgd_fail("%s", st.error);
+    status_json(&st);
     return 0;
 }
 
@@ -459,7 +511,7 @@ static int cmd_power(const char *what) {
 }
 
 static void usage(void) {
-    fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
+    fputs("usage: tgd boot|start [--detach]|stop|status [--pb]|log [-n N]|commit <stage> [--ram]|\n"
           "           finalize|rollback|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
           "           power reboot|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
@@ -476,7 +528,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "boot")) return cmd_session(1, 0);
     if (!strcmp(c, "start")) return cmd_session(0, has & 1);
     if (!strcmp(c, "stop")) return cmd_stop();
-    if (!strcmp(c, "status")) return cmd_status();
+    if (!strcmp(c, "status")) return cmd_status(argc >= 3 && !strcmp(argv[2], "--pb"));
     if (!strcmp(c, "log")) {
         int n = 200;
         if (argc >= 4 && !strcmp(argv[2], "-n")) n = atoi(argv[3]);

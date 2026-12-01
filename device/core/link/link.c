@@ -310,7 +310,7 @@ static long session_field(const char *s, const char *key, char *word, size_t n) 
     return strtol(f, NULL, 10);
 }
 
-static void tgd_status(char *out, size_t n);
+static void tgd_status(tinkerglass_control_v1_Status *s);
 
 static void do_status(response *r) {
     r->which_body = tinkerglass_control_v1_Response_status_tag;
@@ -322,7 +322,7 @@ static void do_status(response *r) {
         session_field(info, "mode", s->session, sizeof s->session);
         s->healthy = session_field(info, "healthy", NULL, 0) == 1;
     }
-    tgd_status(s->tgd, sizeof s->tgd);
+    tgd_status(s);
     pthread_mutex_lock(&g_launch_mu);
     static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
@@ -339,8 +339,9 @@ static void do_status(response *r) {
 
 /* ---- status: tgd's own ------------------------------------------------------------------- */
 
-/* Runs argv (no shell) and keeps its stdout in out; the exit status, -1 if it did not run. */
-static int run_capture(char *const argv[], char *out, size_t n) {
+/* Runs argv (no shell) and keeps its stdout in out (NUL-terminated, may hold other NULs); the
+ * number of bytes kept, -1 if it did not run or the output did not fit. */
+static long run_capture(char *const argv[], char *out, size_t n) {
     int fd[2];
     if (n) out[0] = 0;
     if (pipe2(fd, O_CLOEXEC) < 0) return -1;
@@ -355,6 +356,7 @@ static int run_capture(char *const argv[], char *out, size_t n) {
     }
     close(fd[1]);
     size_t len = 0;
+    int cut = 0;
     for (;;) {
         ssize_t r = read(fd[0], out + len, len + 1 < n ? n - 1 - len : 0);
         if (r < 0 && errno == EINTR) continue;
@@ -362,7 +364,7 @@ static int run_capture(char *const argv[], char *out, size_t n) {
         len += (size_t)r;
         if (len + 1 >= n) {             /* too long: drain the rest */
             char sink[512];
-            while (read(fd[0], sink, sizeof sink) > 0) {}
+            while ((r = read(fd[0], sink, sizeof sink)) > 0) cut = 1;
             break;
         }
     }
@@ -370,19 +372,28 @@ static int run_capture(char *const argv[], char *out, size_t n) {
     close(fd[0]);
     int st = 0;
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
-    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return !WIFEXITED(st) || WEXITSTATUS(st) == 127 || cut ? -1 : (long)len;
 }
 
-/* `tgd status`: its one JSON line (the last line that starts with '{'). */
-static void tgd_status(char *out, size_t n) {
+/* `tgd status`, typed (--pb) and, for older clients, its JSON line (the last line that starts
+ * with '{'; never a cut one). */
+static void tgd_status(tinkerglass_control_v1_Status *s) {
     char tgd[TGC_PATH_MAX];
     const char *own = getenv("TG_LINK_TGD");          /* host tests: the host build of tgd */
     if (own && *own) snprintf(tgd, sizeof tgd, "%s", own);
     else snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
     static __thread char buf[16384];
-    char *argv[] = { tgd, "status", NULL };
-    out[0] = 0;
-    if (run_capture(argv, buf, sizeof buf) < 0) return;
+
+    char *pb[] = { tgd, "status", "--pb", NULL };
+    long n = run_capture(pb, buf, sizeof buf);
+    if (n > 0) {
+        pb_istream_t is = pb_istream_from_buffer((const pb_byte_t *)buf, (size_t)n);
+        s->has_tgd_status = pb_decode(&is, tinkerglass_control_v1_TgdStatus_fields, &s->tgd_status);
+        if (!s->has_tgd_status) lg('W', "tgd status --pb: %s", PB_GET_ERROR(&is));
+    }
+
+    char *json[] = { tgd, "status", NULL };
+    if (run_capture(json, buf, sizeof buf) < 0) return;
     char *line = NULL;
     for (char *p = buf; p && *p;) {
         if (*p == '{') line = p;
@@ -391,9 +402,9 @@ static void tgd_status(char *out, size_t n) {
     }
     if (!line) return;
     size_t l = strcspn(line, "\n");
-    if (l >= n) return;                              /* never a cut JSON */
-    memcpy(out, line, l);
-    out[l] = 0;
+    if (l >= sizeof s->tgd) return;
+    memcpy(s->tgd, line, l);
+    s->tgd[l] = 0;
 }
 
 /* ---- settings ------------------------------------------------------------------------------ */

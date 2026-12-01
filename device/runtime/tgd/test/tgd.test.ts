@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, makeFakeRoot } from "./hostbuild.ts";
+import { decodeTgdStatus } from "../../../../host/core/src/link.ts";
 
 const { after, before, describe, test } = linuxC;
 
@@ -658,6 +659,22 @@ describe("start", () => {
     writeFileSync(join(r.dir, "blackbox/system/system.log"), "x".repeat(70000) + line(61, 0, 240) + line(97, 1, 251));
     const b = tgd(r, "status").battery as { soc: number; charging: boolean; temp_c10: number };
     assert.deepEqual(b, { soc: 97, charging: true, temp_c10: 251 });
+  });
+
+  test("status --pb carries what the JSON says (the control protocol's TgdStatus)", () => {
+    const r = makeRoot();
+    const typed = () => decodeTgdStatus(new Uint8Array(spawnSync(TGD, ["status", "--pb"], { env: r.env, timeout: 20000 }).stdout));
+    assert.deepEqual(typed(), tgd(r, "status"), "nothing installed");
+    tgd(r, "commit", stage(r, { version: "1" }));
+    tgd(r, "commit", stage(r, { version: "2" }));
+    mkdirSync(join(r.dir, "blackbox/system"), { recursive: true });
+    writeFileSync(join(r.dir, "blackbox/system/system.log"), "I DUSS7F  : 1,10,real_soc:42,bat_on_charge:0,temperature:-15,len:43\n");
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/last_crash"), "2026-12-01T10:00:00Z killed by signal 11; suspect=demo\n");
+    const json = tgd(r, "status");
+    assert.ok((json.mods as unknown[]).length > 0 && (json.other_versions as unknown[]).length === 1 && json.battery, JSON.stringify(json));
+    assert.deepEqual(typed(), json, "installed, a previous version, a crash, the battery");
+    writeFileSync(join(r.dir, "vendor/tinkerglass", String(json.dir), "index"), "garbage\n");
+    assert.deepEqual(typed(), tgd(r, "status"), "an index that does not load");
   });
 
   test("power reboot asks the running session, and says so without one", async () => {

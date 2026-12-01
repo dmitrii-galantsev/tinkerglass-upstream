@@ -264,7 +264,7 @@ for everything a user sees or changes; ADB stays for what needs a root shell.
 
 | Request | What it does |
 |---|---|
-| `status` | the session, the apps, and tgd's own status (`tgd status`, as JSON) |
+| `status` | the session, the apps, and tgd's own status typed (`TgdStatus`, from `tgd status --pb`: tgd fills one struct and prints it as JSON for ADB or encodes it for the link). The JSON line is still sent in `tgd` for older clients until 2027-03 |
 | `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
 | `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
 | `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
@@ -286,7 +286,7 @@ elsewhere then shows as stopped, not as the last sighting. An ADB transport is r
 neither answers, the connection is lost: the overview says so and offers Reconnect. The goggles
 coming back on USB, or that button, picks them up again — the link if the mods answer, else ADB.
 
-The status also carries the goggles' own battery (`tgd`'s JSON, so `tg status`, the web app's chip
+The status also carries the goggles' own battery (`tgd status`, so `tg status`, the web app's chip
 and every link client see it). Its only source is the pack's MCU: dji_sys logs its report about
 every two seconds (`DUSS7F ... real_soc:97,bat_on_charge:0,...,temperature:250,...`), and `tgd`
 parses the tail of that log — there is no `/sys/class/power_supply` and no battery service on this

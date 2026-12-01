@@ -7,6 +7,7 @@
 // The messages are coded by hand (a protobuf runtime would be most of the code); the host tests
 // run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
+import type { TgdStatus } from "./tgd.ts";
 
 export const FRAME_MAGIC = 0x54;          // 'T'
 export const FRAME_VERSION = 1;
@@ -103,8 +104,10 @@ export interface Welcome { protocol: number; version: string; interface: number;
 export interface App { entry: string; label: string; pid: number; ready: boolean }
 export interface Status {
   version: string; session: string; healthy: boolean; apps: App[];
-  /** `tgd status` as tgd prints it (JSON), "" from a server before it */
+  /** `tgd status` as tgd prints it (JSON); "" from a server before it. Deprecated: tgdStatus */
   tgd: string;
+  /** `tgd status`, typed; absent from servers before it */
+  tgdStatus?: TgdStatus | { ok: false; error: string };
 }
 export interface SchemaField {
   key: string; type: "bool" | "int" | "enum" | "string"; label: string; defaultValue: string;
@@ -261,6 +264,76 @@ function decodeEvent(b: Uint8Array): LinkEvent | null {
   return null;
 }
 
+/** TgdStatus, in the shape of tgd's JSON (null where the JSON has null, "" on the wire) */
+export function decodeTgdStatus(b: Uint8Array): TgdStatus | { ok: false; error: string } {
+  const opt = (v: number | Uint8Array) => text(v) || null;
+  const s: TgdStatus & { error?: string } = {
+    ok: true, tgd: "", installed: false, other_versions: [], tree: null, ram: false, boot_start_installed: false,
+    boot_trigger: null, armed: false, disabled: false, attempts: 0, attempts_max: 0, usb: { enabled: false, active: false },
+    build: { current: "", installed: null }, last_boot: null, last_crash: null, battery: null,
+    session: { running: false, info: null, health: null }, stock_ui: "", vendor_ro: null,
+  };
+  const mods: NonNullable<TgdStatus["mods"]> = [];
+  for (const { field, value } of fields(b)) {
+    const m = sub(value);
+    switch (field) {
+      case 1: s.error = text(value); break;
+      case 2: s.tgd = text(value); break;
+      case 3: s.installed = num(value) !== 0; break;
+      case 4: s.version = text(value); break;
+      case 5: s.dir = text(value); break;
+      case 6: s.index_error = text(value); break;
+      case 7: {
+        const x = { id: "", version: "", kind: "mod" as "core" | "mod" };
+        for (const f of fields(m)) {
+          if (f.field === 1) x.id = text(f.value);
+          else if (f.field === 2) x.version = text(f.value);
+          else if (f.field === 3) x.kind = text(f.value) as "core" | "mod";
+        }
+        mods.push(x);
+        break;
+      }
+      case 8: s.other_versions.push(text(value)); break;
+      case 9: s.tree = opt(value); break;
+      case 10: s.ram = num(value) !== 0; break;
+      case 11: s.boot_start_installed = num(value) !== 0; break;
+      case 12: s.boot_trigger = num(value) !== 0; break;
+      case 13: s.armed = num(value) !== 0; break;
+      case 14: s.disabled = num(value) !== 0; break;
+      case 15: s.attempts = num(value); break;
+      case 16: s.attempts_max = num(value); break;
+      case 17: for (const f of fields(m)) { if (f.field === 1) s.usb!.enabled = num(f.value) !== 0; else if (f.field === 2) s.usb!.active = num(f.value) !== 0; } break;
+      case 18: for (const f of fields(m)) { if (f.field === 1) s.build.current = text(f.value); else if (f.field === 2) s.build.installed = opt(f.value); } break;
+      case 19: s.last_boot = opt(value); break;
+      case 20: s.last_crash = opt(value); break;
+      case 21: {
+        const x = { soc: 0, charging: false, temp_c10: 0 };
+        for (const f of fields(m)) {
+          if (f.field === 1) x.soc = num(f.value);
+          else if (f.field === 2) x.charging = num(f.value) !== 0;
+          else if (f.field === 3) x.temp_c10 = int32(f.value);
+        }
+        s.battery = x;
+        break;
+      }
+      case 22:
+        for (const f of fields(m)) {
+          if (f.field === 1) s.session.running = num(f.value) !== 0;
+          else if (f.field === 2) s.session.info = opt(f.value);
+          else if (f.field === 3) s.session.health = opt(f.value);
+        }
+        break;
+      case 23: s.stock_ui = text(value); break;
+      case 24: s.vendor_ro = num(value) !== 0; break;
+    }
+  }
+  if (s.error) return { ok: false, error: s.error };
+  if (s.installed) s.mods = mods;
+  else { delete s.version; delete s.dir; }
+  if (!s.index_error) delete s.index_error;
+  return s;
+}
+
 function decodeStatus(b: Uint8Array): Status {
   const s: Status = { version: "", session: "", healthy: false, apps: [], tgd: "" };
   for (const { field, value } of fields(b)) {
@@ -277,6 +350,7 @@ function decodeStatus(b: Uint8Array): Status {
       }
       s.apps.push(a);
     } else if (field === 5) s.tgd = text(value);
+    else if (field === 6) s.tgdStatus = decodeTgdStatus(sub(value));
   }
   return s;
 }
