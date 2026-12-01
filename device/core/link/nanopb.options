@@ -10,7 +10,6 @@ tinkerglass.control.v1.Status.session max_size:16
 tinkerglass.control.v1.Status.apps max_count:16
 tinkerglass.control.v1.App.entry max_size:64
 tinkerglass.control.v1.App.label max_size:48
-tinkerglass.control.v1.Status.tgd max_size:12288
 tinkerglass.control.v1.Setting.key max_size:40
 tinkerglass.control.v1.Setting.value max_size:96
 tinkerglass.control.v1.GetConfig.mod max_size:64
@@ -24,7 +23,6 @@ tinkerglass.control.v1.ReadFile.path max_size:256
 tinkerglass.control.v1.FileData.data max_size:12288
 tinkerglass.control.v1.WriteFile.path max_size:256
 tinkerglass.control.v1.WriteFile.data max_size:12288
-tinkerglass.control.v1.DiskUsage.df max_size:4096
 tinkerglass.control.v1.Subscribe.topics max_count:8
 tinkerglass.control.v1.ConfigChanged.mod max_size:64
 tinkerglass.control.v1.Closing.reason max_size:64

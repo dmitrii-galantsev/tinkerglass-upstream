@@ -7,14 +7,16 @@
 // The messages are coded by hand (a protobuf runtime would be most of the code); the host tests
 // run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
-import { parseDf, type Disk } from "./sysinfo.ts";
+import type { Disk } from "./sysinfo.ts";
 import type { TgdStatus } from "./tgd.ts";
 
 export const FRAME_MAGIC = 0x54;          // 'T'
 export const FRAME_VERSION = 1;
 export const FRAME_HEADER = 8;
 export const PAYLOAD_MAX = contract.limits.link_payload_max;
-export const PROTOCOL = 1;                // Protocol.PROTOCOL_V1
+/** The protocol this client speaks; goggles that answer with an older one need an update first
+ *  (over ADB: the link refuses them, see OutdatedGoggles). */
+export const PROTOCOL = 2;                // Protocol.PROTOCOL_V2
 
 export const ROLE = { WEB_APP: 1, PC_APP: 2, CLI: 3 } as const;
 export const CAPABILITY = { LAUNCH: 1, STATUS: 2, CONFIG: 3, FILES: 4, EVENTS: 5, RELOAD: 6, SCHEMA: 7 } as const;
@@ -105,9 +107,7 @@ export interface Welcome { protocol: number; version: string; interface: number;
 export interface App { entry: string; label: string; pid: number; ready: boolean }
 export interface Status {
   version: string; session: string; healthy: boolean; apps: App[];
-  /** `tgd status` as tgd prints it (JSON); "" from a server before it. Deprecated: tgdStatus */
-  tgd: string;
-  /** `tgd status`, typed; absent from servers before it */
+  /** `tgd status`; absent only when tgd did not answer */
   tgdStatus?: TgdStatus | { ok: false; error: string };
 }
 export interface SchemaField {
@@ -348,7 +348,7 @@ function decodeMount(b: Uint8Array): Disk {
 }
 
 function decodeStatus(b: Uint8Array): Status {
-  const s: Status = { version: "", session: "", healthy: false, apps: [], tgd: "" };
+  const s: Status = { version: "", session: "", healthy: false, apps: [] };
   for (const { field, value } of fields(b)) {
     if (field === 1) s.version = text(value);
     else if (field === 2) s.session = text(value);
@@ -362,8 +362,7 @@ function decodeStatus(b: Uint8Array): Status {
         else if (f.field === 4) a.ready = num(f.value) !== 0;
       }
       s.apps.push(a);
-    } else if (field === 5) s.tgd = text(value);
-    else if (field === 6) s.tgdStatus = decodeTgdStatus(sub(value));
+    } else if (field === 6) s.tgdStatus = decodeTgdStatus(sub(value));
   }
   return s;
 }
@@ -411,13 +410,8 @@ export function decode(b: Uint8Array): ServerMessage {
           r.written = { size: 0 };
           for (const g of fields(sub(f.value))) if (g.field === 1) r.written.size = num(g.value);
         } else if (f.field === 10) {
-          let df = "";
-          const mounts: Disk[] = [];
-          for (const g of fields(sub(f.value))) {
-            if (g.field === 1) df = text(g.value);
-            else if (g.field === 2) mounts.push(decodeMount(sub(g.value)));
-          }
-          r.disks = mounts.length ? mounts : parseDf(df);   // df: a server before `mounts`
+          r.disks = [];
+          for (const g of fields(sub(f.value))) if (g.field === 2) r.disks.push(decodeMount(sub(g.value)));
         } else if (f.field === 11) r.schema = decodeSchema(sub(f.value));
       }
       return { type: "response", response: r };
@@ -488,6 +482,18 @@ export interface Pipe {
 export class LinkError extends Error {
   readonly code?: number;
   constructor(message: string, code?: number) { super(message); this.code = code; }
+}
+
+/** The goggles run a tinkerglass whose control protocol is older than this client's: update
+ *  them first (over ADB), the link is not used until then. */
+export class OutdatedGoggles extends LinkError {
+  readonly version: string;
+  readonly protocol: number;
+  constructor(w: Welcome) {
+    super(`the goggles run tinkerglass ${w.version || "?"} (control protocol ${w.protocol}); this app needs protocol ${PROTOCOL}: update the goggles first`);
+    this.version = w.version;
+    this.protocol = w.protocol;
+  }
 }
 
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
@@ -572,6 +578,7 @@ export class ControlLink {
     } finally {
       clearTimeout(timer);
     }
+    if (this.welcome.protocol < PROTOCOL) throw new OutdatedGoggles(this.welcome);
     this.pump();
     return this.welcome;
   }

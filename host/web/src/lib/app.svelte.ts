@@ -15,7 +15,7 @@ import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, reboot as rebootGoggles, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
-import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
+import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, OutdatedGoggles, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
@@ -57,6 +57,9 @@ class App {
   dev = $state<WebAdbDevice | null>(null);
   /** the control link on control 0, while the mods run in the tinkerglass USB mode */
   link = $state<ControlLink | null>(null);
+  /** the goggles' link speaks an older control protocol than this app: until an update has
+   *  installed a newer tinkerglass, the app stays on ADB and offers nothing but the update */
+  outdated = $state<{ version: string; protocol: number } | null>(null);
   /** the goggles' USBDevice (the link, ADB and PC Display's video interface share it) */
   usb = $state<USBDevice | null>(null);
   /** status, settings, files, logs: over the link when there is one, else over ADB */
@@ -224,7 +227,14 @@ class App {
   /** Hello on control 0, then the status and settings events. Throws when nothing answers
    *  (the mods are not running). */
   private async openLink(d: USBDevice) {
-    const link = await connectControl(d, 0, ROLE.WEB_APP, `tinkerglass web app ${SOURCE}`);
+    let link: ControlLink;
+    try {
+      link = await connectControl(d, 0, ROLE.WEB_APP, `tinkerglass web app ${SOURCE}`);
+    } catch (e) {
+      if (e instanceof OutdatedGoggles) this.outdated = { version: e.version, protocol: e.protocol };
+      throw e;
+    }
+    this.outdated = null;
     this.usb = d;
     this.link = link;
     this.g = new LinkGoggles(link);
@@ -290,7 +300,7 @@ class App {
     } finally {
       // also when ADB was the only way in (the mods were stopped): in the tinkerglass mode the
       // link takes over once the mods answer
-      if (this.usb && !this.devMode && (own || !this.link)) {
+      if (this.usb && !this.devMode && !this.outdated && (own || !this.link)) {
         if (await this.tinkerglassDevice()) await this.releaseAdb();
         else if (!this.link && this.status?.usb?.active)
           this.log("control link: the tinkerglass USB mode is active but no control interface is granted; staying on ADB");
@@ -585,6 +595,7 @@ class App {
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
+        if (res.ok) this.outdated = null;   // the new version's link is used again
         const u = this.progress!.upload;
         if (u.firstAt !== null && u.done > u.firstDone) {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);

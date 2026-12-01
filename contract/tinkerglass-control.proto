@@ -15,7 +15,8 @@
 //
 // Compatibility: field numbers are permanent, unknown fields are skipped, and new requests and
 // replies are new oneof members (a server answers a request it does not know with
-// CODE_UNKNOWN_REQUEST). `protocol` changes only for an incompatible change of meaning.
+// CODE_UNKNOWN_REQUEST). `protocol` changes only for an incompatible change of meaning; a client
+// that needs a newer one than Welcome says uses ADB, which can update the goggles.
 // Copies of this file live in other programs (eyepiece-pc's contract/); change it here first.
 syntax = "proto3";
 
@@ -23,7 +24,8 @@ package tinkerglass.control.v1;
 
 enum Protocol {
   PROTOCOL_UNSPECIFIED = 0;
-  PROTOCOL_V1 = 1;                  // this file
+  PROTOCOL_V1 = 1;                  // tinkerglass 0.1.1
+  PROTOCOL_V2 = 2;                  // this file: tgd's status and the disk usage typed, not as text
 }
 
 message ClientMessage {
@@ -146,8 +148,9 @@ message Status {
   string session = 2;               // "boot" or "start" (how the session was started)
   bool healthy = 3;                 // the session's health check passed
   repeated App apps = 4;            // the installed app entries (menu entries with a program)
-  string tgd = 5;                   // deprecated, written until 2027-03: tgd_status as JSON
-  TgdStatus tgd_status = 6;         // `tgd status`; absent from servers before it
+  reserved 5;                       // V1: tgd_status as tgd's JSON line
+  reserved "tgd";
+  TgdStatus tgd_status = 6;         // `tgd status`
 }
 
 // `tgd status`: the values of its JSON line, "" where the JSON has null.
@@ -314,8 +317,9 @@ message FileWritten {
 message GetDiskUsage {}
 
 message DiskUsage {
-  string df = 1;                    // deprecated, written until 2027-03: `mounts` as `df -k` text
-  repeated Mount mounts = 2;        // absent from servers before it
+  reserved 1;                       // V1: the mounts as `df -k` text
+  reserved "df";
+  repeated Mount mounts = 2;
 }
 
 message Mount {
