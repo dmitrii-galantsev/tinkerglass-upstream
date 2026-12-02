@@ -528,21 +528,22 @@ static int below(const char *path, const char *dir) {
     return !strncmp(path, dir, l) && (path[l] == '/' || !path[l]);
 }
 
-/* an absolute path without "." or ".." parts */
+/* an absolute path without empty, "." or ".." parts: "//system/x" is /system/x to the kernel,
+ * but not to below() */
 static int clean_path(const char *p) {
     if (p[0] != '/') return 0;
-    for (const char *s = p; *s;) {
-        while (*s == '/') s++;
+    if (!p[1]) return 1;
+    for (const char *s = p + 1;;) {
         size_t l = strcspn(s, "/");
-        if ((l == 1 && s[0] == '.') || (l == 2 && s[0] == '.' && s[1] == '.')) return 0;
-        s += l;
+        if (!l || (l == 1 && s[0] == '.') || (l == 2 && s[0] == '.' && s[1] == '.')) return 0;
+        if (!s[l]) return 1;
+        s += l + 1;
     }
-    return 1;
 }
 
 static void do_read_file(const tinkerglass_control_v1_ReadFile *q, response *r) {
     if (!clean_path(q->path)) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "ReadFile needs an absolute path without . or ..");
+        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "ReadFile needs an absolute path without empty, . or .. parts");
         return;
     }
     char real[TGC_PATH_MAX];
@@ -579,7 +580,7 @@ static void do_read_file(const tinkerglass_control_v1_ReadFile *q, response *r) 
 
 static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r) {
     if (!clean_path(q->path) || q->path[1] == 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "WriteFile needs an absolute path without . or ..");
+        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "WriteFile needs an absolute path without empty, . or .. parts");
         return;
     }
     if (below(q->path, "/system") || below(q->path, "/vendor")) {

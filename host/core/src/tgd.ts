@@ -34,6 +34,9 @@ export interface TgdStatus {
    * enabled = the setting, applied at boot start; active = the goggles are in it now.
    * Absent from older tgd versions. */
   usb?: { enabled: boolean; active: boolean };
+  /** the goggles' own battery, from the pack's MCU report (the log line dji_sys keeps);
+   * null while no report was read, absent from older tgd versions. `temp_c10`: tenths of °C */
+  battery?: { soc: number; charging: boolean; temp_c10: number } | null;
 }
 
 export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error: string };
@@ -104,6 +107,13 @@ export async function start(dev: Device, log?: (s: string) => void, enforce?: Fi
   } finally {
     if (enforce) await ensureEnforcing(dev, enforce, log);
   }
+}
+
+/** Reboot the goggles: the running session does it (init refuses sys.powerctl to the ADB
+ * shell), so this only asks and returns; the USB connection goes away with the reboot. */
+export async function reboot(dev: Device): Promise<void> {
+  const r = await tgd(dev, "power reboot");
+  if (!r.ok) throw new Error(r.error);
 }
 
 /** Put the goggles into the tinkerglass USB mode now, without a power-on start (the mode a boot

@@ -311,6 +311,9 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.writeFile("/system/etc/x", new Uint8Array([1])), (e: LinkError) => e.code === CODE.DENIED);
     await assert.rejects(l.readFile("relative/path"), (e: LinkError) => e.code === CODE.INVALID);
     await assert.rejects(l.writeFile("/data/../vendor/x", new Uint8Array([1])), (e: LinkError) => e.code === CODE.INVALID);
+    for (const sneaky of ["//system/etc/x", "/data//x", "//vendor/tinkerglass/x", "/data/x/"])
+      await assert.rejects(l.writeFile(sneaky, new Uint8Array([1])), (e: LinkError) => e.code === CODE.INVALID, sneaky);
+    assert.ok(!existsSync(join(r.dir, "system/etc/x")) && !existsSync(join(r.dir, "vendor/tinkerglass/x")));
     assert.match(await l.diskUsage(), /^Filesystem 1K-blocks Used Available Use% Mounted on\n/);
     await l.close();
   });

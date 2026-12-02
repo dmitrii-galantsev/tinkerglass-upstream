@@ -84,7 +84,7 @@ static int acquire_lock(void) {
 
 static void clear_run(void) {
     static const char *files[] = { TG_FILE_HEALTH, TG_FILE_BREADCRUMB, TG_FILE_CRASH, TG_FILE_SESSION,
-                                   TG_FILE_RESTART_REQ, TG_FILE_RELOAD_REQ, TG_FILE_GUI_HIDE,
+                                   TG_FILE_RESTART_REQ, TG_FILE_RELOAD_REQ, TG_FILE_POWER_REQ, TG_FILE_GUI_HIDE,
                                    TG_FILE_GUI_HIDDEN, TG_FILE_UI_BUSY, TG_FILE_SCREENCAP_REQ, TG_FILE_SCREENCAP };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         char p[TGC_PATH_MAX];
@@ -520,6 +520,8 @@ int cmd_session(int boot, int detach) {
      * session, also while it still decides or waits for the stock UI (clear_run keeps it). */
     runf(p, sizeof p, TG_FILE_STOP_REQ);
     unlink(p);
+    runf(p, sizeof p, TG_FILE_POWER_REQ);
+    unlink(p);
 
     long boot_attempts = -1;   /* boot: the count before this attempt */
     if (boot) {
@@ -630,10 +632,16 @@ int cmd_session(int boot, int detach) {
             set_last_boot("ok");
             tgc_log('I', "tgd", "boot: stable for %ld s, attempts reset", BOOT_STABLE_MS / 1000);
         }
-        runf(p, sizeof p, TG_FILE_STOP_REQ);
-        if (g_term || tgc_exists(p)) {
+        runf(p, sizeof p, TG_FILE_POWER_REQ);
+        int power = tgc_exists(p);
+        if (power) {
             unlink(p);
-            tgc_log('I', "tgd", "%s: stop requested", mode);
+            tgc_log('I', "tgd", "%s: reboot requested", mode);
+        }
+        runf(p, sizeof p, TG_FILE_STOP_REQ);
+        if (g_term || power || tgc_exists(p)) {
+            unlink(p);
+            if (!power) tgc_log('I', "tgd", "%s: stop requested", mode);
             cores_term_link(&cores);  /* no app starts from a host from here on */
             stop_apps();       /* before the hub (they are its clients) and the UI */
             cores_term(&cores);    /* the hub stops its hardware while the UI is handed back */
@@ -648,7 +656,8 @@ int cmd_session(int boot, int detach) {
                 set_last_boot("ok (shut down before the stable period)");
             }
             kill_child(child);
-            restore_stock("session stopped");
+            restore_stock(power ? "rebooting" : "session stopped");
+            if (power) tgd_power_reboot();
             break;
         }
         /* switch (a host installed a new version while this session ran): the new version's

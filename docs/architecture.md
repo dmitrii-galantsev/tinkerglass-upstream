@@ -278,6 +278,20 @@ changed; the client asks for the new state. Each interface has its own event thr
 that stops reading holds up only its own events. The link exists only while a session runs: a
 client takes silence on control 0 as "the mods are not running".
 
+Events are not a heartbeat: they fire on a change, not repeatedly. The web app therefore reads the
+status again every 5 s while it is connected, and WebUSB's `disconnect` event covers a pulled cable
+at once. Two failed reads in a row (one is a hiccup) drop a control link that stopped answering and
+read the status over ADB, which also works when nothing runs: a session that was stopped or disabled
+elsewhere then shows as stopped, not as the last sighting. An ADB transport is reconnected first. If
+neither answers, the connection is lost: the overview says so and offers Reconnect. The goggles
+coming back on USB, or that button, picks them up again — the link if the mods answer, else ADB.
+
+The status also carries the goggles' own battery (`tgd`'s JSON, so `tg status`, the web app's chip
+and every link client see it). Its only source is the pack's MCU: dji_sys logs its report about
+every two seconds (`DUSS7F ... real_soc:97,bat_on_charge:0,...,temperature:250,...`), and `tgd`
+parses the tail of that log — there is no `/sys/class/power_supply` and no battery service on this
+build. Both the session's domain and the ADB shell may read the log (measured).
+
 What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
 the support report (it includes the kernel's SELinux denials), the root terminal and the remote
 screen. The web app connects ADB for such a step and releases it right after; `tg` always uses
@@ -318,7 +332,10 @@ settings app `core.settings` (More → tinkerglass settings; `background` is the
 of them live). The host writes the settings schema into the installed version (`settings`), the app
 saves to `config/<id>.conf` and, after a change, asks `tgd` to reload the UI (`run/reload.req`).
 A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself, so a
-choice can be heard or seen at once.
+choice can be heard or seen at once. The list ends with what acts on tinkerglass itself, not on a
+mod's settings: reboot the goggles, stop the mods until the next power-on (`run/stop.req`), and
+turn tinkerglass off for good (the kill switch, `state/disabled`, then the same stop). All three
+end the app; the session does the rest.
 
 ### Settings: one schema, one writer
 
@@ -514,13 +531,16 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    the health check from the modded UI's age on the goggles' clock, a few seconds for the
    round trips; "estimating" while a part is unknown. At the early report the app switches to
    the overview with a "final health check" bar; a failure after that is reported with the
-   rollback.
+   rollback. Live settings stay editable in that window (the mods run, and a config write
+   touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
+   locked until the check, finalize and arming are done — and looks locked.
 4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
    then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps
    aside by itself ([bootstart.ts](../host/core/src/bootstart.ts), the same text `tg boot on`
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs
-   (report), More (pause, developer mode, uninstall, disconnect).
+   (the goggles' log, the PC Display bridge's, this computer's USB/ADB log, the report), More
+   (pause, developer mode, uninstall, disconnect).
 
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload

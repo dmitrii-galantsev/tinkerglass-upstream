@@ -31,6 +31,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef TG_HOST
+#include <sys/system_properties.h>
+#endif
+
 #include "tgd.h"
 #include "boot.h"
 
@@ -95,6 +99,53 @@ int tgd_session_stop(int timeout_ms) {
         tgc_sleep_ms(100);
     }
     return -1;
+}
+
+/* ---- battery -------------------------------------------------------------- */
+
+/* The goggles' own battery is the pack's MCU report: dji_sys logs it about every two seconds
+ * ("DUSS7F  : 1,10,real_soc:97,bat_on_charge:1,...,temperature:250,..."). Nothing else exposes
+ * it: there is no /sys/class/power_supply and no battery service. The log's tail is enough,
+ * and both the session and the ADB shell may read it. 1 = found. */
+#define BATTERY_TAIL 65536
+
+static int battery_read(int *soc, int *charging, int *temp_c10) {
+    char path[TGC_PATH_MAX];
+    P(path, TG_PATH_BLACKBOX_LOG);          /* tgc_path: the host tests' root */
+    FILE *f = fopen(path, "re");
+    if (!f) return 0;
+    char *buf = NULL;
+    int found = 0;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        long n = ftell(f), take = n > BATTERY_TAIL ? BATTERY_TAIL : n;
+        buf = take > 0 ? malloc((size_t)take + 1) : NULL;
+        if (buf && fseek(f, n - take, SEEK_SET) == 0) {
+            size_t got = fread(buf, 1, (size_t)take, f);
+            buf[got] = 0;
+            char *last = NULL;
+            for (char *q = strstr(buf, "real_soc:"); q; q = strstr(q + 1, "real_soc:")) last = q;
+            if (last) {
+                int v = 0, ch = 0, t = 0;
+                if (sscanf(last, "real_soc:%d", &v) == 1) {
+                    *soc = v;
+                    char *c = strstr(last, "bat_on_charge:");
+                    *charging = c && sscanf(c, "bat_on_charge:%d", &ch) == 1 && ch != 0;
+                    char *tt = strstr(last, "temperature:");
+                    *temp_c10 = tt && sscanf(tt, "temperature:%d", &t) == 1 ? t : 0;
+                    found = 1;
+                }
+            }
+        }
+    }
+    free(buf);
+    fclose(f);
+    return found;
+}
+
+static void print_battery(void) {
+    int soc = 0, charging = 0, t = 0;
+    if (!battery_read(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
+    printf(",\"battery\":{\"soc\":%d,\"charging\":%s,\"temp_c10\":%d}", soc, charging ? "true" : "false", t);
 }
 
 /* ---- status --------------------------------------------------------------- */
@@ -195,6 +246,7 @@ static int cmd_status(void) {
     kv_str("last_boot", buf[0] ? buf : NULL, &first);
     read_trim(TG_PATH_STATE, TG_FILE_LAST_CRASH, buf, sizeof buf);
     kv_str("last_crash", buf[0] ? buf : NULL, &first);
+    print_battery();
 
     int running = tgd_session_running();
     printf(",\"session\":{\"running\":%s", running ? "true" : "false");
@@ -361,10 +413,55 @@ static int cmd_stop(void) {
     return ok();
 }
 
+/* ---- power: the session reboots, a shell may not ------------------------------------------ */
+
+/* Reboot the goggles. init owns sys.powerctl and refuses it to the ADB shell's domain (`su`:
+ * "failed to set property"), so the running session asks: it stops like a normal stop (apps,
+ * cores, the stock UI back), syncs, and then sets the property itself — measured on the goggles:
+ * accepted from `dji_services`, init shuts down in order. Where that is refused or ignored, the
+ * kernel's own trigger takes over (the one dji_sys' reboot uses too). Does not return. */
+void tgd_power_reboot(void) {
+    tgc_log('I', "tgd", "rebooting the goggles");
+#ifdef TG_HOST
+    return;                                   /* the host test: there is nothing to reboot */
+#endif
+    sync();
+    FILE *f = fopen("/proc/sysrq-trigger", "we");
+    if (f) { fputc('s', f); fclose(f); }      /* everything out before init's shutdown */
+#ifdef TG_HOST
+    int rc = -1;
+#else
+    errno = 0;
+    int rc = __system_property_set("sys.powerctl", "reboot");   /* no exec: the property service's own check */
+#endif
+    tgc_log('I', "tgd", "sys.powerctl reboot: %d (%s)", rc, rc ? strerror(errno) : "accepted");
+    /* init shuts down in order (journal, mounts) when it takes it; a refused property (the
+     * session's domain may not hold it on every build) or an init that ignores it leaves the
+     * reboot to the kernel's own trigger, the one dji_sys uses. */
+    for (int i = 0; i < (rc == 0 ? 100 : 0); i++) tgc_sleep_ms(100);
+    tgc_log('W', "tgd", "init did not take sys.powerctl; /proc/sysrq-trigger b");
+    sync();                                   /* the log line above must survive the hard reset */
+    f = fopen("/proc/sysrq-trigger", "we");
+    if (f) { fputc('b', f); fclose(f); }
+    for (;;) tgc_sleep_ms(1000);
+}
+
+/* tgd power reboot: ask the running session (the request file it watches, like stop.req). */
+static int cmd_power(const char *what) {
+    if (!what || strcmp(what, "reboot")) return tgd_fail("usage: tgd power reboot");
+    if (!tgd_session_running())
+        return tgd_fail("no session runs: the session reboots the goggles (init refuses sys.powerctl "
+                        "to this shell), so the mods have to be running");
+    char p[TGC_PATH_MAX];
+    PJ(p, TG_PATH_RUN, TG_FILE_POWER_REQ);
+    if (tgc_write_str(p, "reboot\n") < 0) return tgd_fail("cannot write %s: %s", p, strerror(errno));
+    return ok();
+}
+
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
           "           finalize|rollback|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
-          "           config get|set <mod> [key=value ...]|journal <text>|version\n",
+          "           power reboot|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
@@ -397,6 +494,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
+    if (!strcmp(c, "power")) return cmd_power(argc >= 3 ? argv[2] : NULL);
     if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";

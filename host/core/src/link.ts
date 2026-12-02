@@ -486,9 +486,12 @@ export class ControlLink {
     if (this.lost) throw new LinkError(`the control link is gone: ${this.lost.message}`);
     const id = this.nextId++;
     const wait = new Promise<Response>((ok) => this.pending.set(id, ok));
-    await this.pipe.send(frame(encodeFn(id)));
+    // the write is inside the timeout too: with the USB mode on but nothing serving the
+    // interface (mods stopped or uninstalled) the bulk write itself never completes, and a
+    // status poll that waited for it would never count a failure (see hello())
+    const exchange = (async () => { await this.pipe.send(frame(encodeFn(id))); return await wait; })();
     try {
-      return await withTimeout(wait, timeoutMs, "the goggles did not answer the request in time");
+      return await withTimeout(exchange, timeoutMs, "the goggles did not answer the request in time");
     } finally {
       this.pending.delete(id);
     }
@@ -579,8 +582,8 @@ export class ControlLink {
     return { pid: r.launch?.pid ?? 0, ready: r.launch?.ready ?? false, code: r.code };
   }
 
-  async status(): Promise<Status> {
-    const r = await this.request((id) => encode.status(id), 8000);
+  async status(timeoutMs = 8000): Promise<Status> {
+    const r = await this.request((id) => encode.status(id), timeoutMs);
     if (r.code !== CODE.OK || !r.status) throw new LinkError(r.message || `status failed (code ${r.code})`, r.code);
     return r.status;
   }

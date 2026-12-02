@@ -647,6 +647,36 @@ describe("start", () => {
     }
   });
 
+  test("the battery comes from the MCU's report in dji_sys' log, the last line wins", () => {
+    const r = makeRoot();
+    const res = tgd(r, "status");
+    assert.equal(res.battery, null, "no log, no battery");
+    mkdirSync(join(r.dir, "blackbox/system"), { recursive: true });
+    const line = (soc: number, charging: number, temp: number) =>
+      `I DUSS7F  : 1,10,real_soc:${soc},bat_on_charge:${charging},full_capacity:2,current:0,temperature:${temp},len:43\n`;
+    // a tail long enough to need the seek, and an older report before the newest one
+    writeFileSync(join(r.dir, "blackbox/system/system.log"), "x".repeat(70000) + line(61, 0, 240) + line(97, 1, 251));
+    const b = tgd(r, "status").battery as { soc: number; charging: boolean; temp_c10: number };
+    assert.deepEqual(b, { soc: 97, charging: true, temp_c10: 251 });
+  });
+
+  test("power reboot asks the running session, and says so without one", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    const no = tgd(r, "power", "reboot");
+    assert.equal(no.ok, false);
+    assert.match(String(no.error), /no session runs/);
+    const c = session(r, "start");
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.equal(tgd(r, "power", "reboot").ok, true);
+    assert.equal(await exited(c), 0, "the session stops for the reboot");
+    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    assert.match(log, /reboot requested/);
+    assert.match(log, /rebooting the goggles/);
+    assert.match(ctl(r), /ctl\.start dji_glasses\s*$/, "the stock UI is back before the reboot");
+    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/power.req")), "the request is consumed");
+  });
+
   test("a stop request written before the session took its lock is stale", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));

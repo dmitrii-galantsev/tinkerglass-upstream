@@ -32,6 +32,9 @@ int tgd_is_ram(void);
 int tgd_session_running(void);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */
 int tgd_session_stop(int timeout_ms);
+/* Reboot the goggles from the session (init refuses sys.powerctl to a shell's domain).
+ * Does not return. */
+void tgd_power_reboot(void);
 /* How long the session may need to wait before stopping a dji_glasses (session.c). */
 long tgd_ui_settle_ms(void);
 /* How long a stop may take: a UI that just started settles first (up to tgd_ui_settle_ms),
