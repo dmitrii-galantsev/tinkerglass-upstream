@@ -47,11 +47,17 @@ per face: glyphs × 16 B { u16 code, i16 ox, i16 oy, u8 w, u8 h, u8 advance, u8 
 ```
 
 Built offline (needs Pillow) from either a TrueType file or an INAV/Betaflight/Walksnail PNG
-pack; the outputs are committed:
+pack; the outputs are committed. The INAV set comes from the commit the bundled file is built from
+(sources and licences: [FONTS.md](FONTS.md), installed with the licence texts next to the atlases):
 
 ```sh
-python3 mods/osdfont/gen_atlas.py --inav /path/to/inav/resources/osd/digital/default/24x36
-python3 mods/osdfont/gen_atlas.py --ttf device/lib/ui/font/AtkinsonHyperlegible-Regular.ttf
+git clone --filter=blob:none --sparse https://github.com/iNavFlight/inav-configurator
+git -C inav-configurator sparse-checkout set resources/osd
+git -C inav-configurator checkout 95504dcea167685e2f9adb08f5f17d6ff1a7462f
+
+python3 mods/osdfont/gen_atlas.py --inav inav-configurator/resources/osd/digital/default/24x36
+python3 mods/osdfont/gen_atlas.py --ttf device/lib/ui/font/AtkinsonHyperlegible-Regular.ttf \
+    --out mods/osdfont/assets/atkinson.ofa
 ```
 
 ## Trying it

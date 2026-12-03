@@ -14,7 +14,7 @@
       "cflags": ["-U_FORTIFY_SOURCE"]
     }
   },
-  "assets": ["assets/*.ofa"],
+  "assets": ["assets/*.ofa", "FONTS.md", "LICENSE-INAV-GPL3.txt", "OFL.txt"],
   "data": {
     "font": {
       "label": "OSD font file",
