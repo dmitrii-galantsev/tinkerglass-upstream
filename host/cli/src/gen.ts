@@ -82,6 +82,11 @@ export function genHeader(): string {
       } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }
   }
+  L.push("");
+  for (const [k, v] of Object.entries(device.wifi)) {
+    if (k.startsWith("$")) continue;
+    L.push(`#define TG_WIFI_${up(k)} ${typeof v === "number" ? v : str(v)}`);
+  }
   L.push("", "#endif /* TG_CONTRACT_H */", "");
   return L.join("\n");
 }

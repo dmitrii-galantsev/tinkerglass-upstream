@@ -201,4 +201,40 @@
 #define TG_LIVEVIEW_CLEAN_QUEUE_FRAMES 1
 #define TG_LIVEVIEW_CLEAN_FRAME_MAX 8388608
 
+#define TG_WIFI_INTERFACE_PREFIX "wlan"
+#define TG_WIFI_MODULE_NAME "sprdwl_ng"
+#define TG_WIFI_MODULE "/system/lib/modules/sprdwl_ng.ko"
+#define TG_WIFI_MODULE_DEP_NAME "cfg80211"
+#define TG_WIFI_MODULE_DEP "/system/lib/modules/cfg80211.ko"
+#define TG_WIFI_INSMOD "/system/bin/insmod"
+#define TG_WIFI_IP "/system/bin/ip"
+#define TG_WIFI_HOSTAPD "/system/bin/hostapd"
+#define TG_WIFI_HOSTAPD_CLI "/system/bin/hostapd_cli"
+#define TG_WIFI_WPA_SUPPLICANT "/system/bin/wpa_supplicant"
+#define TG_WIFI_WPA_CLI "/system/bin/wpa_cli"
+#define TG_WIFI_DNSMASQ "/system/bin/dnsmasq"
+#define TG_WIFI_BUSYBOX "/system/xbin/busybox"
+#define TG_WIFI_STATE_DIR "/data/misc/wifi"
+#define TG_WIFI_SOCKETS_DIR "/data/misc/wifi/sockets"
+#define TG_WIFI_DAEMON_UID 1010
+#define TG_WIFI_BOARD_INI "/data/misc/wifi/wifi_board_config.ini"
+#define TG_WIFI_BOARD_INI_SOURCE "/vendor/firmware/wifi_board_ww.ini"
+#define TG_WIFI_AP_ADDRESS "192.168.4.1"
+#define TG_WIFI_AP_NETMASK "255.255.255.0"
+#define TG_WIFI_AP_PREFIX 24
+#define TG_WIFI_DHCP_FIRST "192.168.4.50"
+#define TG_WIFI_DHCP_LAST "192.168.4.150"
+#define TG_WIFI_DHCP_LEASE "12h"
+#define TG_WIFI_IFACE_WAIT_MS 10000
+#define TG_WIFI_AP_WAIT_MS 5000
+#define TG_WIFI_JOIN_ASSOC_MS 20000
+#define TG_WIFI_JOIN_DHCP_MS 15000
+#define TG_WIFI_CMD_MS 5000
+#define TG_WIFI_DOWN_MS 700
+#define TG_WIFI_CHANNEL_MIN 1
+#define TG_WIFI_CHANNEL_MAX 13
+#define TG_WIFI_SSID_MAX 32
+#define TG_WIFI_PSK_MIN 8
+#define TG_WIFI_PSK_MAX 63
+
 #endif /* TG_CONTRACT_H */

@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * screencast_bridge — goggles side of Screen Cast: the drone's video to a PC over USB.
+ * screencast_bridge — goggles side of Screen Cast: the drone's video to a PC over USB or Wi-Fi.
  *
  *   dji_media_server ── liveview channel (MDC, H.264) ──► liveview.c ──┐
  *   dji_media_server ── wireless-decoder channel (MDC, NV12) ─► drone.c ┴─► send
  *                                                                          │
- *                                                      tinkerglass USB video interface
+ *                                                      USB video interface, or TCP over Wi-Fi
  *
  * Started by a launch request (tg screencast, the web panel, both through the control link)
- * or from the More menu. It takes the video interface (device/lib/usbvideo: one program at a
- * time; an older Screen Cast bridge is asked to exit, PC Display is not), writes its pid to
- * $TG_RUN_DIR/ready, serves one PC and exits: when that PC leaves, or when none says HELO
- * within FIRST_CLIENT_S. The source runs only while the PC is there. The bridge leaves the
- * display alone; it writes only its run dir. Wire format: bridge.h.
+ * or from the More menu. Arguments: "usb" serves over the USB video interface and ignores the
+ * config; "toggle" stops a running bridge, or starts one when none runs; none: the config's
+ * net mode (off: USB). A bridge that starts asks a running one to exit first. USB: it takes
+ * the video interface (device/lib/usbvideo: one program at a time; PC Display is not asked
+ * to exit), writes its pid to $TG_RUN_DIR/ready, serves one PC and exits: when that PC
+ * leaves, or when none says HELO within FIRST_CLIENT_S. Wi-Fi (net ap|join): wifi.c brings the
+ * interface up, the bridge listens on TCP and answers UDP discovery (net.c), writes ready,
+ * and serves one PC at a time in a process of its own, until stopped or NET_IDLE_S without
+ * a PC. The source runs only while a PC is there. The bridge leaves the display alone; it
+ * writes only its run dir. Wire format: bridge.h.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -26,17 +34,26 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "bridge.h"
+#include "net.h"
 #include "tg_contract.h"
+#include "wifi.h"
 
 #define FIRST_CLIENT_S TG_LIMIT_SCREENCAST_FIRST_CLIENT_S      /* a PC says HELO within this, else the interface goes back */
 #define TAKEOVER_S TG_LIMIT_SCREENCAST_TAKEOVER_S              /* an older Screen Cast bridge has this long to exit */
 #define SEND_STALL_MS TG_LIMIT_SCREENCAST_SEND_STALL_MS        /* the PC stopped reading: the session ends */
 #define DRONE_DEFAULT_SCALE 2
 #define DRONE_DEFAULT_FPS 30
+#define NET_HELO_S 5
+#define NET_IDLE_S 1800
+#define EXIT_WAIT_S 6
+#define KIDS_STOP_MS 2000
+#define MAX_KIDS 4
 
 static FILE *g_log;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -45,6 +62,8 @@ static atomic_int g_stop;              /* the session ends */
 static char g_end[160];                /* why (first reason wins) */
 static int g_cfd = -1;                 /* the PC's byte stream */
 static int g_live_used;                /* DJI's client library ran in this process */
+static int g_net;
+static int g_helo_s = FIRST_CLIENT_S;
 
 uint64_t now_us(void) {
     struct timespec ts;
@@ -292,7 +311,7 @@ static void stream_h264(void) {
         if (bad) { end_session("the PC stopped reading"); break; }
         if (now_us() >= report) {
             unsigned long d = c.dropped;
-            vlog("%lu frames, %.1f Mbit/s in 5 s, %.1f ms from the encoder to the USB write, %lu dropped", sent,
+            vlog("%lu frames, %.1f Mbit/s in 5 s, %.1f ms from the encoder to the write, %lu dropped", sent,
                  (double)bytes * 8 / 5e6, sent ? (double)delay / (double)sent / 1000.0 : 0.0, d - dropped);
             dropped = d;
             sent = 0;
@@ -338,7 +357,7 @@ static void stream_nv12(void) {
         if (bad) { end_session("the PC stopped reading"); break; }
         if (now_us() >= report) {
             unsigned long d = c.dropped;
-            vlog("%lu frames, %.1f Mbit/s in 5 s, %.1f ms from the callback to the USB write, %lu dropped", sent,
+            vlog("%lu frames, %.1f Mbit/s in 5 s, %.1f ms from the callback to the write, %lu dropped", sent,
                  (double)bytes * 8 / 5e6, sent ? (double)delay / (double)sent / 1000.0 : 0.0, d - dropped);
             dropped = d;
             sent = 0;
@@ -357,10 +376,10 @@ static int valid_scale(uint32_t s) {
     return 0;
 }
 
-static void session(void) {
+static void session(const char *refuse) {
     uint8_t h[SCREENCAST_HELO_BODY];
-    if (await_hello(h, now_us() + FIRST_CLIENT_S * 1000000ull) < 0) {
-        vlog(g_exit ? "stopped" : "no PC within %d s", FIRST_CLIENT_S);
+    if (await_hello(h, now_us() + g_helo_s * 1000000ull) < 0) {
+        vlog(g_exit ? "stopped" : "no PC within %d s", g_helo_s);
         return;
     }
     uint32_t version = get32(h), nonce = get32(h + 4), pixfmt = get32(h + 8), scale = get32(h + 12), fps = get32(h + 16);
@@ -368,11 +387,15 @@ static void session(void) {
     if (version != SCREENCAST_VERSION) {
         snprintf(why, sizeof why, "the PC speaks protocol %u, this bridge %u: update the mods or the PC side",
                  version, SCREENCAST_VERSION);
+    } else if (refuse) {
+        snprintf(why, sizeof why, "%s", refuse);
     } else if (pixfmt == SCREENCAST_PIXFMT_H264 && (scale || fps)) {
         snprintf(why, sizeof why, "the liveview stream has the size and rate the goggles encode it at: scale and fps must be 0");
     } else if ((pixfmt && pixfmt != SCREENCAST_PIXFMT_H264 && pixfmt != SCREENCAST_PIXFMT_NV12) ||
                (scale && !valid_scale(scale)) || fps > TG_LIMIT_SCREENCAST_FPS_MAX) {
         snprintf(why, sizeof why, "unsupported request: format %u, scale %u, %u fps", pixfmt, scale, fps);
+    } else if (g_net && pixfmt == SCREENCAST_PIXFMT_NV12 && (scale ? scale : DRONE_DEFAULT_SCALE) != 4) {
+        snprintf(why, sizeof why, "NV12 over Wi-Fi needs --scale=4");
     } else {
         why[0] = 0;
     }
@@ -403,27 +426,41 @@ static void session(void) {
 
 /* ---- the interface ------------------------------------------------------------------------ */
 
-static char g_ready[300];
+/* run-dir files holding a bridge's pid: "ready" while it serves (core.link waits for it), "bridge.pid" from
+ * its start (a newer bridge finds it there, also while Wi-Fi is still coming up) */
+static char g_ready[300], g_pidfile[300];
 
-static void ready_write(void) {
-    snprintf(g_ready, sizeof g_ready, "%s", tmp_path("ready"));
+static pid_t read_pid(const char *path) {
+    char b[16] = "";
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    (void)!read(fd, b, sizeof b - 1);
+    close(fd);
+    return (pid_t)atoi(b);
+}
+
+static void pid_write(char *path, size_t n, const char *name) {
+    snprintf(path, n, "%s", tmp_path(name));
     char tmp[310], b[16];
-    snprintf(tmp, sizeof tmp, "%s.tmp", g_ready);
-    int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    int len = snprintf(b, sizeof b, "%d\n", (int)getpid());
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0 || write(fd, b, (size_t)n) != n || close(fd) < 0 || rename(tmp, g_ready) < 0) {
-        vlog("cannot write %s: %s", g_ready, strerror(errno));
-        g_ready[0] = 0;
+    int ok = fd >= 0 && write(fd, b, (size_t)len) == len;
+    if (fd >= 0 && close(fd) < 0) ok = 0;
+    if (!ok || rename(tmp, path) < 0) {
+        vlog("cannot write %s: %s", path, strerror(errno));
+        unlink(tmp);
+        path[0] = 0;
     }
 }
 
-static void ready_remove(void) {
-    if (!g_ready[0]) return;
-    char b[16] = "";
-    int fd = open(g_ready, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) { (void)!read(fd, b, sizeof b - 1); close(fd); }
-    if (atoi(b) == (int)getpid()) unlink(g_ready);
+static void pid_remove(const char *path) {
+    if (path[0] && read_pid(path) == getpid()) unlink(path);
 }
+
+static void ready_write(void) { pid_write(g_ready, sizeof g_ready, "ready"); }
+
+static void ready_remove(void) { pid_remove(g_ready); }
 
 /* The video interface for this bridge: an older Screen Cast bridge is asked to exit; anyone
  * else keeps it. The fd, or -1 (logged). */
@@ -455,10 +492,225 @@ static int take_interface(void) {
     return -1;
 }
 
+static int bridge_alive(pid_t pid) {
+    char path[48], buf[256];
+    snprintf(path, sizeof path, "/proc/%d/comm", (int)pid);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n < 15 || memcmp(buf, "screencast_brid", 15)) return 0;
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    const char *p = strrchr(buf, ')');
+    return p && p[1] == ' ' && p[2] != 'Z' && p[2] != 'X';
+}
+
+/* A running bridge is asked to exit: 0 none, 1 it did, -1 it does not. */
+static int take_over(void) {
+    pid_t pid = read_pid(tmp_path("bridge.pid"));
+    if (pid <= 1 || pid == getpid() || !bridge_alive(pid)) pid = read_pid(tmp_path("ready"));
+    if (pid <= 1 || pid == getpid() || !bridge_alive(pid)) return 0;
+    kill(pid, SIGTERM);
+    uint64_t deadline = now_us() + EXIT_WAIT_S * 1000000ull;
+    while (bridge_alive(pid) && now_us() < deadline && !g_exit) usleep(50000);
+    return bridge_alive(pid) ? -1 : 1;
+}
+
+static int serve_usb(void) {
+    g_cfd = take_interface();
+    if (g_cfd < 0) return 1;
+    ready_write();
+    vlog("waiting for a PC (%d s)", FIRST_CLIENT_S);
+    session(NULL);
+    ready_remove();
+    if (!g_exit) bulk_drain(SEND_STALL_MS);
+    bulk_close();
+    return 0;
+}
+
+/* ---- Wi-Fi: one session process per connection ---------------------------------------------- */
+
+static pid_t g_kid[MAX_KIDS];
+static int g_kid_busy[MAX_KIDS];
+
+static void on_child(int sig) { (void)sig; }
+
+static int kids_alive(int serving_only) {
+    int n = 0;
+    for (int i = 0; i < MAX_KIDS; i++) n += g_kid[i] && !(serving_only && g_kid_busy[i]);
+    return n;
+}
+
+static void reap_kids(void) {
+    for (int i = 0; i < MAX_KIDS; i++) {
+        if (!g_kid[i]) continue;
+        int st;
+        pid_t r = waitpid(g_kid[i], &st, WNOHANG);
+        if (r == 0) continue;
+        if (r > 0 && !g_kid_busy[i])
+            vlog("session process %d %s %d", (int)r, WIFEXITED(st) ? "exited with" : "died of signal",
+                 WIFEXITED(st) ? WEXITSTATUS(st) : WTERMSIG(st));
+        g_kid[i] = 0;
+    }
+}
+
+static void stop_kids(void) {
+    for (int i = 0; i < MAX_KIDS; i++) if (g_kid[i]) kill(g_kid[i], SIGTERM);
+    for (int t = 0; t < KIDS_STOP_MS / 20 && kids_alive(0); t++) {
+        reap_kids();
+        if (kids_alive(0)) usleep(20000);
+    }
+    for (int i = 0; i < MAX_KIDS; i++) {
+        if (!g_kid[i]) continue;
+        vlog("session process %d does not exit: killed", (int)g_kid[i]);
+        kill(g_kid[i], SIGKILL);
+        waitpid(g_kid[i], NULL, 0);
+        g_kid[i] = 0;
+    }
+}
+
+static void close_stream(void) {
+    shutdown(g_cfd, SHUT_WR);
+    uint64_t end = now_us() + 500000u;
+    char b[512];
+    for (uint64_t t = now_us(); t < end; t = now_us()) {
+        struct pollfd pf = { g_cfd, POLLIN, 0 };
+        if (poll(&pf, 1, (int)((end - t) / 1000) + 1) <= 0 || recv(g_cfd, b, sizeof b, 0) <= 0) break;
+    }
+}
+
+static void spawn_client(int fd, int ls, int ud, const sigset_t *unblocked) {
+    int slot = -1;
+    for (int i = 0; i < MAX_KIDS && slot < 0; i++) if (!g_kid[i]) slot = i;
+    if (slot < 0) {
+        vlog("too many connections: dropped one");
+        close(fd);
+        return;
+    }
+    int busy = kids_alive(1) > 0;
+    pid_t parent = getpid();
+    pid_t pid = fork();
+    if (pid < 0) {
+        vlog("cannot fork a session process: %s", strerror(errno));
+        close(fd);
+        return;
+    }
+    if (pid == 0) {
+        sigprocmask(SIG_SETMASK, unblocked, NULL);
+        signal(SIGCHLD, SIG_DFL);
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(0);
+        close(ls);
+        if (ud >= 0) close(ud);
+        g_cfd = fd;
+        g_rx_n = 0;
+        g_end[0] = 0;
+        atomic_store(&g_stop, g_exit);
+        session(busy ? "another PC is already casting: one at a time" : NULL);
+        close_stream();
+        _exit(0);
+    }
+    close(fd);
+    g_kid[slot] = pid;
+    g_kid_busy[slot] = busy;
+    vlog("PC connected: session process %d%s", (int)pid, busy ? " (refused: busy)" : "");
+}
+
+static int serve_net(const wifi_cfg_t *cfg) {
+    char msg[200] = "";
+    wifi_link_t link;
+    if (wifi_up(cfg, &g_exit, &link, msg, sizeof msg) < 0) {
+        if (g_exit) vlog("stopped while Wi-Fi came up");
+        else vlog("Wi-Fi is not up: %s", msg);
+        return g_exit ? 0 : 1;
+    }
+    if (cfg->mode == WIFI_AP) vlog("net ap, interface %s, address %s, channel %d", link.ifname, link.ip, cfg->channel);
+    else vlog("net join, interface %s, address %s", link.ifname, link.ip);
+    int ls = net_listen(cfg->port, msg, sizeof msg);
+    if (ls < 0) {
+        vlog("%s", msg);
+        wifi_down();
+        return 1;
+    }
+    int ud = -1;
+    if (cfg->discovery && (ud = net_discovery_open(cfg->discovery_port, msg, sizeof msg)) < 0)
+        vlog("no discovery: %s", msg);
+    ready_write();
+    if (ud >= 0) vlog("listening on TCP %d, discovery on UDP %d", cfg->port, cfg->discovery_port);
+    else vlog("listening on TCP %d, no discovery", cfg->port);
+
+    sigset_t block, unblocked;
+    sigemptyset(&block);
+    sigaddset(&block, SIGTERM);
+    sigaddset(&block, SIGINT);
+    sigaddset(&block, SIGCHLD);
+    struct sigaction ch;
+    memset(&ch, 0, sizeof ch);
+    ch.sa_handler = on_child;
+    sigaction(SIGCHLD, &ch, NULL);
+    sigprocmask(SIG_BLOCK, &block, &unblocked);
+    uint64_t active = now_us();
+    int rc = 0;
+    while (!g_exit) {
+        reap_kids();
+        if (kids_alive(0)) active = now_us();
+        else if (now_us() - active >= NET_IDLE_S * 1000000ull) {
+            vlog("no PC for %d s: leaving", NET_IDLE_S);
+            break;
+        }
+        struct pollfd pf[2] = { { ls, POLLIN, 0 }, { ud, POLLIN, 0 } };
+        struct timespec ts = { 1, 0 };
+        int r = ppoll(pf, ud >= 0 ? 2 : 1, &ts, &unblocked);
+        if (r < 0 && errno != EINTR) { vlog("poll: %s", strerror(errno)); rc = 1; break; }
+        if (r <= 0) continue;
+        if (pf[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { vlog("the TCP listener failed"); rc = 1; break; }
+        if (ud >= 0 && (pf[1].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            vlog("discovery stopped: the UDP socket failed");
+            close(ud);
+            ud = -1;
+        } else if (ud >= 0 && (pf[1].revents & POLLIN)) {
+            net_discovery_handle(ud, cfg->port);
+            active = now_us();
+        }
+        if (pf[0].revents & POLLIN) {
+            int fd = net_accept(ls);
+            if (fd >= 0) {
+                spawn_client(fd, ls, ud, &unblocked);
+                active = now_us();
+            } else if (errno != EAGAIN && errno != EINTR && errno != ECONNABORTED && errno != EPROTO) {
+                vlog("accept: %s", strerror(errno));
+                usleep(200000);
+            }
+        }
+    }
+    sigprocmask(SIG_SETMASK, &unblocked, NULL);
+    signal(SIGCHLD, SIG_DFL);
+    vlog("stopping");
+    ready_remove();
+    if (ud >= 0) close(ud);
+    close(ls);
+    stop_kids();
+    wifi_down();
+    return rc;
+}
+
 int main(int argc, char **argv) {
-    if (argc > 1) {
-        fprintf(stderr, "usage: %s (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
-        return 2;
+    int dhcp = wifi_dhcp_event(argc, argv);
+    if (dhcp >= 0) return dhcp;
+    int usb = 0, toggle = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "usb")) usb = 1;
+        else if (!strcmp(argv[i], "toggle")) toggle = 1;
+        else {
+            fprintf(stderr, "usage: %s [usb] [toggle] (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
+            return 2;
+        }
     }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -466,26 +718,38 @@ int main(int argc, char **argv) {
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+
+    int prev = take_over();
+    if (toggle && prev) {
+        fprintf(stderr, "[screencast] %s\n", prev > 0 ? "stopped the running Screen Cast bridge" : "the running Screen Cast bridge does not exit");
+        return prev > 0 ? 0 : 1;
+    }
     const char *log = tmp_path("bridge.log");
-    char prev[300];
-    snprintf(prev, sizeof prev, "%s.1", log);
-    rename(log, prev);
+    char prevlog[300];
+    snprintf(prevlog, sizeof prevlog, "%s.1", log);
+    rename(log, prevlog);
     g_log = fopen(log, "we");
 
-    g_cfd = take_interface();
-    if (g_cfd < 0) {
-        if (g_log) fclose(g_log);
-        return 1;
+    wifi_cfg_t cfg;
+    memset(&cfg, 0, sizeof cfg);
+    if (!usb) {
+        wifi_config(&cfg);
+        g_net = cfg.mode != WIFI_OFF;
     }
-    ready_write();
-    vlog("waiting for a PC (%d s)", FIRST_CLIENT_S);
-    session();
-    ready_remove();
-    if (!g_exit) bulk_drain(SEND_STALL_MS);
-    bulk_close();
+    pid_write(g_pidfile, sizeof g_pidfile, "bridge.pid");
+    if (prev < 0) vlog("the earlier Screen Cast bridge does not exit");
+    vlog("mode %s", usb ? "usb (asked)" : g_net ? "wifi" : "usb (config net=off)");
+    int rc;
+    if (g_net) {
+        g_helo_s = NET_HELO_S;
+        rc = serve_net(&cfg);
+    } else {
+        rc = serve_usb();
+    }
+    pid_remove(g_pidfile);
     if (g_log) fclose(g_log);
     /* DJI's client library keeps binder threads that outlive disconnect and touch its statics:
      * leave without running exit handlers */
-    if (g_live_used) _exit(0);
-    return 0;
+    if (g_live_used) _exit(rc);
+    return rc;
 }

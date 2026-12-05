@@ -1,6 +1,6 @@
 # Screen Cast
 
-The drone's video on a PC, over USB, from one of two sources:
+The drone's video on a PC, over USB or Wi-Fi, from one of two sources:
 
 - **liveview** (default): the stream the goggles already encode for the phone app: the drone's
   video composited with the OSD, H.264 1920x1080, taken from DJI's media data service and
@@ -52,8 +52,8 @@ The PC sends its choices in its HELO; the goggles keep no settings for this mod.
 
 Every second the bridge sends a `STAT` record (frames the source made, sent and dropped, queue
 depth, bytes, smallest and largest frame, key frames, mean delay from a frame's stamp to the end
-of its USB write, longest USB write). The PC adds what only it knows: frames received and shown,
-Mbit/s of video and of all USB reads, frame sizes, key-frame interval, frames its decoder
+of its write to USB or TCP, longest write). The PC adds what only it knows: frames received and shown,
+Mbit/s of video and of all reads, frame sizes, key-frame interval, frames its decoder
 skipped, the decoder queue, and a latency estimate (the bridge's stamp to the picture on the
 page; the offset between the two clocks comes from PING/PONG round trips, the shortest one
 wins; the encoder's own delay and the display's are not included). The panel shows it with two
@@ -97,6 +97,41 @@ them rather than a fake one.
   frame's format, size, strides and plane count to the bridge log. The session ends with the
   reason on a missing library or symbol, an unavailable channel, no frame (no link), a changed
   frame size, or the service dying.
+
+## Over Wi-Fi
+
+Settings → Screen Cast → Network (`net`): `off` (USB only, the default), `ap` or `join`. The
+menu entry reads it when it starts: with `ap` or `join` the bridge brings Wi-Fi up first and serves
+the same protocol as over USB (the wire format below, no new records) on TCP port `wifi_port`
+(47800) instead of the USB interface. Choosing the menu entry again stops it. `tg screencast`
+always starts the bridge for USB (`usb`), whatever `net` says.
+
+- **ap**: the goggles host a WPA2 hotspot `wifi_ssid` (default `tinkerglass`, password
+  `wifi_psk`, default `tinkerglass`), 2.4 GHz channel `wifi_channel` (1 to 13, default 6, Wi-Fi 4),
+  address 192.168.4.1/24, DHCP 192.168.4.50 to .150 from dnsmasq. No default gateway is handed out,
+  so the PC keeps its own internet route. Join the network from the PC, then `tg screencast`.
+- **join**: the goggles join the network `wifi_ssid` (2.4 or 5 GHz; the radio scans both, validated on 5 GHz) with `wifi_psk` (empty: open) and
+  take an address by DHCP (busybox udhcpc, no default route is added).
+- **Discovery**: while it runs the bridge answers a UDP datagram `TGD?` on `wifi_discovery_port`
+  (47801, `wifi_discovery`) with `TGD! <ipv4> <port>\n`, the address of the interface the request
+  arrived on. The PC sends it to each interface's directed broadcast and to 192.168.4.1.
+- **Raw NV12 is limited**: 720x540 at 30 fps is about 125 Mbit/s, which Wi-Fi 4 does not carry.
+  Over Wi-Fi the bridge refuses `--scale=1` and `--scale=2` with "NV12 over Wi-Fi needs
+  --scale=4" (360x270, about 31 Mbit/s). The H.264 liveview (20 Mbit/s at most) is the default.
+- **Security**: the stream has no authentication or encryption, and the default hotspot password
+  is public: anyone who knows it can join and watch. Change `wifi_psk` (8 to 63 ASCII characters
+  without quotes or backslashes), or use `join` on a network you trust. Names and passwords with
+  quotes, backslashes or control characters are refused rather than escaped.
+- **DJI's Wi-Fi comes first**: DJI's network service (`dji_network`) owns the radio when the
+  goggles' own Wi-Fi is on. If a hostapd or wpa_supplicant is already running the bridge refuses
+  with its pid and touches nothing of DJI's. It stops only the processes it started itself
+  (pidfiles in its run directory); stopping takes under 2 s and leaves the driver loaded.
+- **Bring-up** (`bridge/wifi*.c`, paths under `wifi` in `contract/device.json`): when no `wlan*`
+  interface exists it makes sure `/data/misc/wifi/wifi_board_config.ini` is there (copied once from
+  `/vendor/firmware/wifi_board_ww.ini`, DJI's file is never overwritten), loads `sprdwl_ng.ko`
+  and waits up to 10 s for the interface. hostapd and wpa_supplicant keep their control sockets in
+  `/data/misc/wifi/sockets` and the DHCP "script" is the bridge binary itself (`udhcpc -s`; `dji_services` may not execute files of `wifi_data_file`). hostapd and wpa_supplicant run as the `wifi` user: the bridge hands them their config and the sockets directory and records their pids itself. Every failure ends the session with its reason (for example an SELinux denial,
+  which shows in `dmesg`). Host test: `test/wifi.test.ts` (fake root, dry-run command log).
 
 ## Wire format
 

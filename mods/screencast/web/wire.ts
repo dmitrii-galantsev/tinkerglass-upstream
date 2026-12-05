@@ -32,7 +32,7 @@ export interface Stat {
   minFrame: number;
   maxFrame: number;
   keys: number;
-  /** mean time from a frame's pts to the end of its USB write, µs */
+  /** mean time from a frame's pts to the end of its write (USB or TCP), µs */
   lagUs: number;
   writeMaxUs: number;
 }

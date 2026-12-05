@@ -2,9 +2,9 @@
   "schema": 2,
   "id": "screencast",
   "name": "Screen Cast",
-  "version": "0.3.0",
-  "summary": "Watch the drone's video on a PC over USB.",
-  "description": "Sends the goggles' own H.264 liveview stream (drone video and OSD), or the drone's camera picture as raw NV12 frames without OSD, to a connected PC over the tinkerglass USB video interface, to watch or record it. It reads the streams from DJI's media data service as dji_services does, and never writes to DJI's files. Start it with tg screencast or from this panel. It shares the USB video interface with PC Display: one of them at a time.",
+  "version": "0.4.0",
+  "summary": "Watch the drone's video on a PC over USB or Wi-Fi.",
+  "description": "Sends the goggles' own H.264 liveview stream (drone video and OSD), or the drone's camera picture as raw NV12 frames without OSD, to a PC, to watch or record it: over the tinkerglass USB video interface, or over Wi-Fi when Network is set to a hotspot (the goggles host their own network) or to join (they join your home network). It reads the streams from DJI's media data service as dji_services does, and never writes to DJI's files. Start it with tg screencast or from this panel; the menu entry starts it and, started again, stops it. The hotspot has a default password (see the README): change it. It shares the USB video interface with PC Display: one of them at a time.",
   "authors": ["rodrigoniebla-cyber"],
   "license": "AGPL-3.0-or-later",
   "links": {
@@ -14,11 +14,11 @@
   "requires": [],
   "default": false,
   "experimental": true,
-  "capabilities": ["subscribes to DJI's liveview and wireless-decoder media data channels while a PC watches (H.264 and drone sources)", "the USB video interface (one program at a time)"],
+  "capabilities": ["subscribes to DJI's liveview and wireless-decoder media data channels while a PC watches (H.264 and drone sources)", "the USB video interface (one program at a time)", "the Wi-Fi radio when Network is not off (loads the driver, runs hostapd or wpa_supplicant, and refuses while DJI's own Wi-Fi is on)", "a TCP port and a UDP discovery port on the goggles' Wi-Fi address"],
   "build": {
     "bins": {
       "screencast_bridge": {
-        "src": ["bridge/screencast_bridge.c", "bridge/liveview.c", "bridge/drone.c", "bridge/mdc.c"],
+        "src": ["bridge/screencast_bridge.c", "bridge/liveview.c", "bridge/drone.c", "bridge/mdc.c", "bridge/net.c", "bridge/wifi.c", "bridge/wifi_ap.c", "bridge/wifi_config.c", "bridge/wifi_dhcp.c", "bridge/wifi_iface.c", "bridge/wifi_join.c", "bridge/wifi_sys.c"],
         "use": ["usbvideo"],
         "libs": ["dl", "m"]
       }
@@ -26,8 +26,17 @@
   },
   "assets": ["assets/icon.rgba"],
   "menu": [
-    { "label": "Screen Cast", "subtitle": "Stream to a PC over USB (connect within 30 s)", "icon": "assets/icon.rgba",
-      "run": "screencast_bridge", "args": [], "priority": 250 }
+    { "label": "Screen Cast", "subtitle": "Stream to a PC over USB or Wi-Fi (Network in settings)", "icon": "assets/icon.rgba",
+      "run": "screencast_bridge", "args": ["toggle"], "priority": 250 }
   ],
+  "config": {
+    "net": { "type": "enum", "label": "Network", "default": "off", "options": ["off", "ap", "join"], "live": true, "help": "off: USB only. ap: the goggles host a Wi-Fi hotspot (192.168.4.1) that the PC joins. join: the goggles join the network below. The menu entry reads this when it starts." },
+    "wifi_ssid": { "type": "string", "label": "Wi-Fi name", "default": "tinkerglass", "live": true, "help": "ap: the hotspot's name. join: the network to join. 1 to 32 bytes, no quotes or backslashes." },
+    "wifi_psk": { "type": "string", "label": "Wi-Fi password", "default": "tinkerglass", "live": true, "help": "8 to 63 ASCII characters, no quotes or backslashes; empty is an open network. The default is public: change it." },
+    "wifi_channel": { "type": "int", "label": "Hotspot channel", "default": 6, "min": 1, "max": 13, "step": 1, "live": true, "help": "ap only, 2.4 GHz." },
+    "wifi_port": { "type": "string", "label": "Stream port", "default": "47800", "live": true, "help": "TCP port of the stream, 1 to 65535." },
+    "wifi_discovery": { "type": "bool", "label": "Answer discovery", "default": true, "live": true, "help": "Answers the PC's UDP discovery request so tg screencast finds the goggles." },
+    "wifi_discovery_port": { "type": "string", "label": "Discovery port", "default": "47801", "live": true, "help": "UDP port, 1 to 65535." }
+  },
   "web": { "panel": "web/Panel.svelte" }
 }

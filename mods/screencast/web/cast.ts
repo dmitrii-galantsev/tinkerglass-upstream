@@ -1,21 +1,18 @@
-// One Screen Cast session from a PC (the web panel and `tg screencast`): start the bridge
-// through the control link, take the USB video interface, say HELO, and hand each frame over.
 import { devPath } from "#core/contract.ts";
-import { connectControl, openInterface, Role, USB_PROTOCOL, type ControlLink, type UsbInterface } from "#core/link.ts";
+import { connectControl, openInterface, Role, USB_PROTOCOL, type ControlLink, type Pipe, type UsbInterface } from "#core/link.ts";
 import { accessUnit, type AccessUnit } from "./h264.ts";
 import type { Health } from "./health.ts";
 import { hello, newNonce, PIXFMT, ping, quit, Reader, type Info, type Want } from "./wire.ts";
 
 export interface CastOptions {
-  usb: USBDevice;
-  /** an open control link (the web app's); without one, control 0 is opened for the launch */
+  usb?: USBDevice;
+  pipe?: Pipe;
+  launchArgs?: string[];
   control?: ControlLink | null;
   role: Role;
   client: string;
   want: Want;
-  /** fed with everything the session learns (frames, STAT, clock, the end); the caller reads it */
   health: Health;
-  /** `au`: what the H.264 access unit holds (null for other formats) */
   onFrame: (data: Uint8Array, info: Info, ptsUs: number, au: AccessUnit | null) => void;
   onLog?: (line: string) => void;
 }
@@ -37,10 +34,9 @@ export const seam: { video?: () => Promise<UsbInterface> } = {};
 
 const LOG = devPath("run", "screencast/bridge.log");
 
-/** Start the bridge, replacing a running one; a refusal carries the last line of its log. */
-async function launch(control: ControlLink): Promise<number> {
+async function launch(control: ControlLink, args: string[]): Promise<number> {
   try {
-    return (await control.launch({ entry: "screencast", replace: true, readyTimeoutMs: 10000 })).pid;
+    return (await control.launch({ entry: "screencast", args, replace: true, readyTimeoutMs: 10000 })).pid;
   } catch (e) {
     const log = await control.readWhole(LOG).catch(() => null);
     const last = log ? new TextDecoder().decode(log).trim().split("\n").pop()?.replace(/^\d+ /, "") : undefined;
@@ -49,15 +45,23 @@ async function launch(control: ControlLink): Promise<number> {
 }
 
 export async function startCast(o: CastOptions): Promise<Cast> {
-  const own = !o.control;
-  const control = o.control ?? await connectControl(o.usb, 0, o.role, o.client);
-  try {
-    const pid = await launch(control);
-    o.onLog?.(`bridge started (pid ${pid})`);
-  } finally {
-    if (own) await control.close();
+  if (!o.usb && !o.pipe) throw new Error("startCast needs a USB device or a pipe");
+  const link = o.pipe ? "network" : "USB";
+  let video: Pipe;
+  if (o.pipe) video = o.pipe;
+  else {
+    const usb = o.usb!;
+    const own = !o.control;
+    const control = o.control ?? await connectControl(usb, 0, o.role, o.client);
+    try {
+      const pid = await launch(control, o.launchArgs ?? ["usb"]);
+      o.onLog?.(`bridge started (pid ${pid})`);
+    } finally {
+      if (own) await control.close();
+    }
+    const iface: UsbInterface = await (seam.video ?? (() => openInterface(usb, USB_PROTOCOL.video, "video interface")))();
+    video = iface;
   }
-  const video: UsbInterface = await (seam.video ?? (() => openInterface(o.usb, USB_PROTOCOL.video, "video interface")))();
   const nonce = newNonce();
   const reader = new Reader(nonce);
   let info: Info | null = null;
@@ -103,15 +107,14 @@ export async function startCast(o: CastOptions): Promise<Cast> {
         }
       }
     } catch (e) {
-      await stop(running ? `USB: ${(e as Error).message}` : "stopped");
+      await stop(running ? `${link}: ${(e as Error).message}` : "stopped");
     }
   })();
   send(ping(performance.now() * 1000));
   send(hello(nonce, o.want));
   let timedOut!: (why: string) => void;
   const timeout = new Promise<string>((ok) => { timedOut = ok; });
-  // the drone source answers once its first frame is in (the bridge tries two channels)
-  const timer = setTimeout(() => timedOut("the Screen Cast bridge did not answer on the USB video interface"), o.want.format === "nv12" ? 12000 : 5000);
+  const timer = setTimeout(() => timedOut(`the Screen Cast bridge did not answer on the ${o.pipe ? "network connection" : "USB video interface"}`), o.want.format === "nv12" ? 12000 : 5000);
   const first = await Promise.race([infoSeen, ended, timeout]);
   clearTimeout(timer);
   if (typeof first === "string") {

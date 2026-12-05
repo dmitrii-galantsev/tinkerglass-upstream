@@ -1,13 +1,11 @@
-// `tg screencast`: the goggles' liveview or the drone's picture on this computer, from the Screen Cast mod over the USB
-// video interface (the session itself: mods/screencast/web/cast.ts). Frames go to ffplay, a
-// file, stdout, or TCP clients on 127.0.0.1.
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { connect, createServer, type Socket } from "node:net";
 import { Writable } from "node:stream";
 import { device } from "../../core/src/contract.ts";
-import { Role } from "../../core/src/link.ts";
-import { startCast } from "../../../mods/screencast/web/cast.ts";
+import { Role, type Pipe } from "../../core/src/link.ts";
+import { discover, DISCOVERY_PORT } from "./discover.ts";
+import { startCast, type Cast } from "../../../mods/screencast/web/cast.ts";
 import { Health, healthLine } from "../../../mods/screencast/web/health.ts";
 import { PIXFMT, type Info, type Want } from "../../../mods/screencast/web/wire.ts";
 
@@ -16,7 +14,99 @@ export interface ScreencastOpts {
   sink: "ffplay" | "stdout" | "file" | "tcp";
   file?: string;
   port?: number;
+  host?: string;
+  discover?: boolean;
   log: (s: string) => void;
+}
+
+export const BRIDGE_PORT = 47800;
+const CONNECT_MS = 5000;
+const QUEUE_HIGH = 4 << 20;
+
+export interface Endpoint { host: string; port: number }
+
+export function parseEndpoint(s: string): Endpoint {
+  const m = /^([^:\s]+)(?::(\d+))?$/.exec(s);
+  const port = m?.[2] === undefined ? BRIDGE_PORT : Number(m[2]);
+  if (!m || port < 1 || port > 65535) throw new Error(`--host must be HOST or HOST:PORT (port 1..65535), not "${s}"`);
+  return { host: m[1], port };
+}
+
+export function socketPipe(sock: Socket): Pipe {
+  const queue: Uint8Array[] = [];
+  let queued = 0;
+  let lost: Error | null = null;
+  let pending: { ok: (b: Uint8Array) => void; fail: (e: Error) => void } | null = null;
+  const lose = (e: Error) => {
+    lost ??= e;
+    const p = pending;
+    pending = null;
+    p?.fail(lost);
+  };
+  sock.on("data", (chunk: Buffer) => {
+    const bytes = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.length);
+    if (pending) {
+      const p = pending;
+      pending = null;
+      p.ok(bytes);
+      return;
+    }
+    queue.push(bytes);
+    queued += bytes.length;
+    if (queued > QUEUE_HIGH) sock.pause();
+  });
+  sock.on("error", (e) => lose(e));
+  sock.on("end", () => lose(new Error("the bridge closed the connection")));
+  sock.on("close", () => lose(new Error("connection closed")));
+  return {
+    async send(data) {
+      if (lost || sock.destroyed) throw lost ?? new Error("connection closed");
+      if (!sock.write(data)) await new Promise<void>((ok, fail) => {
+        const done = () => { sock.off("drain", done); sock.off("close", done); lost ? fail(lost) : ok(); };
+        sock.once("drain", done);
+        sock.once("close", done);
+      });
+    },
+    recv() {
+      const next = queue.shift();
+      if (next) {
+        queued -= next.length;
+        if (queued <= QUEUE_HIGH / 2 && sock.isPaused()) sock.resume();
+        return Promise.resolve(next);
+      }
+      if (lost) return Promise.reject(lost);
+      return new Promise<Uint8Array>((ok, fail) => { pending = { ok, fail }; });
+    },
+    async close() {
+      if (sock.destroyed) return;
+      await new Promise<void>((ok) => {
+        const t = setTimeout(() => { sock.destroy(); ok(); }, 500);
+        sock.end(() => { clearTimeout(t); sock.destroy(); ok(); });
+      });
+    },
+  };
+}
+
+async function connectBridge(e: Endpoint): Promise<Socket> {
+  return new Promise<Socket>((ok, fail) => {
+    const sock = connect({ host: e.host, port: e.port });
+    const t = setTimeout(() => { sock.destroy(); fail(new Error(`${e.host}:${e.port}: no answer within ${CONNECT_MS / 1000} s`)); }, CONNECT_MS);
+    sock.once("error", (err) => { clearTimeout(t); fail(new Error(`${e.host}:${e.port}: ${err.message}`)); });
+    sock.once("connect", () => {
+      clearTimeout(t);
+      sock.removeAllListeners("error");
+      sock.setNoDelay(true);
+      sock.setKeepAlive(true, 5000);
+      ok(sock);
+    });
+  });
+}
+
+async function endpoint(o: ScreencastOpts): Promise<Endpoint> {
+  if (o.host) return parseEndpoint(o.host);
+  const found = await discover();
+  if (!found) throw new Error(`no Screen Cast bridge answered discovery on UDP ${DISCOVERY_PORT} (start Screen Cast on the goggles with Wi-Fi net=ap or net=join, and join the same network)`);
+  return found;
 }
 
 /** What a sink may hold unwritten before frames are dropped. */
@@ -84,19 +174,25 @@ async function goggles(): Promise<USBDevice> {
   return dev;
 }
 
-/** Cast until the goggles end it or the user presses Ctrl-C. Resolves with why it ended. */
 export async function screencast(o: ScreencastOpts): Promise<string> {
-  const usb = await goggles();
+  const networked = !!o.host || !!o.discover;
+  const usb = networked ? null : await goggles();
+  let pipe: Pipe | undefined;
+  if (networked) {
+    const ep = await endpoint(o);
+    o.log(`connecting to ${ep.host}:${ep.port}`);
+    pipe = socketPipe(await connectBridge(ep));
+  }
   let sink: Sink | null = null;
   const health = new Health(false);
-  let cast: Awaited<ReturnType<typeof startCast>> | undefined;
+  let cast: Cast | undefined;
   let failure = "";
   const fail = (why: string) => { failure ||= why; void cast?.stop(failure); };
   // a sink this far behind drops frames (an H.264 stream resumes at a key frame) instead of buffering without bound
   let dropping = false;
   try {
     cast = await startCast({
-      usb, role: Role.CLI, client: "tg screencast", want: o.want, onLog: o.log, health,
+      usb: usb ?? undefined, pipe, role: Role.CLI, client: "tg screencast", want: o.want, onLog: o.log, health,
       onFrame: (data, info, _pts, au) => {
         const s = (sink ??= makeSink(o, info, fail)).stream;
         if (dropping && s.writableLength <= BACKLOG_BYTES / 2 && (!au || au.key)) dropping = false;
@@ -105,7 +201,8 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
       },
     });
   } catch (e) {
-    await usb.close().catch(() => {});
+    await usb?.close().catch(() => {});
+    await pipe?.close().catch(() => {});
     throw e;
   }
   if (failure) void cast.stop(failure);
@@ -121,6 +218,6 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
   (sink as Sink | null)?.close();
-  await usb.close().catch(() => {});
+  await usb?.close().catch(() => {});
   return why;
 }
