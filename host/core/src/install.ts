@@ -3,7 +3,7 @@
 import type { Bundle } from "./bundle.ts";
 import { device, devPath, STAGE_TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
-import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
+import { tgd, tgdOk, TgdRefused, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
@@ -248,12 +248,38 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   opts.step?.("finish");
   if (isHealthy(after)) {
     if (previous && !ram) {
-      await retrying(dev, () => tgdOk(dev, "finalize"), 4, log);
-      // tgd keeps a version while a program from it still runs (tg-usbd outlives installs)
-      const left = await status(dev).catch(() => null);
-      log(left?.other_versions.includes(previous)
-        ? `kept the previous version ${previous} until the next install (a program from it still runs)`
-        : `removed the previous version ${previous}`);
+      // under enforcing the shell may not unlink the old version's executables
+      await ensurePermissive(dev, opts.firmware);
+      try {
+        // a refusal is final and said once; only a lost connection is worth another try
+        const finalize = async () => {
+          const refusal: { e?: TgdRefused } = {};
+          const done = await retrying(dev, async () => {
+            try { return await tgdOk(dev, "finalize"); } catch (e) {
+              if (!(e instanceof TgdRefused)) throw e;
+              refusal.e = e;
+              return null;
+            }
+          }, 4, log);
+          if (refusal.e) throw refusal.e;
+          // an older tgd names no entries: then the previous version counts as kept
+          const left = Array.isArray(done?.left) ? (done.left as string[]) : Number(done?.trash ?? 0) > 0 ? [previous] : [];
+          return left.includes(previous);
+        };
+        let kept = await finalize();
+        if (kept) {
+          // the old session's last processes may still have been exiting: one more look
+          await sleep(device.limits.finalize_retry_ms);
+          kept = await finalize();
+        }
+        log(kept
+          ? `moved the previous version ${previous} aside; tgd deletes it once no program of it runs`
+          : `removed the previous version ${previous}`);
+      } catch (e) {
+        // the window above must not outlive the finalize (I8)
+        await afterSession(dev, opts).catch(() => {});
+        throw e;
+      }
     }
     log(`${plan.dir} is running and healthy`);
     // the rc is in place; arming is what plants the trigger for the next boot
@@ -333,6 +359,8 @@ export async function uninstall(dev: Device, purge: boolean, fw: FirmwareInfo, l
   log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
   const r = await tgdOk(dev, `uninstall${purge ? " --purge" : ""}`);
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
+  if (typeof r.trash === "number" && r.trash > 0)
+    log(`${r.trash} old version${r.trash === 1 ? "" : "s"} stayed on /vendor (inert: nothing starts it) because a program of it still ran; the next install removes ${r.trash === 1 ? "it" : "them"}`);
   await afterSession(dev, { firmware: fw, log, permissive });
 }
 

@@ -1,17 +1,18 @@
 // End-to-end install flow against fake goggles (host tgd + fake dji_glasses).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
-import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
+import { buildHolder, buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { firmwareInfo } from "../src/contract.ts";
 import { status } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
-import { isRunning, sessionView } from "../src/session.ts";
+import { isRunning, kv, sessionView } from "../src/session.ts";
 import { validateManifest } from "../src/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
 
@@ -20,8 +21,9 @@ const { after, before, test } = linuxC;
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "install-"));
 const TGD = join(TMP, "tgd");
+const HOLDER = join(TMP, "holder");
 const roots: string[] = [];
-before(() => buildHostTgd(REPO, TGD));
+before(() => { buildHostTgd(REPO, TGD); buildHolder(HOLDER); });
 after(() => {
   for (const r of roots) spawnSync(TGD, ["stop"], { env: fakeEnv(r) });
   rmSync(TMP, { recursive: true, force: true });
@@ -97,7 +99,7 @@ test("SELinux: permissive only for the switch into the boot domain; --permissive
   assert.ok(dev.klogReads.includes("Permissive"));
 });
 
-test("update: previous version removed after the new one is healthy; config kept", async () => {
+test("update: the previous version is gone once the new one is healthy; config kept", async () => {
   const dev = goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "enabled=0\n");
@@ -105,8 +107,72 @@ test("update: previous version removed after the new one is healthy; config kept
   assert.equal(res.ok, true, res.error);
   const s = await status(dev);
   assert.equal(s?.version, "0.2.0");
-  assert.deepEqual(s?.other_versions, []);
+  assert.deepEqual([s?.other_versions, s?.trash, s?.vendor_ro], [[], 0, true]);
+  assert.deepEqual(readdirSync(join(dev.root, "vendor/tinkerglass")).filter((n) => n.startsWith(".")), []);
   assert.equal(readFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "utf8"), "enabled=0\n");
+});
+
+test("update: a finalize that leaves the previous version in the trash is tried once more, permissive", async () => {
+  const dev = goggles();
+  const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  // a program of the first version that lets go only after the install's first finalize
+  const holder = spawn(HOLDER, [join(dev.root, "data/vendor/tinkerglass/run/versions", first.plan.dir)], { stdio: "ignore" });
+  const sh = dev.sh.bind(dev);
+  const modes: string[] = [];
+  dev.sh = async (cmd) => {
+    const r = await sh(cmd);
+    if (/ finalize/.test(cmd)) {
+      modes.push(dev.selinux);
+      if (modes.length === 1) { holder.kill("SIGKILL"); await once(holder, "exit"); }
+    }
+    return r;
+  };
+  const lines: string[] = [];
+  const res = await install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: (l) => lines.push(l) });
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(modes, ["Permissive", "Permissive"], "two finalizes, both where the shell may unlink");
+  assert.ok(lines.includes(`removed the previous version ${first.plan.dir}`), lines.join("\n"));
+  assert.deepEqual([(await status(dev))?.trash, readdirSync(join(dev.root, "vendor/tinkerglass")).filter((n) => n.startsWith("."))], [0, []]);
+});
+
+test("update: a finalize that fails still leaves SELinux enforcing", async () => {
+  const dev = goggles();
+  await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  const sh = dev.sh.bind(dev);
+  dev.sh = async (cmd) => {
+    if (/ finalize/.test(cmd)) {
+      assert.equal(dev.selinux, "Permissive", "the shell may unlink only while permissive");
+      return { out: '{"ok":false,"error":"/vendor is NOT read-only"}\n', code: 1 };
+    }
+    return sh(cmd);
+  };
+  await assert.rejects(install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet }), /NOT read-only/);
+  assert.equal(dev.selinux, "Enforcing", "the permissive window for the finalize is closed again");
+});
+
+test("update: only the previous version staying in the trash makes the install look again; another entry does not", async () => {
+  const dev = goggles();
+  await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  // an older entry a program of it still holds: it stays, and is not what this install dropped
+  const old = "v0.0.1-deadbeef";
+  const entry = join(dev.root, "vendor/tinkerglass", `.trash-00000000-0-${old}`);
+  mkdirSync(entry, { recursive: true });
+  writeFileSync(join(entry, "handover"), "1\n");
+  const lock = join(dev.root, "data/vendor/tinkerglass/run/versions", old);
+  mkdirSync(dirname(lock), { recursive: true });
+  const holder = spawn(HOLDER, [lock], { stdio: "ignore" });
+  try {
+    for (let i = 0; i < 100 && !existsSync(lock); i++) await new Promise((r) => setTimeout(r, 50));
+    const lines: string[] = [];
+    const res = await install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: (l) => lines.push(l) });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(dev.commands.filter((c) => / finalize/.test(c)).length, 1, "no second finalize for an entry that is not the previous version");
+    assert.ok(lines.some((l) => /^removed the previous version /.test(l)), lines.join("\n"));
+    assert.equal((await status(dev))?.trash, 1);
+  } finally {
+    holder.kill("SIGKILL");
+    await once(holder, "exit");
+  }
 });
 
 test("an update switches the running session to the new version, without the stock UI in between", async () => {
@@ -126,7 +192,9 @@ test("an update switches the running session to the new version, without the sto
   const s = await status(dev);
   assert.equal(s?.version, "0.2.0");
   assert.ok(sessionView(s).ui !== before, "a new UI");
-  assert.deepEqual(s?.other_versions, [], "the previous version is removed after the new one is healthy");
+  assert.equal(readlinkSync(`/proc/${kv(s?.session.info ?? null).tgd}/exe`), join(dev.root, "vendor/tinkerglass", res.plan.dir, "bin/tgd"),
+    "the session's tgd handed over to the new version's");
+  assert.deepEqual([s?.other_versions, s?.trash], [[], 0], "nothing runs from the previous version: it is gone");
 });
 
 test("an update that never gets healthy is rolled back", async () => {
@@ -138,6 +206,9 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.equal(res.ok, false);
   assert.equal(res.rolledBack, true);
   assert.equal(readlinkSync(join(dev.root, "vendor/tinkerglass/current")), first.plan.dir);
+  assert.deepEqual(readdirSync(join(dev.root, "vendor/tinkerglass")).filter((n) => n.startsWith(".") || n === res.plan.dir), [],
+    "the failed version is deleted: rollback ran from a copy outside /vendor and nothing runs from it");
+  assert.deepEqual(readdirSync(join(dev.root, "data/vendor/tinkerglass/run")).filter((n) => n.startsWith("tgd.")), [], "the copy deleted itself");
   assert.match(readFileSync(join(dev.root, "data/vendor/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
   assert.equal(dev.selinux, "Permissive", "a failed install leaves it permissive for debugging");
 });

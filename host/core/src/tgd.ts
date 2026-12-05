@@ -12,6 +12,11 @@ export interface TgdStatus {
   index_error?: string;
   mods?: { id: string; version: string; kind: "core" | "mod" }[];
   other_versions: string[];
+  /** versions moved aside by an install, finalize, rollback or uninstall that a program may
+   * still run from; tgd deletes them once nothing does (at the next install, finalize, rollback or
+   * uninstall, and at boot when boot start is armed and the boot domain may delete them).
+   * Absent from older tgd versions. */
+  trash?: number;
   boot_start_installed: boolean;
   /** the /cache trigger is planted for the next boot; null: the ADB shell may not read /cache
    * under enforcing */
@@ -41,6 +46,9 @@ export interface TgdStatus {
 
 export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
+/** tgd answered and refused: retrying the same command cannot change the answer. */
+export class TgdRefused extends Error {}
+
 export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResult> {
   const r = await dev.sh(`${bin} ${args} 2>&1`);
   const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
@@ -54,7 +62,7 @@ export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResu
 
 export async function tgdOk(dev: Device, args: string, bin = TGD): Promise<Record<string, unknown>> {
   const r = await tgd(dev, args, bin);
-  if (!r.ok) throw new Error(r.error);
+  if (!r.ok) throw new TgdRefused(r.error);
   return r;
 }
 

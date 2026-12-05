@@ -78,6 +78,7 @@ function describe(s: TgdStatus | null): string {
   if (s.last_boot) lines.push(`last boot: ${s.last_boot}`);
   if (s.last_crash) lines.push(`last crash: ${s.last_crash}`);
   if (s.other_versions.length) lines.push(`other versions: ${s.other_versions.join(", ")}`);
+  if (s.trash) lines.push(`trash: ${s.trash} old version${s.trash === 1 ? "" : "s"} set aside (removed once nothing runs from them and the next install or boot can delete them)`);
   return lines.join("\n");
 }
 

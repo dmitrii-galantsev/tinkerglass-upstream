@@ -71,11 +71,19 @@ void cores_term_link(tgd_cores *s);  /* the link only: before the menu's apps ar
 void cores_finish(tgd_cores *s);  /* wait, kill what is left, run the IMU stopper if needed (bounded) */
 int cores_is_core(const char *base);  /* a core process' binary name (not an app of the menu) */
 
-int cmd_session(int boot, int detach);
+/* resume: the session lock fd of a session handing over to this tgd (`tgd resume <fd>`), else -1 */
+int cmd_session(int boot, int detach, int resume);
+/* The version lock of the version this tgd binary runs from (not inherited by children), -1 if
+ * none (session.c). */
+extern int tgd_version_fd;
 int cmd_commit(const char *stage, int ram);
 int cmd_finalize(void);
-int cmd_rollback(void);
-int cmd_uninstall(int purge);
+int cmd_rollback(char **argv);
+int cmd_uninstall(int purge, char **argv);
+/* The trash of pruned versions (install.c): emptied at boot before anything of ours starts
+ * (-1: /vendor is not read-only afterwards); how many entries it holds. */
+int tgd_trash_boot(void);
+int tgd_trash_count(void);
 int cmd_leave_ram(void);
 /* usb.c: the tinkerglass USB mode */
 void usb_mode_start(void);   /* boot sessions: enter the mode if enabled; never blocks */

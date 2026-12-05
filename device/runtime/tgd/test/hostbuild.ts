@@ -16,6 +16,18 @@ export function buildHostTgd(repo: string, out: string): void {
   ], { stdio: "inherit" });
 }
 
+/** A program that holds lock file argv[1] shared (as our programs hold their version lock) and
+ *  waits, for argv[2] ms when given, else until killed. Its own binary, so a test can copy it
+ *  into a version dir: a copy of `sleep` is no good where coreutils is one multi-call binary. */
+export function buildHolder(out: string): void {
+  const src = "#include <fcntl.h>\n#include <stdlib.h>\n#include <sys/file.h>\n#include <unistd.h>\n" +
+    "int main(int c, char **v) {\n" +
+    "  if (c > 1) { int fd = open(v[1], O_RDONLY | O_CREAT, 0644); if (fd < 0 || flock(fd, LOCK_SH) < 0) return 1; }\n" +
+    "  if (c > 2) { usleep((useconds_t)atoi(v[2]) * 1000); return 0; }\n" +
+    "  for (;;) pause();\n}\n";
+  execFileSync("cc", ["-x", "c", "-o", out, "-"], { input: src });
+}
+
 /** The hub (core.hub) for the host: paths under $TG_ROOT, a fake MCU instead of DJI's bus
  *  ($TG_ROOT/mcu, mcu.log; behaviour from $TG_TEST_IMU, see device/core/hub/mcu_fake.c). */
 export function buildHostHub(repo: string, out: string): void {
@@ -103,5 +115,5 @@ export function makeFakeRoot(dir: string): void {
 
 /** Short timers so sessions become healthy within ~1 s. */
 export function fakeEnv(dir: string): NodeJS.ProcessEnv {
-  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_BOOT_STABLE_MS: "600", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
+  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_BOOT_STABLE_MS: "600", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100", TG_TEST_TRASH_WAIT_MS: "200" };
 }

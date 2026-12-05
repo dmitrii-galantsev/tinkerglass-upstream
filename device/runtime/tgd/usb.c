@@ -138,8 +138,10 @@ static void enter_detached(void) {
     /* child: detach once more so the supervisor never has to reap it */
     if (fork() != 0) _exit(0);
     /* it may run for ~15 s: hold none of the session's files, above all not its lock (flock
-     * locks are shared across fork), or the next start in that time finds a session running */
-    for (int fd = 3; fd < 1024; fd++) close(fd);
+     * locks are shared across fork), or the next start in that time finds a session running.
+     * The version lock stays: this process still runs the session's tgd binary. */
+    for (int fd = 3; fd < 1024; fd++)
+        if (fd != tgd_version_fd) close(fd);
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
     enter();
@@ -161,6 +163,8 @@ void usb_mode_start(void) {
  * to run under init: `sys.usb.config=none` makes init stop adbd and kill everything in its
  * cgroup, setsid children of an ADB shell included, which would leave USB unbound. */
 static int cmd_usb_enter(void) {
+    char v[128];
+    if (tgc_self_version(v, sizeof v) == 0) tgc_version_hold(v, 0);   /* held until exit */
     tgc_log('I', "usb", "switching in 3000 ms (init service)");
     tgc_sleep_ms(3000);
     enter();

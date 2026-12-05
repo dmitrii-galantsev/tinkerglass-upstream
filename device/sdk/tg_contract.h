@@ -20,6 +20,7 @@
 #define TG_PATH_STATE "/data/vendor/tinkerglass/state"
 #define TG_PATH_LOG "/data/vendor/tinkerglass/log"
 #define TG_PATH_RUN "/data/vendor/tinkerglass/run"
+#define TG_PATH_VERSIONS "/data/vendor/tinkerglass/run/versions"
 #define TG_PATH_STAGE "/data/vendor/tinkerglass/stage"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_SHELL "/system/bin/sh"
@@ -33,6 +34,8 @@
 #define TG_FILE_UI_FONTS "lib/ui"
 #define TG_FILE_TGD "bin/tgd"
 #define TG_FILE_USBD "bin/tg-usbd"
+#define TG_FILE_USBD_LOCK "usbd.lock"
+#define TG_FILE_HANDOVER "handover"
 #define TG_FILE_USB_MODE "usb_mode"
 #define TG_FILE_BOOT_RC "boot.rc"
 #define TG_FILE_LOADER "lib/loader.so"
@@ -50,6 +53,7 @@
 #define TG_FILE_DISABLED "disabled"
 #define TG_FILE_ATTEMPTS "attempts"
 #define TG_FILE_BUILD "build"
+#define TG_FILE_TRASH_DENIED "trash_denied"
 #define TG_FILE_LAST_BOOT "last_boot"
 #define TG_FILE_LAST_CRASH "last_crash"
 #define TG_FILE_CACHE_TAG "upgrade_info"
@@ -81,14 +85,15 @@
 #define TG_TREE_VENDOR_LABEL TG_LABEL_FILE
 #define TG_TREE_DATA_MODE 0771
 #define TG_TREE_DATA_LABEL TG_LABEL_DATA
-#define TG_TREE_DATA_DIRS_COUNT 6
-#define TG_TREE_DATA_DIRS { TG_PATH_DATA_ROOT, TG_PATH_CONFIG, TG_PATH_DATA, TG_PATH_STATE, TG_PATH_LOG, TG_PATH_RUN }
+#define TG_TREE_DATA_DIRS_COUNT 7
+#define TG_TREE_DATA_DIRS { TG_PATH_DATA_ROOT, TG_PATH_CONFIG, TG_PATH_DATA, TG_PATH_STATE, TG_PATH_LOG, TG_PATH_RUN, TG_PATH_VERSIONS }
 #define TG_TREE_MOD_DIRS_COUNT 2
 #define TG_TREE_MOD_DIRS { TG_PATH_RUN, TG_PATH_DATA }
 
 #define TG_INIT_SERVICE_BOOT "tinkerglass_boot"
 #define TG_INIT_SERVICE "tinkerglass"
 #define TG_INIT_UI_SERVICE "dji_glasses"
+#define TG_INIT_USBD_SERVICE "tinkerglass_usbd"
 #define TG_INIT_SESSION_DOMAIN "u:r:dji_services:s0"
 #define TG_INIT_TRIGGER_PROPERTY "dji.glasses_service"
 #define TG_INIT_BOOT_TRIGGER_PROPERTY "dji.tinkerglass.boot"
@@ -114,6 +119,12 @@
 #define TG_LIMIT_CRASH_MAX 3
 #define TG_LIMIT_BYPASS_POLL_MS 3000
 #define TG_LIMIT_STOP_TIMEOUT_MS 5000
+#define TG_LIMIT_TRASH_WAIT_MS 5000
+#define TG_LIMIT_TRASH_RENAME_MAX 100
+#define TG_LIMIT_VERSION_HOLD_TRIES 5
+#define TG_LIMIT_USBD_STOP_MS 3000
+#define TG_LIMIT_USBD_FOLLOW_MS 2000
+#define TG_LIMIT_FINALIZE_RETRY_MS 3000
 #define TG_LIMIT_MAX_FILES 512
 #define TG_LIMIT_MAX_PATH 200
 #define TG_LIMIT_RAM_BYTES 33554432
