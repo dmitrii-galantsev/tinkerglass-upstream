@@ -117,7 +117,7 @@ function connectBridge(e: Endpoint): Promise<Socket> {
 
 /** The bridge over Wi-Fi: at --host, or the first one that answers discovery. */
 async function openBridge(o: ScreencastOpts): Promise<Pipe> {
-  const e = o.host ? parseEndpoint(o.host) : await discover();
+  const e = o.host ? parseEndpoint(o.host) : await discover(o.log);
   if (!e) throw new Error(`no Screen Cast bridge answered discovery on UDP ${DISCOVERY_PORT} (start Screen Cast on the goggles with Wi-Fi net=ap or net=join, and join the same network)`);
   o.log(`connecting to ${e.host}:${e.port}`);
   return socketPipe(await connectBridge(e));

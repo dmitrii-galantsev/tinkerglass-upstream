@@ -136,7 +136,13 @@ Wi-Fi stream (a browser opens no raw TCP or UDP connections): `tg screencast` re
   take an address by DHCP (busybox udhcpc, no default route is added).
 - **Discovery**: while it runs the bridge answers a UDP datagram `TGD?` on `wifi_discovery_port`
   (47801, `wifi_discovery`) with `TGD! <ipv4> <port>\n`, the address of the interface the request
-  arrived on. The PC sends it to each interface's directed broadcast and to 192.168.4.1.
+  arrived on. The PC sends it to each interface's directed broadcast and to 192.168.4.1, every
+  250 ms. In `join` mode the goggles' Wi-Fi chip (Unisoc `sprdwl`) sleeps between frames
+  addressed to it and then drops broadcasts (`iw ... set power_save off` does not change that; on
+  hardware an idle bridge received nothing for over a minute while unicast still worked). So after
+  1 s without an answer the PC sends the request to each address of its networks of up to 1024
+  addresses (/22), nearest to its own first, 160 a second; a frame to the goggles' own address
+  wakes the chip. That takes up to about 9 s on a /22; `--host=ADDRESS` skips it.
 - **Raw NV12 is limited**: 720x540 at 30 fps is about 125 Mbit/s, which Wi-Fi 4 does not carry.
   Over Wi-Fi the bridge refuses `--scale=1` and `--scale=2` with "NV12 over Wi-Fi needs
   --scale=4" (360x270, about 31 Mbit/s). The H.264 liveview (20 Mbit/s at most) is the default.

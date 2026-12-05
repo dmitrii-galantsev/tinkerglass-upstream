@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Pipe } from "../../../host/core/src/link.ts";
-import { broadcastAddresses, parseReply } from "../../../host/cli/src/discover.ts";
+import { broadcastAddresses, parseReply, sweepAddresses } from "../../../host/cli/src/discover.ts";
 import { parseEndpoint } from "../../../host/cli/src/screencast.ts";
 import { startCast, type CastOptions } from "../web/cast.ts";
 import { Health } from "../web/health.ts";
@@ -129,4 +129,15 @@ test("discovery targets each external IPv4 interface's directed broadcast", () =
     odd: [nic("172.16.5.9", "255.255.255.252")],
   });
   assert.deepEqual(got.sort(), ["10.1.255.255", "172.16.5.11", "192.168.1.255"]);
+});
+
+test("the sweep asks every other host of networks up to /22, nearest first", () => {
+  const nic = (address: string, netmask: string, internal = false) => ({ address, netmask, family: "IPv4" as const, mac: "", internal, cidr: null });
+  const small = sweepAddresses({ eth0: [nic("192.168.1.2", "255.255.255.248")], lo: [nic("127.0.0.1", "255.0.0.0", true)] });
+  assert.deepEqual(small, ["192.168.1.3", "192.168.1.1", "192.168.1.4", "192.168.1.5", "192.168.1.6"]);
+  const lan = sweepAddresses({ eth0: [nic("192.168.68.62", "255.255.252.0")] });
+  assert.equal(lan.length, 1021);
+  assert.deepEqual(lan.slice(0, 2), ["192.168.68.63", "192.168.68.61"]);
+  assert.ok(lan.includes("192.168.71.254") && lan.includes("192.168.68.1") && !lan.includes("192.168.71.255") && !lan.includes("192.168.68.0"));
+  assert.deepEqual(sweepAddresses({ wlan0: [nic("10.1.2.3", "255.255.248.0")], p2p: [nic("10.9.9.9", "255.255.255.255")] }), []);
 });
