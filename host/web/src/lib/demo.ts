@@ -7,6 +7,8 @@ import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
+import { seam } from "#mods/screencast/web/cast.ts";
+import { accessUnits, replayInterface } from "#mods/screencast/web/replay.ts";
 
 // memory and storage for the overview (an SD card with some recordings on it)
 const SYSINFO = `MemTotal: 459856 kB\nMemAvailable: 201344 kB\n@@df
@@ -108,6 +110,19 @@ export async function demo(name: string) {
       const s = status();
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
       app.status = s; app.screen = "overview"; break;
+    }
+    case "cast": {
+      // Screen Cast playing a recording of the liveview (a `tg screencast --out` file served as /demo-liveview.h264)
+      connect();
+      const s = status();
+      const cast = app.bundle?.meta.mods.find((m) => m.manifest.id === "screencast");
+      if (cast) s.mods = [...(s.mods ?? []), { id: "screencast", version: cast.manifest.version, kind: "mod" as const }];
+      app.status = s; app.screen = "overview";
+      app.usb = {} as USBDevice;
+      app.link = { launch: async () => ({ pid: 0 }) } as unknown as typeof app.link;
+      const units = accessUnits(new Uint8Array(await (await fetch("/demo-liveview.h264")).arrayBuffer()));
+      seam.video = async () => replayInterface(units, { fps: 30 });
+      break;
     }
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
   }

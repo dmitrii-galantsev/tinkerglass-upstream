@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * usb_bulk.c — the bridge protocol over tinkerglass' video interface.
+ * usbvideo.c — a bridge's byte stream over tinkerglass' video interface (tg_usbvideo.h).
  *
  * The interface itself (FunctionFS function `tgv`: descriptors, ep0, the USB mode) belongs to
  * init and tg-usbd (docs/architecture.md, "USB mode"). The bridge only opens its two endpoint
  * files, ep1 (host to goggles) and ep2 (goggles to host), and pumps the byte stream between
  * them and a socketpair, so the protocol code sees the same kind of descriptor as for a TCP
  * client. Because tg-usbd holds ep0, there is no enable event: a session starts when the host
- * sends its first bytes (the PC's first record is a Ping) and ends when the stream breaks or
- * falls silent (the protocol reader's timeout).
+ * sends its first bytes and ends when the stream breaks or falls silent (the protocol reader's
+ * timeout).
+ *
+ * FunctionFS lets several programs open the endpoint files, and two readers would split the
+ * host's bytes between them: the lock makes the interface one program's.
  *
  * Based on the bulk transport of natartos PR #3 (Steffen Vogel); that one also created the
  * function and bound the gadget itself.
@@ -21,9 +24,10 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include "bridge.h"
+#include "tg_usbvideo.h"
 #include "tg_contract.h"
 
 #ifndef TG_USB_FFS_DIR
@@ -32,6 +36,9 @@
 #define EP_OUT TG_USB_FFS_DIR "/ep1"      /* host to goggles (descriptor order in tg-usbd) */
 #define EP_IN  TG_USB_FFS_DIR "/ep2"      /* goggles to host */
 #define PUMP_BUF 65536
+#ifndef TG_USBVIDEO_LOCK
+#define TG_USBVIDEO_LOCK TG_PATH_RUN "/" TG_FILE_VIDEO_LOCK
+#endif
 
 static int g_server_fd = -1;              /* the protocol code's end */
 static int g_pump_fd = -1;                /* the pumps' end */
@@ -42,10 +49,40 @@ static atomic_int g_stop, g_rx_done, g_tx_done;
 static atomic_ullong g_rx_reads, g_rx_bytes, g_rx_relayed;
 static struct sigaction g_old_wake;
 static int g_wake_installed;
+static int g_lock = -1;                   /* run/video.lock, held while open */
 
 static void wake_handler(int sig) { (void)sig; }
 
 int bulk_ready(void) { return access(EP_OUT, F_OK) == 0 && access(EP_IN, F_OK) == 0; }
+
+static int lock_take(const char *who, char *holder, size_t holder_n) {
+    if (holder && holder_n) holder[0] = 0;
+    int fd = open(TG_USBVIDEO_LOCK, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
+        int e = errno == EWOULDBLOCK ? EBUSY : errno;
+        if (holder && holder_n) {
+            ssize_t n = pread(fd, holder, holder_n - 1, 0);
+            holder[n > 0 ? n : 0] = 0;
+            holder[strcspn(holder, "\n")] = 0;
+        }
+        close(fd);
+        errno = e;
+        return -1;
+    }
+    char b[96];
+    int n = snprintf(b, sizeof b, "%s (pid %d)\n", who, (int)getpid());
+    if (ftruncate(fd, 0) == 0) (void)!pwrite(fd, b, (size_t)n, 0);
+    g_lock = fd;
+    return 0;
+}
+
+static void lock_release(void) {
+    if (g_lock < 0) return;
+    (void)!ftruncate(g_lock, 0);
+    close(g_lock);                        /* the flock goes with the last descriptor */
+    g_lock = -1;
+}
 
 void bulk_log_diagnostics(void) {
     vlog("bulk: OUT totals: reads=%llu usb_bytes=%llu relayed_bytes=%llu",
@@ -137,12 +174,13 @@ static void *tx_pump(void *unused) {
     return NULL;
 }
 
-int bulk_open(void) {
+int bulk_open(const char *who, char *holder, size_t holder_n) {
     if (g_server_fd >= 0) return g_server_fd;
+    if (lock_take(who, holder, holder_n) < 0) return -1;
     struct sigaction wake = {0};
     wake.sa_handler = wake_handler;                  /* wakes a pump blocked in the endpoint */
     sigemptyset(&wake.sa_mask);
-    if (sigaction(SIGUSR1, &wake, &g_old_wake) < 0) return -1;
+    if (sigaction(SIGUSR1, &wake, &g_old_wake) < 0) { int e = errno; lock_release(); errno = e; return -1; }
     g_wake_installed = 1;
 
     int pair[2] = { -1, -1 };
@@ -171,12 +209,13 @@ fail:;
     g_ep_out = g_ep_in = -1;
     sigaction(SIGUSR1, &g_old_wake, NULL);
     g_wake_installed = 0;
+    lock_release();
     errno = saved;
     return -1;
 }
 
 void bulk_close(void) {
-    if (g_server_fd < 0 && g_pump_fd < 0) return;
+    if (g_server_fd < 0 && g_pump_fd < 0) { lock_release(); return; }
     stop_pumps();
     while (((g_started & 1) && !atomic_load(&g_rx_done)) || ((g_started & 2) && !atomic_load(&g_tx_done))) {
         if ((g_started & 1) && !atomic_load(&g_rx_done)) pthread_kill(g_rx, SIGUSR1);
@@ -192,4 +231,5 @@ void bulk_close(void) {
     if (g_ep_out >= 0) close(g_ep_out);
     g_server_fd = g_pump_fd = g_ep_in = g_ep_out = -1;
     if (g_wake_installed) { sigaction(SIGUSR1, &g_old_wake, NULL); g_wake_installed = 0; }
+    lock_release();
 }
