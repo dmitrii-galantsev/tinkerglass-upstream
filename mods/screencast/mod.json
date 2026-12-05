@@ -20,7 +20,7 @@
       "screencast_bridge": {
         "src": ["bridge/screencast_bridge.c", "bridge/liveview.c", "bridge/drone.c", "bridge/mdc.c"],
         "use": ["usbvideo"],
-        "libs": ["m"]
+        "libs": ["dl", "m"]
       }
     }
   },

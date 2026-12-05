@@ -22,6 +22,8 @@ export interface CastOptions {
 
 /** A liveview source that gives no frame within this long is taken as unavailable. */
 const FIRST_FRAME_MS = 4000;
+/** Stopping waits this long for QUIT to go out, and again for the interface to close. */
+const STOP_WAIT_MS = 1000;
 
 export interface Cast {
   info: Info;
@@ -50,7 +52,8 @@ export async function startCast(o: CastOptions): Promise<Cast> {
   const own = !o.control;
   const control = o.control ?? await connectControl(o.usb, 0, o.role, o.client);
   try {
-    o.onLog?.(`bridge started (pid ${await launch(control)})`);
+    const pid = await launch(control);
+    o.onLog?.(`bridge started (pid ${pid})`);
   } finally {
     if (own) await control.close();
   }
@@ -75,8 +78,9 @@ export async function startCast(o: CastOptions): Promise<Cast> {
     running = false;
     clearInterval(pinger);
     send(quit());
-    await tail;
-    await video.close();
+    // the bridge may be gone or not reading: QUIT and the close are best-effort, bounded
+    await Promise.race([tail, new Promise((ok) => setTimeout(ok, STOP_WAIT_MS))]);
+    await Promise.race([video.close().catch(() => {}), new Promise((ok) => setTimeout(ok, STOP_WAIT_MS))]);
     h.end(why);
     finish(why);
   };

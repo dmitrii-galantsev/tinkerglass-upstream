@@ -96,3 +96,12 @@ test("a STAT shorter than this version's is ignored, not misread", () => {
   const got = feed(new Reader(8), cat(info(8), rec("STAT", u32(1, 2, 3)), frame(0, [1])), 8);
   assert.deepEqual(got.map((m) => m.type), ["info", "frame"]);
 });
+
+test("a DONE with no reason is a record, at any split", () => {
+  const now = cat(info(5), rec("DONE", []));
+  for (const size of [1, 8, 16, 32, now.length]) {
+    const got = feed(new Reader(5), now, size);
+    assert.deepEqual(got.map((m) => m.type), ["info", "done"], `split ${size}`);
+    assert.equal((got[1] as { reason: string }).reason, "", `split ${size}`);
+  }
+});

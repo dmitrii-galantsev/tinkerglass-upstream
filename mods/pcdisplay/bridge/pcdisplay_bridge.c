@@ -1186,7 +1186,19 @@ int main(int argc, char **argv) {
 
     if (opt_port >= 0) vlog("pcdisplay_bridge (protocol v%d) starting (USB and TCP port %d, panel %dx%d)", EP_VERSION, opt_port, opt_fb_w, opt_fb_h);
     else vlog("pcdisplay_bridge (protocol v%d) starting (USB, panel %dx%d)", EP_VERSION, opt_fb_w, opt_fb_h);
-    if (opt_video && !opt_null_dec) {
+    /* A menu bridge waits for another program's hold on the interface (Screen Cast) before it
+     * takes the display, so a cast that grabs the GUI is not frozen meanwhile. The interface it
+     * gets stays open: the loop below reuses it. */
+    if (!opt_once && opt_video && !opt_null_dec) {
+        int told = 0;
+        while (!g_exit && bulk_ready()) {
+            char holder[96];
+            if (bulk_open("pcdisplay", holder, sizeof holder) >= 0 || errno != EBUSY) break;
+            if (!told) { vlog("the USB video interface is in use by %s; waiting for it", holder[0] ? holder : "another program"); told = 1; }
+            usleep(500000);
+        }
+    }
+    if (opt_video && !opt_null_dec && !g_exit) {
         dispout_reset_stale_3d();
         if (gui_hide_begin() == 0) {
             g_gui_hidden = 1;

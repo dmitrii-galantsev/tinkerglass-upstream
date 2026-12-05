@@ -30,6 +30,7 @@
   let snap = $state<Snapshot | null>(null);
   let tick: ReturnType<typeof setInterval> | undefined;
 
+  let destroyed = false;
   let decoding = false;
   let player: H264Player | null = null;
 
@@ -78,12 +79,14 @@
     refresh();
     try {
       if (format === "h264" && canvas) player = newPlayer();
-      cast = await startCast({
+      const started = await startCast({
         usb, control: app.link, role: Role.WEB_APP, client: "tinkerglass web app", health,
         want: format === "h264" ? { format } : { format, scale, fps },
         onFrame: frame,
         onLog: (l) => app.log(`screencast: ${l}`),
       });
+      if (destroyed) { await started.stop("page left"); return; }      // the panel went away while starting
+      cast = started;
       info = cast.info;
       cast.ended.then((why) => { note = `ended: ${why}`; cast = null; info = null; player?.close(); player = null; refresh(); });
     } catch (e) {
@@ -97,7 +100,7 @@
   }
   const stop = () => cast?.stop("stopped");
   const pick = (f: Format) => { format = f; localStorage.setItem(FORMAT_KEY, f); };
-  onDestroy(() => { clearInterval(tick); void cast?.stop("page left"); player?.close(); });
+  onDestroy(() => { destroyed = true; clearInterval(tick); void cast?.stop("page left"); player?.close(); });
 </script>
 
 {#if app.usbStock}

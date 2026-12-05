@@ -21,6 +21,8 @@ export class H264Player {
   private codec = "";
   private waitKey = true;
   private pending = false;
+  private config: VideoDecoderConfig | null = null;
+  private closed = false;
 
   constructor(private canvas: HTMLCanvasElement, private fail: (why: string) => void, private events: PlayerEvents = {}) {}
 
@@ -41,13 +43,27 @@ export class H264Player {
       this.fail(`This browser cannot decode H.264 ${codec}. Use another browser, or tg screencast --source=liveview.`);
       return;
     }
-    this.decoder?.close();
-    this.decoder = new VideoDecoder({
+    if (this.closed) return;
+    this.closeDecoder();
+    const d = new VideoDecoder({
       output: (f) => this.draw(f),
-      error: (e) => { this.codec = ""; this.waitKey = true; this.fail(`the H.264 decoder stopped: ${e.message}`); },
+      error: (e) => {
+        if (this.decoder !== d) return;
+        this.decoder = null;      // the browser has closed it
+        this.codec = "";
+        this.waitKey = true;
+        this.fail(`the H.264 decoder stopped: ${e.message}`);
+      },
     });
-    this.decoder.configure(config);
+    d.configure(config);
+    this.decoder = d;
+    this.config = config;
     this.codec = codec;
+  }
+
+  private closeDecoder() {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder = null;
   }
 
   /** One access unit, in order. Until a key frame with its SPS arrives nothing is decoded. */
@@ -56,10 +72,19 @@ export class H264Player {
     if (au.codec && au.codec !== this.codec) {
       this.pending = true;
       try { await this.configure(au.codec); } finally { this.pending = false; }
+      // frames that came during the setup were dropped: this key frame is no longer the next one,
+      // so start over at the next
+      this.waitKey = true;
+      this.events.skipped?.();
+      return;
     }
     const d = this.decoder;
-    if (!d || d.state !== "configured") { this.events.skipped?.(); return; }
-    if (d.decodeQueueSize > MAX_QUEUE) this.waitKey = true;      // falling behind: restart at a key frame
+    if (this.closed || !d || d.state !== "configured") { this.events.skipped?.(); return; }
+    if (d.decodeQueueSize > MAX_QUEUE && this.config) {
+      d.reset();                        // falling behind: drop the backlog, restart at a key frame
+      d.configure(this.config);
+      this.waitKey = true;
+    }
     if (this.waitKey) {
       if (!au.key) { this.events.skipped?.(); return; }
       this.waitKey = false;
@@ -68,7 +93,7 @@ export class H264Player {
   }
 
   close() {
-    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
-    this.decoder = null;
+    this.closed = true;
+    this.closeDecoder();
   }
 }

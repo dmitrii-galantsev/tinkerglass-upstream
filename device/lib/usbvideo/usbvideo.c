@@ -24,7 +24,9 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <linux/sockios.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include "tg_usbvideo.h"
@@ -45,7 +47,7 @@ static int g_pump_fd = -1;                /* the pumps' end */
 static int g_ep_in = -1, g_ep_out = -1;
 static pthread_t g_rx, g_tx;
 static int g_started;
-static atomic_int g_stop, g_rx_done, g_tx_done;
+static atomic_int g_stop, g_rx_done, g_tx_done, g_tx_busy;
 static atomic_ullong g_rx_reads, g_rx_bytes, g_rx_relayed;
 static struct sigaction g_old_wake;
 static int g_wake_installed;
@@ -161,13 +163,15 @@ static void *tx_pump(void *unused) {
         int ready = poll_ready(g_pump_fd, POLLIN);
         if (ready < 0) break;
         if (!ready) continue;
+        atomic_store(&g_tx_busy, 1);             /* before the recv: bulk_drain reads the queue first */
         ssize_t n = recv(g_pump_fd, buf, sizeof buf, 0);
-        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
+        if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) { atomic_store(&g_tx_busy, 0); continue; }
         if (n <= 0) break;
         if (write_endpoint_all(g_ep_in, buf, (size_t)n) < 0) {
             if (!atomic_load(&g_stop)) vlog("bulk: IN endpoint write failed (%s)", strerror(errno));
             break;
         }
+        atomic_store(&g_tx_busy, 0);
     }
     stop_pumps();
     atomic_store(&g_tx_done, 1);
@@ -194,6 +198,7 @@ int bulk_open(const char *who, char *holder, size_t holder_n) {
     atomic_store(&g_stop, 0);
     atomic_store(&g_rx_done, 0);
     atomic_store(&g_tx_done, 0);
+    atomic_store(&g_tx_busy, 0);
     g_started = 0;
     if (pthread_create(&g_rx, NULL, rx_pump, NULL) != 0) { bulk_close(); return -1; }
     g_started |= 1;
@@ -211,6 +216,17 @@ fail:;
     g_wake_installed = 0;
     lock_release();
     errno = saved;
+    return -1;
+}
+
+int bulk_drain(int ms) {
+    for (int waited = 0; g_pump_fd >= 0; waited += 5) {
+        int queued = 0;
+        if (ioctl(g_pump_fd, SIOCINQ, &queued) < 0) return -1;
+        if (!queued && !atomic_load(&g_tx_busy)) return 0;
+        if (atomic_load(&g_stop) || waited >= ms) break;
+        usleep(5000);
+    }
     return -1;
 }
 

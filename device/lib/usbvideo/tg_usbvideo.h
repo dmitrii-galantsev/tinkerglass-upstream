@@ -20,6 +20,9 @@ int  bulk_ready(void);
  * EBUSY: another program has it; `holder` (when given) gets its "<name> (pid <pid>)", or "" when
  * it has not written it yet. Idempotent while open. */
 int  bulk_open(const char *who, char *holder, size_t holder_n);
+/* Wait, for at most `ms`, until what the program wrote to the fd has gone out on the endpoint
+ * (or the pumps stopped); 0 when it has, -1 when not. Call before bulk_close, which drops the rest. */
+int  bulk_drain(int ms);
 /* end the session: stop the pumps, close the endpoints, give the interface back */
 void bulk_close(void);
 void bulk_log_diagnostics(void);

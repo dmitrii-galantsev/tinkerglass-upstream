@@ -32,9 +32,9 @@
 #include "bridge.h"
 #include "tg_contract.h"
 
-#define FIRST_CLIENT_S 30      /* a PC says HELO within this, else the interface goes back */
-#define TAKEOVER_S 5           /* an older Screen Cast bridge has this long to exit */
-#define SEND_STALL_MS 2000     /* the PC stopped reading: the session ends */
+#define FIRST_CLIENT_S TG_LIMIT_SCREENCAST_FIRST_CLIENT_S      /* a PC says HELO within this, else the interface goes back */
+#define TAKEOVER_S TG_LIMIT_SCREENCAST_TAKEOVER_S              /* an older Screen Cast bridge has this long to exit */
+#define SEND_STALL_MS TG_LIMIT_SCREENCAST_SEND_STALL_MS        /* the PC stopped reading: the session ends */
 #define DRONE_DEFAULT_SCALE 2
 #define DRONE_DEFAULT_FPS 30
 
@@ -138,13 +138,15 @@ static int await_hello(uint8_t body[SCREENCAST_HELO_BODY], uint64_t deadline) {
     while (!g_exit) {
         size_t at = 0;
         while (at + sizeof magic <= g_rx_n && memcmp(g_rx + at, magic, sizeof magic)) at++;
-        if (at + sizeof magic + SCREENCAST_HELO_BODY <= g_rx_n) {
-            memcpy(body, g_rx + at + sizeof magic, SCREENCAST_HELO_BODY);
-            rx_drop(at + sizeof magic + SCREENCAST_HELO_BODY);
-            if (skipped + at) vlog("skipped %zu bytes before HELO", skipped + at);
-            return 0;
-        }
-        if (at + sizeof magic > g_rx_n && g_rx_n >= sizeof magic) {      /* keep a partial magic */
+        if (at + sizeof magic <= g_rx_n) {               /* a whole magic: the bytes before it are stale */
+            if (at) { skipped += at; rx_drop(at); }
+            if (sizeof magic + SCREENCAST_HELO_BODY <= g_rx_n) {
+                memcpy(body, g_rx + sizeof magic, SCREENCAST_HELO_BODY);
+                rx_drop(sizeof magic + SCREENCAST_HELO_BODY);
+                if (skipped) vlog("skipped %zu bytes before HELO", skipped);
+                return 0;
+            }
+        } else if (g_rx_n >= sizeof magic) {             /* keep a partial magic */
             size_t keep = sizeof magic - 1;
             skipped += g_rx_n - keep;
             rx_drop(g_rx_n - keep);
@@ -381,11 +383,9 @@ static void session(void) {
     g_w = TG_SCREEN_W / g_scale;
     g_h = TG_SCREEN_H / g_scale;
     if (!why[0]) {
+        g_live_used = 1;       /* DJI's library may start binder threads even when the open fails */
         if (live) liveview_open(why, sizeof why);
-        else {
-            if (drone_open(g_scale, g_fps, why, sizeof why) == 0) drone_peek_size(&g_w, &g_h);
-            g_live_used = 1;
-        }
+        else if (drone_open(g_scale, g_fps, why, sizeof why) == 0) drone_peek_size(&g_w, &g_h);
     }
     if (send_info(nonce, g_w, g_h) < 0) { vlog("the PC is not reading"); return; }
     if (why[0]) {
@@ -395,7 +395,7 @@ static void session(void) {
     }
     if (live) vlog("casting the liveview stream, H.264 %dx%d", TG_SCREEN_W, TG_SCREEN_H);
     else vlog("casting the drone's picture, NV12 %dx%d at up to %d fps", g_w, g_h, g_fps);
-    if (live) { stream_h264(); liveview_close(); g_live_used = 1; }
+    if (live) { stream_h264(); liveview_close(); }
     else { stream_nv12(); drone_close(); }
     vlog("session ended: %s", g_end);
     if (!g_exit) send_done(g_end);
@@ -481,6 +481,7 @@ int main(int argc, char **argv) {
     vlog("waiting for a PC (%d s)", FIRST_CLIENT_S);
     session();
     ready_remove();
+    if (!g_exit) bulk_drain(SEND_STALL_MS);
     bulk_close();
     if (g_log) fclose(g_log);
     /* DJI's client library keeps binder threads that outlive disconnect and touch its statics:

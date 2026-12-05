@@ -91,6 +91,7 @@ export class Reader {
   }
 
   private take(n: number): Uint8Array {
+    if (n === 0) return new Uint8Array(0);
     const first = this.chunks[0];
     let out: Uint8Array;
     if (first.length >= n) {
