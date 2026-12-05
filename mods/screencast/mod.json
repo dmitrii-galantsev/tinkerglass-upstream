@@ -32,7 +32,7 @@
   "config": {
     "net": { "type": "enum", "label": "Network", "default": "off", "options": ["off", "ap", "join"], "live": true, "help": "off: USB only. ap: the goggles host a Wi-Fi hotspot (192.168.4.1) that the PC joins. join: the goggles join the network below. The menu entry reads this when it starts." },
     "wifi_ssid": { "type": "string", "label": "Wi-Fi name", "default": "tinkerglass", "live": true, "help": "ap: the hotspot's name. join: the network to join. 1 to 32 bytes, no quotes or backslashes." },
-    "wifi_psk": { "type": "string", "label": "Wi-Fi password", "default": "tinkerglass", "live": true, "help": "8 to 63 ASCII characters, no quotes or backslashes; empty is an open network. The default is public: change it." },
+    "wifi_psk": { "type": "string", "label": "Wi-Fi password", "default": "tinkerglass", "live": true, "secret": true, "help": "8 to 63 ASCII characters, no quotes or backslashes; empty is an open network. The default is public: change it." },
     "wifi_channel": { "type": "int", "label": "Hotspot channel", "default": 6, "min": 1, "max": 13, "step": 1, "live": true, "help": "ap only, 2.4 GHz." },
     "wifi_port": { "type": "string", "label": "Stream port", "default": "47800", "live": true, "help": "TCP port of the stream, 1 to 65535." },
     "wifi_discovery": { "type": "bool", "label": "Answer discovery", "default": true, "live": true, "help": "Answers the PC's UDP discovery request so tg screencast finds the goggles." },

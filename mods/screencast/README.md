@@ -100,16 +100,38 @@ them rather than a fake one.
 
 ## Over Wi-Fi
 
-Settings → Screen Cast → Network (`net`): `off` (USB only, the default), `ap` or `join`. The
-menu entry reads it when it starts: with `ap` or `join` the bridge brings Wi-Fi up first and serves
-the same protocol as over USB (the wire format below, no new records) on TCP port `wifi_port`
-(47800) instead of the USB interface. Choosing the menu entry again stops it. `tg screencast`
-always starts the bridge for USB (`usb`), whatever `net` says.
+Network (`net`): `off` (USB only, the default), `ap` or `join`. The menu entry reads it when it
+starts: with `ap` or `join` the bridge brings Wi-Fi up first and serves the same protocol as over
+USB (the wire format below, no new records) on TCP port `wifi_port` (47800) instead of the USB
+interface. Choosing the menu entry again stops it. `tg screencast` without `--host` or
+`--discover` always starts the bridge for USB (`usb`), whatever `net` says.
+
+Set it in the web app (the Screen Cast panel's Wi-Fi section) or with `tg screencast wifi`; the
+goggles' Settings → Screen Cast has the network, channel and discovery, not the name or password.
+`tg config screencast` hides the password unless `--show-secrets`.
+
+```sh
+tg screencast wifi                                  # show it (the password only with --show-psk)
+tg screencast wifi --mode=ap --psk='a long passphrase' --channel=11
+tg screencast wifi --mode=join --ssid=home --psk='…'   # --psk= for an open network
+tg screencast wifi --mode=off                       # USB only again
+# then More → Screen Cast on the goggles, and on the PC:
+tg screencast --host=192.168.4.1                    # ap, once the PC has joined the hotspot
+tg screencast --discover                            # ap or join: finds the goggles
+```
+
+Both check the name and password as the bridge does ([web/settings.ts](web/settings.ts), tested in
+`test/settings.test.ts`) and save nothing it would refuse. The panel warns while the hotspot has
+the default password, and shows the address and the line to run. A web page cannot play the
+Wi-Fi stream (a browser opens no raw TCP or UDP connections): `tg screencast` receives it (ffplay,
+`--tcp` for OBS, `--out` to record); the panel's own viewer always uses USB. A password given as
+`--psk=` stays in the shell's history.
 
 - **ap**: the goggles host a WPA2 hotspot `wifi_ssid` (default `tinkerglass`, password
   `wifi_psk`, default `tinkerglass`), 2.4 GHz channel `wifi_channel` (1 to 13, default 6, Wi-Fi 4),
   address 192.168.4.1/24, DHCP 192.168.4.50 to .150 from dnsmasq. No default gateway is handed out,
-  so the PC keeps its own internet route. Join the network from the PC, then `tg screencast`.
+  so the PC keeps its own internet route. Join the network from the PC, then
+  `tg screencast --host=192.168.4.1`.
 - **join**: the goggles join the network `wifi_ssid` (2.4 or 5 GHz; the radio scans both, validated on 5 GHz) with `wifi_psk` (empty: open) and
   take an address by DHCP (busybox udhcpc, no default route is added).
 - **Discovery**: while it runs the bridge answers a UDP datagram `TGD?` on `wifi_discovery_port`

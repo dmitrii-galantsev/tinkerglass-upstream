@@ -24,6 +24,7 @@ export function parseArgs(argv: string[]): Args {
   }
   let cmd = pos.shift() ?? "help";
   if (cmd === "dev") cmd = pos.length ? `${DEV}${pos.shift()}` : "help";
+  else if (pos.length && commands[`${cmd} ${pos[0]}`]) cmd = `${cmd} ${pos.shift()}`;   // tg screencast wifi
   return { cmd, pos, flags, json: flags.has("json") };
 }
 

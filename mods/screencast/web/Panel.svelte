@@ -1,6 +1,13 @@
+<script module lang="ts">
+  import { KEY } from "./settings.ts";
+  /** The settings this panel shows itself (its Wi-Fi section); the mod card's form leaves them out. */
+  export const handles: string[] = Object.values(KEY);
+</script>
+
 <script lang="ts">
   // Screen Cast panel: the goggles' liveview or the drone's camera on this page, over the USB video
-  // interface. The bridge is started through the control link; no ADB involved.
+  // interface (the bridge is started through the control link; no ADB involved), and the Wi-Fi
+  // settings for casting to `tg screencast` from the goggles' menu.
   import { onDestroy, onMount } from "svelte";
   import { app } from "#web/app.svelte.ts";
   import Message from "#web/components/Message.svelte";
@@ -8,6 +15,7 @@
   import { startCast, type Cast } from "./cast.ts";
   import type { AccessUnit } from "./h264.ts";
   import CastHealth from "./CastHealth.svelte";
+  import Wifi from "./Wifi.svelte";
   import { Health, type Snapshot } from "./health.ts";
   import { canDecodeH264, H264_UNSUPPORTED, H264Player } from "./player.ts";
   import { nv12Size, nv12ToRgba } from "./nv12.ts";
@@ -159,10 +167,12 @@
   {#if note}<div class="small muted"><Message text={note} /></div>{/if}
 </div>
 {/if}
+<Wifi />
 
 <style>
   .tight { gap: 8px; }
-  label { display: inline-flex; gap: 6px; align-items: center; }
+  label { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+  select { min-width: 0; width: 100%; }
   .hidden { display: none; }
   canvas { max-width: 100%; height: auto; border: 1px solid var(--line, #333); border-radius: 6px; background: #000; }
 </style>

@@ -111,8 +111,10 @@ export async function demo(name: string) {
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
       app.status = s; app.screen = "overview"; break;
     }
-    case "cast": {
-      // Screen Cast playing a recording of the liveview (a `tg screencast --out` file served as /demo-liveview.h264)
+    case "cast":
+    case "cast-join": {
+      // Screen Cast playing a recording of the liveview (a `tg screencast --out` file served as
+      // /demo-liveview.h264); its Wi-Fi settings: the hotspot with the public password, or a joined network
       connect();
       const s = status();
       const cast = app.bundle?.meta.mods.find((m) => m.manifest.id === "screencast");
@@ -120,6 +122,15 @@ export async function demo(name: string) {
       app.status = s; app.screen = "overview";
       app.usb = {} as USBDevice;
       app.link = { launch: async () => ({ pid: 0 }) } as unknown as typeof app.link;
+      const config: Record<string, Record<string, string>> = {
+        screencast: name.startsWith("cast-join") ? { net: "join", wifi_ssid: "home", wifi_psk: "correct horse" } : { net: "ap" },
+      };
+      const g = app.g!;
+      g.getConfig = async (mod) => ({ ...config[mod] });
+      g.setConfig = async (mod, values) => {
+        config[mod] = { ...config[mod], ...values };
+        return { config: { ...config[mod] }, reload: false };
+      };
       const units = accessUnits(new Uint8Array(await (await fetch("/demo-liveview.h264")).arrayBuffer()));
       seam.video = async () => replayInterface(units, { fps: 30 });
       break;

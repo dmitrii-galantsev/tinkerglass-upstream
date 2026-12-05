@@ -1,12 +1,15 @@
+// `tg screencast`: a Screen Cast session (mods/screencast/web/cast.ts) over USB or TCP, its
+// frames written to ffplay, stdout, a file or local TCP clients.
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { Writable } from "node:stream";
 import { device } from "../../core/src/contract.ts";
 import { Role, type Pipe } from "../../core/src/link.ts";
-import { discover, DISCOVERY_PORT } from "./discover.ts";
+import { discover, DISCOVERY_PORT, type Endpoint } from "./discover.ts";
 import { startCast, type Cast } from "../../../mods/screencast/web/cast.ts";
 import { Health, healthLine } from "../../../mods/screencast/web/health.ts";
+import { DEFAULTS } from "../../../mods/screencast/web/settings.ts";
 import { PIXFMT, type Info, type Want } from "../../../mods/screencast/web/wire.ts";
 
 export interface ScreencastOpts {
@@ -19,19 +22,23 @@ export interface ScreencastOpts {
   log: (s: string) => void;
 }
 
-export const BRIDGE_PORT = 47800;
 const CONNECT_MS = 5000;
+/** Received bytes not yet read that pause the socket; it resumes at half. */
 const QUEUE_HIGH = 4 << 20;
-
-export interface Endpoint { host: string; port: number }
+/** What a sink may hold unwritten before frames are dropped. */
+const BACKLOG_BYTES = 8 << 20;
+/** A local TCP client this far behind is dropped. */
+const CLIENT_BACKLOG_BYTES = 8 << 20;
+const HEALTH_EVERY_MS = 5000;
 
 export function parseEndpoint(s: string): Endpoint {
   const m = /^([^:\s]+)(?::(\d+))?$/.exec(s);
-  const port = m?.[2] === undefined ? BRIDGE_PORT : Number(m[2]);
+  const port = m?.[2] === undefined ? DEFAULTS.port : Number(m[2]);
   if (!m || port < 1 || port > 65535) throw new Error(`--host must be HOST or HOST:PORT (port 1..65535), not "${s}"`);
   return { host: m[1], port };
 }
 
+/** A TCP connection as the byte pipe startCast reads and writes. */
 export function socketPipe(sock: Socket): Pipe {
   const queue: Uint8Array[] = [];
   let queued = 0;
@@ -55,14 +62,20 @@ export function socketPipe(sock: Socket): Pipe {
     queued += bytes.length;
     if (queued > QUEUE_HIGH) sock.pause();
   });
-  sock.on("error", (e) => lose(e));
+  sock.on("error", lose);
   sock.on("end", () => lose(new Error("the bridge closed the connection")));
   sock.on("close", () => lose(new Error("connection closed")));
   return {
     async send(data) {
       if (lost || sock.destroyed) throw lost ?? new Error("connection closed");
-      if (!sock.write(data)) await new Promise<void>((ok, fail) => {
-        const done = () => { sock.off("drain", done); sock.off("close", done); lost ? fail(lost) : ok(); };
+      if (sock.write(data)) return;
+      await new Promise<void>((ok, fail) => {
+        const done = () => {
+          sock.off("drain", done);
+          sock.off("close", done);
+          if (lost) fail(lost);
+          else ok();
+        };
         sock.once("drain", done);
         sock.once("close", done);
       });
@@ -87,7 +100,7 @@ export function socketPipe(sock: Socket): Pipe {
   };
 }
 
-async function connectBridge(e: Endpoint): Promise<Socket> {
+function connectBridge(e: Endpoint): Promise<Socket> {
   return new Promise<Socket>((ok, fail) => {
     const sock = connect({ host: e.host, port: e.port });
     const t = setTimeout(() => { sock.destroy(); fail(new Error(`${e.host}:${e.port}: no answer within ${CONNECT_MS / 1000} s`)); }, CONNECT_MS);
@@ -102,67 +115,12 @@ async function connectBridge(e: Endpoint): Promise<Socket> {
   });
 }
 
-async function endpoint(o: ScreencastOpts): Promise<Endpoint> {
-  if (o.host) return parseEndpoint(o.host);
-  const found = await discover();
-  if (!found) throw new Error(`no Screen Cast bridge answered discovery on UDP ${DISCOVERY_PORT} (start Screen Cast on the goggles with Wi-Fi net=ap or net=join, and join the same network)`);
-  return found;
-}
-
-/** What a sink may hold unwritten before frames are dropped. */
-const BACKLOG_BYTES = 8 << 20;
-
-interface Sink { stream: Writable; close: () => void }
-
-/** How ffmpeg reads this stream. */
-function input(info: Info): string[] {
-  if (info.pixfmt === PIXFMT.NV12) return ["-f", "rawvideo", "-pixel_format", "nv12", "-video_size", `${info.w}x${info.h}`, "-framerate", String(info.fps)];
-  return ["-f", "h264", "-framerate", String(info.fps)];
-}
-
-function tcpSink(port: number, info: Info, log: (s: string) => void, fail: (why: string) => void): Sink {
-  const clients = new Set<Socket>();
-  const SLOW = 8 << 20;                 // a client this far behind is dropped
-  const server = createServer((s) => {
-    s.setNoDelay(true);
-    clients.add(s);
-    s.on("error", () => clients.delete(s));
-    s.on("close", () => clients.delete(s));
-  });
-  server.on("error", (e) => fail(`TCP port ${port}: ${e.message}`));
-  server.listen(port, "127.0.0.1", () => log(`listening on 127.0.0.1:${port}; watch with: ffplay ${input(info).join(" ")} tcp://127.0.0.1:${port}`));
-  const stream = new Writable({
-    write(chunk: Uint8Array, _enc: string, done: () => void) {
-      for (const s of clients) {
-        if (s.writableLength > SLOW) { log("dropping a slow TCP client"); s.destroy(); clients.delete(s); }
-        else s.write(chunk);
-      }
-      done();
-    },
-  });
-  return { stream, close: () => { for (const s of clients) s.destroy(); server.close(); } };
-}
-
-function makeSink(o: ScreencastOpts, info: Info, fail: (why: string) => void): Sink {
-  if (o.sink === "stdout") {
-    process.stdout.on("error", (e) => fail(`stdout: ${e.message}`));
-    return { stream: process.stdout, close: () => {} };
-  }
-  if (o.sink === "file") {
-    const ws = createWriteStream(o.file!);
-    ws.on("error", (e) => fail(`${o.file}: ${e.message}`));
-    o.log(`writing to ${o.file}; play it with: ffplay ${input(info).join(" ")} ${o.file}`);
-    return { stream: ws, close: () => ws.end() };
-  }
-  if (o.sink === "tcp") return tcpSink(o.port ?? 7878, info, o.log, fail);
-  // a live source: no probing delay, no buffering
-  const live = info.pixfmt === PIXFMT.H264 ? ["-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32768"] : [];
-  const child = spawn("ffplay", ["-loglevel", "warning", ...live, ...input(info), "-i", "-", "-window_title", `goggles ${info.w}x${info.h}`],
-    { stdio: ["pipe", "inherit", "inherit"] });
-  child.on("error", (e) => fail(`ffplay: ${e.message} (install ffmpeg, or use --out)`));
-  child.on("exit", () => fail("ffplay closed"));
-  child.stdin.on("error", () => {});
-  return { stream: child.stdin, close: () => child.kill("SIGTERM") };
+/** The bridge over Wi-Fi: at --host, or the first one that answers discovery. */
+async function openBridge(o: ScreencastOpts): Promise<Pipe> {
+  const e = o.host ? parseEndpoint(o.host) : await discover();
+  if (!e) throw new Error(`no Screen Cast bridge answered discovery on UDP ${DISCOVERY_PORT} (start Screen Cast on the goggles with Wi-Fi net=ap or net=join, and join the same network)`);
+  o.log(`connecting to ${e.host}:${e.port}`);
+  return socketPipe(await connectBridge(e));
 }
 
 async function goggles(): Promise<USBDevice> {
@@ -174,17 +132,69 @@ async function goggles(): Promise<USBDevice> {
   return dev;
 }
 
+interface Sink { stream: Writable; close: () => void }
+
+/** How ffmpeg reads this stream. */
+function input(info: Info): string[] {
+  if (info.pixfmt === PIXFMT.NV12) return ["-f", "rawvideo", "-pixel_format", "nv12", "-video_size", `${info.w}x${info.h}`, "-framerate", String(info.fps)];
+  return ["-f", "h264", "-framerate", String(info.fps)];
+}
+
+function tcpSink(port: number, info: Info, log: (s: string) => void, fail: (why: string) => void): Sink {
+  const clients = new Set<Socket>();
+  const server = createServer((s) => {
+    s.setNoDelay(true);
+    clients.add(s);
+    s.on("error", () => clients.delete(s));
+    s.on("close", () => clients.delete(s));
+  });
+  server.on("error", (e) => fail(`TCP port ${port}: ${e.message}`));
+  server.listen(port, "127.0.0.1", () => log(`listening on 127.0.0.1:${port}; watch with: ffplay ${input(info).join(" ")} tcp://127.0.0.1:${port}`));
+  const stream = new Writable({
+    write(chunk: Uint8Array, _enc: string, done: () => void) {
+      for (const s of clients) {
+        if (s.writableLength > CLIENT_BACKLOG_BYTES) { log("dropping a slow TCP client"); s.destroy(); clients.delete(s); }
+        else s.write(chunk);
+      }
+      done();
+    },
+  });
+  return { stream, close: () => { for (const s of clients) s.destroy(); server.close(); } };
+}
+
+function makeSink(o: ScreencastOpts, info: Info, fail: (why: string) => void): Sink {
+  switch (o.sink) {
+    case "stdout":
+      process.stdout.on("error", (e) => fail(`stdout: ${e.message}`));
+      return { stream: process.stdout, close: () => {} };
+    case "file": {
+      const ws = createWriteStream(o.file!);
+      ws.on("error", (e) => fail(`${o.file}: ${e.message}`));
+      o.log(`writing to ${o.file}; play it with: ffplay ${input(info).join(" ")} ${o.file}`);
+      return { stream: ws, close: () => ws.end() };
+    }
+    case "tcp":
+      return tcpSink(o.port ?? 7878, info, o.log, fail);
+    case "ffplay": {
+      // a live source: no probing delay, no buffering
+      const live = info.pixfmt === PIXFMT.H264 ? ["-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32768"] : [];
+      const child = spawn("ffplay", ["-loglevel", "warning", ...live, ...input(info), "-i", "-", "-window_title", `goggles ${info.w}x${info.h}`],
+        { stdio: ["pipe", "inherit", "inherit"] });
+      child.on("error", (e) => fail(`ffplay: ${e.message} (install ffmpeg, or use --out)`));
+      child.on("exit", () => fail("ffplay closed"));
+      child.stdin.on("error", () => {});
+      return { stream: child.stdin, close: () => child.kill("SIGTERM") };
+    }
+  }
+}
+
+/** Casts until the session ends; resolves with why it ended. */
 export async function screencast(o: ScreencastOpts): Promise<string> {
   const networked = !!o.host || !!o.discover;
-  const usb = networked ? null : await goggles();
-  let pipe: Pipe | undefined;
-  if (networked) {
-    const ep = await endpoint(o);
-    o.log(`connecting to ${ep.host}:${ep.port}`);
-    pipe = socketPipe(await connectBridge(ep));
-  }
-  let sink: Sink | null = null;
+  const usb = networked ? undefined : await goggles();
+  const pipe = networked ? await openBridge(o) : undefined;
   const health = new Health(false);
+  const out: { sink?: Sink } = {};       // made at the first frame, when its format is known
   let cast: Cast | undefined;
   let failure = "";
   const fail = (why: string) => { failure ||= why; void cast?.stop(failure); };
@@ -192,9 +202,9 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
   let dropping = false;
   try {
     cast = await startCast({
-      usb: usb ?? undefined, pipe, role: Role.CLI, client: "tg screencast", want: o.want, onLog: o.log, health,
+      usb, pipe, role: Role.CLI, client: "tg screencast", want: o.want, onLog: o.log, health,
       onFrame: (data, info, _pts, au) => {
-        const s = (sink ??= makeSink(o, info, fail)).stream;
+        const s = (out.sink ??= makeSink(o, info, fail)).stream;
         if (dropping && s.writableLength <= BACKLOG_BYTES / 2 && (!au || au.key)) dropping = false;
         if (!dropping && s.writableLength > BACKLOG_BYTES) { dropping = true; o.log("the sink is too slow: dropping frames"); }
         if (!dropping) s.write(data);
@@ -205,19 +215,21 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
     await pipe?.close().catch(() => {});
     throw e;
   }
-  if (failure) void cast.stop(failure);
-  const report = setInterval(() => { if (o.sink !== "stdout") o.log(healthLine(health.snapshot())); }, 5000);
-  const { info } = cast;
+  const running = cast;
+  if (failure) void running.stop(failure);
+  const { info } = running;
   o.log(info.pixfmt === PIXFMT.NV12 ? `casting the drone's picture, NV12 ${info.w}x${info.h} at up to ${info.fps} fps`
     : `casting the liveview stream, H.264 ${info.w}x${info.h}`);
-  const interrupt = () => void cast.stop("stopped here");
+  // with --stdout the frames own stdout and the health lines would only add noise on stderr
+  const report = o.sink === "stdout" ? undefined : setInterval(() => o.log(healthLine(health.snapshot())), HEALTH_EVERY_MS);
+  const interrupt = () => void running.stop("stopped here");
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
-  const why = await cast.ended;
+  const why = await running.ended;
   clearInterval(report);
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
-  (sink as Sink | null)?.close();
+  out.sink?.close();
   await usb?.close().catch(() => {});
   return why;
 }
