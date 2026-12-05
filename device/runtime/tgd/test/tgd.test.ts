@@ -4,17 +4,17 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHolder, buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, makeFakeRoot } from "./hostbuild.ts";
+import { describeLeftovers, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 
-const { after, before, describe, test } = linuxC;
+const { after, afterEach, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const BIN_DIR = mkdtempSync(join(tmpdir(), "tgd-bin-"));
+const BIN_DIR = tmpDir("tgd-bin-");
 const TGD = join(BIN_DIR, "tgd");
 
 before(() => buildHostTgd(REPO, TGD));
@@ -22,8 +22,32 @@ after(() => rmSync(BIN_DIR, { recursive: true, force: true }));
 
 // ---- fixtures ----------------------------------------------------------------
 
+const roots: string[] = [];
+const sessions: ChildProcess[] = [];
+
+/** After each test its sessions are stopped as init would stop them: `tgd stop` for each root
+ *  (boot and start detach, so a session outlives the tgd the test spawned), SIGTERM and then
+ *  SIGKILL after 5 s for the tgds it spawned. What is still alive after that (a UI orphaned by a
+ *  tgd the test killed, a forgotten helper) is killed and fails the test, naming it; a test that
+ *  orphans on purpose reaps in its own body. */
+afterEach(async () => {
+  const dirs = roots.splice(0);
+  for (const dir of dirs) spawnSync(TGD, ["stop"], { env: fakeEnv(dir), timeout: 10000 });
+  for (const c of sessions.splice(0)) {
+    if (c.exitCode !== null || c.signalCode !== null) continue;
+    c.kill("SIGTERM");
+    const gone = await Promise.race([exited(c).then(() => true), sleep(5000).then(() => false)]);
+    if (!gone) { c.kill("SIGKILL"); await exited(c); }
+  }
+  const end = Date.now() + 3000;   // a stopping session needs a moment to wind down
+  while (Date.now() < end && dirs.some((dir) => leftovers(dir).length > 0)) await sleep(50);
+  const left = dirs.flatMap((dir) => reap(dir));
+  if (left.length > 0) assert.fail(`left running by the test:\n  ${describeLeftovers(left)}`);
+});
+
 function makeRoot(): Root {
-  const dir = mkdtempSync(join(tmpdir(), "tgd-root-"));
+  const dir = tmpDir("tgd-root-");
+  roots.push(dir);
   makeFakeRoot(dir);
   return { dir, env: fakeEnv(dir) };
 }
@@ -91,7 +115,9 @@ async function until(f: () => boolean, ms = 8000) {
 }
 
 function session(r: Root, mode: "boot" | "start"): ChildProcess {
-  return spawn(TGD, [mode], { env: r.env, stdio: "ignore" });
+  const c = spawn(TGD, [mode], { env: r.env, stdio: "ignore" });
+  sessions.push(c);
+  return c;
 }
 
 const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
@@ -1009,6 +1035,7 @@ describe("boot", () => {
     await until(() => read(r, "ui.log").includes("start"));
     c.kill("SIGKILL");   // like losing power: no cleanup at all
     await exited(c);
+    assert.ok(reap(r.dir).length > 0, "the UI outlives its killed tgd (and is killed here)");
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
   });
 

@@ -5,19 +5,19 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
 import { Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, Role, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
+import { tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const BIN = mkdtempSync(join(tmpdir(), "link-bin-"));
+const BIN = tmpDir("link-bin-");
 const LINK = join(BIN, "tinkerglass_link");
 // the apps: our own programs, compiled here. Not copies of sleep/true: where coreutils is one
 // multi-call binary (uutils, Ubuntu 26.04) a copy named "app" is neither.
@@ -69,7 +69,7 @@ const SETTINGS = [
 ];
 
 function makeRoot(): Root {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "link-")));
+  const dir = realpathSync(tmpDir("link-"));
   const version = join(dir, "vendor/tinkerglass/v1-test");
   const run = join(dir, "data/vendor/tinkerglass/run");
   for (const d of ["menu", "link", "demo", "quick"]) mkdirSync(join(run, d), { recursive: true });
