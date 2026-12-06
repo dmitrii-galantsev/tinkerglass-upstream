@@ -1,6 +1,6 @@
 # Screen Cast
 
-The drone's video on a PC, over USB, from one of two sources:
+The drone's video on a PC, over USB or the network (Wi-Fi, through the Network mod), from one of two sources:
 
 - **liveview** (default): the stream the goggles already encode for the phone app: the drone's
   video composited with the OSD, H.264 1920x1080, taken from DJI's media data service and
@@ -52,8 +52,8 @@ The PC sends its choices in its HELO; the goggles keep no settings for this mod.
 
 Every second the bridge sends a `STAT` record (frames the source made, sent and dropped, queue
 depth, bytes, smallest and largest frame, key frames, mean delay from a frame's stamp to the end
-of its USB write, longest USB write). The PC adds what only it knows: frames received and shown,
-Mbit/s of video and of all USB reads, frame sizes, key-frame interval, frames its decoder
+of its write to USB or TCP, longest write). The PC adds what only it knows: frames received and shown,
+Mbit/s of video and of all reads, frame sizes, key-frame interval, frames its decoder
 skipped, the decoder queue, and a latency estimate (the bridge's stamp to the picture on the
 page; the offset between the two clocks comes from PING/PONG round trips, the shortest one
 wins; the encoder's own delay and the display's are not included). The panel shows it with two
@@ -97,6 +97,43 @@ them rather than a fake one.
   frame's format, size, strides and plane count to the bridge log. The session ends with the
   reason on a missing library or symbol, an unavailable channel, no frame (no link), a changed
   frame size, or the service dying.
+
+## Over the network
+
+The link is the [Network mod](../network/README.md)'s (Screen Cast requires it). When its link is
+up, or its mode is `ap` or `join`, the menu entry asks it for the link (`network up`, which waits
+for the address) and serves the same protocol as over USB (the wire format below, no new records)
+on TCP port `port` (47800) instead of the USB interface. Choosing the menu entry again stops the
+bridge; it takes the link down only when it brought it up. `tg screencast` without `--host` or
+`--discover` always starts the bridge for USB (`usb`).
+
+```sh
+tg network --mode=ap --psk='a long passphrase'     # or --mode=join --ssid=home --psk='…'
+# then More → Screen Cast on the goggles, and on the PC:
+tg screencast --host=192.168.4.1                    # ap, once the PC has joined the hotspot
+tg screencast --discover                            # ap or join: finds the goggles
+```
+
+A web page cannot play the network stream (a browser opens no raw TCP or UDP connections):
+`tg screencast` receives it (ffplay, `--tcp` for OBS, `--out` to record); the panel's own viewer
+always uses USB.
+
+- **Discovery**: while it runs the bridge answers a UDP datagram `TGD?` on `discovery_port`
+  (47801, `discovery`) with `TGD! <ipv4> <port>\n`, the address of the interface the request
+  arrived on. The PC sends it to each interface's directed broadcast and to 192.168.4.1, every
+  250 ms. In `join` mode the goggles' Wi-Fi chip (Unisoc `sprdwl`) sleeps between frames
+  addressed to it and then drops broadcasts (`iw ... set power_save off` does not change that; on
+  hardware an idle bridge received nothing for over a minute while unicast still worked). So after
+  1 s without an answer the PC sends the request to each address of its networks of up to 1024
+  addresses (/22), nearest to its own first, 160 a second; a frame to the goggles' own address
+  wakes the chip. That takes up to about 9 s on a /22; `--host=ADDRESS` skips it.
+- **Raw NV12 is limited**: 720x540 at 30 fps is about 125 Mbit/s, which Wi-Fi 4 does not carry.
+  Over the network the bridge refuses `--scale=1` and `--scale=2` with "NV12 over the network
+  needs --scale=4" (360x270, about 31 Mbit/s). The H.264 liveview (20 Mbit/s at most) is the default.
+- **Security**: the stream has no authentication or encryption: anyone on the network can watch.
+  Change the hotspot's default password, or use `join` on a network you trust.
+- Host tests: `test/net.test.ts` (discovery and the listener), `test/net_client.test.ts` (the PC
+  side), `test/net_ask.test.ts` (asking the Network mod for the link, against its program).
 
 ## Wire format
 
