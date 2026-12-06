@@ -23,6 +23,7 @@ import { build, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
+import { screencast } from "./screencast.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
@@ -497,6 +498,38 @@ register("doctor", {
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
     } else add("goggles", false, "no ADB device (./tg adb)");
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
+    return 0;
+  },
+});
+
+register("screencast", {
+  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, USB video interface)",
+  usage: "tg screencast [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]",
+  run: async (a, out) => {
+    const num = (k: string, ok: (n: number) => boolean, what: string) => {
+      const v = flagStr(a, k);
+      if (v === undefined) return undefined;
+      const n = Number(v);
+      if (!Number.isInteger(n) || !ok(n)) throw new Error(`--${k} must be ${what}`);
+      return n;
+    };
+    const scale = num("scale", (n) => device.limits.screencap_scales.includes(n), device.limits.screencap_scales.join(", ")) as 1 | 2 | 4 | undefined;
+    const fps = num("fps", (n) => n >= 1 && n <= device.limits.screencast_fps_max, `1..${device.limits.screencast_fps_max}`);
+    // the liveview unless a drone option (size, rate) asks for the drone's picture
+    const source = flagStr(a, "source") ?? (scale !== undefined || fps !== undefined ? "drone" : "liveview");
+    if (source !== "liveview" && source !== "drone") throw new Error("--source must be liveview or drone");
+    if (source === "liveview" && (scale !== undefined || fps !== undefined))
+      throw new Error("--source=liveview is H.264 at the size and rate the goggles encode it: no --scale or --fps");
+    const format = source === "drone" ? "nv12" : "h264";
+    const tcp = a.flags.get("tcp");
+    const port = typeof tcp === "string" ? num("tcp", (n) => n >= 1 && n <= 65535, "a port (1..65535)") : undefined;
+    const file = flagStr(a, "out");
+    const sink = tcp !== undefined ? "tcp" : file ? "file" : a.flags.has("stdout") ? "stdout" : "ffplay";
+    // with --stdout the frames own stdout: say everything else on stderr
+    const log = sink === "stdout" ? (s: string) => void process.stderr.write(`${s}\n`) : progress(a, out);
+    const why = await screencast({ want: { format, scale, fps }, sink, file, port, log });
+    if (sink === "stdout") log(`screen cast ended: ${why}`);
+    else out(`screen cast ended: ${why}`, { ok: true, ended: why });
     return 0;
   },
 });
