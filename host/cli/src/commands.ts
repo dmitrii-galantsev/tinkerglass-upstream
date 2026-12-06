@@ -19,11 +19,13 @@ import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
-import { build, findNdk, ndkMissing } from "./build.ts";
+import { build, discoverMods, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
+import { NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
+import { fromConfig, toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
@@ -359,25 +361,37 @@ register("start", {
   },
 });
 
+/** Show a mod's settings, or change some through the goggles' one writer (`tgd config set`:
+ *  checked against the installed schema); a change that is not live reloads the session. */
+async function config(a: Args, out: Out, mod: string, values: Record<string, string>) {
+  const dev = await connectDevice(serial(a));
+  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
+  const r = await setConfig(dev, mod, values);
+  if (r.reload) {
+    const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
+  }
+  return r;
+}
+
 register("config", {
-  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods)",
-  usage: "tg config <mod> [key=value ...] [--permissive]",
+  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods); passwords show only with --show-secrets",
+  usage: "tg config <mod> [key=value ...] [--show-secrets] [--permissive]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
     if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
-    const dev = await connectDevice(serial(a));
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
       if (i < 1) throw new Error(`expected key=value, got ${s}`);
       values[s.slice(0, i)] = s.slice(i + 1);
     }
-    const r = sets.length ? await setConfig(dev, mod, values) : { config: await getConfig(dev, mod), reload: false };
-    if (r.reload) {
-      const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
-      if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
-    }
-    out(Object.entries(r.config).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: r.config, reload: r.reload });
+    const r = await config(a, out, mod, values);
+    const fields = discoverMods(ROOT).find((m) => m.manifest.id === mod)?.manifest.config ?? {};
+    const hidden = a.flags.has("show-secrets") ? [] : Object.keys(r.config).filter((k) => fields[k]?.secret);
+    const shown = Object.fromEntries(Object.entries(r.config).filter(([k]) => !hidden.includes(k)));
+    const text = Object.entries(r.config).map(([k, v]) => `${k}=${hidden.includes(k) ? "(hidden: --show-secrets shows it)" : v}`);
+    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload });
     return 0;
   },
 });
@@ -530,6 +544,18 @@ register("screencast", {
     const why = await screencast({ want: { format, scale, fps }, sink, file, port, log });
     if (sink === "stdout") log(`screen cast ended: ${why}`);
     else out(`screen cast ended: ${why}`, { ok: true, ended: why });
+    return 0;
+  },
+});
+
+register("network", {
+  summary: "show or change the network mod's settings (off; ap: the goggles' own Wi-Fi hotspot; join: they join your Wi-Fi network), checked as the goggles' network program checks them, saved like tg config; the password shows only with --show-psk. More → Network on the goggles turns it on and off",
+  usage: NETWORK_USAGE,
+  run: async (a, out) => {
+    const r = await config(a, out, "network", toConfig(networkChanges(a.flags)));
+    const n = fromConfig(r.config);
+    const show = a.flags.has("show-psk");
+    out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
     return 0;
   },
 });
