@@ -144,6 +144,7 @@ Hardware results are on fw 01.00.1600.
 | OSD fonts (`osd_fonts`): glyphs of the goggles' four OSD text faces from an atlas (`goggles_font`) | bundled atlases **validated on hardware** as a separate library (DJI's spacing kept, icons and other fonts untouched, `dji` serves nothing); atlas checks host-tested (`mods/osd_fonts/test`); upload from the app and both parts active in one UI **not yet validated** on hardware |
 | Sounds mod (sets, live setting with preview, volume slider) | **validated on hardware**; loudness per volume step not yet judged by ear |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
+| Video-interface lock shared by PC Display and Screen Cast | host-tested (`device/lib/usbvideo/test`); **not yet validated** on hardware |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
 | Hub socket under enforcing | expected from the policy; **not yet validated** on hardware. Clients started from the ADB shell (`su`) can't connect under enforcing |
 | PC Display head tracking through the hub | host-tested (`mods/pcdisplay/test`); **not yet validated** on hardware |

@@ -59,6 +59,7 @@
     "ui_busy": "display/ui_busy",
     "screencap_req": "display/screencap.req",
     "screencap": "display/screencap.bgra",
+    "video_lock": "video.lock",
     "launch_req": "menu/launch.req",
     "popup": "display/popup",
     "popup_lock": "display/popup.lock",

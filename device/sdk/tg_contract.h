@@ -60,6 +60,7 @@
 #define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
+#define TG_FILE_VIDEO_LOCK "video.lock"
 #define TG_FILE_LAUNCH_REQ "menu/launch.req"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
