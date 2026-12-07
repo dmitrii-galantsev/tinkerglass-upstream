@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { livePanels } from "../src/panel-dev.ts";
+import { buildPanelHtml } from "../src/panel-build.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
