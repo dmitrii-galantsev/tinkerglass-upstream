@@ -148,10 +148,14 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
 | Marketplace installed-release metadata | **validated on hardware** with locally built fixture releases and synthetic GitHub metadata; the on-demand download path is **not yet validated** on hardware |
 | Marketplace installation and migration | host transaction tests and **validated on hardware** with locally built fixture archives and synthetic GitHub metadata; not tested against a real GitHub release |
+| CLI temporary marketplace plans and installs | preview and target-bound confirmation host-tested; **not yet validated** on hardware |
 | Marketplace plans from a local development bundle | platform extraction and selection host-tested; **not yet validated** on hardware |
 | Local mods upgraded to schema 3 | manifests and release/preview selection host-tested; **not yet validated** on hardware |
+| Local development temporary install with marketplace mods | **validated on hardware** with the former cache-based path; on-demand proxy downloads, explicitly selected releases and retained ZIP mods are host-tested but **not yet validated** on hardware |
 | Retaining panel-less local mods across temporary install plans | host-tested; **not yet validated** on hardware |
+| Local development temporary install replacing legacy mods | **validated on hardware**: previewed and twice applied all three local replacements, checked session health, undid the temporary install and restarted the original persistent installation |
 | Marketplace web panels | panel bridge host-tested; Background panel and PC Display encoding/relay browser-tested with mocked host and capture; USB backpressure and recovery host-tested; indexed local checkout and remote panel packaging host-tested; **not yet validated** on hardware, including screen capture and streaming |
+| Authenticated CLI mod downloads via environment credentials | mock-tested; **not yet validated** with a private GitHub repository |
 | Local ZIP mod install, retained files and panels | host-tested; **not yet validated** on goggles |
 | Proxy-backed marketplace and private browser downloads | host-tested; **not yet validated** with a real private repository, deployed HTTPS browser or hardware; proxy credentials make accessible releases available to every proxy user |
 | PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3; live capture-to-goggles streaming and head tracking under enforcing **not yet tested** |

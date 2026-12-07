@@ -156,11 +156,54 @@ requires the same nanopb generator as `./tg dev proto`.
 
 End any temporary install before previewing or applying a persistent installation, so the
 preview includes the underlying persistent mod set.
+
+`./tg mod fetch <URL>` downloads and
+validates a repository's latest stable release without installing it, adding it to the same
+`--proxy-dir` and `--proxy-config` select another cache/config). Credentials come from the
+environment. If that cache is in use, pass `--mod-proxy=<url>` to fetch through its running
+proxy instead. This registers the mod there.
+Proxy credentials come from its environment, not the client.
+
+`./tg mod list` refreshes and lists the local proxy's catalog; use `--mod-proxy=<url>` for a running
+proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
+the list with `--sort=downloads` or `--sort=stars`.
 Proxy credentials are configured on the proxy server, not in the browser. The proxy has no
 client authentication: anyone who can reach it can announce arbitrary repository paths, trigger metadata lookups and
 fetches for topic-tagged repositories using configured forge tokens, and list or download any cached private releases
 those tokens can read. Keep a token-enabled proxy on a trusted network; do not expose it publicly if
 private releases must remain private. See [proxy configuration](mod-proxy.md#configuration).
+
+`./tg mod installed` reads the current installed set and shows each mod's release source and
+digest, or marks it as legacy when no release metadata was indexed. Invalid or unreadable
+metadata is an error, not a legacy classification.
+
+Preview a complete marketplace selection without changing the goggles:
+
+```sh
+./tg dev build --core-only
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
+```
+
+Replace the example bundle name with the build output. URL arguments select the latest release;
+without a URL an installed mod stays pinned to its exact release and is downloaded by tag.
+`--updates` checks the latest release
+for every installed repository-sourced mod; it cannot be combined with URL or ZIP arguments.
+The web app also accepts ZIP files alongside repository URLs. ZIP mods are validated, and their
+unpacked device files, metadata and panel assets are installed on the goggles. Later plans and
+panels read those files from the goggles; no automatic update source is inferred. ZIPs may contain
+prereleases. Check the ZIP's origin: its contents are not publisher-authenticated.
+If a release
+is unavailable or incompatible, the preview fails rather than falling back to an older version.
+Each legacy mod must be explicitly
+removed or replaced by a repository URL or ZIP. The preview reports source changes, validates the whole
+selection and never installs it. To install, repeat the same arguments with `mod apply` and the full
+`--confirm=<digest>` printed by the preview. Add `--temporary` to both commands to try the
+selection until restart; temporary installs do not arm boot start. A changed installed set,
+platform, release, firmware, boot-start state or install target invalidates the confirmation.
 The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
 device-native mod code runs with device privileges.
 
