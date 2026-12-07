@@ -48,6 +48,7 @@
 #include "net.h"
 #include "net_ask.h"
 #include "tg_contract.h"
+#include "tg_status.h"
 
 #define FIRST_CLIENT_S TG_LIMIT_SCREENCAST_FIRST_CLIENT_S      /* a PC says HELO within this, else the interface goes back */
 #define TAKEOVER_S TG_LIMIT_SCREENCAST_TAKEOVER_S              /* an older Screen Cast bridge has this long to exit */
@@ -161,6 +162,25 @@ void vlog(const char *fmt, ...) {
         }
     }
     pthread_mutex_unlock(&g_log_mu);
+}
+
+/* Home's row and card, the LIVE footer and the pill (mod.json home, tg_status.h). Only the bridge process writes
+ * it and removes it on its way out; one that died leaves a dead pid in it, so Home shows the idle reading. */
+static char g_status[TG_HOME_STATUS_MAX];
+
+static void status_put(int tone, const char *value, const char *detail, const char *shortv, int viewers, const char *peers) {
+    static const char *const tones[] = { "grey", "green", "amber", "red", "blue" };
+    char text[TG_HOME_STATUS_MAX], count[12] = "-";
+    if (viewers > 0) snprintf(count, sizeof count, "%d", viewers);
+    int n = snprintf(text, sizeof text, "pid=%d\ntone=%s\nvalue=%s\ndetail=%s\nshort=%s\npill=cast %s %s\n%s", (int)getpid(),
+                     tones[tone], value, detail, shortv, tones[tone], count, peers);
+    if (n < 0 || (size_t)n >= sizeof text || !strcmp(text, g_status)) return;
+    if (tg_status_store(tmp_path(TG_HOME_STATUS), text) == 0) memcpy(g_status, text, (size_t)n + 1);
+    else vlog("cannot write the status: %s", strerror(errno));
+}
+
+static void status_remove(void) {
+    if (g_status[0]) unlink(tmp_path(TG_HOME_STATUS));
 }
 
 static void on_signal(int sig) { (void)sig; g_exit = 1; atomic_store(&g_stop, 1); }
@@ -544,7 +564,14 @@ static void session(const char *refuse) {
         send_done(why);
         return;
     }
-    if (g_kid_cast && g_slot >= 0) atomic_store(&g_kid_cast[g_slot], 1);
+    /* the slot holds the rate the PC gets, for the bridge's status */
+    if (g_kid_cast && g_slot >= 0) atomic_store(&g_kid_cast[g_slot], g_fps);
+    if (!g_net) {
+        char detail[TG_STATUS_TEXT], viewer[48];
+        snprintf(detail, sizeof detail, "1 watching  ·  %d fps", g_fps);
+        snprintf(viewer, sizeof viewer, "viewer=USB\t%d fps\n", g_fps);
+        status_put(TG_TONE_GREEN, "USB", detail, "Casting", 1, viewer);
+    }
     if (live) vlog("casting the liveview stream, H.264 %dx%d", TG_SCREEN_W, TG_SCREEN_H);
     else vlog("casting the drone's picture, NV12 %dx%d at up to %d fps", g_w, g_h, g_fps);
     if (live) { stream_h264(); liveview_close(); }
@@ -718,6 +745,7 @@ static int serve_usb(void) {
         bulk_close();
         return 1;
     }
+    status_put(TG_TONE_BLUE, "USB", "Waiting for a PC", "On", 0, "");
     vlog("waiting for a PC (%d s)", FIRST_CLIENT_S);
     session(NULL);
     ready_remove();
@@ -731,6 +759,7 @@ static int serve_usb(void) {
 static pid_t g_kid[MAX_KIDS];
 static int g_kid_busy[MAX_KIDS];
 static net_probe_t g_probe;   /* the running link check, if g_probe.pid */
+static char g_kid_addr[MAX_KIDS][INET_ADDRSTRLEN];
 
 /* how long a SIGKILLed session process gets to be collected before the bridge goes on without it */
 #define KILL_REAP_MS 500
@@ -747,6 +776,28 @@ static int kids_casting(void) {
     int n = 0;
     for (int i = 0; i < MAX_KIDS; i++) n += g_kid[i] && (!g_kid_cast || atomic_load(&g_kid_cast[i]));
     return n;
+}
+
+/* the bridge's status while it serves the network */
+static void status_net(const char *ip, int port) {
+    char peers[TG_HOME_PEERS * 64] = "", detail[TG_STATUS_TEXT];
+    size_t at = 0;
+    int n = 0, fps = 0;
+    for (int i = 0; i < MAX_KIDS; i++) {
+        int f = g_kid[i] && g_kid_cast ? atomic_load(&g_kid_cast[i]) : 0;
+        if (!f) continue;
+        fps = f;
+        int k = n++ < TG_HOME_PEERS ? snprintf(peers + at, sizeof peers - at, "viewer=%s\t%d fps\n", g_kid_addr[i], f) : 0;
+        if (k > 0 && (size_t)k < sizeof peers - at) at += (size_t)k;
+        else peers[at] = 0;
+    }
+    if (!n) {
+        snprintf(detail, sizeof detail, "Waiting for a viewer on %s:%d", ip, port);
+        status_put(TG_TONE_BLUE, "LAN", detail, "On", 0, "");
+        return;
+    }
+    snprintf(detail, sizeof detail, "%d watching  ·  %d fps", n, fps);
+    status_put(TG_TONE_GREEN, "LAN", detail, "Casting", n, peers);
 }
 
 static void reap_kids(void) {
@@ -803,6 +854,11 @@ static void spawn_client(int fd, int ls, int ud, const sigset_t *unblocked) {
     }
     int busy = kids_alive(1) > 0;
     if (g_kid_cast) atomic_store(&g_kid_cast[slot], 0);
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof peer;
+    g_kid_addr[slot][0] = 0;
+    if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0 && peer.sin_family == AF_INET)
+        inet_ntop(AF_INET, &peer.sin_addr, g_kid_addr[slot], sizeof g_kid_addr[slot]);
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0) {
@@ -974,6 +1030,7 @@ static int serve_net(net_link_t link) {
             }
             check = now + TG_NETWORK_HOLD_POLL_MS * 1000ull;
         }
+        status_net(link.ip, l.port);
         /* before the reap: a session that cast and ended since the last pass still counts */
         if (kids_casting()) active = now;
         reap_kids();
@@ -1098,6 +1155,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     vlog("mode %s", g_net ? "network" : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
+    status_put(TG_TONE_AMBER, "Starting…", g_net ? "Bringing the network up" : "Opening the USB video interface", "Starting", 0, "");
     int rc;
     if (g_net) {
         g_helo_s = TG_CAST_NET_HELLO_S;
@@ -1105,6 +1163,7 @@ int main(int argc, char **argv) {
     } else {
         rc = serve_usb();
     }
+    status_remove();
     if (g_log) fclose(g_log);
     /* DJI's client library keeps binder threads that outlive disconnect and touch its statics:
      * leave without running exit handlers */

@@ -28,12 +28,17 @@
   "assets": ["assets/icon.rgba"],
   "menu": [
     { "label": "Screen Cast", "subtitle": "Stream to a PC over USB or the network (see Network)", "icon": "assets/icon.rgba",
-      "run": "screencast_bridge", "args": [], "priority": 250 }
+      "run": "screencast_bridge", "args": [], "priority": 250, "kind": "toggle", "state": "screencast/status" }
   ],
   "config": {
     "port": { "type": "string", "label": "Stream port", "default": "47800", "live": true, "help": "TCP port of the stream on the network link, 1 to 65535. An active bridge switches listeners without interrupting its viewer." },
     "discovery": { "type": "bool", "label": "Answer discovery", "default": true, "live": true, "help": "Answer tg screencast --discover on the network link. Takes effect without restarting the bridge." },
     "discovery_port": { "type": "string", "label": "Discovery port", "default": "47801", "live": true, "help": "UDP port, 1 to 65535. For a non-default port use tg screencast --discover --discovery-port=PORT." }
+  },
+  "home": {
+    "order": 20, "glyph": "cast", "idle": "Off", "hint": "Switch it on to stream to a PC", "card": true,
+    "footer": "Cast", "pills": ["cast"],
+    "logs": [{ "label": "Screen Cast", "file": "bridge.log" }]
   },
   "web": { "panel": "web/Panel.svelte" }
 }

@@ -108,6 +108,11 @@ them rather than a fake one.
   frame's format, size, strides and plane count to the bridge log. The session ends with the
   reason on a missing library or symbol, an unavailable channel, no frame (no link), a changed
   frame size, or the service dying.
+- **Home**: the bridge writes `status` in its run directory ([docs/mods.md](../../docs/mods.md),
+  Home) while it runs: starting (amber), waiting for a PC on USB or a viewer on the network's
+  address and port (blue), casting (green, the rate the PC asked for, or the liveview's nominal
+  60 fps, and one `viewer` line per watching PC). It removes the file when it exits; the Apps
+  switch is on while the file's `pid` lives.
 
 ## Over the network
 

@@ -61,6 +61,8 @@ esac\n`, { mode: 0o700 });
   const logText = () => (existsSync(log) ? readFileSync(log, "utf8") : "no log");
   return {
     dir, env, log, ready, logText,
+    /** the Home status file, "" when there is none */
+    status: () => (existsSync(join(dir, "status")) ? readFileSync(join(dir, "status"), "utf8") : ""),
     save: (port: number, discovery: number | null) => {
       writeFileSync(conf + ".tmp", `port=${port}\ndiscovery=${Number(discovery !== null)}\ndiscovery_port=${discovery ?? 1}\n`);
       renameSync(conf + ".tmp", conf);
@@ -101,12 +103,17 @@ test("a serving bridge moves its listeners without dropping a viewer; a launch r
   const exited = once(bridge, "exit");
   try {
     await g.until("startup", () => existsSync(g.ready));
+    const waiting = `pid=${bridge.pid}\ntone=blue\nvalue=LAN\ndetail=Waiting for a viewer on ${loop}:${first}\nshort=On\npill=cast blue -\n`;
+    await g.until("Home: waiting", () => g.status() === waiting);
     const viewer = connect(first, loop);
     const probe = createSocket("udp4");
     try {
       await once(viewer, "connect");
       viewer.write(hello(42, { format: "h264" }));
       await once(viewer, "data", { signal: AbortSignal.timeout(3000) });
+      await g.until("Home: casting", () => g.status().includes("viewer="));
+      assert.equal(g.status(), `pid=${bridge.pid}\ntone=green\nvalue=LAN\ndetail=1 watching  ·  60 fps\nshort=Casting\n` +
+        `pill=cast green 1\nviewer=${loop}\t60 fps\n`);
       g.save(next, discovery);
       await g.until("new UDP listener", () => g.logText().includes(`discovery on UDP ${discovery}`));
       const reply = once(probe, "message", { signal: AbortSignal.timeout(2000) });
@@ -138,6 +145,7 @@ test("a serving bridge moves its listeners without dropping a viewer; a launch r
     assert.equal((await exited)[0], 0);
     assert.ok(!existsSync(join(g.dir, "network/unexpected")), "the network belongs to the switch");
     assert.ok(!existsSync(g.ready));
+    assert.equal(g.status(), "", "stopped: Home shows the idle reading");
   } finally {
     if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill();
     await exited;
@@ -172,6 +180,7 @@ for (const [what, status] of [
     } finally { viewer.destroy(); }
     assert.equal((await exited)[0], 0);
     assert.match(g.logText(), /does not confirm the link/);
+    assert.equal(g.status(), "", "the grant ended: Home shows the idle reading");
     const refused = connect(port, loop);
     try { await assert.rejects(once(refused, "connect"), { code: "ECONNREFUSED" }); } finally { refused.destroy(); }
   } finally {

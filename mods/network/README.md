@@ -186,6 +186,17 @@ pid was reused is stale: the next `up` replaces it, and `down` resets the interf
 file means, the holder publishes itself and marks its teardown under it, and the file is published
 complete.
 
+### Home
+
+The mod's row and card on the goggles' Home, its line in the LIVE footer and its two pills come from
+`status` in the run directory ([docs/mods.md](../../docs/mods.md), Home), written whenever the state
+file changes and by the holder each poll, only when its text changes. It names the state's `pid` and
+`start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
+rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
+and `signal`'s dBm as bars; amber below `network.weak_dbm`), starting or stopping (amber). While
+the link is down there is no file and Home shows Off. The Apps switch is on while the state file's
+holder lives.
+
 ### Asking for a link from another mod
 
 Add `"requires": ["network"]` and run `TG_PATH_CURRENT "/" TG_NETWORK_BIN` (the SDK's macros from

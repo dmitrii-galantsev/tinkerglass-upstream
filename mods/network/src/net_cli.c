@@ -18,6 +18,7 @@
 
 #include "net_internal.h"
 #include "tg_contract.h"
+#include "tg_status.h"
 
 enum { EXIT_FAIL = 1, EXIT_USAGE = 2 };
 enum { ST_NONE, ST_STARTING, ST_UP, ST_STOPPING };
@@ -42,6 +43,8 @@ typedef struct {
 
 static volatile sig_atomic_t g_stop;
 static FILE *g_log;
+
+static void status_publish(int measure);
 
 static void on_term(int sig) { (void)sig; g_stop = 1; }
 
@@ -166,7 +169,10 @@ static int state_store(const state_t *s, int exclusive) {
         len += extra;
     }
     state_path(p, sizeof p);
-    return sys_publish(p, 0644, text, (size_t)len, exclusive);
+    int rc = sys_publish(p, 0644, text, (size_t)len, exclusive), e = errno;
+    if (rc == 0) status_publish(0);
+    errno = e;
+    return rc;
 }
 
 /* One `up` or `down` at a time decides what the state file means: a stale state is removed and a new one
@@ -200,6 +206,7 @@ static void state_remove(void) {
     char p[NET_PATH_MAX];
     state_path(p, sizeof p);
     unlink(p);
+    status_publish(0);
 }
 
 static void install_handlers(void) {
@@ -337,6 +344,7 @@ static void hold(const state_t *held, const net_link_t *link, const net_cfg_t *c
             break;
         }
         publish_address(&me);
+        status_publish(1);
     }
     int lock;
     if (holder_release(&me, &lock)) {
@@ -738,6 +746,92 @@ static void json_band(wifi_band_t b, const wifi_signal_t *g) {
 }
 
 static int is_wifi(const state_t *s) { return s->kind == ST_UP && !strcmp(s->link, "wifi"); }
+
+/* dnsmasq.leases: "<expiry> <mac> <ip> <hostname|*> <client id>"; the name it has for ip, "" without one */
+static void lease_name(const char *leases, const char *ip, char *out, size_t n) {
+    out[0] = 0;
+    for (const char *l = leases; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+        char a[INET_ADDRSTRLEN], host[48];
+        if (sscanf(l, "%*s %*s %15s %47s", a, host) == 2 && !strcmp(a, ip) && strcmp(host, "*")) {
+            snprintf(out, n, "%s", host);
+            return;
+        }
+    }
+}
+
+/* the hotspot's devices as status lines (complete ARP rows on its interface, named from the DHCP leases);
+ * how many there are */
+static int ap_devices(const char *ifname, char *out, size_t n) {
+    char p[NET_PATH_MAX], arp[4096], leases[2048];
+    size_t at = 0;
+    int count = 0;
+    out[0] = 0;
+    sys_run_path(p, sizeof p, "dnsmasq.leases");
+    if (sys_read(p, leases, sizeof leases) < 0) leases[0] = 0;
+    sys_path(p, sizeof p, "%s", TG_WIFI_PROC_ARP);
+    if (sys_read(p, arp, sizeof arp) <= 0) return 0;
+    for (char *save = NULL, *l = strtok_r(arp, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        char ip[48], flags[16], dev[32], name[48];
+        if (sscanf(l, "%47s %*s %15s %*s %*s %31s", ip, flags, dev) != 3 || strcmp(dev, ifname) ||
+            !(strtoul(flags, NULL, 16) & 2))
+            continue;
+        lease_name(leases, ip, name, sizeof name);
+        int k = count++ < TG_HOME_PEERS ? snprintf(out + at, n - at, "device=%s\t%s\n", ip, name) : 0;
+        if (k > 0 && (size_t)k < n - at) at += (size_t)k;
+        else out[at] = 0;
+    }
+    return count;
+}
+
+static int signal_bars(int dbm) { return dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >= -75 ? 2 : 1; }
+
+/* Home's row and card, the LIVE footer and the pills (mod.json home, tg_status.h). Whoever changes the state
+ * publishes it; the holder also each poll, with measure set: only it asks the radio for the signal, never under
+ * the state lock. Down: no file, so Home shows the idle reading and grey pills. */
+static void status_publish(int measure) {
+    char p[NET_PATH_MAX], text[TG_HOME_STATUS_MAX], old[TG_HOME_STATUS_MAX], devices[1024];
+    state_t s;
+    int k = state_live(&s), n;
+    sys_run_path(p, sizeof p, TG_HOME_STATUS);
+    if (k == ST_NONE) {
+        unlink(p);
+        return;
+    }
+    if (!*s.mode) {     /* a restart's reservation names no mode yet */
+        net_cfg_t cfg;
+        net_config(&cfg);
+        snprintf(s.mode, sizeof s.mode, "%s", mode_name(cfg.mode));
+    }
+    const int ap = !strcmp(s.mode, "ap");
+    const char *net = ap ? "router" : "signal", *addr = *s.address ? s.address : "no address yet";
+    if (k == ST_UP && ap) {
+        int nd = ap_devices(s.ifname, devices, sizeof devices);
+        n = snprintf(text, sizeof text,
+                     "pid=%ld\nstart=%llu\ntone=green\nvalue=%s\ndetail=%s  ·  %d device%s\nshort=Hotspot\ntag=AP\n"
+                     "glyph=router\npill=router green -\npill=person %s %d\n%s",
+                     s.pid, s.start, s.ssid, addr, nd, nd == 1 ? "" : "s", nd ? "green" : "grey", nd, devices);
+    } else if (k == ST_UP) {
+        int rssi = 0, have = measure && is_wifi(&s) && join_rssi(s.ifname, &rssi);
+        int bars = have ? signal_bars(rssi) : 0;
+        const char *tone = have && rssi < TG_NETWORK_WEAK_DBM ? "amber" : "green";
+        char dbm[24] = "";
+        if (have) snprintf(dbm, sizeof dbm, "  ·  %d dBm", rssi);
+        n = snprintf(text, sizeof text,
+                     "pid=%ld\nstart=%llu\ntone=%s\nvalue=%s\ndetail=%s%s\nshort=Joined\ntag=JOIN\nglyph=signal\nlevel=%d\n"
+                     "pill=signal %s - %d\npill=person grey -\n",
+                     s.pid, s.start, tone, s.ssid, addr, dbm, bars, tone, bars);
+    } else {
+        int starting = k == ST_STARTING;
+        n = snprintf(text, sizeof text,
+                     "pid=%ld\nstart=%llu\ntone=amber\nvalue=%s\ndetail=%s\nshort=%s\nglyph=%s\npill=%s amber -\n"
+                     "pill=person grey -\n",
+                     s.pid, s.start, !starting ? "Turning off…" : ap ? "Starting the hotspot…" : "Joining…", s.ssid,
+                     starting ? "Starting" : "Stopping", net, net);
+    }
+    if (n < 0 || (size_t)n >= sizeof text) return;
+    if (sys_read(p, old, sizeof old) == n && !strcmp(old, text)) return;
+    tg_status_store(p, text);
+}
 
 static int cmd_status(int json) {
     state_t s;
