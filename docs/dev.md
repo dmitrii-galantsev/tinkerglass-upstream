@@ -62,6 +62,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 | Command | Does |
 |---|---|
+| `./tg dev build [--only=a,b]` | compile the platform, tracked mods and local mods under `./mods-external`, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
 | `./tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web [--bundle=zip] [--build] [--base=/x]` | start the app with the working tree's bundle (or build the static site) |
@@ -91,8 +92,12 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 ### Local mod checkouts
 
+Tracked mods live in `./mods`. Put local mod checkouts in `./mods-external`. The directory can itself be one mod checkout
 with a schema 3 `mod.json`, or contain mod checkouts one level below it. A
 checkout's own `mod.json` takes precedence; nested directories are ignored.
+Duplicate mod IDs within either directory and invalid manifests are errors. A local
+checkout overrides a tracked mod with the same ID in development builds. An absent
+or empty `./mods-external` adds no local mods. `tg dev build`, `tg dev push` and `tg web` discover these
 mods automatically; `tg install` remains platform-only. Use `--core-only` to
 build a platform-only bundle.
 CI, release and Nix bundles are platform-only so marketplace plans can compose
@@ -101,12 +106,14 @@ Builds include local mods regardless of maturity; install previews still warn ab
 alpha and beta mods.
 
 ```sh
+git clone https://github.com/example/tinkerglass-mod-sounds ./mods-external/sounds
 ./tg dev build
 ./tg dev push sounds
 ./tg web
 ./tg web --live-reload
 ```
 
+The web development server watches mod checkouts under `./mods-external`, rebuilds and
 restarts after changes, and retains the last successful bundle on a build
 failure. The Mods page lists these local checkouts alongside remote mods. The
 browser reloads; deploying to the goggles is always manual. Building local mods
@@ -122,6 +129,18 @@ the app or reinstalling. Reloading resets panel state and closes its device sess
 The installed manifest still scopes the panel's `PanelClient` API. The install bundle
 rebuilds separately; local previews wait for a successful rebuild. Manifest and native
 edits still require rebuilding and deploying. Live reload never replaces repository-sourced panels.
+`tg web --build` builds a core-only static site; its mod catalog comes from the
+proxy. A supplied `--bundle` must also be core-only for a static build. `--bundle`
+and `--pr` use their supplied bundle/site instead of local sources. `--live-reload`
+is limited to the local development server.
+
+Remote mod details use `/mod/<host>/<owner>/<repo>/<tag>`. Static hosts must rewrite those
+paths to `fallback.html` without redirecting the browser. The build supplies Cloudflare
+Workers `_redirects` rules; other hosts need equivalent rewrites, including the configured
+`--base` path. Local checkout details use `/mod/local/<directory>`, or `/mod/local` when
+`mods/` itself is a checkout; those paths also need the rewrite. `tg web --pr` handles these
+paths itself.
+
 With installed mods, `tg dev push --preview` previews a temporary install.
 Repeat the command with `--confirm=<hash>` instead of `--preview`; changed
 files or device state invalidate the confirmation. The local web server offers
@@ -171,6 +190,7 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   runs by hand (`gh workflow run ci.yml --ref <branch>`). PR and main push builds are versioned
   `<version>-pr-<n>-<commit>` and `<version>-dev-<commit>` respectively (`TG_VERSION_SUFFIX`;
   locally `./tg dev build` leaves it off), so they differ from releases and other pushes.
+  Runs on the main ref attest the bundle ZIP before uploading it; other runs remain
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).

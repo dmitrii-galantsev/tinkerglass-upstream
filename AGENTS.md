@@ -56,6 +56,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 
 ## Dev loop for a mod
 
+1. Edit a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
 2. `./tg dev build`: compile errors, ELF dependency check, size budget.
 3. `./tg dev push <id>`: RAM install with the same code path as a real install. It waits for
    the health check and reports a suspect if the start fails.

@@ -53,6 +53,7 @@ unambiguous. Routes remain host-keyed so other adapters can be added later; only
 | `GET /health` | `{ "status": "ok" }` |
 
 Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the resolved
+tag), `x-mod-sha256`, `x-mod-release-id` and `x-mod-asset-id`. All archives require cache revalidation so yanks take effect. Every served
 non-HEAD, non-304 response counts as a download.
 Counts are local to this proxy and do not include GitHub downloads or downloads through other proxies.
 
@@ -116,6 +117,7 @@ A JSON object read once at startup. Unknown keys are rejected; all keys are opti
 | Key | Default |
 |---|---|
 | `yanked` | `[]`; entries `{ source, tag?, reason? }`, no `tag` yanks the whole mod |
+| `refreshSeconds` | 3600; 0 disables refresh; maximum 2147483 |
 | `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
 | `uploadToken` | unset disables uploads (404); `TG_PROXY_UPLOAD_TOKEN` also works |
 | `requestsPerMinute` | 5; positive integer, per client IP |
