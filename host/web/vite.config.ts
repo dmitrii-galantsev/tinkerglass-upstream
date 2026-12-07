@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { modProxy } from "../cli/src/proxy-dev.ts";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 // the mod bundle `tg web` / CI copied in: the app and the service worker accept only this one
@@ -16,6 +17,7 @@ const bundleSha256 = existsSync(bundle) ? createHash("sha256").update(readFileSy
 
 export default defineConfig({
   plugins: [
+    modProxy(),
     sveltekit({
       adapter: adapter({ strict: true }),
       paths: { base: (process.env.TG_BASE ?? "") as "" | `/${string}` },
