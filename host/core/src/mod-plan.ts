@@ -8,7 +8,7 @@ import { fetchInstalledMods, stableJson, type InstalledMod, type InstalledMods }
 import { modSource, sameModSource, type ModSource } from "./mod/source.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "./mod/release.ts";
 import { fitsRamInstall, makePlan, type Plan } from "./plan.ts";
-import { prerelease } from "semver";
+import { lt, prerelease } from "semver";
 
 export interface MarketplaceChange {
   id: string;
@@ -36,6 +36,7 @@ export interface LocalPlan {
 
 async function resolveRequestedMods(
   sources: ModSource[], readLatest: (source: ModSource) => Promise<GitHubRelease>,
+  trustedReleases?: WeakSet<GitHubRelease>,
 ): Promise<Map<string, GitHubRelease>> {
   const urls = new Set<string>();
   for (const source of sources) {
@@ -52,7 +53,10 @@ async function resolveRequestedMods(
     }
     if (!sameModSource(release.source, source))
       throw new Error(`resolved source changed for ${source.url}; select the new source explicitly`);
-    const verified = await verifyModReleaseIdentity(source, releaseIdentity(release), release.archive);
+    const verified = trustedReleases?.has(release)
+      ? release
+      : await verifyModReleaseIdentity(source, releaseIdentity(release), release.archive);
+    trustedReleases?.delete(release);
     const id = verified.mod.meta.manifest.id;
     if (prerelease(verified.mod.meta.manifest.version)) throw new Error(`${id}: latest release is a prerelease`);
     const other = requested.get(id);
@@ -85,6 +89,21 @@ function validatePlatform(platform: Bundle): void {
     if (matches.length !== 1 || matches[0].mode !== mode || matches[0].label !== label || !platform.files.has(path))
       throw new Error(`platform bundle lacks valid ${path}`);
   }
+}
+
+/** Extract the platform portion of a local development bundle. */
+export function localPlatformBundle(localBundle: Bundle): Bundle {
+  const core = localBundle.meta.mods.filter((mod) => isCore(mod.manifest.id));
+  const platformFiles = [...localBundle.meta.runtime.files, ...core.flatMap((mod) => mod.files)];
+  return {
+    ...localBundle,
+    meta: { ...localBundle.meta, mods: core },
+    files: new Map(platformFiles.map((file) => {
+      const data = localBundle.files.get(file.path);
+      if (!data) throw new Error(`bundle lacks ${file.path}`);
+      return [file.path, data];
+    })),
+  };
 }
 
 async function localBuildRelease(bundle: Bundle, mod: BundleMod): Promise<LocalModRelease> {
@@ -165,17 +184,7 @@ export async function planLocalMods(
   const releases = installed ? await fetchInstalledMods({ ...installed, mods: retained.filter((mod) => !mod.local) }, readExact) : [];
   releases.push(...requested.values());
   const retainedLocal = await retainedLocalMods(retained, readLocal);
-  const core = localBundle.meta.mods.filter((mod) => isCore(mod.manifest.id));
-  const platformFiles = [...localBundle.meta.runtime.files, ...core.flatMap((mod) => mod.files)];
-  const platform: Bundle = {
-    ...localBundle,
-    meta: { ...localBundle.meta, mods: core },
-    files: new Map(platformFiles.map((file) => {
-      const data = localBundle.files.get(file.path);
-      if (!data) throw new Error(`bundle lacks ${file.path}`);
-      return [file.path, data];
-    })),
-  };
+  const platform = localPlatformBundle(localBundle);
   validatePlatform(platform);
   let bundle = await composeLocalMods(await composeMods(platform, releases), retainedLocal);
   for (const mod of local) {
@@ -228,14 +237,28 @@ export async function planMarketplaceUpdates(
   const sources = (installed?.mods ?? []).flatMap((mod) =>
     removed.has(mod.id) || !mod.release ? [] : [modSource(mod.release.identity.source)]);
   const expected = new Map((installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && mod.release)
-    .map((mod) => [modSource(mod.release!.identity.source).url, mod.id]));
+    .map((mod) => [modSource(mod.release!.identity.source).url, mod]));
+  const trustedReleases = new WeakSet<GitHubRelease>();
   const readUpdate = async (source: ModSource) => {
     const release = await readLatest(source);
-    if (release.mod.meta.manifest.id !== expected.get(source.url))
+    if (!sameModSource(release.source, source))
+      throw new Error(`resolved source changed for ${source.url}; select the new source explicitly`);
+    const verified = await verifyModReleaseIdentity(source, releaseIdentity(release), release.archive);
+    const mod = expected.get(source.url);
+    if (!mod || verified.mod.meta.manifest.id !== mod.id)
       throw new Error(`${source.url}: latest release changed mod ID; select it explicitly instead`);
-    return release;
+    if (lt(verified.mod.meta.manifest.version, mod.version)) {
+      if (!installed) throw new Error("installed snapshot unavailable");
+      const [retained] = await fetchInstalledMods({ ...installed, mods: [mod] }, readExact);
+      trustedReleases.add(retained);
+      return retained;
+    }
+    trustedReleases.add(verified);
+    return verified;
   };
-  return planMarketplace(platform, installed, sources, remove, firmware, readExact, readUpdate, [], readLocal);
+  const selection = validateMarketplaceInput(platform, installed, remove);
+  const requested = await resolveRequestedMods(sources, readUpdate, trustedReleases);
+  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, [], readLocal);
 }
 
 async function retainedLocalMods(mods: InstalledMod[], readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>): Promise<LocalModRelease[]> {
@@ -250,18 +273,9 @@ async function retainedLocalMods(mods: InstalledMod[], readLocal?: (mod: Install
   return result;
 }
 
-/** Prepare a complete set for preview; no device writes or implicit mod discovery. */
-export async function planMarketplace(
-  platform: Bundle,
-  installed: InstalledMods | null,
-  sources: ModSource[],
-  remove: string[],
-  firmware: string | null,
-  readExact: (source: ModSource, identity: ModReleaseIdentity) => Promise<GitHubRelease>,
-  readLatest: (source: ModSource) => Promise<GitHubRelease>,
-  local: LocalModRelease[] = [],
-  readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
-): Promise<MarketplacePlan> {
+function validateMarketplaceInput(
+  platform: Bundle, installed: InstalledMods | null, remove: string[],
+): { previous: Map<string, InstalledMod>; removed: Set<string> } {
   validatePlatform(platform);
   const previous = new Map((installed?.mods ?? []).map((mod) => [mod.id, mod]));
   if (previous.size !== (installed?.mods.length ?? 0)) throw new Error("duplicate installed mod id");
@@ -269,7 +283,20 @@ export async function planMarketplace(
   if (removed.size !== remove.length) throw new Error("duplicate removed mod id");
   for (const id of removed)
     if (!previous.has(id)) throw new Error(`cannot remove ${id}: not installed`);
-  const requested = await resolveRequestedMods(sources, readLatest);
+  return { previous, removed };
+}
+
+async function planMarketplaceResolved(
+  platform: Bundle,
+  installed: InstalledMods | null,
+  requested: Map<string, GitHubRelease>,
+  selection: { previous: Map<string, InstalledMod>; removed: Set<string> },
+  firmware: string | null,
+  readExact: (source: ModSource, identity: ModReleaseIdentity) => Promise<GitHubRelease>,
+  local: LocalModRelease[] = [],
+  readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
+): Promise<MarketplacePlan> {
+  const { previous, removed } = selection;
   for (const id of requested.keys()) {
     if (removed.has(id)) throw new Error(`${id}: cannot remove and select a repository together`);
   }
@@ -324,4 +351,21 @@ export async function planMarketplace(
         capabilities: manifest.capabilities ?? [], panel: !!local.mod.meta.panel } });
   }
   return { bundle, plan, changes };
+}
+
+/** Prepare a complete set for preview; no device writes or implicit mod discovery. */
+export async function planMarketplace(
+  platform: Bundle,
+  installed: InstalledMods | null,
+  sources: ModSource[],
+  remove: string[],
+  firmware: string | null,
+  readExact: (source: ModSource, identity: ModReleaseIdentity) => Promise<GitHubRelease>,
+  readLatest: (source: ModSource) => Promise<GitHubRelease>,
+  local: LocalModRelease[] = [],
+  readLocal?: (mod: InstalledMod) => Promise<LocalModRelease>,
+): Promise<MarketplacePlan> {
+  const selection = validateMarketplaceInput(platform, installed, remove);
+  const requested = await resolveRequestedMods(sources, readLatest);
+  return planMarketplaceResolved(platform, installed, requested, selection, firmware, readExact, local, readLocal);
 }

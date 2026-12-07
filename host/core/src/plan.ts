@@ -241,6 +241,14 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** Find platform updates without treating independently installed mods as removals. */
+export function platformUpdateFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] },
+  bundle: Bundle,
+): Update | null {
+  return updateFor({ ...installed, mods: installed.mods?.filter((mod) => mod.kind === "core") }, bundle);
+}
+
 /** What an update to `bundle` would change on the goggles, or null when they already run it or
  * run something newer. An update is a full install of the installed mods (a new version
  * directory, verified and switched as a whole), so it never leaves a half-updated mix behind.

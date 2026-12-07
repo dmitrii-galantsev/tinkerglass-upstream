@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "../src/bundle.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
-import { makePlan, resolveSelection } from "../src/plan.ts";
+import { makePlan, platformUpdateFor, resolveSelection } from "../src/plan.ts";
 import { githubModSource } from "../src/mod/source.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
@@ -70,6 +70,17 @@ test("versioned requirements and conflicts apply to the final set", () => {
 
 test("duplicate mod IDs are rejected", () => {
   assert.throws(() => resolveSelection(bundle([mod("alpha"), mod("alpha")]), ["alpha"], null), /duplicate mod id/);
+});
+
+test("platform update keeps independently installed mods out of removal suggestions", () => {
+  const status = { version: "0.1.0", mods: [
+    { id: "core.menu", version: "1.0.0", kind: "core" as const },
+    { id: "alpha", version: "1.0.0", kind: "mod" as const },
+  ] };
+  const update = platformUpdateFor(status, bundle([]));
+  assert.equal(update?.to, "0.2.0");
+  assert.deepEqual(update?.gone, []);
+  assert.equal(platformUpdateFor({ ...status, version: "0.3.0" }, bundle([])), null);
 });
 
 test("GitHub mod URLs may name the repository freely; the ID comes from mod.json", () => {
@@ -164,6 +175,22 @@ test("standalone release verifies source, tag, device files and panel", async ()
   await assert.rejects(readModRelease(writeModRelease({ ...meta, files: [] }, files, panel), "v1.0.0"), /preload library missing/);
   await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: "2.0.0" }, files, panel), "v1.0.0"), /SDK/);
   await assert.rejects(readModRelease(writeModRelease(meta, new Map([...files, ["../evil", data]]), panel), "v1.0.0"), /bad or duplicate/);
+});
+
+test("standalone releases reject executable names inherited from Object.prototype", async () => {
+  const manifest = mod("alpha", { build: { bins: { actual: { src: ["main.c"] } } } }).manifest;
+  const data = strToU8("binary");
+  const sha256 = await sha256Hex(data);
+  const entry = (name: string): FileEntry => ({
+    path: `mods/alpha/bin/${name}`, size: data.length, sha256, mode: "0755", label: "exec",
+  });
+  const actual = entry("actual");
+  for (const name of ["constructor", "toString"]) {
+    const extra = entry(name);
+    const meta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest, files: [actual, extra] };
+    const archive = writeModRelease(meta, new Map([[actual.path, data], [extra.path, data]]));
+    await assert.rejects(readModRelease(archive), /invalid mode, label or path/);
+  }
 });
 
 test("standalone archives enforce total unpacked size at the limit", async () => {

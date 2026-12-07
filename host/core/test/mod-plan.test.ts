@@ -6,7 +6,7 @@ import type { GitHubRelease } from "../src/github-mod.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { releaseIdentity } from "../src/mod-identity.ts";
 import type { InstalledMods } from "../src/mod-installed.ts";
-import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod-plan.ts";
+import { localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod-plan.ts";
 import { downloadProxiedMod } from "../src/mod-proxy.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { githubModSource, modSource } from "../src/mod/source.ts";
@@ -61,6 +61,23 @@ function snapshot(releases: GitHubRelease[], legacy: string[] = []): InstalledMo
     ...legacy.map((id) => ({ id, version: "1.0.0", release: null })),
   ] };
 }
+
+test("marketplace plans from local development bundles exclude local mod files", async () => {
+  const platform = await platformFixture();
+  const local = await fixture("alpha", "local");
+  const remote = await fixture("beta");
+  const bundle: Bundle = {
+    ...platform,
+    meta: { ...platform.meta, mods: [{ manifest: local.mod.meta.manifest, files: local.mod.meta.files }] },
+    files: new Map([...platform.files, ...local.mod.files]),
+  };
+  const extracted = localPlatformBundle(bundle);
+  const preview = await planMarketplace(extracted, null, [remote.source], [], null, async () => remote, async () => remote);
+  assert.deepEqual(preview.plan.mods.map((mod) => mod.manifest.id), ["beta"]);
+  assert.ok(!preview.bundle.files.has("mods/alpha/alpha.so"));
+  const missing = { ...bundle, files: new Map() };
+  assert.throws(() => localPlatformBundle(missing), /bundle lacks/);
+});
 
 test("local RAM preview retains exact releases and explicitly replaces only selected IDs", async () => {
   const platform = await platformFixture();
@@ -297,6 +314,31 @@ test("update preview checks installed sources as a complete set without fallback
   const renamed = { ...beta, source: alpha.source };
   await assert.rejects(planMarketplaceUpdates(platform, snapshot([alpha]), [], null, exact,
     async () => renamed), /changed mod ID/);
+});
+
+test("automatic updates retain newer installed releases and update other mods", async () => {
+  const platform = await platformFixture();
+  const alpha = await fixture("alpha", "owner", "2.0.0");
+  const older = await fixture("alpha", "owner", "1.0.0");
+  const beta = await fixture("beta");
+  const newer = await fixture("beta", "owner", "1.1.0");
+  const requested: string[] = [];
+  const result = await planMarketplaceUpdates(platform, snapshot([alpha, beta]), [], null,
+    async (source, identity) => {
+      requested.push(`${source.url}@${identity.tag}`);
+      return alpha;
+    }, async (source) => source.url === alpha.source.url ? older : newer);
+  assert.deepEqual(requested, [`${alpha.source.url}@${alpha.tag}`]);
+  assert.deepEqual(result.changes.map((change) => [change.id, change.action, change.to?.version]), [
+    ["alpha", "keep", "2.0.0"], ["beta", "update", "1.1.0"],
+  ]);
+  await assert.rejects(planMarketplaceUpdates(platform, snapshot([alpha]), [], null,
+    async () => { throw new Error("installed release missing"); }, async () => older), /installed release missing/);
+  await assert.rejects(planMarketplaceUpdates(platform, snapshot([alpha]), [], null,
+    async () => older, async () => older), /identity changed|digest mismatch/);
+  const explicit = await planMarketplace(platform, snapshot([alpha]), [older.source], [], null,
+    async () => { throw new Error("unexpected exact lookup"); }, async () => older);
+  assert.equal(explicit.changes[0].to?.version, "1.0.0");
 });
 
 test("custom GitHub hosts retain their source across install and update previews", async () => {
