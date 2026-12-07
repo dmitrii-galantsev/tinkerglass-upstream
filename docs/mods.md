@@ -17,7 +17,7 @@ several of these.
 | Settings | `config` | shown on the goggles by the tinkerglass settings app; stored in `config/<id>.conf` |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| A web panel | `web.panel` | first-party only |
+| A web panel | `web.panel` | sandboxed browser iframe from its installed release or live-reload checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
 `core.` are first-party and always installed (display, menu, settings, hub); nothing else differs.
@@ -142,7 +142,7 @@ device-native mod code runs with device privileges.
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
               "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
-  "web": { "panel": "web/Panel.svelte" } // first-party mods only
+  "web": { "panel": "web/Panel.svelte" }
 }
 ```
 
