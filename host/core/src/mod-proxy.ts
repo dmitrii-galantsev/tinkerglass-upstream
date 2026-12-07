@@ -32,10 +32,10 @@ export function modProxyUrl(input: string): string {
   return url.href.replace(/\/$/, "");
 }
 
-async function request(url: string): Promise<Response> {
+async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" });
+    response = await fetch(url, { method, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" });
   } catch (error) {
     throw new Error("cannot reach the mod proxy", { cause: error });
   }
@@ -103,6 +103,31 @@ export async function listKnownMods(proxy: string, allReleases = false): Promise
     });
   });
   return mods;
+}
+
+/** Resolve a repository without counting an archive download. */
+export async function announceProxiedMod(proxy: string, input: ModSource): Promise<string> {
+  const source = modSource(input.url);
+  if (!sameModSource(source, input)) throw new Error("invalid mod source");
+  const repo = new URL(source.url);
+  const response = await request(`${modProxyUrl(proxy)}/mods/${repo.hostname}${repo.pathname}`, "POST");
+  const value: unknown = JSON.parse(new TextDecoder().decode(await boundedBody(response, 16 * 1024 * 1024)));
+  if (!value || typeof value !== "object" || !("url" in value) || value.url !== source.url ||
+      !("latest" in value) || typeof value.latest !== "string" ||
+      !/^v?\d[0-9A-Za-z.+-]{0,63}$/.test(value.latest) ||
+      !("releases" in value) || !Array.isArray(value.releases))
+    throw new Error("invalid mod proxy announcement");
+  const release: unknown = value.releases.find((item: unknown) =>
+    !!item && typeof item === "object" && "tag" in item && item.tag === value.latest);
+  if (!release || typeof release !== "object" || !("sha256" in release) ||
+      typeof release.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(release.sha256))
+    throw new Error("invalid mod proxy announcement");
+  const yanked = "yanked" in value ? value.yanked : "yanked" in release ? release.yanked : undefined;
+  if (yanked !== undefined) {
+    if (typeof yanked !== "string") throw new Error("invalid mod proxy announcement");
+    throw new Error(`mod proxy: yanked: ${yanked}`);
+  }
+  return value.latest;
 }
 
 /** The proxy supplies release identity; archive contents are verified against it locally. */

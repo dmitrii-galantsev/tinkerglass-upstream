@@ -9,7 +9,9 @@ import proxyLimits from "../../../contract/mod-proxy.json" with { type: "json" }
 import proxyOpenApi from "../../../contract/mod-proxy.openapi.json" with { type: "json" };
 import { sha256Hex } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
-import { writeModRelease, type ModReleaseMeta } from "../../core/src/mod-release.ts";
+import { announceProxiedMod, listKnownMods } from "../../core/src/mod-proxy.ts";
+import { modSource } from "../../core/src/mod/source.ts";
+import { writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { parseConfig } from "../src/config.ts";
 import { createProxy, type ProxyOptions } from "../src/proxy.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
@@ -569,6 +571,22 @@ test("fresh announcements query attestations once", async () => {
   } finally { await h.done(); }
 });
 
+test("announcing a repository does not count an archive download", async () => {
+  const zip = await archive("1.0.0");
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = async (input, init) => h.proxy.handle(new Request(input, init));
+    assert.equal(await announceProxiedMod(BASE, modSource("https://github.com/owner/any-name")), "v1.0.0");
+    const [mod] = await listKnownMods(BASE);
+    assert.equal(mod.downloads, 0);
+    const response = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    assert.equal((await listKnownMods(BASE))[0].downloads, 1);
+  } finally { globalThis.fetch = original; await h.done(); }
+});
+
 test("attestation API pages large cached sets independently of catalog", async () => {
   const zip = await archive("1.0.0");
   const sha = await sha256Hex(zip);
@@ -590,6 +608,9 @@ test("attestation API pages large cached sets independently of catalog", async (
     const first = await (await h.call(`/attestations/sha256/${sha}?after=`)).json() as { bundles: unknown[]; next: string };
     assert.equal(first.bundles.length, 1);
     assert.ok(first.next);
+    globalThis.fetch = async (input, init) => h.proxy.handle(new Request(input, init));
+    const [mod] = await listKnownMods(BASE);
+    assert.equal(mod.sha256, sha);
   } finally { globalThis.fetch = original; await h.done(); }
 });
 

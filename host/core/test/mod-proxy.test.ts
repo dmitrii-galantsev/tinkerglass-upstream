@@ -19,8 +19,14 @@ test("proxy catalog exposes the latest release metadata and rejects malformed de
         { tag: "v1.2.0", sha256: "b".repeat(64), manifest: latestManifest }],
     }],
   });
+  const requests: string[] = [];
   const mockListing = (body: unknown) => {
-    globalThis.fetch = async () => Response.json(body);
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.endsWith("/mods")) return Response.json(body);
+      throw new Error(`unexpected catalog request: ${url}`);
+    };
   };
   try {
     mockListing(listing(manifest));
@@ -31,8 +37,11 @@ test("proxy catalog exposes the latest release metadata and rejects malformed de
     assert.equal(modReleaseUrl(mod.source, mod.tag), "https://github.com/owner/example/releases/tag/v1.2.0");
     assert.equal(modReleaseUrl(mod.source, "v1.2.0+build"), "https://github.com/owner/example/releases/tag/v1.2.0%2Bbuild");
     assert.deepEqual(mod.manifest, manifest);
+    assert.deepEqual(requests, ["https://proxy.example/mods"]);
+    requests.length = 0;
     const versions = await listKnownMods("https://proxy.example", true);
     assert.deepEqual(versions.map(({ tag, version }) => [tag, version]), [["v1.0.0", "1.0.0"], ["v1.2.0", "1.2.0"]]);
+    assert.deepEqual(requests, ["https://proxy.example/mods"]);
     const item = listing(manifest).mods[0];
     mockListing({ mods: [{ ...item, releases: [item.releases[0], item.releases[0]] }] });
     await assert.rejects(listKnownMods("https://proxy.example", true), /duplicate mod proxy release tag/);
@@ -53,6 +62,10 @@ test("proxy catalog exposes the latest release metadata and rejects malformed de
     await assert.rejects(listKnownMods("https://proxy.example"), /invalid mod proxy release listing/);
     mockListing(listing({ ...manifest, authors: "Ada" }));
     await assert.rejects(listKnownMods("https://proxy.example"), /authors must be array/);
+    for (const platforms of [undefined, {}, { zv902: 1 }]) {
+      mockListing(listing({ ...manifest, platforms }));
+      await assert.rejects(listKnownMods("https://proxy.example"), /platforms/);
+    }
     mockListing(listing({ ...manifest, authors: [{ name: "Ada", github: "https://github.com/ada" }], maturity: "beta" }));
     assert.deepEqual((await listKnownMods("https://proxy.example"))[0].manifest.authors, [{ name: "Ada", github: "https://github.com/ada" }]);
   } finally { globalThis.fetch = original; }
