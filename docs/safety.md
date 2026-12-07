@@ -151,17 +151,19 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Marketplace plans from a local development bundle | platform extraction and selection host-tested; **not yet validated** on hardware |
 | Local mods upgraded to schema 3 | manifests and release/preview selection host-tested; **not yet validated** on hardware |
 | Retaining panel-less local mods across temporary install plans | host-tested; **not yet validated** on hardware |
+| Marketplace web panels | panel bridge host-tested; Background panel and PC Display encoding/relay browser-tested with mocked host and capture; USB backpressure and recovery host-tested; indexed local checkout and remote panel packaging host-tested; **not yet validated** on hardware, including screen capture and streaming |
 | Local ZIP mod install, retained files and panels | host-tested; **not yet validated** on goggles |
 | Proxy-backed marketplace and private browser downloads | host-tested; **not yet validated** with a real private repository, deployed HTTPS browser or hardware; proxy credentials make accessible releases available to every proxy user |
+| PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3; live capture-to-goggles streaming and head tracking under enforcing **not yet tested** |
 | Background mod: uploaded picture | **validated on hardware** |
-| Background presets (shipped JPEGs served by the mod), live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
-| OSD fonts (`osd_fonts`): own atlases for the Betaflight/INAV overlay (`font`, `icons`) | **validated on hardware** with an aircraft sending a Betaflight OSD: text and symbol layers composed on the goggles, the live switch between them and back to DJI's; the INAV canvas **not yet validated**; composition and damaged packs host-tested (`mods/osd_fonts/test`) |
-| OSD fonts (`osd_fonts`): glyphs of the goggles' four OSD text faces from an atlas (`goggles_font`) | bundled atlases **validated on hardware** as a separate library (DJI's spacing kept, icons and other fonts untouched, `dji` serves nothing); atlas checks host-tested (`mods/osd_fonts/test`); upload from the app and both parts active in one UI **not yet validated** on hardware |
+| Background presets (shipped JPEGs served by the mod), live refresh | host-tested in the Background checkout; **not yet validated** on hardware |
+| OSD fonts (`osd_fonts`): overlay atlases (`font`, `icons`) | **validated on hardware** with Betaflight OSD; INAV canvas **not yet validated**; composition and damaged packs host-tested |
+| OSD fonts (`osd_fonts`): goggles text-face atlases (`goggles_font`) | bundled atlases **validated on hardware** as a separate library; restored sandboxed panel, app upload and both parts active together **not yet validated** |
 | Sounds mod (sets, live setting with preview, volume slider) | **validated on hardware**; loudness per volume step not yet judged by ear |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
 | Hub socket from the ADB shell (`su`) in a permissive session | **validated on hardware** (under enforcing `su` may not connect) |
-| PC Display head tracking through the hub | host-tested (`mods/pcdisplay/test`); **not yet validated** on hardware |
+| PC Display head tracking through the hub | host-tested in the PC Display checkout; **not yet validated** on hardware |
 | Web app on hardware (connect, install, remote, PC Display panel) | **not yet tested** |
 | `tgd usb switch` in a host session (`ctl.loadrc` of `boot.rc` and the switch from the session's domain; the page reconnecting without a new device choice) | **validated on hardware** from an init service (`tinkerglass_usbswitch`): `ctl.loadrc` of `boot.rc` and the function setup work from the session's domain, the mode binds in about 0.2 s, ADB is back in it. A first try from a detached child of the ADB shell hung the goggles (init's `stop adbd` kills adbd's whole cgroup between `none` and `tinkerglass`: USB unbound, screen dark until a power-cycle, the unsynced boot trigger lost). A session started from the shell dies with adbd as well, so the host switches before it starts one or starts it again afterwards |
 | USB mode at boot start (control 0/1, video; ADB without DUML), BACK bypass leaves stock USB, `tg stop`/install keep USB, `tg-usbd` restart | **validated on hardware** under enforcing (fw 01.00.1600, Windows 11 host); Linux and macOS hosts **not yet tested** |
