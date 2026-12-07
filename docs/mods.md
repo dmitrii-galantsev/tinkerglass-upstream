@@ -1,8 +1,11 @@
 # Writing a mod
 
-A mod is a folder `mods/<id>/` with a `mod.json` and its sources. Start from
-[mods/template](../mods/template). The build compiles it with the Android NDK (bionic, API 28)
-and puts it into the bundle; the app and `./tg` install it.
+A mod is a separate repository with a `mod.json` and its sources. The repository may have any
+name (`tinkerglass-mod-<id>` is only a convention); the mod ID comes from `mod.json` alone, and an
+install rejects two repositories with the same ID. Announce the repository to a proxy to add it
+to that proxy's catalog.
+The build compiles it with the Android NDK (bionic, API 28) into a standalone release;
+the app and `./tg` compose it with the platform bundle.
 
 ## What a mod can contain
 
@@ -83,6 +86,58 @@ and every file. The release metadata requires `"schema": 1`, independently of th
 manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
+
+For a schema 3 mod in a separate checkout, build a release archive with:
+
+```sh
+./tg dev pack --dir=../tinkerglass-mod-my_mod
+```
+
+The artifact is `out/tinkerglass-mod.zip`, one archive carrying the release metadata
+(`release.json`) and every file. A mod with `web.panel` must also supply
+`--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
+Publish it as the release's only mod asset and use the mod's version, optionally prefixed with
+`v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
+the proxy and direct CLI downloads reject repositories without it before fetching releases.
+The topic is not publisher verification. Hashes detect corruption; they do not prove publisher
+identity.
+
+## Web panels
+
+Schema 3 mods can declare `web: { "panel": "web/Panel.svelte" }`. `Panel.svelte` is a Svelte
+component that takes a `client: PanelClient` prop (`import type { PanelClient } from
+"#tg/panel"`). For the packaged panel, add `web/index.html` as the Vite entry point; its script
+calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
+may import shared styles from `#tg/panel.css`. Build and pack with:
+
+```sh
+./tg dev panel --dir=../tinkerglass-mod-my_mod
+```
+
+The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
+`setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`,
+`restart()`, `launch(menuIndex, args)` and `video.open/send/recv/close`. All operations are
+asynchronous. `asset` reads panel files and declared `assets/` files from the installed mod;
+`restart()` asks the host to confirm before reloading the goggles' UI. A panel may call every operation;
+there are no per-panel permissions. Configuration keys, data slots and menu entries are limited to the mod's manifest;
+data and video payloads have size limits. Video is exclusive to one panel. Close
+the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+
+New installs store panel files on the goggles along with their indexed metadata.
+The app reads panel files from the goggles for both local and remote mods.
+Panels open automatically and replace generic settings and data uploads when available.
+Mod metadata uses the same card as the catalogue, above a divider, with the panel
+or generic settings below.
+Panels have no separate open/close controls. Device access
+closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
+need a reinstall; panels are never downloaded from the marketplace.
+`./tg web --live-reload`. Web edits rebuild the panel and reload its sandboxed iframe without
+reinstalling the mod. Reloading resets panel state and closes its device session. The client
+Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
+access the network** and use every panel operation. All panels can request screen capture;
+the browser asks for consent. Only open panels from publishers you trust.
+Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
+therefore requires a supported browser.
 
 Mods with generated nanopb code can declare it in `build.protos`:
 
@@ -174,7 +229,7 @@ device-native mod code runs with device privileges.
   promises to apply the change itself. Export `void tg_mod_changed(int what)` to hear of it: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
-  added, replaced or removed (`mods/sounds` and `mods/background` do).
+  added, replaced or removed (the Sounds and Background mods do).
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with

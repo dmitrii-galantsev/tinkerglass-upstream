@@ -9,6 +9,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { readBundle } from "../../core/src/bundle.ts";
+import { isCore } from "../../core/src/mod/manifest.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
 
@@ -57,6 +59,13 @@ test("built site: app, worker and bundle are one pair", { skip }, async () => {
   assert.ok(files().some((f) => f.startsWith("_app/immutable/") && f.endsWith(".js") && read(f).includes(sha)), "the app knows it too");
   const w = await installBuilt({ "bundle/tinkerglass.zip": new TextEncoder().encode("another deploy's bundle") });
   await assert.rejects(w.install(), /not the bundle this version was built with/);
+});
+
+test("built site: bundle contains only core modules", {
+  skip: skip || (process.env.TG_SITE_TEST !== "1" && !process.env.TG_SITE && "site validation not requested"),
+}, async () => {
+  const bundle = await readBundle(read("bundle/tinkerglass.zip"), "local");
+  assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)));
 });
 
 test("built site: installable manifest with existing icons, linked from every page", { skip }, () => {

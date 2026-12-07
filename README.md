@@ -94,7 +94,6 @@ contract/        Single source of truth for device paths, labels, limits, and fi
 device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
 device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub
-mods/<id>/       Mod manifest (mod.json), C sources, assets, and optional web/Panel.svelte
 host/core/       Shared TypeScript core used by both the web app and CLI
 host/cli/        ./tg CLI
 host/web/        SvelteKit static web app
