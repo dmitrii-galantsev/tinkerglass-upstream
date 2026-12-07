@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { device } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
@@ -7,7 +8,7 @@
   import { catalogReleases, compatibleManifest, compatibleReleases, filterMods, type ListedMod } from "#web/mod-catalog.ts";
   import AvailableMod from "./AvailableMod.svelte";
 
-  type LocalMod = { id: string; manifest?: Manifest };
+  type LocalMod = { id: string; directory: string; manifest?: Manifest };
   let { onselect, onversion, selectedTags = {}, disabled = false, selected = [], revision = 0, locals = [], selectedLocal = [], onselectLocal }: {
     onselect?: (url: string, tag: string) => void; onversion?: (url: string, tag: string) => void;
     selectedTags?: Record<string, string>; disabled?: boolean; selected?: string[]; revision?: number;
@@ -20,7 +21,7 @@
   let error = $state("");
   let query = $state("");
   let origin = $state<"all" | "local" | "remote">("all");
-  let status = $state<"all" | "experimental" | ModMaturity>("all");
+  let status = $state<"all" | ModMaturity>("all");
   let sort = $state<"name" | "stars" | "downloads" | "author">("name");
   let loadRevision = 0;
   const choices = $derived(firmwareVersion ? compatibleReleases(mods, device.platform, firmwareVersion) : []);
@@ -61,13 +62,13 @@
   </label>
   <label>Stability
     <select bind:value={status}>
-      <option value="all">All mods</option><option value="experimental">Experimental</option><option value="stable">Stable</option>
+      <option value="all">All mods</option><option value="stable">Stable</option>
       <option value="alpha">Alpha</option><option value="beta">Beta</option><option value="eol">End of life</option>
     </select>
   </label>
   <label>Sort by
     <select bind:value={sort}>
-      <option value="name">Name</option><option value="stars">Most stars</option><option value="downloads">Downloads</option>
+      <option value="name">Name</option><option value="stars">Stars</option><option value="downloads">Downloads</option>
       <option value="author">Author</option>
     </select>
   </label>
@@ -83,12 +84,14 @@
       <li>
         {#if item.kind === "local"}
           <AvailableMod id={item.mod.id} manifest={item.mod.manifest} local selected={selectedLocal.includes(item.mod.id)}
+            detailHref={resolve("/mod/local/[[dir]]", item.mod.directory ? { dir: encodeURIComponent(item.mod.directory) } : {})}
             {disabled} onselect={onselectLocal ? () => onselectLocal?.(item.mod.id) : undefined} />
         {:else}
           <AvailableMod id={item.mod.id} manifest={item.mod.manifest} source={item.mod.source}
             tag={item.mod.tag} stars={item.mod.stars} downloads={item.mod.downloads}
             versions={choices.filter((choice) => choice.source.url === item.mod.source.url)}
             onversion={(tag) => { tags = { ...tags, [item.mod.source.url]: tag }; onversion?.(item.mod.source.url, tag); }}
+            detailHref={resolve("/mod/[host]/[owner]/[repo]/[tag]", { host: new URL(item.mod.source.url).hostname, owner: item.mod.source.owner, repo: item.mod.source.repo, tag: item.mod.tag })}
             yanked={item.mod.yanked} selected={selected.includes(item.mod.source.url)} {disabled}
             onselect={onselect ? () => onselect?.(item.mod.source.url, item.mod.tag) : undefined}>
             {#if selected.includes(item.mod.source.url) && selectedTags[item.mod.source.url] && selectedTags[item.mod.source.url] !== item.mod.tag}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { app, localModIds, type LocalPreview } from "#web/app.svelte.ts";
+  import { app, localModIds, localMods, type LocalPreview } from "#web/app.svelte.ts";
   import { device } from "#core/contract.ts";
   import { modMaturity } from "#core/mod/manifest.ts";
   import { compatibleManifest } from "#web/mod-catalog.ts";
@@ -20,8 +20,8 @@
   let busy = $state(false);
   let adding = $state(false);
   let error = $state("");
-  const locals = $derived(localModIds.map((id: string) => ({
-    id, manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)?.manifest,
+  const locals = $derived(localMods.map(({ id, directory }) => ({
+    id, directory, manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)?.manifest,
   })));
 
   function toggleSource(url: string, tag?: string) {

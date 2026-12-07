@@ -22,7 +22,7 @@ import { localPlatformBundle, planLocalMods, planMarketplace, planMarketplaceUpd
 import { modSource } from "#core/mod/source.ts";
 import { readLocalModRelease } from "#core/mod-compose.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
-import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
+import { defaultSelection, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
@@ -35,9 +35,11 @@ import { downloadBrowserMod, downloadSelectedMod } from "./mod-proxy.ts";
 
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean };
 export type LocalPreview = { snapshot: InstalledMods | null; prepared: LocalPlan; bootStart: boolean; bundleRevision?: string };
-export const localModIds = import.meta.env.DEV ? (import.meta.env.VITE_TG_LOCAL_MOD_IDS ?? "").split(",").filter(Boolean) : [];
+export const localMods: { id: string; directory: string }[] =
+  import.meta.env.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
+export const localModIds = localMods.map(({ id }) => id);
 
-export type Screen = "start" | "connecting" | "install" | "working" | "overview";
+export type Screen = "start" | "connecting" | "install" | "marketplace" | "working" | "overview";
 /** where a connect is: enabling ADB over DUML, waiting for the goggles to come back, reading */
 export type ConnectStage = "usb" | "waiting" | "reading";
 export type OpKind = "install" | "try" | "update" | "restart" | "save";
@@ -128,10 +130,10 @@ class App {
   get suspect() { return suspect(this.status); }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
-    if (localModIds.length) return null;
-    if (this.bundle && this.bundle.meta.mods.every((mod) => isCore(mod.manifest.id)) &&
-        this.status?.mods?.some((mod) => mod.kind !== "core")) return null;
-    return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
+    if (!this.status?.installed || !this.bundle) return null;
+    return this.status.mods?.some((mod) => mod.kind !== "core")
+      ? platformUpdateFor(this.status, this.bundle)
+      : updateFor(this.status, this.bundle);
   }
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
@@ -554,6 +556,14 @@ class App {
     throw new Error("installed metadata is unavailable");
   }
 
+  async installedSnapshot(): Promise<InstalledMods | null> {
+    const goggles = this.g;
+    if (!goggles) throw new Error("Connect the goggles in the app to view installed mod details.");
+    const snapshot = await this.previewSnapshot(goggles, this.link, this.dev);
+    if (this.g !== goggles) throw new Error("goggles disconnected while reading installed mods");
+    return snapshot;
+  }
+
   async localRelease(snapshot: InstalledMods, mod: InstalledMod) {
     const goggles = this.g, link = this.link;
     if (!goggles) throw new Error("goggles disconnected");
@@ -577,7 +587,7 @@ class App {
     if (!goggles) throw new Error("goggles disconnected");
     const snapshot = await this.previewSnapshot(goggles, link, dev);
     const bundle = await this.loadBundle();
-    const platform = localModIds.length ? localPlatformBundle(bundle) : bundle;
+    const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
     const exact = (source: Parameters<typeof downloadBrowserMod>[0], identity: { tag: string }) =>
       downloadBrowserMod(source, identity.tag);
     const latest = (source: Parameters<typeof downloadBrowserMod>[0]) =>

@@ -1,10 +1,10 @@
-import { authorNames, isExperimental, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
+import { authorNames, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
 import { compareModCounts, type KnownMod } from "#core/mod-proxy.ts";
 import type { ModSource } from "#core/mod/source.ts";
 import { rcompare, satisfies, valid } from "semver";
 
 export type ListedMod =
-  | { kind: "local"; mod: { id: string; manifest?: Manifest } }
+  | { kind: "local"; mod: { id: string; directory: string; manifest?: Manifest } }
   | { kind: "remote"; mod: KnownMod };
 
 export function compatibleManifest(manifest: Manifest, platform: string, firmware: string): boolean {
@@ -50,16 +50,13 @@ export function isGitHubSource(source: ModSource | undefined, url: string | null
 
 export function filterMods(
   mods: ListedMod[], query: string, origin: "all" | "local" | "remote",
-  status: "all" | "experimental" | "other" | ModMaturity, sort: "name" | "stars" | "downloads" | "author",
+  status: "all" | ModMaturity, sort: "name" | "stars" | "downloads" | "author",
 ): ListedMod[] {
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   return mods.filter(({ kind, mod }) => {
     if (origin !== "all" && kind !== origin) return false;
     const manifest = mod.manifest;
-    if (status === "experimental" && (!manifest || !isExperimental(manifest))) return false;
-    if (status === "other" && (!manifest || isExperimental(manifest))) return false;
-    if (status !== "all" && status !== "experimental" && status !== "other" &&
-        (!manifest || modMaturity(manifest) !== status)) return false;
+    if (status !== "all" && (!manifest || modMaturity(manifest) !== status)) return false;
     const text = [
       mod.id, manifest?.name, manifest?.summary, manifest?.description, manifest?.version,
       manifest?.license, ...(manifest ? authorNames(manifest) : []),
@@ -90,3 +87,6 @@ export function filterMods(
       || (a.kind === "remote" && b.kind === "remote" ? a.mod.source.url.localeCompare(b.mod.source.url) : 0);
   });
 }
+
+export const maturityLabel = (maturity: ModMaturity) =>
+  maturity === "eol" ? "End of Life" : maturity[0].toUpperCase() + maturity.slice(1);

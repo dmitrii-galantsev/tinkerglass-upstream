@@ -45,11 +45,20 @@ test("built site: the service worker precaches the whole build", { skip }, async
   const w = await installBuilt();
   await w.install();
   const cached = [...[...w.caches.stores.values()][0].entries.keys()].map((u) => u.slice(BASE.length)).sort();
-  // every file of the build except the worker itself; pages as their folder URL
-  const expected = files().filter((f) => f !== "service-worker.js").map((f) => f.replace(/(^|\/)index\.html$/, "$1")).sort();
+  // Every served file except the worker itself; pages as their folder URL.
+  const expected = files().filter((f) => f !== "service-worker.js" && f !== "_redirects").map((f) => f.replace(/(^|\/)index\.html$/, "$1")).sort();
   assert.deepEqual(cached, expected);
   for (const page of ["", "app/", "mods/", "about/"]) assert.ok(cached.includes(page), `page ${page || "/"}`);
   for (const f of ["bundle/tinkerglass.zip", "manifest.webmanifest", "_app/version.json"]) assert.ok(cached.includes(f), f);
+  assert.ok(cached.includes("fallback.html"));
+  assert.match(read("_redirects").toString(), /^([^ \n]*)\/mod\/:host\/:owner\/:repo \1\/fallback 200$/m);
+  assert.match(read("_redirects").toString(), /^([^ \n]*)\/mod\/:host\/:owner\/:repo\/:tag \1\/fallback 200$/m);
+  assert.match(read("_redirects").toString(), /^([^ \n]*)\/mod\/local\/:dir \1\/fallback 200$/m);
+  assert.match(read("_redirects").toString(), /^([^ \n]*)\/mod\/local \1\/fallback 200$/m);
+  assert.match(read("_redirects").toString(), /^([^ \n]*)\/mod\/installed\/:id \1\/fallback 200$/m);
+  w.state.online = false;
+  assert.equal(await (await w.fetch(`${BASE}mod/github.com/example/horizon_guide`, "navigate"))!.text(), read("fallback.html").toString());
+  assert.equal(await (await w.fetch(`${BASE}mod/github.com/example/horizon_guide/v1.0.0`, "navigate"))!.text(), read("fallback.html").toString());
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
 });
 
@@ -78,7 +87,7 @@ test("built site: installable manifest with existing icons, linked from every pa
     assert.deepEqual([png.w, png.h], [i.size, i.size], i.src);
   }
   for (const page of files().filter((f) => f.endsWith(".html")))
-    assert.match(read(page).toString(), /<link rel="manifest" href="[./]*\/?manifest\.webmanifest"/, page);
+    assert.match(read(page).toString(), /<link rel="manifest" href="(?:[^"]*\/)?manifest\.webmanifest"/, page);
   const kind = process.env.TG_SITE_KIND;
   if (kind) {
     assert.ok(["official", "preview", "dev"].includes(kind), `unknown site kind: ${kind}`);
