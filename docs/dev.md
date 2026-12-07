@@ -191,11 +191,19 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   `<version>-pr-<n>-<commit>` and `<version>-dev-<commit>` respectively (`TG_VERSION_SUFFIX`;
   locally `./tg dev build` leaves it off), so they differ from releases and other pushes.
   Runs on the main ref attest the bundle ZIP before uploading it; other runs remain
+  unattested. Verify an extracted ZIP with `gh attestation verify <zip> -R
+  tinkerglass-org/tinkerglass --signer-workflow tinkerglass-org/tinkerglass/.github/workflows/ci.yml`.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
+- Provenance uses GitHub OIDC and Sigstore to bind the exact ZIP's SHA-256 to its source
+  commit and Actions run. Attestations are stored in GitHub's attestation API; no signing
+  secrets are needed. Attestation failure blocks release publication. Public repositories
+  support attestations; private/internal repositories require GitHub Enterprise Cloud.
+  Add `--source-digest <commit-sha>` to verification to require a specific source commit,
+  or `--format json` to inspect the signed provenance, including the run URL.
 - Production site: [site.yml](../.github/workflows/site.yml) deploys on every release tag to
   Cloudflare Workers (static assets only, [host/web/wrangler.jsonc](../host/web/wrangler.jsonc)): worker
   `tinkerglass` at `https://tinkerglass.org/`. It needs the secrets `CLOUDFLARE_API_TOKEN` and

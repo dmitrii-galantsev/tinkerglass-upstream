@@ -102,11 +102,15 @@ the proxy and direct CLI downloads reject repositories without it before fetchin
 The topic is not publisher verification. Hashes detect corruption; they do not prove
 who published a release. The mod repositories use the reusable `mod-release.yml` workflow:
 pushing a matching `v` tag builds and publishes the archive.
+After publication, it announces the release to `https://api.tinkerglass.org` by default.
+Override the `mod-proxy` input to use another proxy, or set it to `""` to disable announcements.
+The reusable workflow signs build provenance before publication; failure blocks the release.
 Its calling job must grant `contents: write`, `id-token: write` and `attestations: write`.
 Pin the reusable workflow to a platform commit SHA: it checks out that same commit for the
 toolchain and pins its actions. GitHub Enterprise Server does not provide the required reusable
-workflow identity context. Define supported SDK versions before publishing; archive readers require
-the release SDK to match the current SDK.
+workflow identity context. Define supported SDK/app versions before publishing: archive readers require
+an exact SDK match, so an SDK bump can make existing mod releases incompatible with newer apps and
+new mod releases incompatible with older apps.
 For example, add `.github/workflows/release.yml` to the mod repository:
 
 ```yaml
@@ -123,6 +127,19 @@ jobs:
     uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<platform-commit-sha>
 ```
 
+Public repositories support attestations; private/internal
+repositories require GitHub Enterprise Cloud. Verify a downloaded archive against its mod
+repository and the reusable builder:
+
+```sh
+gh attestation verify tinkerglass-mod.zip --repo <owner>/<mod-repo> \
+  --signer-workflow tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml \
+  --source-digest <mod-commit-sha>
+```
+
+Verification checks the archive's digest, signing identity and source commit; the signed
+provenance also identifies the Actions run. The app, CLI installer and proxy do not yet
+enforce attestations; their existing archive checks alone do not authenticate the publisher.
 The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
 verification. It checks structure and subject digest only; see
 [GitHub attestations](mod-proxy.md#attestations).

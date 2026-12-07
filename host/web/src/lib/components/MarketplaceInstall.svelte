@@ -82,7 +82,7 @@
 
   <section class="card options" aria-labelledby="zip-heading">
     <div>
-      <h3 id="zip-heading">Add mod ZIP files</h3>
+      <h3 id="zip-heading">Add Mod from ZIP file</h3>
       <p class="small muted">Choose mod release ZIPs not listed above.</p>
     </div>
     <label class="source-input">Mod ZIP files
