@@ -146,8 +146,12 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | UI toolkit and settings app (self-drawn frames on the video plane, buttons, screenshots, save, reload) | **validated on hardware** |
 | Popup mode (the settings card drawn by the UI itself through core.display, live GUI around it, BACK closes it; each frame copies and redraws only what changed) | **validated on hardware** under enforcing; the frame protocol (`tg_popup.h`: changed area, seqlock) host-tested (`device/core/display/test`) |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
-| PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3 |
+| Marketplace installed-release metadata | **validated on hardware** with locally built fixture releases and synthetic GitHub metadata; the on-demand download path is **not yet validated** on hardware |
+| Marketplace installation and migration | host transaction tests and **validated on hardware** with locally built fixture archives and synthetic GitHub metadata; not tested against a real GitHub release |
+| Marketplace plans from a local development bundle | platform extraction and selection host-tested; **not yet validated** on hardware |
 | Local mods upgraded to schema 3 | manifests and release/preview selection host-tested; **not yet validated** on hardware |
+| Retaining panel-less local mods across temporary install plans | host-tested; **not yet validated** on hardware |
+| Local ZIP mod install, retained files and panels | host-tested; **not yet validated** on goggles |
 | Proxy-backed marketplace and private browser downloads | host-tested; **not yet validated** with a real private repository, deployed HTTPS browser or hardware; proxy credentials make accessible releases available to every proxy user |
 | Background mod: uploaded picture | **validated on hardware** |
 | Background presets (shipped JPEGs served by the mod), live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
