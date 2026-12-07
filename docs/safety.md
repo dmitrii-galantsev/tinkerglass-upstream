@@ -147,6 +147,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Popup mode (the settings card drawn by the UI itself through core.display, live GUI around it, BACK closes it; each frame copies and redraws only what changed) | **validated on hardware** under enforcing; the frame protocol (`tg_popup.h`: changed area, seqlock) host-tested (`device/core/display/test`) |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
 | PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3 |
+| Proxy-backed marketplace and private browser downloads | host-tested; **not yet validated** with a real private repository, deployed HTTPS browser or hardware; proxy credentials make accessible releases available to every proxy user |
 | Background mod: uploaded picture | **validated on hardware** |
 | Background presets (shipped JPEGs served by the mod), live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
 | OSD fonts (`osd_fonts`): own atlases for the Betaflight/INAV overlay (`font`, `icons`) | **validated on hardware** with an aircraft sending a Betaflight OSD: text and symbol layers composed on the goggles, the live switch between them and back to DJI's; the INAV canvas **not yet validated**; composition and damaged packs host-tested (`mods/osd_fonts/test`) |

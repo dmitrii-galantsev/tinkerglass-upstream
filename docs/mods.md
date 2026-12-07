@@ -99,6 +99,11 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+Proxy credentials are configured on the proxy server, not in the browser. The proxy has no
+client authentication: anyone who can reach it can announce arbitrary repository paths, trigger metadata lookups and
+fetches for topic-tagged repositories using configured forge tokens, and list or download any cached private releases
+those tokens can read. Keep a token-enabled proxy on a trusted network; do not expose it publicly if
+private releases must remain private. See [proxy configuration](mod-proxy.md#configuration).
 
 ## mod.json
 
