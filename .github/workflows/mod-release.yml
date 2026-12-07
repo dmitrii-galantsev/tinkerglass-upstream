@@ -1,0 +1,78 @@
+name: Build mod release
+on:
+  workflow_call:
+    inputs:
+      mod-proxy:
+        description: mod proxy base URL to announce the release to (POST /mods/github.com/<repository>?tag=<tag>)
+        type: string
+        default: "https://api.tinkerglass.org"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: mod
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: tinkerglass-org/tinkerglass
+          ref: main
+          path: platform
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.23.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: platform/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: platform
+      - name: Verify mod and release tag
+        working-directory: platform
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, appendFileSync } from 'node:fs';
+          import { prerelease } from 'semver';
+          import { validateManifest } from './host/core/src/manifest.ts';
+          const mod = validateManifest(JSON.parse(readFileSync('../mod/mod.json', 'utf8')));
+          if (mod.schema !== 3) throw new Error('external mods require manifest schema 3');
+          if (prerelease(mod.version) || process.env.GITHUB_REF_TYPE !== 'tag' ||
+              ![mod.version, `v${mod.version}`].includes(process.env.GITHUB_REF_NAME))
+            throw new Error('release tag must match the mod version');
+          appendFileSync(process.env.GITHUB_OUTPUT, `id=${mod.id}\npanel=${!!mod.web?.panel}\n`);
+          NODE
+        id: mod
+      - name: Build panel
+        if: steps.mod.outputs.panel == 'true'
+        working-directory: platform
+        run: ./tg dev panel --dir=../mod
+      - name: Build mod release
+        working-directory: platform
+        env:
+          MOD_ID: ${{ steps.mod.outputs.id }}
+          HAS_PANEL: ${{ steps.mod.outputs.panel }}
+        run: |
+          if [ "$HAS_PANEL" = true ]; then
+            ./tg dev pack --dir=../mod --panel="out/panels/$MOD_ID"
+          else
+            ./tg dev pack --dir=../mod
+          fi
+      - name: Publish release
+        working-directory: platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/tinkerglass-mod.zip --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - name: Announce release to the mod proxy
+        if: inputs.mod-proxy != ''
+        env:
+          MOD_PROXY: ${{ inputs.mod-proxy }}
+        # the release is published already; a proxy that is down only delays caching it
+        run: |
+          curl -fsS --max-time 30 --retry 3 --retry-all-errors --get --data-urlencode "tag=$GITHUB_REF_NAME" -X POST \
+            "${MOD_PROXY%/}/mods/github.com/$GITHUB_REPOSITORY" \
+            || echo "::warning::mod proxy did not accept the release"
