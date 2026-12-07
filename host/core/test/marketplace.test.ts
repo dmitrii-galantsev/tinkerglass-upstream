@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { sha256Hex, type Bundle, type BundleMod } from "../src/bundle.ts";
+import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "../src/bundle.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { makePlan, resolveSelection } from "../src/plan.ts";
 import { githubModSource } from "../src/mod/source.ts";
-import { device } from "../src/contract.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
+import { install } from "../src/install.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
-import { composeMods } from "../src/mod-compose.ts";
-import { fetchInstalledMods, readInstalledMods, readInstalledModsFrom, readInstalledPanel } from "../src/mod-installed.ts";
+import { composeLocalMods, composeMods } from "../src/mod-compose.ts";
+import { fetchInstalledMods, readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel } from "../src/mod-installed.ts";
+import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod-plan.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
   manifest: validateManifest({
@@ -80,6 +82,63 @@ test("GitHub mod URLs may name the repository freely; the ID comes from mod.json
   ]) assert.throws(() => githubModSource(url));
 });
 
+test("incompatible installation is rejected before device operations", async () => {
+  const unexpected = () => { throw new Error("device was touched"); };
+  const dev: Device = { label: "test", sh: unexpected, push: unexpected, pull: unexpected };
+  await assert.rejects(install(dev, bundle([mod("alpha", { sdk: "^2.0.0" })]), { mods: ["alpha"], bootStart: false },
+    { firmware: firmwareInfo("01.00.1600"), target: "vendor", log: () => {} }), /requires mod SDK/);
+});
+
+test("RAM install rejects oversized plans before preflight or device operations", async () => {
+  const unexpected = () => { throw new Error("device was touched"); };
+  const dev: Device = { label: "test", sh: unexpected, push: unexpected, pull: unexpected };
+  const b = bundle([]);
+  const selection = { mods: [], bootStart: false };
+  const initial = await makePlan(b, selection, "01.00.1600");
+  const generated = initial.files.reduce((sum, file) => sum + file.data.length, 0);
+  const limit = Math.floor(device.limits.ram_bytes / 3);
+  const path = "assets/test";
+  const data = new Uint8Array(limit - generated);
+  const entry: FileEntry = { path, size: data.length, sha256: await sha256Hex(data), mode: "0644", label: "file" };
+  b.meta.runtime.files.push(entry);
+  b.files.set(path, data);
+  let preflights = 0;
+  const options = { firmware: firmwareInfo("01.00.1600"), target: "ram" as const, log: () => {},
+    preflight: async () => { preflights++; throw new Error("preflight reached"); } };
+  await assert.rejects(install(dev, b, selection, options), /preflight reached/);
+  const oversized = new Uint8Array(data.length + 1);
+  b.meta.runtime.files[0] = { ...entry, size: oversized.length, sha256: await sha256Hex(oversized) };
+  b.files.set(path, oversized);
+  await assert.rejects(install(dev, b, selection, options), /install exceeds RAM size limit/);
+  assert.equal(preflights, 1);
+});
+
+test("planner enforces device file-count and path-length boundaries", async () => {
+  const b = bundle([]);
+  const selection = { mods: [], bootStart: false };
+  const data = new Uint8Array();
+  const sha256 = await sha256Hex(data);
+  for (let i = 0; i < device.limits.max_files - 2; i++) {
+    const path = `assets/${i}`;
+    b.meta.runtime.files.push({ path, size: 0, sha256, mode: "0644", label: "file" });
+    b.files.set(path, data);
+  }
+  assert.equal((await makePlan(b, selection, null)).files.length, device.limits.max_files);
+  const extra: FileEntry = { path: "assets/extra", size: 0, sha256, mode: "0644", label: "file" };
+  b.meta.runtime.files.push(extra);
+  b.files.set(extra.path, data);
+  await assert.rejects(makePlan(b, selection, null), /install exceeds device file limit/);
+  b.meta.runtime.files = [];
+  const path = "a".repeat(device.limits.max_path);
+  b.meta.runtime.files.push({ ...extra, path });
+  b.files.set(path, data);
+  assert.ok((await makePlan(b, selection, null)).files.some((file) => file.path === path));
+  const longer = `${path}a`;
+  b.meta.runtime.files[0] = { ...extra, path: longer };
+  b.files.set(longer, data);
+  await assert.rejects(makePlan(b, selection, null), /install path exceeds device limit/);
+});
+
 test("standalone release verifies source, tag, device files and panel", async () => {
   const manifest = mod("alpha", { web: { panel: "web/Panel.svelte" } }).manifest;
   const data = new TextEncoder().encode("library");
@@ -105,6 +164,92 @@ test("standalone release verifies source, tag, device files and panel", async ()
   await assert.rejects(readModRelease(writeModRelease({ ...meta, files: [] }, files, panel), "v1.0.0"), /preload library missing/);
   await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: "2.0.0" }, files, panel), "v1.0.0"), /SDK/);
   await assert.rejects(readModRelease(writeModRelease(meta, new Map([...files, ["../evil", data]]), panel), "v1.0.0"), /bad or duplicate/);
+});
+
+test("standalone archives enforce total unpacked size at the limit", async () => {
+  const half = Math.floor(device.limits.ram_bytes / 2);
+  const first = new Uint8Array(half);
+  const metadata = strToU8("{}");
+  const archive = (secondLength: number) => zipSync({
+    "release.json": metadata, "files/one": first, "files/two": new Uint8Array(secondLength),
+  }, { level: 6 });
+  const remaining = device.limits.ram_bytes - first.length - metadata.length;
+  await assert.rejects(readModRelease(archive(remaining)), /release\.json/);
+  await assert.rejects(readModRelease(archive(remaining + 1)), /mod archive exceeds unpacked limits/);
+  const oversized = zipSync({ "files/large": new Uint8Array(device.limits.ram_bytes + 1) }, { level: 6 });
+  await assert.rejects(readModRelease(oversized), /mod archive exceeds unpacked limits/);
+});
+
+test("standalone archives enforce file-count boundary", async () => {
+  const files: Record<string, Uint8Array> = { "release.json": strToU8("{}") };
+  for (let i = 0; i < device.limits.max_files - 1; i++) files[`files/${i}`] = new Uint8Array();
+  await assert.rejects(readModRelease(zipSync(files)), /release\.json/);
+  files["files/extra"] = new Uint8Array();
+  await assert.rejects(readModRelease(zipSync(files)), /mod archive exceeds unpacked limits/);
+});
+
+test("local ZIP mods retain verified unpacked files and panels across marketplace plans", async () => {
+  const lib = strToU8("library");
+  const html = strToU8("<p>panel</p>");
+  const asset = strToU8("panel asset");
+  const path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: device.sdk, manifest: mod("alpha", { web: { panel: "web/Panel.svelte" } }).manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+    panel: { entry: "index.html", files: [
+      { path: "index.html", size: html.length, sha256: await sha256Hex(html) },
+      { path: "assets/a.js", size: asset.length, sha256: await sha256Hex(asset) },
+    ] },
+  };
+  const canonical = writeModRelease(meta, new Map([[path, lib]]), new Map([["index.html", html], ["assets/a.js", asset]]));
+  const archive = zipSync(unzipSync(canonical), { level: 0, mtime: new Date("2026-01-01T00:00:00Z") });
+  const local = { sha256: await sha256Hex(archive), mod: await readModRelease(archive) };
+  assert.notEqual(local.sha256, await sha256Hex(writeModRelease(local.mod.meta, local.mod.files, local.mod.panel)));
+  const runtime = strToU8("runtime");
+  const hash = await sha256Hex(runtime);
+  const entries = [
+    { path: "bin/tgd", mode: "0755" as const, label: "exec" as const },
+    { path: "bin/tg-usbd", mode: "0755" as const, label: "exec" as const },
+    { path: "lib/loader.so", mode: "0644" as const, label: "lib" as const },
+    { path: "boot.rc", mode: "0644" as const, label: "file" as const },
+  ].map((entry) => ({ ...entry, size: runtime.length, sha256: hash }));
+  const platform: Bundle = { source: "local", files: new Map(entries.map((entry) => [entry.path, runtime])),
+    meta: {     schema: 1, name: "tinkerglass", version: "0.2.0", sdk: device.sdk, runtime: { files: entries }, mods: [] } };
+  const initial = await composeLocalMods(platform, [local]);
+  const plan = await makePlan(initial, { mods: ["alpha"], bootStart: false }, null);
+  const root = `/vendor/tinkerglass/${plan.dir}`;
+  const disk = new Map(plan.files.map((file) => [`${root}/${file.path}`, file.data]));
+  disk.set(`${root}/index`, strToU8(plan.index));
+  const status = { installed: true, dir: plan.dir, version: plan.version,
+    mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }] };
+  const snapshot = await readInstalledModsFrom(async () => status, async (path) => {
+    const bytes = disk.get(path);
+    if (!bytes) throw new Error(`missing ${path}`);
+    return new TextDecoder().decode(bytes);
+  });
+  assert.ok(snapshot?.mods[0].local);
+  const read = async (path: string) => disk.get(path) ?? null;
+  const restored = await readInstalledLocalMod(snapshot, snapshot.mods[0], read);
+  assert.deepEqual(restored.mod.panel.get("assets/a.js"), asset);
+  const unexpected = async () => { throw new Error("unexpected network"); };
+  const retain = () => readInstalledLocalMod(snapshot, snapshot.mods[0], read);
+  const kept = await planMarketplace(platform, snapshot, [], [], null, unexpected, unexpected, [], retain);
+  assert.equal(kept.changes[0].action, "keep");
+  assert.equal(kept.changes[0].to?.localSha256, local.sha256);
+  assert.deepEqual(kept.bundle.files.get("mods/alpha/panel/index.html"), html);
+  const updated = await planMarketplaceUpdates(platform, snapshot, [], null, unexpected, unexpected, retain);
+  assert.equal(updated.changes[0].action, "keep");
+  const source = githubModSource("https://github.com/owner/example");
+  const remote = { source, tag: "v1.0.0", releaseId: 1, assetId: 2,
+    digest: local.sha256, archive, mod: await readModRelease(archive, "v1.0.0") };
+  const replaced = await planMarketplace(platform, snapshot, [source], [], null, unexpected, async () => remote);
+  assert.equal(replaced.changes[0].action, "replace-source");
+  assert.equal(replaced.changes[0].from?.localSha256, local.sha256);
+  await assert.rejects(planMarketplace(platform, null, [source], [], null, unexpected, async () => remote, [local]), /duplicate requested/);
+  await assert.rejects(planMarketplace(platform, snapshot, [], [], null, unexpected, unexpected), /cannot read installed local/);
+  await assert.rejects(planMarketplace(platform, null, [], [], null, unexpected, unexpected, [local, local]), /duplicate requested/);
+  disk.set(`${root}/${path}`, strToU8("corrupt"));
+  await assert.rejects(retain(), /hash mismatch/);
 });
 
 test("remote panels are indexed, read offline and rejected when incomplete or corrupted", async () => {
@@ -153,6 +298,31 @@ test("remote panels are indexed, read offline and rejected when incomplete or co
   await assert.rejects(readInstalledPanel(old, old.mods[0], async () => { throw new Error("unexpected read"); }), /reinstall/);
   const incomplete = await diskSnapshot(["mods/alpha/panel/assets/a.js"]);
   await assert.rejects(incomplete.snapshot(), /incomplete installed panel/);
+});
+
+test("local checkout panel survives temporary preview with indexed metadata", async () => {
+  const lib = strToU8("library"), html = strToU8("<p>panel</p>");
+  const path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: device.sdk, manifest: mod("alpha", { web: { panel: "web/Panel.svelte" } }).manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+    panel: { entry: "index.html", files: [{ path: "index.html", size: html.length, sha256: await sha256Hex(html) }] },
+  };
+  const archive = writeModRelease(meta, new Map([[path, lib]]), new Map([["index.html", html]]));
+  const runtime = strToU8("runtime"), hash = await sha256Hex(runtime);
+  const entries = [
+    { path: "bin/tgd", mode: "0755" as const, label: "exec" as const },
+    { path: "bin/tg-usbd", mode: "0755" as const, label: "exec" as const },
+    { path: "lib/loader.so", mode: "0644" as const, label: "lib" as const },
+    { path: "boot.rc", mode: "0644" as const, label: "file" as const },
+  ].map((entry) => ({ ...entry, size: runtime.length, sha256: hash }));
+  const platform: Bundle = { source: "local", files: new Map(entries.map((entry) => [entry.path, runtime])),
+    meta: { schema: 1, name: "tinkerglass", version: "0.2.0", sdk: device.sdk, runtime: { files: entries }, mods: [] } };
+  const local = await composeLocalMods(platform, [{ sha256: await sha256Hex(archive), mod: await readModRelease(archive) }]);
+  const preview = await planLocalMods(local, null, ["alpha"], null, async () => { throw new Error("unexpected network"); });
+  assert.deepEqual(preview.bundle.files.get("mods/alpha/panel/index.html"), html);
+  assert.ok(preview.plan.files.some((file) => file.path === "mods/alpha/release.json"));
+  assert.equal(preview.changes[0].to.panel, true);
 });
 
 test("release rejects stored entries with forged unpacked sizes", async () => {

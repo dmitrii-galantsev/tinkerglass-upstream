@@ -12,6 +12,7 @@ export * from "./mod-attestation.ts";
 export * from "./mod-identity.ts";
 export * from "./mod-compose.ts";
 export * from "./mod-installed.ts";
+export * from "./mod-plan.ts";
 export * from "./mod/release.ts";
 export * from "./mod/source.ts";
 export * from "./plan.ts";
