@@ -4,9 +4,11 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
-import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
+import { composeLocalMods, type LocalModRelease } from "../../core/src/mod-compose.ts";
 import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -98,13 +100,12 @@ function gitRev(root: string): string | undefined {
 }
 
 export function discoverMods(root: string): { dir: string; manifest: Manifest }[] {
-  const dirs = [
-    ...globSync("device/core/*/mod.json", { cwd: root }),
-    ...globSync("mods/*/mod.json", { cwd: root }),
-  ].sort();
+  const dirs = globSync("device/core/*/mod.json", { cwd: root }).sort();
   return dirs.map((p) => {
     const file = join(root, p);
-    return { dir: dirname(file), manifest: validateManifest(JSON.parse(readFileSync(file, "utf8")), p) };
+    const manifest = validateManifest(JSON.parse(readFileSync(file, "utf8")), p);
+    if (!isCore(manifest.id)) throw new Error(`${p}: device/core only permits core modules`);
+    return { dir: dirname(file), manifest };
   });
 }
 
@@ -119,6 +120,46 @@ export function modsForBuild<T extends { manifest: Manifest }>(
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
 }
 
+function modDirsAt(paths: string[], allowEmpty = false): string[] {
+  return paths.flatMap((path) => {
+    const dir = resolve(path);
+    if (existsSync(join(dir, "mod.json"))) return [dir];
+    const children = readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => join(dir, entry.name))
+      .filter((child) => existsSync(join(child, "mod.json"))).sort();
+    if (!children.length && !allowEmpty)
+      throw new Error(`${dir}: no mod.json found in this directory or its immediate subdirectories`);
+    return children;
+  });
+}
+
+export function localBuildModDirs(root: string): string[] {
+  const dir = join(root, "mods");
+  if (!existsSync(dir)) return [];
+  return modDirsAt([dir], true);
+}
+
+export function selectBuildMods(
+  root: string, opts: { only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean },
+): { dir: string; manifest: Manifest }[] {
+  if (opts.coreOnly && (opts.only || opts.externalMod))
+    throw new Error("--core-only cannot be combined with --only or an explicit mod");
+  const discovered = discoverMods(root);
+  const dirs = opts.coreOnly ? [] : opts.externalMod ? modDirsAt([opts.externalMod]) : localBuildModDirs(root);
+  const local = dirs.map((dir) => {
+    const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
+    if (manifest.schema !== 3) throw new Error(`${dir}: local mods require manifest schema 3`);
+    return { dir, manifest };
+  });
+  const ids = new Set<string>();
+  for (const { manifest } of local) {
+    if (ids.has(manifest.id)) throw new Error(`duplicate local mod id ${manifest.id}`);
+    ids.add(manifest.id);
+  }
+  return [...modsForBuild(discovered, opts), ...local.filter(({ manifest }) => !opts.only || opts.only.includes(manifest.id))];
+}
+
 /** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
  * `pr-<n>-<commit>` and `dev-<commit>` to distinguish builds from releases and each other). */
 export function buildVersion(root: string): string {
@@ -131,10 +172,10 @@ export function buildVersion(root: string): string {
 
 export async function build(
   root: string,
-  opts: { out?: string; only?: string[]; experimental?: boolean; log?: (s: string) => void } = {},
+  opts: { out?: string; only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
-  const mods = modsForBuild(discoverMods(root), opts);
+  const mods = selectBuildMods(root, opts);
   // Generated contract header and platform protobuf code must be current.
   for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
   const proto = protoStatus(root);
@@ -218,15 +259,15 @@ export async function build(
     const before = new Set(files.keys());
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
-      compile("lib", preloadPath(m.id), expand(dir, m.build.preload.src), {
-        ...m.build.preload,
-        libs: ["dl", ...(m.build.preload.libs ?? [])],
-      });
+      const [sources, unit] = withLibs(m.build.preload, expand(dir, m.build.preload.src), dir);
+      compile("lib", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
     }
+
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
       compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
     for (const a of m.assets ? expand(dir, m.assets) : []) {
       const rel = `${rootRel}/assets/${basename(a)}`;
+      if (files.has(rel)) throw new Error(`duplicate asset ${rel}`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
       copyFileSync(a, join(stage, rel));
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
@@ -236,14 +277,14 @@ export async function build(
   }
 
   // entries + bundle
-  const data = new Map<string, Uint8Array>();
+  let data = new Map<string, Uint8Array>();
   const entry = async (p: string): Promise<FileEntry> => {
     const f = files.get(p)!;
     const bytes = new Uint8Array(readFileSync(f.local));
     data.set(p, bytes);
     return { path: p, sha256: await sha256Hex(bytes), size: bytes.length, mode: f.mode, label: f.label };
   };
-  const meta: BundleMeta = {
+  let meta: BundleMeta = {
     schema: 1,
     name: "tinkerglass",
     version,
@@ -259,6 +300,38 @@ export async function build(
   }
   const total = [...data.values()].reduce((s, b) => s + b.length, 0);
   if (total > BUDGET_BYTES) warnings.push(`code size ${total} bytes exceeds the ${BUDGET_BYTES} byte budget`);
+  if (opts.includeLocalReleases !== false) {
+    const localMods = mods.filter(({ manifest }) => !isCore(manifest.id));
+    if (localMods.length) {
+      const releases: LocalModRelease[] = [];
+      const nativePaths = new Set<string>();
+      for (const { dir, manifest } of localMods) {
+        const built = meta.mods.find((m) => m.manifest.id === manifest.id)!;
+        const panel = new Map<string, Uint8Array>();
+        let panelMeta: ModReleaseMeta["panel"];
+        if (manifest.web?.panel) {
+          log(`  building ${manifest.id} panel`);
+          const { buildPanelHtml } = await import("./panel-build.ts");
+          const html = new TextEncoder().encode(await buildPanelHtml(root, dir));
+          panel.set("index.html", html);
+          panelMeta = { entry: "index.html", files: [{ path: "index.html", size: html.length, sha256: await sha256Hex(html) }] };
+        }
+        const releaseMeta: ModReleaseMeta = { schema: 1, sdk: device.sdk, manifest, files: built.files,
+          ...(panelMeta ? { panel: panelMeta } : {}) };
+        const native = new Map(built.files.map((file) => [file.path, data.get(file.path)!]));
+        const archive = writeModRelease(releaseMeta, native, panel);
+        const release = await readModRelease(archive);
+        const canonical = writeModRelease(release.meta, release.files, release.panel);
+        releases.push({ sha256: await sha256Hex(canonical), mod: release });
+        for (const file of built.files) nativePaths.add(file.path);
+      }
+      const base = { source: "local" as const, meta: { ...meta, mods: meta.mods.filter((m) => isCore(m.manifest.id)) },
+        files: new Map([...data].filter(([path]) => !nativePaths.has(path))) };
+      const composed = await composeLocalMods(base, releases);
+      meta = composed.meta;
+      data = composed.files;
+    }
+  }
   const zip = writeBundle(meta, data);
   const zipPath = join(out, `tinkerglass-${version}.zip`);
   writeFileSync(zipPath, zip);
@@ -272,4 +345,52 @@ export async function build(
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };
+}
+
+/** Build a standalone mod archive from an external checkout and optional prebuilt panel. */
+export async function packMod(root: string, dir: string, panelDir?: string, log?: (s: string) => void): Promise<{ zip: string; warnings: string[] }> {
+  const modDir = resolve(dir);
+  const manifest = validateManifest(JSON.parse(readFileSync(join(modDir, "mod.json"), "utf8")), modDir);
+  if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
+  if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
+
+  const r = await build(root, { externalMod: modDir, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+  const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
+  const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
+  if (!built) throw new Error(`build did not produce ${manifest.id}`);
+  const files = new Map(built.files.map((f) => {
+    const bytes = bundle.files.get(f.path);
+    if (!bytes) throw new Error(`build lacks ${f.path}`);
+    return [f.path, bytes];
+  }));
+  const panel = new Map<string, Uint8Array>();
+  const panelFiles: PanelFile[] = [];
+  if (panelDir) {
+    const base = resolve(panelDir);
+    let panelBytes = 0;
+    const collect = async (sub = ""): Promise<void> => {
+      for (const entry of readdirSync(join(base, sub), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const path = sub ? `${sub}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) await collect(path);
+        else if (entry.isFile()) {
+          panelBytes += statSync(join(base, path)).size;
+          if (panelBytes > device.limits.ram_bytes || panelFiles.length >= device.limits.max_files)
+            throw new Error("panel exceeds release limits");
+          const bytes = new Uint8Array(readFileSync(join(base, path)));
+          panel.set(path, bytes);
+          panelFiles.push({ path, size: bytes.length, sha256: await sha256Hex(bytes) });
+        } else throw new Error(`unsupported panel entry ${path}`);
+      }
+    };
+    await collect();
+  }
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: device.sdk, manifest, files: built.files,
+    ...(panelDir ? { panel: { entry: "index.html", files: panelFiles } } : {}),
+  };
+  const archive = writeModRelease(meta, files, panel);
+  await readModRelease(archive, manifest.version);
+  const path = join(root, "out", MOD_RELEASE_ASSET);
+  writeFileSync(path, archive);
+  return { zip: relative(root, path), warnings: r.warnings };
 }
