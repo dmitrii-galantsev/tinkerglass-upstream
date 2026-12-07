@@ -1,8 +1,11 @@
+import { timingSafeEqual } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { prerelease, valid } from "semver";
 import { readModRelease } from "../../core/src/mod/release.ts";
 import type { ModSource } from "../../core/src/mod/source.ts";
+import { parseAttestationBundle } from "../../core/src/mod-attestation.ts";
+import { bundleId, canonicalJson, MAX_BUNDLE_BYTES, MAX_BUNDLES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
 import { GITHUB_HOST, makeForge, type Forge, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
@@ -33,6 +36,7 @@ export interface Proxy {
 
 const LATEST_REUSE_MS = 300_000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
 
 interface Ref { host: string; path: string; key: string; url: string; forge: Forge; source: ModSource; }
 
@@ -49,6 +53,23 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   return new Response(JSON.stringify(body), {
     status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
   });
+}
+
+async function readLimited(request: Request, max: number): Promise<Uint8Array> {
+  const length = request.headers.get("content-length");
+  if (length && /^\d+$/.test(length) && Number(length) > max) throw new ProxyError(413, "request body too large");
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { await reader.cancel(); throw new ProxyError(413, "request body too large"); }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 export function createProxy(options: ProxyOptions = {}): Proxy {
@@ -110,16 +131,35 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return res.body;
   }
 
-  async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow> {
-    return flight(`r:${ref.key}:${tag}:${force}`, async () => {
-      const mod = store.mod(ref.key);
-      const cached = tag === "latest" ? (mod?.latest ? store.release(ref.key, mod.latest) : undefined) : store.release(ref.key, tag);
-      if (cached && !force) {
-        if (tag !== "latest") return cached;
-        const at = latestChecked.get(ref.key);
-        if (at !== undefined && now() - at < LATEST_REUSE_MS) return cached;
+  async function lookup(ref: Ref, digest: string): Promise<void> {
+    await flight(`a:${digest}`, async () => {
+      try {
+        const found = (await ref.forge.attestations(ref.path, digest)).map((b) => parseAttestationBundle(b, digest));
+        const items = new Map<string, string>();
+        for (const b of found) items.set(bundleId(b), canonicalJson(b));
+        const known = new Set(store.bundleIds(digest));
+        const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
+        if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
+        if (fresh.length) store.addBundles(digest, fresh);
+        store.setCheck(digest, iso(), null);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log(`attestations ${ref.key} ${digest}: ${message}`);
+        store.setCheck(digest, iso(), message);
       }
-      beforeUpstream();
+    });
+  }
+
+  async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow> {
+    const mod = store.mod(ref.key);
+    const cached = tag === "latest" ? (mod?.latest ? store.release(ref.key, mod.latest) : undefined) : store.release(ref.key, tag);
+    if (cached && !force) {
+      if (tag !== "latest") return cached;
+      const at = latestChecked.get(ref.key);
+      if (at !== undefined && now() - at < LATEST_REUSE_MS) return cached;
+    }
+    beforeUpstream();
+    return flight(`r:${ref.key}:${tag}:${force}`, async () => {
       let fr: ForgeRelease;
       try { fr = await ref.forge.release(ref.path, tag === "latest" ? undefined : tag); }
       catch (error) {
@@ -169,6 +209,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       }
       store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso(), tag === "latest" ? fr.tag : undefined);
       if (tag === "latest") { store.setLatest(ref.key, fr.tag, iso()); latestChecked.set(ref.key, now()); }
+      if (fresh && !force && !store.check(row.sha256)) await lookup(ref, row.sha256);
       return row;
     });
   }
@@ -176,8 +217,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   async function ensureBlob(ref: Ref, row: ReleaseRow, beforeUpstream: () => void): Promise<FileHandle> {
     const file = await store.openBlob(row.sha256);
     if (file) return file;
+    beforeUpstream();
     await flight(`b:${row.sha256}`, async () => {
-      beforeUpstream();
       log(`blob ${row.sha256} missing or corrupt; downloading ${ref.key}@${row.tag} again`);
       const fr = await ref.forge.release(ref.path, row.tag);
       if (fr.tag !== row.tag) throw new ProxyError(502, "forge returned a different tag");
@@ -205,11 +246,30 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         return {
           tag: r.tag, releaseId: r.release_id, assetId: r.asset_id, sha256: r.sha256, size: r.size,
           manifest: JSON.parse(r.manifest) as unknown, firstSeen: r.first_seen, downloads: r.downloads,
-          ...(y ? { yanked: y } : {}),
+          attestations: store.bundleCount(r.sha256), ...(y ? { yanked: y } : {}),
         };
       }),
     };
   }
+
+  function attestationSet(digest: string, after?: string) {
+    const check = store.check(digest);
+    const ids = store.bundleIds(digest).filter((id) => after === undefined || id > after);
+    const selected = after === undefined ? ids : ids.slice(0, 1);
+    return {
+      sha256: digest,
+      bundles: selected.map((id) => store.readBundle(id)).filter((b) => b !== undefined),
+      github: check ? { checkedAt: check.checked_at, ...(check.error ? { error: check.error } : {}) } : null,
+      ...(after !== undefined ? { next: ids.length > 1 ? selected[0] : null } : {}),
+    };
+  }
+
+  const bearer = (request: Request) => {
+    const m = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "");
+    const given = Buffer.from(m?.[1] ?? "");
+    const wanted = Buffer.from(config.uploadToken ?? "");
+    return given.length === wanted.length && timingSafeEqual(given, wanted);
+  };
 
   function allow(request: Request, methods: string[]) {
     if (!methods.includes(request.method)) throw new ProxyError(405, "method not allowed");
@@ -269,8 +329,41 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const early = yankReason(ref.url, tag === "latest" ? undefined : tag);
     if (early) throw new ProxyError(410, `yanked: ${early}`);
     beforeUpstream();
-    await resolve(ref, tag, true, beforeUpstream);
+    const row = await resolve(ref, tag, true, beforeUpstream);
+    await lookup(ref, row.sha256);
     return jsonResponse(200, view(ref.key));
+  }
+
+  async function attestationRoute(request: Request, segments: string[]): Promise<Response> {
+    if (segments.length !== 3 || segments[1] !== "sha256") throw new ProxyError(404, "not found");
+    const digest = segments[2];
+    if (!DIGEST.test(digest)) throw new ProxyError(400, "invalid digest");
+    allow(request, ["GET", "POST"]);
+    const owners = store.releasesByDigest(digest, GITHUB_HOST);
+    if (request.method === "GET") {
+      if (!owners.length) throw new ProxyError(404, "digest not found");
+      const params = new URL(request.url).searchParams;
+      const after = params.has("after") ? params.get("after")! : undefined;
+      if (after !== undefined && after !== "" && !DIGEST.test(after)) throw new ProxyError(400, "invalid attestation cursor");
+      return jsonResponse(200, attestationSet(digest, after));
+    }
+    if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
+    if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
+    if (!owners.length) throw new ProxyError(404, "digest not found");
+    if (owners.every((o) => yankReason(o.url, o.tag))) throw new ProxyError(410, "release yanked");
+    let body: unknown;
+    try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_BUNDLE_BYTES))); }
+    catch (error) { if (error instanceof ProxyError) throw error; throw new ProxyError(400, "body is not JSON"); }
+    const list = Array.isArray(body) ? body : [body];
+    if (!list.length) throw new ProxyError(400, "no bundles");
+    const items = new Map<string, string>();
+    try { for (const b of list) { parseAttestationBundle(b, digest); items.set(bundleId(b), canonicalJson(b)); } }
+    catch (error) { throw new ProxyError(422, error instanceof Error ? error.message : "invalid bundle"); }
+    const known = new Set(store.bundleIds(digest));
+    const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
+    if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
+    if (fresh.length) store.addBundles(digest, fresh);
+    return jsonResponse(200, attestationSet(digest));
   }
 
   async function route(request: Request, beforeUpstream: () => void): Promise<Response> {
@@ -301,6 +394,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           return jsonResponse(200, { mods });
         }
         return modRoute(request, url, segments.slice(1), beforeUpstream);
+      case "attestations":
+        return attestationRoute(request, segments);
     }
     throw new ProxyError(404, "not found");
   }

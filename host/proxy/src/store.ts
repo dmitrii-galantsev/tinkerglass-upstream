@@ -13,6 +13,7 @@ export interface ReleaseRow {
   mod: string; tag: string; release_id: number; asset_id: number; sha256: string; size: number;
   manifest: string; first_seen: string; downloads: number;
 }
+export interface CheckRow { checked_at: string; error: string | null; }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const HEX = /^[0-9a-f]{64}$/;
@@ -24,6 +25,7 @@ export class Store {
   constructor(dir: string) {
     this.dir = dir;
     mkdirSync(join(dir, "sha256"), { recursive: true });
+    mkdirSync(join(dir, "bundles"), { recursive: true });
     this.db = new DatabaseSync(join(dir, "db.sqlite"));
     this.db.exec(`
       PRAGMA journal_mode = WAL;
@@ -36,6 +38,9 @@ export class Store {
         mod TEXT NOT NULL, tag TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
         sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, first_seen TEXT NOT NULL,
         downloads INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mod, tag));
+      CREATE INDEX IF NOT EXISTS releases_sha ON releases (sha256);
+      CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
+      CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
     `);
   }
 
@@ -53,6 +58,11 @@ export class Store {
   release(key: string, tag: string): ReleaseRow | undefined {
     return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ?").get(key, tag) as unknown as ReleaseRow | undefined;
   }
+  releasesByDigest(digest: string, host: string): (ReleaseRow & { url: string })[] {
+    return this.db.prepare("SELECT r.*, m.url AS url FROM releases r JOIN mods m ON m.key = r.mod WHERE r.sha256 = ? AND m.host = ?")
+      .all(digest, host) as unknown as (ReleaseRow & { url: string })[];
+  }
+
   touchMod(m: { key: string; host: string; url: string }, now: string, latest?: string) {
     this.db.prepare(`INSERT INTO mods (key, host, url, first_seen, last_seen, latest) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen,
@@ -80,6 +90,31 @@ export class Store {
   countDownload(key: string, tag: string, now: string) {
     this.db.prepare("UPDATE mods SET downloads = downloads + 1, last_seen = ? WHERE key = ?").run(now, key);
     this.db.prepare("UPDATE releases SET downloads = downloads + 1 WHERE mod = ? AND tag = ?").run(key, tag);
+  }
+
+  bundleIds(digest: string): string[] {
+    return (this.db.prepare("SELECT id FROM bundles WHERE digest = ? ORDER BY id").all(digest) as unknown as { id: string }[]).map((r) => r.id);
+  }
+  bundleCount(digest: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM bundles WHERE digest = ?").get(digest) as unknown as { n: number }).n;
+  }
+  addBundles(digest: string, items: { id: string; text: string }[]) {
+    for (const { id, text } of items) this.writeAtomic(join(this.dir, "bundles", id), text);
+    this.db.exec("BEGIN");
+    try {
+      for (const { id } of items) this.db.prepare("INSERT OR IGNORE INTO bundles (digest, id) VALUES (?, ?)").run(digest, id);
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+  readBundle(id: string): unknown {
+    try { return JSON.parse(readFileSync(join(this.dir, "bundles", id), "utf8")); } catch { return undefined; }
+  }
+  check(digest: string): CheckRow | undefined {
+    return this.db.prepare("SELECT checked_at, error FROM checks WHERE digest = ?").get(digest) as unknown as CheckRow | undefined;
+  }
+  setCheck(digest: string, at: string, error: string | null) {
+    this.db.prepare(`INSERT INTO checks (digest, checked_at, error) VALUES (?, ?, ?)
+      ON CONFLICT(digest) DO UPDATE SET checked_at = excluded.checked_at, error = excluded.error`).run(digest, at, error);
   }
 
   private writeAtomic(path: string, data: string | Uint8Array) {

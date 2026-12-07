@@ -10,6 +10,7 @@ export interface ProxyConfig {
   yanked: Yank[];
   refreshSeconds: number;
   maxArchiveBytes: number;
+  uploadToken?: string;
   requestsPerMinute: number;
   trustedProxies: string[];
 }
@@ -36,7 +37,7 @@ export function readConfigFile(file: string): unknown {
 export function parseConfig(value: unknown, env: Record<string, string | undefined> = {}): ProxyConfig {
   if (value === undefined) value = {};
   if (!object(value)) throw new Error("proxy config must be a JSON object");
-  noUnknown(value, ["yanked", "refreshSeconds", "maxArchiveBytes", "requestsPerMinute", "trustedProxies"], "config");
+  noUnknown(value, ["yanked", "refreshSeconds", "maxArchiveBytes", "uploadToken", "requestsPerMinute", "trustedProxies"], "config");
   const yanked: Yank[] = [];
   if (value.yanked !== undefined) {
     if (!Array.isArray(value.yanked)) throw new Error("config yanked must be an array");
@@ -60,6 +61,8 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
   if (typeof maxArchiveBytes !== "number" || !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes <= 0 ||
       maxArchiveBytes > device.limits.ram_bytes)
     throw new Error(`config maxArchiveBytes must be 1..${device.limits.ram_bytes}`);
+  const uploadToken = value.uploadToken ?? env.TG_PROXY_UPLOAD_TOKEN;
+  if (uploadToken !== undefined && (typeof uploadToken !== "string")) throw new Error("config uploadToken must be a string");
   const requestsPerMinute = value.requestsPerMinute === undefined ? 5 : value.requestsPerMinute;
   if (typeof requestsPerMinute !== "number" || !Number.isSafeInteger(requestsPerMinute) || requestsPerMinute < 1)
     throw new Error("config requestsPerMinute must be a positive integer");
@@ -70,5 +73,5 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
     if (!ip) throw new Error("config trustedProxies must contain only IP addresses");
     return ip;
   });
-  return { yanked, refreshSeconds, maxArchiveBytes, requestsPerMinute, trustedProxies };
+  return { yanked, refreshSeconds, maxArchiveBytes, requestsPerMinute, trustedProxies, ...(uploadToken ? { uploadToken } : {}) };
 }

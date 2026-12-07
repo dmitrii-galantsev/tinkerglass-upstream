@@ -48,19 +48,26 @@ export async function serveProxy(options: ServeOptions = {}): Promise<RunningPro
       }
     }
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolve());
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(port, host, () => resolve());
+    });
+  } catch (error) {
+    await proxy.close();
+    throw error;
+  }
   const address = server.address() as AddressInfo;
   const shown = address.family === "IPv6" ? `[${address.address}]` : address.address;
   const prefix = (options.prefix ?? "").replace(/\/+$/, "");
+  let closing: Promise<void> | undefined;
   return {
     url: `http://${shown}:${address.port}${prefix}`, port: address.port, proxy,
-    async close() {
-      await proxy.close();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+    close() {
+      return closing ??= (async () => {
+        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+        await proxy.close();
+      })();
     },
   };
 }

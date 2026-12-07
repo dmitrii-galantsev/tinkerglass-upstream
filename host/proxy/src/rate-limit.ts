@@ -20,6 +20,19 @@ export function canonicalIp(address: string): string | undefined {
   return ip.startsWith("::ffff:") && isIP(ip.slice(7)) === 4 ? ip.slice(7) : ip;
 }
 
+function clientKey(address: string): string {
+  if (isIP(address) !== 6) return address;
+  const [left, right] = address.split("::");
+  const parts = (text: string) => text ? text.split(":").flatMap((part) => {
+    if (isIP(part) !== 4) return [part];
+    const bytes = part.split(".").map(Number);
+    return [((bytes[0] << 8) | bytes[1]).toString(16), ((bytes[2] << 8) | bytes[3]).toString(16)];
+  }) : [];
+  const a = parts(left), b = right === undefined ? [] : parts(right);
+  const groups = right === undefined ? a : [...a, ...Array(8 - a.length - b.length).fill("0"), ...b];
+  return groups.slice(0, 4).map((part) => part.padStart(4, "0")).join(":");
+}
+
 export class RateLimiter {
   private readonly clients = new Map<string, { count: number; reset: number }>();
   private readonly trusted: Set<string>;
@@ -45,6 +58,7 @@ export class RateLimiter {
         client = address;
       }
     }
+    client = clientKey(client);
     let charged = false;
     return () => {
       if (charged) return;

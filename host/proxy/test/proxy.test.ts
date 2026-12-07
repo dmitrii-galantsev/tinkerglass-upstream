@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import proxyLimits from "../../../contract/mod-proxy.json" with { type: "json" };
+import proxyOpenApi from "../../../contract/mod-proxy.openapi.json" with { type: "json" };
 import { sha256Hex } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { writeModRelease, type ModReleaseMeta } from "../../core/src/mod-release.ts";
@@ -15,6 +17,10 @@ import { serveProxy } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 
 const BASE = "http://proxy.test";
+
+test("proxy attestation limits match the OpenAPI contract", () => {
+  assert.deepEqual(proxyOpenApi["x-tinkerglass-limits"], proxyLimits.limits);
+});
 
 async function archive(version: string, id = "alpha"): Promise<Uint8Array> {
   const data = new TextEncoder().encode(`library ${version}`);
@@ -31,7 +37,7 @@ async function archive(version: string, id = "alpha"): Promise<Uint8Array> {
 interface Release { tag: string; id: number; assetId: number; zip: Uint8Array; digest?: boolean; assets?: number; prerelease?: boolean; apiPath?: string; }
 
 function github(releases: Record<string, Release[]>, calls: { url: string; auth: string | null }[] = []) {
-  const state = { down: false, stars: 7, topics: ["tinkerglass-mod"] };
+  const state = { down: false, stars: 7, topics: ["tinkerglass-mod"], attestations: [] as unknown[], pages: undefined as Record<string, unknown> | undefined };
   const fetcher: typeof fetch = async (input, init) => {
     const url = String(input);
     const headers = new Headers(init?.headers);
@@ -56,9 +62,22 @@ function github(releases: Record<string, Release[]>, calls: { url: string; auth:
     const object = /^https:\/\/objects\.githubusercontent\.com\/(\d+)$/.exec(url);
     if (object) return new Response(Object.values(releases).flat().find((x) => x.assetId === Number(object[1]))!.zip);
     if (/\/repos\/[^/]+\/[^/]+$/.test(url)) return Response.json({ stargazers_count: state.stars, topics: state.topics });
+    if (url.includes("/attestations/")) {
+      const page = state.pages?.[url];
+      if (page) return page as Response;
+      return Response.json({ attestations: state.attestations.map((bundle) => ({ bundle })) });
+    }
     return new Response("{}", { status: 404 });
   };
   return { fetcher, state, calls };
+}
+
+function bundle(digest: string, extra = "", predicateType = "https://example/p") {
+  const statement = { _type: "https://in-toto.io/Statement/v1", predicateType, subject: [{ digest: { sha256: digest } }], extra };
+  return {
+    mediaType: "application/vnd.dev.sigstore.bundle.v0.3+json", verificationMaterial: { certificate: { rawBytes: "x" } },
+    dsseEnvelope: { payloadType: "application/vnd.in-toto+json", payload: Buffer.from(JSON.stringify(statement)).toString("base64"), signatures: [{ sig: "c2ln" }] },
+  };
 }
 
 async function harness(releases: Record<string, Release[]>, extra: Partial<ProxyOptions> = {}) {
@@ -89,6 +108,35 @@ test("rate limit tracking stays bounded without evicting active clients", () => 
   assert.doesNotThrow(() => limiter.forRequest(request, "198.51.100.1")());
 });
 
+test("IPv6 clients share a rate limit per /64", () => {
+  const limiter = new RateLimiter(1, [], () => 0);
+  const request = new Request(BASE);
+  limiter.forRequest(request, "2001:db8:0:1::1")();
+  assert.throws(() => limiter.forRequest(request, "2001:db8:0:1::ffff")(), /rate limit exceeded/);
+  assert.doesNotThrow(() => limiter.forRequest(request, "2001:db8:0:2::1")());
+  assert.doesNotThrow(() => limiter.forRequest(request, "192.0.2.1")());
+  assert.throws(() => limiter.forRequest(request, "::ffff:192.0.2.1")(), /rate limit exceeded/);
+});
+
+test("a rate-limited caller does not poison another caller's shared lookup", async () => {
+  const zip = await archive("1.0.0");
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { requestsPerMinute: 1 } });
+  try {
+    const request = (path: string, method: string, ip: string) =>
+      h.proxy.handle(new Request(`${BASE}${path}`, { method }), ip);
+    assert.equal((await request("/mods/github.com/missing/repo", "POST", "198.51.100.1")).status, 404);
+    const path = `${REPO}/-/releases/latest/archive`;
+    const [limited, allowed] = await Promise.all([
+      request(path, "GET", "198.51.100.1"),
+      request(path, "GET", "198.51.100.2"),
+    ]);
+    assert.equal(limited.status, 429);
+    assert.equal(allowed.status, 200);
+    await allowed.arrayBuffer();
+  } finally { await h.done(); }
+});
+
 test("upstream requests are limited to five per IP per minute, without blocking cached reads", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
@@ -103,7 +151,7 @@ test("upstream requests are limited to five per IP per minute, without blocking 
     assert.equal(limited.headers.get("access-control-allow-origin"), "*");
     assert.match(limited.headers.get("access-control-expose-headers")!, /retry-after/);
     assert.match((await limited.json() as { error: string }).error, /5 upstream requests per minute per IP; retry in 60 seconds/);
-    for (const path of ["/health", "/mods", REPO,
+    for (const path of ["/health", "/mods", REPO, `/attestations/sha256/${await sha256Hex(zip)}`,
       `${REPO}/-/releases/latest/archive`, `${REPO}/-/releases/v1.0.0/archive`]) {
       const cached = await call(path);
       assert.equal(cached.status, 200, path);
@@ -477,6 +525,74 @@ test("POST rejects a yanked mod even when already known", async () => {
   } finally { await yanked?.close(); await h.done(); }
 });
 
+test("attestations: fetch, dedupe, upload rules, persistence", async () => {
+  const zip = await archive("1.0.0");
+  const sha = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
+  try {
+    h.gh.state.attestations = [bundle(sha), bundle(sha)];
+    await h.call(`${REPO}/-/releases/latest/archive`);
+    const set = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[]; github: { checkedAt: string } };
+    assert.equal(set.bundles.length, 1);
+    assert.ok(set.github.checkedAt);
+    h.gh.state.attestations = [bundle("0".repeat(64))];
+    const mod = await (await h.call(REPO, { method: "POST" })).json() as { releases: { attestations: number }[] };
+    assert.equal(mod.releases[0].attestations, 1, "mismatch fails the lookup, keeps bundles");
+    const failed = await (await h.call(`/attestations/sha256/${sha}`)).json() as { github: { error?: string } };
+    assert.match(failed.github.error!, /subject/);
+    const post = (body: unknown, token = "secret") => h.call(`/attestations/sha256/${sha}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    assert.equal((await post(bundle(sha), "nope")).status, 401);
+    assert.equal((await post([bundle(sha, "a"), bundle(sha, "b")])).status, 200);
+    assert.equal((await post([bundle(sha, "c"), { bad: true }])).status, 422);
+    assert.equal((await post(bundle(sha, "a"))).status, 200);
+    const final = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[] };
+    assert.equal(final.bundles.length, 3);
+    assert.equal((await h.call(`/attestations/sha256/${"1".repeat(64)}`, { method: "POST", headers: { authorization: "Bearer secret" }, body: "{}" })).status, 404);
+    await h.proxy.close();
+    const reopened = h.open({ config: {} });
+    const again = await (await reopened.handle(new Request(`${BASE}/attestations/sha256/${sha}`))).json() as { bundles: unknown[] };
+    assert.equal(again.bundles.length, 3);
+    assert.equal((await reopened.handle(new Request(`${BASE}/attestations/sha256/${sha}`, { method: "POST", body: "{}" }))).status, 404, "uploads disabled");
+    await reopened.close();
+  } finally { rmSync(h.dir, { recursive: true, force: true }); }
+});
+
+test("fresh announcements query attestations once", async () => {
+  const zip = await archive("1.0.0");
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
+  try {
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal(h.gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 1);
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal(h.gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 2);
+  } finally { await h.done(); }
+});
+
+test("attestation API pages large cached sets independently of catalog", async () => {
+  const zip = await archive("1.0.0");
+  const sha = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
+  const original = globalThis.fetch;
+  try {
+    await h.call(`${REPO}/-/releases/latest/archive`);
+    for (let i = 0; i < 3; i++) {
+      const b = bundle(sha, String(i), "https://spdx.dev/Document");
+      const response = await h.call(`/attestations/sha256/${sha}`, {
+        method: "POST", headers: { authorization: "Bearer secret" },
+        body: JSON.stringify({ ...b, verificationMaterial: { certificate: { rawBytes: "x" }, padding: "x".repeat(750_000) } }),
+      });
+      assert.equal(response.status, 200);
+    }
+    const whole = await h.call(`/attestations/sha256/${sha}`);
+    assert.ok((await whole.text()).length > 2 * 1024 * 1024);
+    assert.equal((await h.call(`/attestations/sha256/${sha}?after=bad`)).status, 400);
+    const first = await (await h.call(`/attestations/sha256/${sha}?after=`)).json() as { bundles: unknown[]; next: string };
+    assert.equal(first.bundles.length, 1);
+    assert.ok(first.next);
+  } finally { globalThis.fetch = original; await h.done(); }
+});
+
 test("refresh updates only cached repository stars and preserves counts on failure", async () => {
   const zip = await archive("1.0.0");
   const calls: { url: string; auth: string | null }[] = [];
@@ -560,6 +676,7 @@ test("cached unsupported hosts are not exposed or refreshed", async () => {
         VALUES ('github.enterprise.example/owner/repo', 'v1.0.0', 1, 2, '${"a".repeat(64)}', 1, '{}', 'old');`);
     } finally { db.close(); }
     assert.deepEqual(await (await h.call("/mods")).json(), { mods: [] });
+    assert.equal((await h.call(`/attestations/sha256/${"a".repeat(64)}`)).status, 404);
     await h.proxy.refresh();
     assert.ok(h.gh.calls.every(({ url }) => !url.includes("github.enterprise.example")));
   } finally { await h.done(); }
@@ -617,4 +734,42 @@ test("server answers over HTTP and shuts down", async () => {
     assert.deepEqual(await res.json(), { status: "ok" });
     assert.equal((await fetch(`http://127.0.0.1:${running.port}/health`)).status, 404);
   } finally { await running.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("server drains active requests before closing its store", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-drain-"));
+  const zip = await archive("1.0.0");
+  const gh = github({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
+  let release!: () => void, entered!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const running = await serveProxy({ dir, port: 0, refresh: false, env: {}, log: () => {},
+    fetch: async (input, init) => { entered(); await pending; return gh.fetcher(input, init); } });
+  try {
+    const request = fetch(`${running.url}${REPO}`, { method: "POST" });
+    await started;
+    let closed = false;
+    const closing = running.close().then(() => { closed = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(closed, false);
+    release();
+    assert.equal((await request).status, 200);
+    await closing;
+  } finally { release(); await running.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("failed server bind closes the proxy store", async (t) => {
+  const firstDir = mkdtempSync(join(tmpdir(), "tg-proxy-bind-first-"));
+  const secondDir = mkdtempSync(join(tmpdir(), "tg-proxy-bind-second-"));
+  const running = await serveProxy({ dir: firstDir, port: 0, refresh: false, env: {}, log: () => {} });
+  const closed = t.mock.method(Store.prototype, "close");
+  try {
+    await assert.rejects(serveProxy({ dir: secondDir, port: running.port, refresh: false, env: {}, log: () => {} }), /EADDRINUSE/);
+    assert.equal(closed.mock.callCount(), 1);
+  } finally {
+    closed.mock.restore();
+    await running.close();
+    rmSync(firstDir, { recursive: true, force: true });
+    rmSync(secondDir, { recursive: true, force: true });
+  }
 });
