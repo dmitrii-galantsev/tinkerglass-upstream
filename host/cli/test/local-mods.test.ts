@@ -1,23 +1,57 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { createServer as createViteServer, resolveConfig } from "vite";
 import { writeBundle } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { selectBuildMods } from "../src/build.ts";
 import { watchLocalMods } from "../src/local-watch.ts";
-import { devServerEnv } from "../src/web.ts";
+import { devServerEnv, selectedLocalMods, staticServer } from "../src/web.ts";
+import { modProxy } from "../src/proxy-dev.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
+
+test("PR static server serves mod routes from the shell without rewriting other paths", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "tg-static-test-"));
+  writeFileSync(join(tmp, "fallback.html"), "mod shell");
+  writeFileSync(join(tmp, "index.html"), "home");
+  const server = staticServer(tmp);
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing server address");
+    const base = `http://127.0.0.1:${address.port}`;
+    for (const path of ["/mod/github.com/example/horizon_guide", "/mod/github.com/example/horizon_guide/?x=1",
+      "/mod/github.com/example/horizon_guide/v1.0.0", "/mod/github.com/example/horizon_guide/v1.0.0/?x=1",
+      "/mod/local", "/mod/local/my%20mod", "/mod/local/my%20mod/?x=1",
+      "/mod/installed/alpha", "/mod/installed/alpha/?x=1"]) {
+      const response = await fetch(base + path);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), "mod shell");
+    }
+    assert.equal((await fetch(base + "/mod/github.com/example/horizon_guide/extra/path")).status, 404);
+    assert.equal((await fetch(base + "/mod/local/my-mod/extra")).status, 404);
+    assert.equal((await fetch(base + "/mod/installed/alpha/extra")).status, 404);
+    assert.equal((await fetch(base + "/unknown")).status, 404);
+    assert.equal(await (await fetch(base + "/")).text(), "home");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 test("dev server exposes local mods even when the parent environment is production", () => {
   const tmp = mkdtempSync(join(tmpdir(), "tg-vite-env-test-"));
   try {
-    writeFileSync(join(tmp, "probe.js"), "export const local = import.meta.env.DEV && import.meta.env.VITE_TG_LOCAL_MOD_IDS;");
+    writeFileSync(join(tmp, "probe.js"), "export const local = import.meta.env.DEV && import.meta.env.VITE_TG_LOCAL_MODS;");
     const script = `
       import { createServer } from "vite";
       const server = await createServer({ configFile: false, root: process.argv[1],
@@ -30,12 +64,86 @@ test("dev server exposes local mods even when the parent environment is producti
         console.log(JSON.stringify(module.local));
       } finally { await server.close(); }
     `;
+    const local = JSON.stringify([{ id: "background", directory: "my checkout" }]);
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", script, tmp], {
-      cwd: root, env: devServerEnv({ ...process.env, NODE_ENV: "production", VITE_TG_LOCAL_MOD_IDS: "background" }),
+      cwd: root, env: devServerEnv({ ...process.env, NODE_ENV: "production", VITE_TG_LOCAL_MODS: local }),
       encoding: "utf8",
     });
-    assert.equal(JSON.parse(output.trim()), "background");
+    assert.equal(JSON.parse(output.trim()), local);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("dev proxy starts with Vite, exposes its dynamic port, and survives restart", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "tg-vite-proxy-test-"));
+  const original = { ...process.env };
+  process.env.TG_MOD_PROXY_PORT = "0";
+  process.env.TG_MOD_PROXY_DIR = join(tmp, "proxy");
+  delete process.env.TG_MOD_PROXY_DISABLED;
+  writeFileSync(join(tmp, "probe.js"), "export const proxy = import.meta.env.VITE_TG_MOD_PROXY;");
+  const config = {
+    configFile: false as const, root: tmp, plugins: [modProxy()], logLevel: "silent" as const,
+    server: { host: "127.0.0.1", port: 0 },
+  };
+  let server: Awaited<ReturnType<typeof createViteServer>> | undefined;
+  try {
+    await resolveConfig(config, "serve");
+    assert.equal(process.env.VITE_TG_MOD_PROXY, original.VITE_TG_MOD_PROXY);
+    server = await createViteServer(config);
+    await server.listen();
+    const check = async () => {
+      const proxy = server!.config.env.VITE_TG_MOD_PROXY;
+      assert.match(proxy, /^http:\/\/127\.0\.0\.1:\d+$/);
+      assert.equal((await fetch(`${proxy}/health`)).status, 200);
+      const address = server!.httpServer!.address();
+      if (!address || typeof address === "string") throw new Error("Missing Vite address");
+      const code = await (await fetch(`http://127.0.0.1:${address.port}/probe.js`)).text();
+      const module: { proxy: string } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+      assert.equal(module.proxy, proxy);
+    };
+    await check();
+    const first = server.config.env.VITE_TG_MOD_PROXY;
+    process.env.TG_MOD_PROXY_PORT = new URL(first).port;
+    await server.restart();
+    await check();
+    assert.equal(server.config.env.VITE_TG_MOD_PROXY, first);
+    await server.close();
+    server = undefined;
+    await assert.rejects(fetch(`${first}/health`));
+  } finally {
+    await server?.close();
+    for (const key of ["TG_MOD_PROXY_PORT", "TG_MOD_PROXY_DIR", "TG_MOD_PROXY_DISABLED"]) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Vite config loading does not bind the proxy port", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "tg-vite-proxy-bind-test-"));
+  const occupied = createServer();
+  await new Promise<void>((resolve) => occupied.listen(0, "127.0.0.1", resolve));
+  const address = occupied.address();
+  if (!address || typeof address === "string") throw new Error("Missing port");
+  const original = { ...process.env };
+  process.env.TG_MOD_PROXY_PORT = String(address.port);
+  process.env.TG_MOD_PROXY_DIR = join(tmp, "proxy");
+  delete process.env.TG_MOD_PROXY_DISABLED;
+  const config = { configFile: false as const, root: tmp, plugins: [modProxy()], logLevel: "silent" as const };
+  let server: Awaited<ReturnType<typeof createViteServer>> | undefined;
+  try {
+    await resolveConfig(config, "serve");
+    server = await createViteServer(config);
+    await assert.rejects(server.listen(), /EADDRINUSE/);
+  } finally {
+    await server?.close();
+    await new Promise<void>((resolve, reject) => occupied.close((error) => error ? reject(error) : resolve()));
+    for (const key of ["TG_MOD_PROXY_PORT", "TG_MOD_PROXY_DIR", "TG_MOD_PROXY_DISABLED"]) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 function writeMod(dir: string, id: string, maturity: "stable" | "alpha" | "beta" = "stable") {
@@ -56,18 +164,19 @@ function makeProjectRoot(root = mkdtempSync(join(tmpdir(), "tg-local-project-tes
   return root;
 }
 
-test("local mods are discovered from ./mods and reject duplicate IDs", () => {
+test("local mods are discovered from ./mods-external and reject duplicate IDs", () => {
   const tmp = mkdtempSync(join(tmpdir(), "tg-local-mod-test-"));
   try {
     const project = makeProjectRoot(join(tmp, "project"));
-    const first = join(project, "mods", "sounds");
+    const first = join(project, "mods-external", "sounds");
     writeMod(first, "sounds");
     const selected = selectBuildMods(project, {});
+    assert.deepEqual(selectedLocalMods(project).map(({ manifest, directory }) => [manifest.id, directory]), [["sounds", "sounds"]]);
     assert.equal(selected.filter((mod) => mod.manifest.id === "sounds").length, 1);
     assert.equal(resolve(selected.find((mod) => mod.manifest.id === "sounds")!.dir), first);
     assert.ok(!selectBuildMods(project, { only: ["background"] })
       .some((mod) => mod.manifest.id === "sounds"));
-    writeMod(join(project, "mods", "duplicate"), "sounds");
+    writeMod(join(project, "mods-external", "duplicate"), "sounds");
     assert.throws(() => selectBuildMods(project, {}), /duplicate local mod id sounds/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -87,11 +196,11 @@ test("build selection includes core and local mods regardless of maturity", () =
   } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
-test("mods can be a checkout or contain immediate child checkouts", () => {
+test("external mods can be a checkout or contain immediate child checkouts", () => {
   const tmp = mkdtempSync(join(tmpdir(), "tg-mod-group-test-"));
   try {
     const project = makeProjectRoot(join(tmp, "project"));
-    const group = join(project, "mods");
+    const group = join(project, "mods-external");
     writeMod(join(group, "zulu"), "zulu");
     writeMod(join(group, "alpha"), "alpha");
     writeMod(join(group, "ignored", "nested"), "nested");
@@ -100,6 +209,8 @@ test("mods can be a checkout or contain immediate child checkouts", () => {
     writeFileSync(join(group, "README"), "not a mod");
     const local = selectBuildMods(project, {}).filter(({ manifest }) => manifest.schema === 3);
     assert.deepEqual(local.map(({ manifest }) => manifest.id), ["alpha", "linked", "zulu"]);
+    assert.deepEqual(selectedLocalMods(project).map(({ manifest, directory }) => [manifest.id, directory]),
+      [["alpha", "alpha"], ["linked", "link"], ["zulu", "zulu"]]);
     assert.deepEqual(selectBuildMods(project, { only: ["zulu"] })
       .filter(({ manifest }) => manifest.schema === 3).map(({ manifest }) => manifest.id), ["zulu"]);
     writeMod(join(group, "duplicate"), "alpha");
@@ -111,7 +222,24 @@ test("mods can be a checkout or contain immediate child checkouts", () => {
     writeMod(group, "parent");
     assert.deepEqual(selectBuildMods(project, {})
       .filter(({ manifest }) => manifest.schema === 3).map(({ manifest }) => manifest.id), ["parent"]);
+    assert.deepEqual(selectedLocalMods(project).map(({ manifest, directory }) => [manifest.id, directory]), [["parent", ""]]);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("external checkouts override tracked mods only in development builds", () => {
+  const project = makeProjectRoot();
+  try {
+    const tracked = join(project, "mods", "sounds");
+    const local = join(project, "mods-external", "custom");
+    writeMod(tracked, "sounds");
+    writeMod(local, "sounds", "beta");
+    assert.equal(selectBuildMods(project, {}).find(({ manifest }) => manifest.id === "sounds")?.dir, local);
+    assert.deepEqual(selectedLocalMods(project).map(({ directory }) => directory), ["custom"]);
+    assert.deepEqual(selectBuildMods(project, { coreOnly: true }).map(({ manifest }) => manifest.id), ["core.menu"]);
+    assert.equal(selectBuildMods(project, { externalMod: tracked }).find(({ manifest }) => manifest.id === "sounds")?.dir, tracked);
+    writeMod(join(project, "mods", "duplicate"), "sounds");
+    assert.throws(() => selectBuildMods(project, {}), /duplicate tracked mod id sounds/);
+  } finally { rmSync(project, { recursive: true, force: true }); }
 });
 
 test("default builds include local mods and core-only builds exclude them", () => {

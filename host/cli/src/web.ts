@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize, sep } from "node:path";
+import { extname, join, normalize, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { readBundle } from "../../core/src/bundle.ts";
 import { modProxyUrl } from "../../core/src/mod-proxy.ts";
@@ -21,8 +21,10 @@ import { ROOT, register } from "./registry.ts";
 
 const WEB = join(ROOT, "host/web");
 
-function selectedLocalMods() {
-  return selectBuildMods(ROOT, {}).filter(({ manifest }) => !isCore(manifest.id));
+export function selectedLocalMods(root: string) {
+  const localDirs = new Set(localBuildModDirs(root));
+  return selectBuildMods(root, {}).filter(({ dir }) => localDirs.has(dir))
+    .map((mod) => ({ ...mod, directory: relative(join(root, "mods-external"), mod.dir) }));
 }
 
 export function devServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -36,8 +38,8 @@ export function launchVite(env: NodeJS.ProcessEnv): ChildProcess {
 
 async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: string) => void, liveReload: boolean): Promise<number> {
   const updateLocalIds = () => {
-    const mods = selectedLocalMods();
-    env.VITE_TG_LOCAL_MOD_IDS = mods.map(({ manifest }) => manifest.id).join(",");
+    const mods = selectedLocalMods(ROOT);
+    env.VITE_TG_LOCAL_MODS = JSON.stringify(mods.map(({ manifest, directory }) => ({ id: manifest.id, directory })));
     env.TG_LIVE_PANEL_MODS = JSON.stringify(liveReload
       ? mods.map(({ manifest, dir }) => ({ id: manifest.id, dir, panel: manifest.web?.panel }))
       : []);
@@ -70,7 +72,7 @@ async function serveLocalMods(dirs: string[], env: NodeJS.ProcessEnv, out: (s: s
         out("local mod changed; rebuilding…");
         try {
           const { stdout } = await promisify(execFile)(process.execPath, [
-            join(ROOT, "host/cli/src/main.ts"), "dev", "build", "--json", `--out=${tmp}`,
+            ...process.execArgv, join(ROOT, "host/cli/src/main.ts"), "dev", "build", "--json", `--out=${tmp}`,
           ], { cwd: ROOT, env, signal: controller.signal, maxBuffer: 2 * 1024 * 1024 });
           const result = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { ok?: boolean; zip?: string; error?: string };
           if (!result.ok || !result.zip) throw new Error(result.error ?? "local mod build returned no bundle");
@@ -173,19 +175,24 @@ const TYPES: Record<string, string> = {
   ".webmanifest": "application/manifest+json",
 };
 
-/** Minimal static server for a prerendered SvelteKit site (dir/index.html, dir/app/index.html, …). */
-function serveStatic(dir: string, port: number): Promise<number> {
+/** Minimal static server for a prerendered SvelteKit site. */
+export function staticServer(dir: string) {
   const root = normalize(dir + sep);
-  const server = createServer((req, res) => {
+  return createServer((req, res) => {
     const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
     let p = normalize(join(root, url));
     if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
     if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
     if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
+    if (!existsSync(p) && /^\/mod\/(?:local(?:\/[^/]+)?|installed\/[^/]+|[^/]*\.[^/]+\/[^/]+\/[^/]+(?:\/[^/]+)?)\/?$/.test(url)) p = join(root, "fallback.html");
     if (!existsSync(p)) { res.writeHead(404).end("not found"); return; }
     res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream", "cache-control": "no-store" });
     res.end(readFileSync(p));
   });
+}
+
+function serveStatic(dir: string, port: number): Promise<number> {
+  const server = staticServer(dir);
   return new Promise((resolve) => {
     server.listen(port, "127.0.0.1");
     process.on("SIGINT", () => { server.close(); resolve(0); });
@@ -204,17 +211,17 @@ register("web", {
     }
     if (a.flags.has("pr") && proxyUrl) throw new Error("--mod-proxy is fixed in a PR's built site");
     const staticBuild = a.flags.has("build");
-    const modsRoot = join(ROOT, "mods");
+    const modsRoot = join(ROOT, "mods-external");
     const liveReload = a.flags.has("live-reload");
     if (liveReload && ["pr", "bundle", "build"].some((flag) => a.flags.has(flag)))
       throw new Error("--live-reload requires the local dev server and cannot be combined with --pr, --bundle or --build");
     const ndk = !!findNdk();
     if (liveReload && !ndk) throw new Error("--live-reload requires the Android NDK");
     const found = staticBuild || a.flags.has("bundle") || a.flags.has("pr") ? [] : localBuildModDirs(ROOT);
-    if (found.length && !ndk) out("no Android NDK: local mods in ./mods are not built");
+    if (found.length && !ndk) out("no Android NDK: local mods in ./mods-external are not built");
     const localMods = ndk ? found : [];
     const dirs = localMods.length ? [modsRoot] : [];
-    if (liveReload && !localMods.length) throw new Error("--live-reload requires local mods in ./mods");
+    if (liveReload && !localMods.length) throw new Error("--live-reload requires local mods in ./mods-external");
     const pr = typeof a.flags.get("pr") === "string" ? String(a.flags.get("pr")) : "";
     if (pr) {
       if (!/^\d+$/.test(pr)) throw new Error("usage: tg web --pr=<number>");
