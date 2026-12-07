@@ -1,0 +1,329 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "info": {
+    "title": "Tinkerglass mod proxy",
+    "version": "1.0.0",
+    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, OPTIONS and request headers accept, content-type, authorization. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. JSON responses use Cache-Control: no-store. Archive digests detect corruption, not publisher identity."
+  },
+  "servers": [
+    { "url": "/", "description": "Replace with the deployment URL, including any configured path prefix." }
+  ],
+  "security": [],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Check proxy health",
+        "responses": {
+          "200": {
+            "description": "Proxy is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": { "status": { "const": "ok" } }
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "head": {
+        "operationId": "headHealth",
+        "summary": "Check health without a response body",
+        "responses": {
+          "200": { "description": "Proxy is running; no response body." },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsHealth",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
+    "/mods": {
+      "get": {
+        "operationId": "listMods",
+        "summary": "List cached mods",
+        "description": "No upstream discovery. Includes yanked mods and releases. Sorted by downloads descending, then repository URL ascending.",
+        "responses": {
+          "200": {
+            "description": "Cached catalog.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["mods"],
+                  "properties": { "mods": { "type": "array", "items": { "$ref": "#/components/schemas/Mod" } } }
+                }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsMods",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
+    "/mods/{host}/{owner}/{repo}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" }
+      ],
+      "get": {
+        "operationId": "getMod",
+        "summary": "Read cached repository metadata",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Mod" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "announceMod",
+        "summary": "Fetch and cache a release and announce its repository",
+        "description": "No request body. Forces release resolution even for known repositories. Requires the tinkerglass-mod GitHub topic; rejects whole-mod and tag yanks before fetching. Upstream identities and digests must match cached releases.",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Stable SemVer tag, optionally prefixed with v, or latest. Prerelease tags are rejected.",
+            "schema": { "$ref": "#/components/schemas/ReleaseSelector" }
+          }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Mod" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/InvalidRepositoryOrRelease" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsMod",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
+    "/mods/{host}/{owner}/{repo}/-/releases/{tag}/archive": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        {
+          "name": "tag",
+          "in": "path",
+          "required": true,
+          "schema": { "$ref": "#/components/schemas/ReleaseSelector" }
+        },
+        {
+          "name": "If-None-Match",
+          "in": "header",
+          "description": "ETag, comma-separated validators, weak validators or *. Matching archives return 304.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "downloadArchive",
+        "summary": "Stream a verified release archive",
+        "description": "Fetches uncached releases and repairs missing or corrupt blobs after topic admission. Cached releases remain available during transient upstream failures. Explicit tags are immutable upstream; changed identities or content are rejected. Every served GET 200 counts as one download; HEAD and 304 do not. Cache revalidation is required so yanks take effect. The archive limit is configurable, capped at the platform RAM budget.",
+        "responses": {
+          "200": {
+            "description": "Verified ZIP archive.",
+            "headers": {
+              "Content-Length": { "schema": { "type": "integer", "minimum": 0 } },
+              "Cache-Control": { "$ref": "#/components/headers/ArchiveCacheControl" },
+              "ETag": { "$ref": "#/components/headers/ArchiveETag" },
+              "X-Mod-Tag": { "$ref": "#/components/headers/ResolvedTag" },
+              "X-Mod-Sha256": { "$ref": "#/components/headers/ArchiveDigest" },
+              "X-Mod-Release-Id": { "$ref": "#/components/headers/ReleaseId" },
+              "X-Mod-Asset-Id": { "$ref": "#/components/headers/AssetId" }
+            },
+            "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "304": { "$ref": "#/components/responses/NotModified" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/InvalidRepositoryOrRelease" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "head": {
+        "operationId": "headArchive",
+        "summary": "Resolve and verify an archive without downloading its body",
+        "description": "Same resolution, topic admission, yank and rate-limit checks as GET. May fetch upstream to populate or repair the cache. No download count increment.",
+        "responses": {
+          "200": {
+            "description": "Verified archive metadata; no response body.",
+            "headers": {
+              "Content-Length": { "schema": { "type": "integer", "minimum": 0 } },
+              "Content-Type": { "schema": { "const": "application/zip" } },
+              "Cache-Control": { "$ref": "#/components/headers/ArchiveCacheControl" },
+              "ETag": { "$ref": "#/components/headers/ArchiveETag" },
+              "X-Mod-Tag": { "$ref": "#/components/headers/ResolvedTag" },
+              "X-Mod-Sha256": { "$ref": "#/components/headers/ArchiveDigest" },
+              "X-Mod-Release-Id": { "$ref": "#/components/headers/ReleaseId" },
+              "X-Mod-Asset-Id": { "$ref": "#/components/headers/AssetId" }
+            }
+          },
+          "304": { "$ref": "#/components/responses/NotModified" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/InvalidRepositoryOrRelease" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsArchive",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Host": { "name": "host", "in": "path", "required": true, "schema": { "const": "github.com" } },
+      "Owner": { "name": "owner", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RepositorySegment" } },
+      "Repo": { "name": "repo", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RepositorySegment" } }
+    },
+    "headers": {
+      "ArchiveCacheControl": { "schema": { "const": "no-cache" } },
+      "ArchiveETag": { "schema": { "type": "string", "pattern": "^\"sha256-[0-9a-f]{64}\"$" } },
+      "ResolvedTag": { "schema": { "type": "string" }, "description": "Resolved stable release tag, never latest." },
+      "ArchiveDigest": { "schema": { "$ref": "#/components/schemas/Digest" } },
+      "ReleaseId": { "schema": { "type": "integer", "minimum": 1 } },
+      "AssetId": { "schema": { "type": "integer", "minimum": 1 } }
+    },
+    "responses": {
+      "Error": {
+        "description": "Request failed; error contains an actionable explanation. HEAD responses have no body.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "InvalidRepositoryOrRelease": {
+        "description": "Repository lacks the exact tinkerglass-mod topic, or its archive is not a valid standalone mod release.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "https://github.com/example/my-mod is not a tinkerglass mod repository: add the \"tinkerglass-mod\" topic in the GitHub repository's About settings." }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Per-IP upstream-triggering request limit reached, or the bounded client table is full. HEAD responses have no body.",
+        "headers": {
+          "Retry-After": { "description": "Seconds until retry.", "schema": { "type": "integer", "minimum": 1 } }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Mod": {
+        "description": "Cached mod and its releases.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Mod" } } }
+      },
+      "NotModified": {
+        "description": "Matching archive validator; no body and no download count increment.",
+        "headers": {
+          "Cache-Control": { "$ref": "#/components/headers/ArchiveCacheControl" },
+          "ETag": { "$ref": "#/components/headers/ArchiveETag" },
+          "X-Mod-Tag": { "$ref": "#/components/headers/ResolvedTag" },
+          "X-Mod-Sha256": { "$ref": "#/components/headers/ArchiveDigest" },
+          "X-Mod-Release-Id": { "$ref": "#/components/headers/ReleaseId" },
+          "X-Mod-Asset-Id": { "$ref": "#/components/headers/AssetId" }
+        }
+      },
+      "Preflight": {
+        "description": "CORS preflight; no body. Also supported for otherwise unknown paths under the configured prefix.",
+        "headers": {
+          "Access-Control-Allow-Origin": { "schema": { "const": "*" } },
+          "Access-Control-Allow-Methods": { "schema": { "const": "GET, HEAD, POST, OPTIONS" } },
+          "Access-Control-Allow-Headers": { "schema": { "const": "accept, content-type, authorization" } }
+        }
+      }
+    },
+    "schemas": {
+      "Error": { "type": "object", "required": ["error"], "properties": { "error": { "type": "string" } } },
+      "Digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "RepositorySegment": {
+        "description": "One owner or repository segment; nested owners, decoded slashes and consecutive dots are rejected. Case is normalized to lowercase.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$",
+        "not": { "pattern": "\\.\\." }
+      },
+      "ReleaseSelector": {
+        "description": "latest or a stable SemVer release tag, with optional v prefix. No prerelease tags.",
+        "type": "string",
+        "maxLength": 64,
+        "default": "latest",
+        "pattern": "^(latest|v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?)$"
+      },
+      "Manifest": {
+        "description": "Full schema 3 manifest is preserved, including additional metadata, build, menu, config, data and panel fields. For authoring validation use contract/mod.schema.json.",
+        "type": "object",
+        "required": ["schema", "id", "name", "version", "summary", "tinkerglass", "platforms", "build"],
+        "not": { "required": ["firmware"] },
+        "properties": {
+          "schema": { "const": 3 },
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "version": { "type": "string" },
+          "summary": { "type": "string", "minLength": 1 },
+          "tinkerglass": { "type": "string" },
+          "platforms": {
+            "description": "Supported DJI internal platform IDs mapped to SemVer ranges of official firmware versions.",
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "string", "minLength": 1 }
+          },
+          "maturity": { "enum": ["stable", "alpha", "beta", "eol"] },
+          "build": { "type": "object" }
+        },
+        "additionalProperties": true
+      },
+      "Release": {
+        "type": "object",
+        "required": ["tag", "releaseId", "assetId", "sha256", "size", "manifest", "firstSeen", "downloads"],
+        "properties": {
+          "tag": { "type": "string" },
+          "releaseId": { "type": "integer", "minimum": 1 },
+          "assetId": { "type": "integer", "minimum": 1 },
+          "sha256": { "$ref": "#/components/schemas/Digest" },
+          "size": { "type": "integer", "minimum": 0 },
+          "manifest": { "$ref": "#/components/schemas/Manifest" },
+          "firstSeen": { "type": "string", "format": "date-time" },
+          "downloads": { "type": "integer", "minimum": 0 },
+          "yanked": { "type": "string", "description": "Yank reason; archive fetches return 410." }
+        }
+      },
+      "Mod": {
+        "type": "object",
+        "required": ["url", "firstSeen", "lastSeen", "downloads", "stars", "releases"],
+        "properties": {
+          "url": { "type": "string", "format": "uri" },
+          "firstSeen": { "type": "string", "format": "date-time" },
+          "lastSeen": { "type": "string", "format": "date-time" },
+          "downloads": { "type": "integer", "minimum": 0 },
+          "stars": { "type": ["integer", "null"], "minimum": 0 },
+          "latest": { "type": "string" },
+          "yanked": { "type": "string", "description": "Whole-mod yank reason." },
+          "releases": { "type": "array", "items": { "$ref": "#/components/schemas/Release" } }
+        }
+      }
+    }
+  }
+}
