@@ -69,9 +69,9 @@
 <div class="card dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
-    <span class="small muted mono">tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · RAM try" : ""}</span>
+    <span class="small muted mono">tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · temporary install" : ""}</span>
   </div>
-  <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
+  <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a temporary install: a RAM overlay over it), settings and data to
     <code>/data/vendor/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>
 
   <label class="check small">

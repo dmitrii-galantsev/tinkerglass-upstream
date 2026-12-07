@@ -48,7 +48,7 @@ test("marketplace UI errors hide transport terminology and preserve failure deta
   }
 });
 
-test("add one repository validates, downloads and verifies before selecting it", async () => {
+test("add one repository announces without downloading; preview verifies the selected archive", async () => {
   const fetch = globalThis.fetch;
   const location = Object.getOwnPropertyDescriptor(globalThis, "location");
   Object.defineProperty(globalThis, "location", { configurable: true, value: new URL("https://tinkerglass.example") });
@@ -66,9 +66,12 @@ test("add one repository validates, downloads and verifies before selecting it",
   let requests = 0;
   try {
     const sha = await sha256Hex(archive);
-    const info = { releases: [{ tag: "v1.0.0", sha256: sha, releaseId: 1, assetId: 2 }] };
-    globalThis.fetch = async (input) => {
-      if (!String(input).endsWith("/archive")) return Response.json(info);
+    const info = { url: source, latest: "v1.0.0", releases: [{ tag: "v1.0.0", sha256: sha, releaseId: 1, assetId: 2 }] };
+    globalThis.fetch = async (input, init) => {
+      if (!String(input).endsWith("/archive")) {
+        assert.equal(init?.method, "POST");
+        return Response.json(info);
+      }
       requests++;
       return new Response(archive, { headers: {
         "x-mod-tag": "v1.0.0", "x-mod-sha256": sha, "x-mod-release-id": "1", "x-mod-asset-id": "2",
@@ -79,7 +82,7 @@ test("add one repository validates, downloads and verifies before selecting it",
     await assert.rejects(addBrowserRepository("https://github.com/OWNER/Example.git", [source]), /already selected/);
     assert.equal(requests, 0);
     assert.deepEqual(await addBrowserRepository("https://github.com/OWNER/Example.git", []), { url: source, tag: "v1.0.0" });
-    assert.equal(requests, 1);
+    assert.equal(requests, 0);
     const calls: string[] = [];
     const previousFetch = globalThis.fetch;
     globalThis.fetch = (input, init) => { calls.push(String(input)); return previousFetch(input, init); };
@@ -91,8 +94,12 @@ test("add one repository validates, downloads and verifies before selecting it",
       ? new Response(new Uint8Array([0]), { headers: {
         "x-mod-tag": "v1.0.0", "x-mod-sha256": "0".repeat(64), "x-mod-release-id": "1", "x-mod-asset-id": "2",
       } })
-      : Response.json({ releases: [{ tag: "v1.0.0", sha256: "0".repeat(64), releaseId: 1, assetId: 2 }] });
-    await assert.rejects(addBrowserRepository(source, []), /digest mismatch/);
+      : Response.json(info);
+    await assert.rejects(downloadSelectedMod(modSource(source), { [source]: "v1.0.0" }), /digest mismatch/);
+    globalThis.fetch = async () => Response.json({ ...info, url: "https://github.com/other/example" });
+    await assert.rejects(addBrowserRepository(source, []), /invalid marketplace announcement/);
+    globalThis.fetch = async () => Response.json({ ...info, releases: [{ ...info.releases[0], yanked: "unsafe" }] });
+    await assert.rejects(addBrowserRepository(source, []), /marketplace: yanked: unsafe/);
   } finally {
     globalThis.fetch = fetch;
     if (location) Object.defineProperty(globalThis, "location", location);

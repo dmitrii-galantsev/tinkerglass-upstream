@@ -113,7 +113,7 @@
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
         toolya - <a class="plain" href="https://toolya.dev">https://toolya.dev</a> and <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
-        not affiliated with, authorized, or endorsed by DJI.
+        not affiliated with, authorized, or endorsed by DJI. No tracking.
       </span>
     </p>
   </div>

@@ -1,5 +1,6 @@
 import { authorNames, isExperimental, modMaturity, supportsFirmware, type Manifest, type ModMaturity } from "#core/mod/manifest.ts";
 import { compareModCounts, type KnownMod } from "#core/mod-proxy.ts";
+import type { ModSource } from "#core/mod/source.ts";
 import { rcompare, satisfies, valid } from "semver";
 
 export type ListedMod =
@@ -33,6 +34,18 @@ export function spdxLicenseUrl(license: string): string | null {
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(license) ||
       /^(?:LicenseRef-|DocumentRef-|NONE$|NOASSERTION$)/i.test(license)) return null;
   return `https://spdx.org/licenses/${license}.html`;
+}
+
+export function safeModLink(value: string | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : null;
+  } catch { return null; }
+}
+
+export function isGitHubSource(source: ModSource | undefined, url: string | null): boolean {
+  return !!source || !!url && new URL(url).hostname === "github.com";
 }
 
 export function filterMods(

@@ -1,4 +1,4 @@
-import { downloadProxiedMod, listKnownMods as listMods } from "#core/mod-proxy.ts";
+import { announceProxiedMod, downloadProxiedMod, listKnownMods as listMods } from "#core/mod-proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
 
 export function proxyUrl(): string {
@@ -30,8 +30,8 @@ export async function addBrowserRepository(input: string, selected: string[]): P
   if (/\s/.test(url)) throw new Error("Enter one repository URL at a time.");
   const source = modSource(url);
   if (selected.includes(source.url)) throw new Error("This repository is already selected.");
-  const release = await downloadBrowserMod(source);
-  return { url: source.url, tag: release.tag };
+  const tag = await marketplaceRequest(() => announceProxiedMod(proxyUrl(), source));
+  return { url: source.url, tag };
 }
 
 export type { KnownMod } from "#core/mod-proxy.ts";

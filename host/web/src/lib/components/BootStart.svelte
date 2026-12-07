@@ -15,7 +15,7 @@
   const fmt = (d: Date) => d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   let more = $state(false);
   // a try can't start at power-on (a restart ends it): offer what makes it possible instead
-  const keep = () => app.install((s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => m.id), { ram: false });
+  const keep = () => { app.screen = "install"; };
 </script>
 
 {#if ram}
@@ -24,7 +24,7 @@
     <div class="title">
       <span class="ico"><Icon name="power" size={22} /></span>
       <div class="stack tight">
-        <h3>This is a try</h3>
+        <h3>Temporary install</h3>
         <span class="small muted">It runs until the goggles restart. Install it to keep it; then it can also start at power-on.</span>
       </div>
     </div>
