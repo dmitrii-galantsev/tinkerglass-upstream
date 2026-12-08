@@ -518,7 +518,35 @@ PK_SPAN_FN(pk_span44_2, 2, PK_B44)
 PK_SPAN_FN(pk_span44_4, 4, PK_B44)
 PK_SPAN_FN(pk_spanph_1, 1, PK_BPH)
 PK_SPAN_FN(pk_spanph_2, 2, PK_BPH)
-PK_SPAN_FN(pk_spanph_4, 4, PK_BPH)
+
+/* Stride 4 is bw=5's 30.72 Msps (a sample in every second word) taken down to 15.36: each phase is that of the mean of
+ * two neighbouring samples, a [1 1] filter against what would fold into the band. At -68 to -74 dB (2026-12-08,
+ * interleaved 15 s windows, 4 of 4) it gave less frame to frame grain than 10 MHz, luma and chroma (for example
+ * 8.2 and 5.4 against 13.7 and 12.8, sync 99.9 % against 98 %), where plain 20 MHz was erratic; it costs about
+ * 0.3 core cycles a sample and left 0.02 to 0.04 % of the samples to ring overruns. */
+static inline uint32_t pk_mean2(uint32_t a, uint32_t b)
+{
+    uint32_t r;
+    __asm__("shadd16 %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+#define PK_BPH_MEAN(k) PK_BPH(pk_mean2(src[k], src[(k) + 2]), shift)
+__attribute__((noinline))
+static uint32_t pk_spanph_4(const uint32_t *src, uint32_t rounds, uint32_t shift, uint32_t *dst)
+{
+    uint32_t pk = 0u;
+    for (const uint32_t *const end = src + rounds * 64u; src != end;) {
+        const uint32_t w = src[0];
+        IQP_PEAK_UPDATE(pk, w);
+        for (const uint32_t *const e4 = src + 64u; src != e4;) {
+            __builtin_prefetch((const uint8_t *)src + 192, 0, 0);
+            __builtin_prefetch((const uint8_t *)src + 224, 0, 0);
+            *dst++ = PK_BPH_MEAN(0) | PK_BPH_MEAN(4) << 8 | PK_BPH_MEAN(8) << 16 | PK_BPH_MEAN(12) << 24;
+            src += 16;
+        }
+    }
+    return pk;
+}
 
 static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32_t fmt,
                         uint32_t shift, uint8_t *dst)
