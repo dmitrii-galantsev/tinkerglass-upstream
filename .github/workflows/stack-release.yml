@@ -40,7 +40,7 @@ jobs:
             echo "tinkerglass stack at ${SHA}"
             echo "built $(date -u +%Y-%m-%dT%H:%MZ) from tinkerglass-org/tinkerglass main ${base:0:8} plus:"
             echo
-            echo "merged into the stack (second parent = the head that was merged):"
+            echo "heads merged into the stack (a branch that fast-forwarded shows only in the commit list):"
             git log --first-parent --merges --grep=' into stack$' --format='  %p  %s' "$base..HEAD" |
               awk '{ printf "  %s  ", $2; for (i = 3; i <= NF; i++) printf "%s ", $i; print "" }'
             echo
