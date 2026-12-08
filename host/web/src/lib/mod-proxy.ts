@@ -17,13 +17,13 @@ async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
 
 export const listKnownMods = () => marketplaceRequest(() => listMods(proxyUrl(), true));
 export const loadAttestations = (digest: string) => marketplaceRequest(() => fetchProxiedAttestations(proxyUrl(), digest));
-export const downloadBrowserMod = (source: ModSource, tag?: string) =>
-  marketplaceRequest(() => downloadProxiedMod(proxyUrl(), source, tag));
+export const downloadBrowserMod = (source: ModSource, tag?: string, unattested = false) =>
+  marketplaceRequest(() => downloadProxiedMod(proxyUrl(), source, tag, { unattested }));
 
-export function downloadSelectedMod(source: ModSource, tags: Record<string, string>) {
+export function downloadSelectedMod(source: ModSource, tags: Record<string, string>, unattested = false) {
   const tag = tags[source.url];
   if (!tag) throw new Error(`Select a version for ${source.url}.`);
-  return downloadBrowserMod(source, tag);
+  return downloadBrowserMod(source, tag, unattested);
 }
 
 export async function addBrowserRepository(input: string, selected: string[]): Promise<{ url: string; tag: string }> {

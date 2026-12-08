@@ -7,8 +7,10 @@ export function modReader(a: Args) {
   const value = a.flags.get("mod-proxy");
   if (value === true || value === "") throw new Error("--mod-proxy needs a URL");
   const proxy = value ? modProxyUrl(value) : undefined;
+  if (typeof a.flags.get("allow-unattested") === "string") throw new Error("--allow-unattested takes no value");
+  const unattested = a.flags.has("allow-unattested");
   return (source: ModSource, tag?: string) => {
-    if (proxy) return downloadProxiedMod(proxy, source, tag);
+    if (proxy) return downloadProxiedMod(proxy, source, tag, { unattested });
     if (new URL(source.url).hostname !== "github.com")
       throw new Error(`${source.url} is not on github.com; use a proxy supporting this host`);
     const github = githubModSource(source.url);

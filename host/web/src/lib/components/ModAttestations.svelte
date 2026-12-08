@@ -1,12 +1,12 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { loadAttestations } from "#web/mod-proxy.ts";
-  import { decodeStatement, verifyAttestation, type AttestationStatement, type AttestationVerdict } from "#core/sigstore.ts";
+  import { decodeStatement, GITHUB_ACTIONS_ISSUER, verifyAttestation, type AttestationStatement, type AttestationVerdict } from "#core/sigstore.ts";
   import { predicateLabel, provenanceView } from "#web/attestation-view.ts";
   import { highlightJson } from "#web/json-highlight.ts";
 
   type Item = { statement: AttestationStatement; verdict: AttestationVerdict; githubId?: number };
-  let { digest, archiveUrl, repoUrl }: { digest: string; archiveUrl?: string; repoUrl?: string } = $props();
+  let { digest, archiveUrl, repoUrl, tag }: { digest: string; archiveUrl?: string; repoUrl?: string; tag?: string } = $props();
   let items = $state<Item[]>([]);
   let loading = $state(true);
   let error = $state("");
@@ -17,7 +17,7 @@
     loading = true; error = ""; items = [];
     loadAttestations(current)
       .then((bundles) => Promise.all(bundles.map(async ({ bundle, githubId }): Promise<Item> => ({
-        statement: decodeStatement(bundle), verdict: await verifyAttestation(bundle, current),
+        statement: decodeStatement(bundle), verdict: await verifyAttestation(bundle, current, repoUrl && tag ? { issuer: GITHUB_ACTIONS_ISSUER, repository: repoUrl, ref: `refs/tags/${tag}` } : undefined),
         ...(githubId !== undefined ? { githubId } : {}),
       }))))
       .then((value) => { if (active) items = value; },
@@ -36,8 +36,8 @@
   {:else if !items.length}<p class="small muted">No attestations are stored for this archive.</p>
   {:else}
     <p class="small muted">
-      Verified in this browser against the Sigstore public-good trust root: the signature, the certificate chain and the
-      transparency log entry. This shows who built the archive and from what, not that the mod is safe.
+      Verified in this browser against the Sigstore public-good trust root: the signature, the certificate chain, the
+      transparency log entry, and that GitHub Actions signed it for this repository and release tag. This shows who built the archive and from what, not that the mod is safe.
     </p>
     {#each items as { statement, verdict, githubId }, i (i)}
       {@const view = provenanceView(statement, verdict.identity)}

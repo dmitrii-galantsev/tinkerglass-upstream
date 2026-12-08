@@ -94,6 +94,8 @@ class App {
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
   devMode = $state(stored("tg.dev", false));
+  /** install marketplace mods whose archive has no valid GitHub build attestation; never remembered */
+  allowUnattested = $state(false);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
@@ -589,9 +591,9 @@ class App {
     const bundle = await this.loadBundle();
     const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
     const exact = (source: Parameters<typeof downloadBrowserMod>[0], identity: { tag: string }) =>
-      downloadBrowserMod(source, identity.tag);
+      downloadBrowserMod(source, identity.tag, this.allowUnattested);
     const latest = (source: Parameters<typeof downloadBrowserMod>[0]) =>
-      updates ? downloadBrowserMod(source) : downloadSelectedMod(source, tags);
+      updates ? downloadBrowserMod(source, undefined, this.allowUnattested) : downloadSelectedMod(source, tags, this.allowUnattested);
     if (updates && files.length) throw new Error("updates cannot be combined with mod ZIPs");
     const local = [];
     for (const file of files) {
@@ -629,11 +631,11 @@ class App {
       local = await this.loadBundle();
     }
     const prepared = await planLocalMods({ ...local, source: "local" }, snapshot, ids, this.fw?.version ?? null,
-      (source, identity) => downloadBrowserMod(source, identity.tag),
+      (source, identity) => downloadBrowserMod(source, identity.tag, this.allowUnattested),
       (mod) => {
         if (!snapshot) throw new Error("installed snapshot unavailable");
         return this.localRelease(snapshot, mod);
-      }, { sources: urls.map(modSource), readLatest: (source) => downloadSelectedMod(source, tags) });
+      }, { sources: urls.map(modSource), readLatest: (source) => downloadSelectedMod(source, tags, this.allowUnattested) });
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");

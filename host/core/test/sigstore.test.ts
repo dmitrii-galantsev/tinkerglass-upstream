@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { decodeStatement, verifyAttestation } from "../src/sigstore.ts";
+import { decodeStatement, GITHUB_ACTIONS_ISSUER, verifyAttestation } from "../src/sigstore.ts";
 
 const set = JSON.parse(readFileSync(new URL("./fixtures/attestation-set.json", import.meta.url), "utf8"));
 const [bundle] = set.bundles;
@@ -29,4 +29,13 @@ test("tampering, a wrong digest or a foreign log fail verification", async () =>
   const late = structuredClone(bundle);
   late.verificationMaterial.tlogEntries[0].integratedTime = "1900000000";
   assert.equal((await verifyAttestation(late, set.sha256)).verified, false);
+});
+
+test("the signer must be the expected repository, ref and issuer", async () => {
+  const expect = { issuer: GITHUB_ACTIONS_ISSUER, repository: "https://github.com/stv0g/tinkerglass-mod-doom", ref: "refs/tags/v0.8.1" };
+  assert.equal((await verifyAttestation(bundle, set.sha256, expect)).verified, true);
+  assert.equal((await verifyAttestation(bundle, set.sha256, { ...expect, repository: "https://github.com/stv0g/tinkerglass-mod-doom/" })).verified, true);
+  assert.match((await verifyAttestation(bundle, set.sha256, { ...expect, repository: "https://github.com/evil/mod" })).error ?? "", /signed for .*not https:\/\/github.com\/evil\/mod/);
+  assert.match((await verifyAttestation(bundle, set.sha256, { ...expect, ref: "refs/tags/v9.9.9" })).error ?? "", /signed for refs\/tags\/v0.8.1, not refs\/tags\/v9.9.9/);
+  assert.match((await verifyAttestation(bundle, set.sha256, { ...expect, issuer: "https://accounts.google.com" })).error ?? "", /expected https:\/\/accounts.google.com/);
 });

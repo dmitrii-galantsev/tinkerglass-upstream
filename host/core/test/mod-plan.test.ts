@@ -157,7 +157,7 @@ test("local RAM preview retains proxied releases and installed ZIP mods", async 
       } });
     };
     const readExact = (source: typeof beta.source, identity: { tag: string }) =>
-      downloadProxiedMod("https://proxy.example", source, identity.tag);
+      downloadProxiedMod("https://proxy.example", source, identity.tag, { unattested: true });
     const readLocal = async () => ({ sha256: gamma.digest, mod: gamma.mod });
     const result = await planLocalMods(bundle, installed, ["alpha"], null, readExact, readLocal);
     assert.deepEqual(requests, [`https://proxy.example/mods/github.com/owner/tinkerglass-mod-beta/-/releases/v1.0.0/archive`]);
@@ -201,7 +201,7 @@ test("local RAM preview combines selected proxy releases with local mods", async
         "x-mod-release-id": String(release.releaseId), "x-mod-asset-id": String(release.assetId),
       } });
     };
-    const read = (source: typeof beta.source, tag?: string) => downloadProxiedMod("https://proxy.example", source, tag);
+    const read = (source: typeof beta.source, tag?: string) => downloadProxiedMod("https://proxy.example", source, tag, { unattested: true });
     const result = await planLocalMods(bundle, snapshot([oldBeta, gamma]), ["alpha"], null,
       (source, identity) => read(source, identity.tag), undefined,
       { sources: [beta.source], readLatest: read });

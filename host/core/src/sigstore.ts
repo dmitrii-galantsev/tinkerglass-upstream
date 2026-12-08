@@ -27,6 +27,17 @@ export interface AttestationVerdict {
   logIndex?: number;
 }
 
+/** Who must have signed: a valid signature by anyone else (any GitHub account can get a certificate) is rejected. */
+export interface AttestationExpectation {
+  issuer?: string;
+  /** source repository URL the signing workflow ran in */
+  repository?: string;
+  /** git ref the workflow ran for, e.g. refs/tags/v1.0.0 */
+  ref?: string;
+}
+
+export const GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com";
+
 export interface AttestationStatement {
   type?: string;
   predicateType?: string;
@@ -185,12 +196,26 @@ const ROOT = b64(FULCIO_ROOT), INTERMEDIATE = b64(FULCIO_INTERMEDIATE);
  * certificate, the certificate chain, and the Rekor signed entry timestamp that proves the signature
  * was made while the short-lived certificate was valid. The bundle must attest the given digest.
  */
-export async function verifyAttestation(bundle: unknown, digest: string): Promise<AttestationVerdict> {
+export async function verifyAttestation(bundle: unknown, digest: string, expect?: AttestationExpectation): Promise<AttestationVerdict> {
   try {
-    return await verify(bundle, digest);
+    const verdict = await verify(bundle, digest);
+    const problem = expect && mismatch(verdict.identity ?? {}, expect);
+    return problem ? { ...verdict, verified: false, error: problem } : verdict;
   } catch (error) {
     return { verified: false, error: error instanceof Error ? error.message : String(error) };
   }
+}
+
+const repoKey = (url: string | undefined) => url?.toLowerCase().replace(/\/$/, "").replace(/\.git$/, "");
+
+function mismatch(identity: AttestationIdentity, expect: AttestationExpectation): string | undefined {
+  if (expect.issuer !== undefined && identity.issuer !== expect.issuer)
+    return `signed through ${identity.issuer ?? "an unknown identity provider"}, expected ${expect.issuer}`;
+  if (expect.repository !== undefined && repoKey(identity.repository) !== repoKey(expect.repository))
+    return `signed for ${identity.repository ?? "an unknown repository"}, not ${expect.repository}`;
+  if (expect.ref !== undefined && identity.ref !== expect.ref)
+    return `signed for ${identity.ref ?? "an unknown ref"}, not ${expect.ref}`;
+  return undefined;
 }
 
 async function verify(bundle: unknown, digest: string): Promise<AttestationVerdict> {

@@ -243,7 +243,7 @@
         {/if}
       </section>
     {/if}
-    {#if detail.digest}<ModAttestations digest={detail.digest} archiveUrl={detail.source && detail.tag ? modArchiveUrl(detail.source, detail.tag) : undefined} repoUrl={detail.source?.url} />{/if}
+    {#if detail.digest}<ModAttestations digest={detail.digest} archiveUrl={detail.source && detail.tag ? modArchiveUrl(detail.source, detail.tag) : undefined} repoUrl={detail.source?.url} tag={detail.tag} />{/if}
   {/if}
 </section>
 

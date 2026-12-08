@@ -214,7 +214,7 @@ test("mod fetch uses environment credentials and validates the release archive",
     const cache = join(dir, "cache");
     const output = join(dir, "out.zip");
     const args = [join(root, "host/cli/src/main.ts"), "mod", "fetch", mod.source.url,
-      `--proxy-dir=${cache}`, `--out=${output}`, "--json"];
+      `--proxy-dir=${cache}`, `--out=${output}`, "--allow-unattested", "--json"];
     const env = fakeGitHub(dir, [mod]);
     const stdout = execFileSync(process.execPath, args, { cwd: root, env, encoding: "utf8" });
     const result = JSON.parse(stdout) as { ok: boolean; sha256: string };

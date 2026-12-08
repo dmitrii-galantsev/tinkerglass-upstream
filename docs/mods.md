@@ -138,8 +138,13 @@ gh attestation verify tinkerglass-mod.zip --repo <owner>/<mod-repo> \
 ```
 
 Verification checks the archive's digest, signing identity and source commit; the signed
-provenance also identifies the Actions run. The app, CLI installer and proxy do not yet
-enforce attestations; their existing archive checks alone do not authenticate the publisher.
+provenance also identifies the Actions run. The proxy itself does not verify signatures. The web app and
+the CLI do when they download a release through a proxy (`downloadProxiedMod`): the SHA-256 of the downloaded bytes must be
+attested by a Sigstore bundle whose certificate GitHub Actions issued for that repository and the release tag
+(`refs/tags/<tag>`), or the install is refused. Override with `--allow-unattested` (CLI) or the "Allow mods without a valid
+GitHub attestation" option (web). Downloads straight from GitHub (CLI without `--mod-proxy`), mod ZIPs and local checkouts are
+not attested; for GitHub they rely on the release asset digest. Any workflow in the repository can satisfy the check, so it
+proves where the archive was built, not that the workflow is trustworthy.
 The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
 verification. It checks structure and subject digest only; see
 [GitHub attestations](mod-proxy.md#attestations).
@@ -147,7 +152,7 @@ The web detail page loads a release's bundles and verifies each in the browser (
 DSSE signature, the Fulcio certificate chain and the Rekor signed entry timestamp, against the pinned
 Sigstore public-good trust root. Build provenance is shown as readable rows. Bundles from other Sigstore
 instances (such as GitHub's own for private repositories) show as not verified. The cards' key counter is the cached
-bundle count, not a verification result; installs still do not require attestations.
+bundle count, not a verification result. The detail page applies the same identity check as installs.
 
 ## Web panels
 

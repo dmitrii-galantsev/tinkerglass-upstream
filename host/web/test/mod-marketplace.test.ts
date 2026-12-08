@@ -86,7 +86,7 @@ test("add one repository announces without downloading; preview verifies the sel
     const calls: string[] = [];
     const previousFetch = globalThis.fetch;
     globalThis.fetch = (input, init) => { calls.push(String(input)); return previousFetch(input, init); };
-    const selected = await downloadSelectedMod(modSource(source), { [source]: "v1.0.0" });
+    const selected = await downloadSelectedMod(modSource(source), { [source]: "v1.0.0" }, true);
     assert.equal(selected.tag, "v1.0.0");
     assert.match(calls[0], /\/releases\/v1\.0\.0\/archive$/);
     assert.throws(() => downloadSelectedMod(modSource(source), {}), /Select a version/);

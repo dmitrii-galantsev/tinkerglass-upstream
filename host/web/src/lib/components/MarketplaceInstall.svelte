@@ -93,6 +93,8 @@
 
   <section class="card options" aria-labelledby="changes-heading">
     <div><h3 id="changes-heading">Manage installed mods</h3><p class="small muted">Update existing sources or select mods to remove.</p></div>
+    <label class="check"><input type="checkbox" bind:checked={app.allowUnattested} onchange={() => { preview = null; }} disabled={busy || adding} />
+      Allow mods without a valid GitHub attestation (not recommended)</label>
     <label class="check"><input type="checkbox" bind:checked={updates} onchange={() => { preview = null; }} disabled={busy || adding || !!sources.length || !!files.length} /> Update installed sources</label>
     {#if installed.length}
       <p class="small muted">Legacy mods need an explicit repository URL, ZIP, or removal.</p>

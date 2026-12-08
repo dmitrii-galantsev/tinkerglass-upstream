@@ -1,6 +1,7 @@
 import { prerelease, valid } from "semver";
 import { sha256Hex } from "./bundle.ts";
 import { device } from "./contract.ts";
+import type { AttestationVerdict } from "./sigstore.ts";
 import { MOD_RELEASE_ASSET, readModRelease, type ModRelease } from "./mod/release.ts";
 import { githubModSource, requireGitHubModTopic, sameModSource, type ModSource } from "./mod/source.ts";
 
@@ -42,6 +43,8 @@ export interface GitHubRelease {
   digest: string;
   archive: Uint8Array;
   mod: ModRelease;
+  /** the attestation that proved who built the archive; absent when none was required */
+  attestation?: AttestationVerdict;
 }
 
 export interface GitHubModTransport {

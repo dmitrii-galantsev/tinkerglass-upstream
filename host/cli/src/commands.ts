@@ -117,7 +117,7 @@ register(`${MOD}installed`, {
 
 async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number> {
     for (const flag of a.flags.keys())
-      if (!["bundle", "remove", "mod-proxy", "updates", "temporary", "serial", "json", ...(apply ? ["confirm"] : [])].includes(flag))
+      if (!["bundle", "remove", "mod-proxy", "updates", "temporary", "serial", "json", "allow-unattested", ...(apply ? ["confirm"] : [])].includes(flag))
         throw new Error(`unknown marketplace option --${flag}`);
     if (typeof a.flags.get("temporary") === "string") throw new Error("--temporary takes no value");
     const temporary = a.flags.has("temporary");
@@ -214,13 +214,13 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
 
 register(`${MOD}plan`, {
   summary: "preview a complete marketplace mod set without installing it",
-  usage: "tg mod plan --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--serial=S]",
+  usage: "tg mod plan --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-unattested] [--serial=S]",
   run: (a, out) => marketplaceCmd(a, out, false),
 });
 
 register(`${MOD}apply`, {
   summary: "install a previously previewed marketplace mod set",
-  usage: "tg mod apply --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] --confirm=<confirmation> [--serial=S]",
+  usage: "tg mod apply --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-unattested] --confirm=<confirmation> [--serial=S]",
   run: (a, out) => marketplaceCmd(a, out, true),
 });
 
@@ -445,7 +445,7 @@ register("install", {
 
 register(`${DEV}push`, {
   summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the temporary install now, as a restart would",
-  usage: "tg dev push [mod or repository URL ...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--mod-proxy=<url>] [--preview|--confirm=<hash>] | tg dev push --undo",
+  usage: "tg dev push [mod or repository URL ...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--mod-proxy=<url>] [--allow-unattested] [--preview|--confirm=<hash>] | tg dev push --undo",
   run: async (a, out) => {
     if (a.flags.has("undo") && (a.flags.has("preview") || a.flags.has("confirm")))
       throw new Error("--undo cannot be combined with --preview or --confirm");

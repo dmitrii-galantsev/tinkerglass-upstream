@@ -40,10 +40,10 @@ register(`${MOD}list`, {
 
 register(`${MOD}fetch`, {
   summary: "cache/register and download a mod release (shared mod proxy cache; --mod-proxy: running proxy)",
-  usage: "tg mod fetch <repository URL> [--out=<file>] [--mod-proxy=<url>] [--proxy-dir=<dir>] [--proxy-config=<file>]",
+  usage: "tg mod fetch <repository URL> [--out=<file>] [--mod-proxy=<url>] [--proxy-dir=<dir>] [--proxy-config=<file>] [--allow-unattested]",
   run: async (a, out) => {
     for (const flag of a.flags.keys())
-      if (!["out", "mod-proxy", "proxy-dir", "proxy-config", "json"].includes(flag)) throw new Error(`unknown mod fetch option --${flag}`);
+      if (!["out", "mod-proxy", "proxy-dir", "proxy-config", "allow-unattested", "json"].includes(flag)) throw new Error(`unknown mod fetch option --${flag}`);
     if (a.pos.length !== 1) throw new Error("provide one mod repository URL");
     const output = a.flags.get("out");
     if (output === true || output === "") throw new Error("--out needs a file path");
@@ -55,7 +55,7 @@ register(`${MOD}fetch`, {
     const release = await (async () => {
       if (a.flags.has("mod-proxy")) return modReader(a)(source);
       const proxy = await serveProxy({ ...proxyOptions(a, 0), port: 0, refresh: false });
-      try { return await downloadProxiedMod(proxy.url, source); }
+      try { return await downloadProxiedMod(proxy.url, source, undefined, { unattested: a.flags.has("allow-unattested") }); }
       finally { await proxy.close(); }
     })();
     const file = output

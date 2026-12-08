@@ -94,6 +94,8 @@
 
   <section class="card options" aria-labelledby="local-review-heading">
     <div><h3 id="local-review-heading">Review temporary install</h3><p class="small muted">Check the exact plan before trying it on the goggles.</p></div>
+    <label class="check"><input type="checkbox" bind:checked={app.allowUnattested} onchange={() => { preview = null; }} disabled={busy || adding} />
+      Allow mods without a valid GitHub attestation (not recommended)</label>
     {#if !selected.length}<p class="small muted">Select at least one local mod for a temporary install.</p>{/if}
     <div><button class="primary" onclick={prepare} disabled={busy || adding || !!app.busy || !selected.length}>Preview temporary install</button></div>
     {#if error}<p role="alert">{error}</p>{/if}

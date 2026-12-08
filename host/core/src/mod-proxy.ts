@@ -3,6 +3,7 @@ import { boundedBody, type GitHubRelease } from "./github-mod.ts";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
 import { verifyModReleaseIdentity } from "./mod-identity.ts";
 import { parseAttestationBundle, type SigstoreBundle } from "./mod-attestation.ts";
+import { GITHUB_ACTIONS_ISSUER, verifyAttestation } from "./sigstore.ts";
 import { modSource, sameModSource, type ModSource } from "./mod/source.ts";
 
 export interface KnownMod {
@@ -135,8 +136,17 @@ export async function announceProxiedMod(proxy: string, input: ModSource): Promi
   return value.latest;
 }
 
-/** The proxy supplies release identity; archive contents are verified against it locally. */
-export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: string): Promise<GitHubRelease> {
+export interface ProxiedDownloadOptions {
+  /** install without a valid attestation (the marketplace is then trusted for who built the archive) */
+  unattested?: boolean;
+}
+
+/**
+ * The proxy supplies release identity; archive contents are verified against it locally. Unless
+ * `unattested`, the hash of the downloaded bytes must also be attested by a Sigstore signature that
+ * GitHub Actions issued for this repository and release tag, so the proxy cannot substitute an archive.
+ */
+export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: string, options: ProxiedDownloadOptions = {}): Promise<GitHubRelease> {
   const source = modSource(input.url);
   if (!sameModSource(source, input))
     throw new Error("invalid mod source");
@@ -154,9 +164,18 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
   const asset = positiveId(assetId);
   if (release === null || asset === null) throw new Error("mod proxy returned invalid release identity");
   const archive = await boundedBody(response, device.limits.ram_bytes);
-  return verifyModReleaseIdentity(source, {
+  const verified = await verifyModReleaseIdentity(source, {
     schema: 1, source: source.url, tag: resolved, releaseId: release, assetId: asset, sha256,
   }, archive);
+  if (options.unattested) return verified;
+  const expect = { issuer: GITHUB_ACTIONS_ISSUER, repository: source.url, ref: `refs/tags/${verified.tag}` };
+  const reasons: string[] = [];
+  for (const { bundle } of await fetchProxiedAttestations(proxy, verified.digest)) {
+    const verdict = await verifyAttestation(bundle, verified.digest, expect);
+    if (verdict.verified) return { ...verified, attestation: verdict };
+    reasons.push(verdict.error ?? "not verified");
+  }
+  throw new Error(`${source.url}@${verified.tag} has no valid attestation (${reasons.join("; ") || "none stored"})`);
 }
 
 /** The proxy's stored bundles for an archive digest; each one is checked to attest that digest. */
