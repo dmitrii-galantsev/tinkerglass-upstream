@@ -349,23 +349,6 @@ static void despike_q13(fm_cvbs_demod_t *d, int16_t *x, int n, const int16_t *ah
     const int16_t first = x[0], last = x[n - 1];
     int32_t l = d->spk_prev;
     int i = 0;
-#if CVBS_NEON
-    if (m >= 16) {
-        int16x8_t pv = vsetq_lane_s16(d->spk_prev, vdupq_n_s16(0), 7);
-        int16x8_t cur = vld1q_s16(x);
-        const int16x8_t vt = vdupq_n_s16(CVBS_SPIKE_Q13);
-        for (; i + 16 <= m; i += 8) {
-            const int16x8_t nxt = vld1q_s16(x + i + 8);
-            const int16x8_t lft = vextq_s16(pv, cur, 7), rgt = vextq_s16(cur, nxt, 1);
-            const int16x8_t out = vmaxq_s16(vqsubq_s16(cur, vmaxq_s16(lft, rgt)), vqsubq_s16(vminq_s16(lft, rgt), cur));
-            const uint16x8_t hit = vcgtq_s16(out, vt);
-            vst1q_s16(x + i, vbslq_s16(hit, vhaddq_s16(lft, rgt), cur));
-            pv = cur;
-            cur = nxt;
-        }
-        l = vgetq_lane_s16(pv, 7);
-    }
-#endif
     for (; i < m - 1; i++) {
         const int32_t c = x[i];
         int32_t h;
@@ -1696,10 +1679,58 @@ static const int16_t *phase8_ahead(const fm_cvbs_demod_t *d, uint8_t prev, const
     return out;
 }
 
+#if CVBS_NEON
+static inline int16x8_t despike8(int16x8_t prev, int16x8_t cur, int16x8_t next)
+{
+    const int16x8_t l = vextq_s16(prev, cur, 7), r = vextq_s16(cur, next, 1);
+    const int16x8_t diff = vmaxq_s16(vqsubq_s16(cur, vmaxq_s16(l, r)), vqsubq_s16(vminq_s16(l, r), cur));
+    return vbslq_s16(vcgtq_s16(diff, vdupq_n_s16(CVBS_SPIKE_Q13)), vhaddq_s16(l, r), cur);
+}
+
+static inline int8x16_t phase_deltas(uint8x16_t prev, uint8x16_t cur)
+{
+    return vreinterpretq_s8_u8(vsubq_u8(cur, vextq_u8(prev, cur, 15)));
+}
+#endif
+
+static void phase8_block(fm_cvbs_demod_t *d, const uint8_t *p, int n, const uint8_t *next, int16_t *out)
+{
+    int16_t nx;
+    const int16_t *ahead = phase8_ahead(d, p[n - 1], next, next != NULL, &nx);
+#if CVBS_NEON
+    if (d->despike) {
+        const int16x8_t k = vdupq_n_s16(d->invert_fm ? -CVBS_PH8_K : CVBS_PH8_K);
+        uint8x16_t phase = vld1q_u8(p);
+        int8x16_t dl = phase_deltas(vdupq_n_u8(d->ph_prev), phase);
+        int16x8_t a = vqrdmulhq_s16(vshll_n_s8(vget_low_s8(dl), 8), k);
+        int16x8_t b = vqrdmulhq_s16(vshll_n_s8(vget_high_s8(dl), 8), k);
+        int16x8_t left = vdupq_n_s16(d->spk_have ? d->spk_prev : vgetq_lane_s16(a, 0));
+        for (int i = 0; i < n - 16; i += 16) {
+            const uint8x16_t cur = vld1q_u8(p + i + 16);
+            dl = phase_deltas(phase, cur);
+            const int16x8_t right = vqrdmulhq_s16(vshll_n_s8(vget_low_s8(dl), 8), k);
+            vst1q_s16(out + i, despike8(left, a, b));
+            vst1q_s16(out + i + 8, despike8(a, b, right));
+            phase = cur;
+            left = b;
+            a = right;
+            b = vqrdmulhq_s16(vshll_n_s8(vget_high_s8(dl), 8), k);
+        }
+        d->ph_prev = p[n - 1];
+        d->spk_prev = vgetq_lane_s16(b, 7);
+        d->spk_have = 1;
+        vst1q_s16(out + n - 16, despike8(left, a, b));
+        vst1q_s16(out + n - 8, despike8(a, b, vdupq_n_s16(ahead ? *ahead : d->spk_prev)));
+        return;
+    }
+#endif
+    disc_phase8(p, n, d->invert_fm, &d->ph_prev, out);
+    despike_q13(d, out, n, ahead);
+}
+
 int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count)
 {
     int fields = 0;
-    int16_t nx;
 
     /* Samples left over from the previous call are completed to a group of 16 first */
     if (d->ph_pend_n > 0) {
@@ -1708,16 +1739,14 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
             count--;
         }
         if (d->ph_pend_n < 16) return 0;
-        disc_phase8(d->ph_pend, 16, d->invert_fm, &d->ph_prev, d->vbuf + d->vb_len);
-        despike_q13(d, d->vbuf + d->vb_len, 16, phase8_ahead(d, d->ph_prev, ph, count, &nx));
+        phase8_block(d, d->ph_pend, 16, count ? ph : NULL, d->vbuf + d->vb_len);
         d->ph_pend_n = 0;
         fields += process_block(d, 16);
     }
     while (count >= 16u) {
         uint32_t n = count & ~15u;
         if (n > (uint32_t)CVBS_BLOCK) n = (uint32_t)CVBS_BLOCK;
-        disc_phase8(ph, (int)n, d->invert_fm, &d->ph_prev, d->vbuf + d->vb_len);
-        despike_q13(d, d->vbuf + d->vb_len, (int)n, phase8_ahead(d, ph[n - 1], ph + n, count - n, &nx));
+        phase8_block(d, ph, (int)n, count > n ? ph + n : NULL, d->vbuf + d->vb_len);
         fields += process_block(d, (int)n);
         ph    += n;
         count -= n;

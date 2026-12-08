@@ -155,7 +155,30 @@ static double visible(void) {
     return (double)n / (FIELDS - WARM);
 }
 
+static void phase_blocks(void) {
+    static fm_cvbs_demod_t ref;
+    uint8_t p[CVBS_BLOCK + 1];
+    int16_t want[CVBS_BLOCK + 1], actual[CVBS_BLOCK + 1], nx;
+    for (int n = 16; n <= CVBS_BLOCK; n += 16) {
+        for (int variant = 0; variant < 16; variant++) {
+            for (int i = 0; i <= n; i++) p[i] = (uint8_t)rnd();
+            d.despike = ref.despike = variant & 1;
+            d.invert_fm = ref.invert_fm = (variant >> 1) & 1;
+            d.spk_have = ref.spk_have = (variant >> 2) & 1;
+            d.spk_prev = ref.spk_prev = (int16_t)rnd();
+            d.ph_prev = ref.ph_prev = (uint8_t)rnd();
+            const uint8_t *next = (variant & 8) ? p + n : NULL;
+            disc_phase8(p, n, ref.invert_fm, &ref.ph_prev, want);
+            despike_q13(&ref, want, n, phase8_ahead(&ref, ref.ph_prev, next, next != NULL, &nx));
+            phase8_block(&d, p, n, next, actual);
+            CHECK(!memcmp(want, actual, n * sizeof *actual) && ref.spk_have == d.spk_have &&
+                  ref.spk_prev == d.spk_prev && ref.ph_prev == d.ph_prev, "block %d variant %d", n, variant);
+        }
+    }
+}
+
 int main(void) {
+    phase_blocks();
     kernel();
 
     decode(0, 0);
