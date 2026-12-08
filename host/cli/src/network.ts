@@ -71,7 +71,8 @@ export function networkText(n: Network, showPsk: boolean): string {
   lines.push(`address:   ${n.mode === "ap" ? AP_ADDRESS : "given by the network's DHCP"}`);
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
-    "The More → Network switch starts or stops the link (the mode only picks which). A change of mode or settings in use applies at once.",
+    "The More → Network switch starts or stops the link (the mode only picks which); More → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
+    "watch:     tg screencast (USB); on the network use --discover or --host=ADDRESS (no password: anyone on that network can watch)",
   );
   return lines.join("\n");
 }

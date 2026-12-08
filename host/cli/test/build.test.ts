@@ -32,3 +32,10 @@ test("schema-3 alpha and beta require opt-in; stable and end-of-life do not", ()
   assert.deepEqual(ids(modsForBuild(modern)), ["stable", "eol"]);
   assert.deepEqual(ids(modsForBuild(modern, { experimental: true })), ["stable", "alpha", "beta", "eol"]);
 });
+
+test("a carried mod brings what it requires, experimental or not named by --only", () => {
+  const all = [...mods, { dir: "net", manifest: { id: "net", experimental: true } as Manifest },
+    { dir: "cast", manifest: { id: "cast", experimental: true, requires: ["net"] } as Manifest }];
+  assert.deepEqual(ids(modsForBuild(all, { only: ["cast"] })), ["core.menu", "net", "cast"]);
+  assert.deepEqual(ids(modsForBuild(all)), ["core.menu", "background"]);
+});

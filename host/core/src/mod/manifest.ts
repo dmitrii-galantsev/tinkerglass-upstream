@@ -178,6 +178,9 @@ export const supportsFirmware = (manifest: Manifest, platform: string, version: 
     ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
+/** The ids a mod requires, either schema. */
+export const requiredIds = (manifest: Manifest): string[] =>
+  Array.isArray(manifest.requires) ? manifest.requires : Object.keys(manifest.requires ?? {});
 export const authorNames = (manifest: Manifest) =>
   (manifest.authors ?? []).map((author) => typeof author === "string" ? author : author.name);
 

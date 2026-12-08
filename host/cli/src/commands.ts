@@ -547,7 +547,7 @@ register("doctor", {
 });
 
 register("network", {
-  summary: "show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → Network switch turns the link on and off",
+  summary: "show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → Network switch turns the link on and off; More → Screen Cast streams over it while it is up (tg screencast --discover)",
   usage: NETWORK_USAGE,
   run: async (a, out) => {
     const show = shows(a, "show-psk");
@@ -559,8 +559,8 @@ register("network", {
 });
 
 register("screencast", {
-  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, USB video interface)",
-  usage: "tg screencast [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]] [--serial=S]",
+  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network)",
+  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]",
   run: (a, out) => stdoutErrors(a, async () => {
     // a flag that takes a value must have one: `--fps` alone is an error, not the default
     for (const k of ["source", "scale", "fps", "out", "serial"])
@@ -580,13 +580,24 @@ register("screencast", {
     if (source === "liveview" && (scale !== undefined || fps !== undefined))
       throw new Error("--source=liveview is H.264 at the size and rate the goggles encode it: no --scale or --fps");
     const format = source === "drone" ? "nv12" : "h264";
+    const host = flagStr(a, "host");
+    const discover = a.flags.has("discover");
+    if (a.flags.has("host") && !host) throw new Error("--host needs HOST or HOST:PORT");
+    if (host && discover) throw new Error("use --host or --discover, not both");
+    const discoveryPort = num("discovery-port", (n) => n >= 1 && n <= 65535, "a port (1..65535)");
+    if (a.flags.has("discovery-port") && (discoveryPort === undefined || !discover)) throw new Error("--discovery-port=PORT goes with --discover");
+    const networked = !!host || discover;
+    if (networked && serial(a)) throw new Error("--serial selects a USB device; use it without --host or --discover");
+    if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
+    if (networked && format === "nv12" && scale !== undefined && scale !== 4) throw new Error("NV12 over the network needs --scale=4");
+    const castScale = networked && format === "nv12" ? 4 : scale;
     const tcp = a.flags.get("tcp");
     const port = typeof tcp === "string" ? num("tcp", (n) => n >= 1 && n <= 65535, "a port (1..65535)") : undefined;
     const file = flagStr(a, "out");
     const sink = tcp !== undefined ? "tcp" : file ? "file" : a.flags.has("stdout") ? "stdout" : "ffplay";
     // with --stdout the frames own stdout: say everything else on stderr
     const log = sink === "stdout" ? (s: string) => void process.stderr.write(`${s}\n`) : progress(a, out);
-    const why = await screencast({ want: { format, scale, fps }, sink, file, port, serial: serial(a), log });
+    const why = await screencast({ want: { format, scale: castScale, fps }, sink, file, port, serial: serial(a), host, discover, discoveryPort, log });
     if (sink === "stdout") log(`screen cast ended: ${why}`);
     else out(`screen cast ended: ${why}`, { ok: true, ended: why });
     return 0;

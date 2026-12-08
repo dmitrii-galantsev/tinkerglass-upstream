@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isCore, isExperimental, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -109,14 +109,22 @@ export function discoverMods(root: string): { dir: string; manifest: Manifest }[
 }
 
 /** The mods a bundle carries: experimental ones only when asked for (--experimental, or
- * --only naming the mod), and --only leaves out every optional mod it does not name. */
+ * --only naming the mod), and --only leaves out every optional mod it does not name. What a
+ * carried mod requires comes with it, or the bundle could not be installed. */
 export function modsForBuild<T extends { manifest: Manifest }>(
   mods: T[],
   opts: { only?: string[]; experimental?: boolean } = {},
 ): T[] {
-  return mods.filter(({ manifest }) =>
+  const byId = new Map(mods.map((m) => [m.manifest.id, m.manifest]));
+  const carried = new Set( mods.filter(({ manifest }) =>
     (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
-    (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
+    (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id))).map((m) => m.manifest.id));
+  const add = (id: string) => {
+    const m = byId.get(id);
+    for (const r of m ? requiredIds(m) : []) if (!carried.has(r)) { carried.add(r); add(r); }
+  };
+  for (const id of [...carried]) add(id);
+  return mods.filter((m) => carried.has(m.manifest.id));
 }
 
 /** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
