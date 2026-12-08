@@ -237,8 +237,9 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
  * non-cacheable regions and never sees the cache; the ring area is not mapped by any stock
  * region at all.
  */
-/* The ring is a whole number of 1 ms subframes (122880 bytes each: the DMA moves 30.72 M
- * words/s whatever the bw). L1C drives the dump per subframe; with a 1.5 MiB ring
+/* The ring is a whole number of 1 ms subframes: 122880 bytes at bw=4 (the DMA moves 30.72 M
+ * words/s), twice that at bw=5 (measured 2026-12-08: 122.1 and 244.2 MB/s), so at bw=5 the
+ * 8 subframe ring laps in 4 ms. L1C drives the dump per subframe; with a 1.5 MiB ring
  * (12.8 subframes) the stream measured 14.54 MSPS instead of 15.36 and
  * the video broke once per lap: a pause and a gain transient at every wrap. */
 #define PK_SUBFRAME   122880u
@@ -271,6 +272,7 @@ static uint32_t g_pk_peak;      /* level of the last full frame */
 static uint32_t g_pk_rd;        /* its read offset */
 static uint32_t g_pk_stride;    /* ring words per sample it was read with */
 static uint32_t g_pk_shift;
+static uint32_t g_pk_sub;       /* ring bytes of a 1 ms subframe at the bw of the stream */
 static uint16_t g_pk_seq;
 
 /* ---- Antennas ----
@@ -668,7 +670,7 @@ static void pk_gap_watch(uint32_t wr, uint32_t now)
     const uint32_t dt = now - g_pk_gw.t;
     g_pk_gw.w = wr;
     g_pk_gw.t = now;
-    if (dt > 7u * g_pk_gw.cpt) {
+    if (dt > (PK_RING_LEN / g_pk_sub - 1u) * g_pk_gw.cpt) {
         /* not looked at for most of a lap: the bytes written are no longer known */
         g_pk_gw.acc = 0; g_pk_gw.open = 0u;
         return;
@@ -684,7 +686,7 @@ static void pk_gap_watch(uint32_t wr, uint32_t now)
          * observation tells. */
         g_pk_gw.open = 1u;
         g_pk_gw.stood = (dw == 0u) ? 1u : 0u;
-        g_pk_gw.pos = (dw == 0u) ? (wr & ~15u) : wr - wr % PK_SUBFRAME;
+        g_pk_gw.pos = (dw == 0u) ? (wr & ~15u) : wr - wr % g_pk_sub;
         return;
     }
     g_pk_gw.acc += slack;
@@ -733,9 +735,11 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         uint32_t c = 0u;
         for (int i = 0; i < 4; i++) c += pk_cycles_per_tick();
         g_pk_gw.cpt = c / 4u;
-        g_pk_gw.c4k = g_pk_gw.cpt / (PK_SUBFRAME / 4096u);
     }
     if (!resumed) {
+        const uint32_t bw = (flags >> 8) & 15u;
+        if (bw == 4u || bw == 5u || g_pk_sub == 0u) g_pk_sub = (bw == 5u) ? 2u * PK_SUBFRAME : PK_SUBFRAME;
+        g_pk_gw.c4k = g_pk_gw.cpt / (g_pk_sub / 4096u);
         g_pk_len = pk_ring_len(flags);
         g_pk_ant.on = ant_mask == 0x0fu;
         pk_start(base, g_pk_ant.on ? pk_antenna_start() : ant_mask, flags);
@@ -748,7 +752,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         search_hold(0u);        /* a tune between two chunks released it */
     }
     g_pk_armed = 1u;
-    const uint32_t spms = PK_SUBFRAME / (4u * stride);      /* samples per millisecond */
+    const uint32_t spms = g_pk_sub / (4u * stride);         /* samples per millisecond */
 
     struct iqp_stats st;
     pk_stats_init(&st);
@@ -794,7 +798,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         }
         /* Only now: a change takes effect up to 2 ms ahead of the writer, and with more than 6 ms unread that would be a
          * whole lap of the ring ahead of the reader */
-        if (g_pk_ant.on) pk_antenna_watch(wr - PK_RING_BASE, PK_SUBFRAME, PK_RING_LEN);
+        if (g_pk_ant.on) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
         /* A receiver pause lies ahead: the frame that reaches it ends there, and the next
          * one says how many samples the pause swallowed. While the pause is still being
          * measured, nothing past it is read. */
