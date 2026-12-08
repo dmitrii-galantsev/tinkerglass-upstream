@@ -3,7 +3,7 @@
 This branch (`stack` in [dmitrii-galantsev/tinkerglass-upstream](https://github.com/dmitrii-galantsev/tinkerglass-upstream))
 is what runs on the author's DJI Goggles 3: [tinkerglass](https://github.com/tinkerglass-org/tinkerglass)'s `main`
 plus the open pull requests below, merged in this order and rebuilt whenever one of them moves.
-Every push builds a bundle; the one prerelease [`stack`](https://github.com/dmitrii-galantsev/tinkerglass-upstream/releases/tag/stack)
+Every push builds a bundle; the one prerelease [`stack-latest`](https://github.com/dmitrii-galantsev/tinkerglass-upstream/releases/tag/stack-latest)
 always holds the newest zip and `STACK.txt` (what it was built from).
 
 | Part | What it adds |
@@ -28,12 +28,13 @@ WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 git clone --branch stack https://github.com/dmitrii-galantsev/tinkerglass-upstream.git tinkerglass-stack
 cd tinkerglass-stack
 pnpm install
-gh release download stack --repo dmitrii-galantsev/tinkerglass-upstream --pattern 'tinkerglass-*.zip' --clobber
-# no gh: take the zip from https://github.com/dmitrii-galantsev/tinkerglass-upstream/releases/tag/stack
+rm -f tinkerglass-*.zip            # older downloads would match the install command below too
+gh release download stack-latest --repo dmitrii-galantsev/tinkerglass-upstream --pattern 'tinkerglass-*.zip' --clobber
+# no gh: take the zip from https://github.com/dmitrii-galantsev/tinkerglass-upstream/releases/tag/stack-latest
 
 ./tg doctor                       # tools on this machine, and the goggles when connected
 ./tg adb                          # root ADB over USB (DUML), SELinux unchanged; run it again if doctor shows no ADB device
-./tg install --bundle=tinkerglass-*.zip --mods=background,pcdisplay,sounds,network,screencast,analog
+./tg install --bundle="$(ls tinkerglass-*.zip)" --mods=background,pcdisplay,sounds,network,screencast,analog
 ```
 
 Use the checkout and the zip of the same moment: download the zip right after cloning or pulling, because the
@@ -42,7 +43,7 @@ and must pass its health check, or the previous state comes back. It does not st
 `./tg boot on` arms that (or add `--boot-start` to the install). `--mods` lists what to install; leave it out to keep
 the mods already installed. The bundle also carries `osd_fonts`, `crashtest` and `template`, which this list leaves out.
 
-The web app takes the same zip: `./tg web --bundle=tinkerglass-*.zip` starts it at http://localhost:5173/app/
+The web app takes the same zip: `./tg web --bundle="$(ls tinkerglass-*.zip)"` starts it at http://localhost:5173/app/
 (Chrome or Edge, WebUSB); the experimental mods show only with Developer mode on there.
 
 ### Build it yourself instead
@@ -54,7 +55,7 @@ Needs the Android NDK r25 or newer (`ANDROID_NDK_HOME`, or `~/Android/Sdk/ndk/<v
 pnpm install
 ./tg adb
 ./tg dev build --experimental     # out/tinkerglass-<version>.zip
-./tg install --bundle=out/tinkerglass-*.zip --mods=background,pcdisplay,sounds,network,screencast,analog
+./tg install --bundle="$(ls out/tinkerglass-*.zip)" --mods=background,pcdisplay,sounds,network,screencast,analog
 ```
 
 ## Settings
@@ -73,9 +74,9 @@ aircraft in the stock menu: middle button, Status, Switch, ANALOG (see [mods/ana
 
 ## Update
 
-Pull the branch, download the newest zip and install it again with the same command. The previous version is kept:
+Pull the branch, delete the old zip, download the newest one and install it again with the same command. The previous version is kept:
 `./tg rollback` swaps back and `./tg start` runs it. The stack is force-pushed, so use
-`git fetch origin stack && git reset --hard origin/stack` instead of `git pull` in a checkout you do not work in.
+`git fetch origin && git reset --hard origin/stack` instead of `git pull` in a checkout you do not work in.
 
 ## Uninstall and stop
 

@@ -1,6 +1,7 @@
 # Rolling build of the stack branch (STACK.md) on dmitrii-galantsev/tinkerglass-upstream: every push to
-# "stack" builds the bundle with the experimental mods and moves the one prerelease "stack" to that commit,
-# replacing its assets. Does nothing anywhere else (tinkerglass-org, other forks).
+# "stack" builds the bundle with the experimental mods and moves the one prerelease, tagged "stack-latest",
+# to that commit, replacing its assets. Does nothing anywhere else (tinkerglass-org, other forks).
+# The tag is not called "stack": a tag and a branch of one name make "git fetch origin stack" fetch the tag.
 name: Stack release
 run-name: "Stack release · ${{ github.sha }}"
 on:
@@ -15,6 +16,8 @@ jobs:
   release:
     if: github.repository == 'dmitrii-galantsev/tinkerglass-upstream'
     runs-on: ubuntu-latest
+    env:
+      TAG: stack-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -56,14 +59,14 @@ jobs:
           zip=$(ls out/tinkerglass-*.zip)
           test "$(echo "$zip" | wc -l)" = 1
           notes="Rolling build of the stack branch at ${SHA:0:8}. Install: STACK.md in the branch. Contents: STACK.txt."
-          if gh release view stack >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/stack" -f sha="$SHA" -F force=true >/dev/null
-            gh release edit stack --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" -f sha="$SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
           else
-            gh release create stack --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
+            gh release create "$TAG" --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
           fi
-          gh release upload stack "$zip" out/STACK.txt --clobber
-          gh release view stack --json assets --jq '.assets[].name' | while read -r name; do
-            case "$name" in "$(basename "$zip")" | STACK.txt) ;; *) gh release delete-asset stack "$name" --yes ;; esac
+          gh release upload "$TAG" "$zip" out/STACK.txt --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
+            case "$name" in "$(basename "$zip")" | STACK.txt) ;; *) gh release delete-asset "$TAG" "$name" --yes ;; esac
           done
-          gh release view stack --json tagName,targetCommitish,assets --jq '[.tagName, .targetCommitish, ([.assets[].name] | join(" "))] | @tsv'
+          gh release view "$TAG" --json tagName,targetCommitish,assets --jq '[.tagName, .targetCommitish, ([.assets[].name] | join(" "))] | @tsv'
