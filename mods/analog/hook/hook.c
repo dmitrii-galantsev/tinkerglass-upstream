@@ -897,10 +897,10 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
             rd = (wr_off + PK_RING_LEN - keep) % PK_RING_LEN;
             avail = keep;
         }
-        /* Only now: a change takes effect up to 2 ms ahead of the writer, and with more than 6 ms unread that would be a
-         * whole lap of the ring ahead of the reader */
+        /* Only now: a change takes effect up to 2 ms ahead of the writer, and with all but 2 ms of the ring unread (6 ms at
+         * bw=4, 2 ms at bw=5) that would be a whole lap ahead of the reader */
         if (g_pair && g_guard.stop) g_pk_ant.on = 1;
-        if (g_pk_ant.on && (!g_pair || avail + 2u*g_pk_sub <= PK_RING_LEN)) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
+        if (g_pk_ant.on && avail + 2u * g_pk_sub <= PK_RING_LEN) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
         /* A receiver pause lies ahead: the frame that reaches it ends there, and the next
          * one says how many samples the pause swallowed. While the pause is still being
          * measured, nothing past it is read. */
