@@ -25,13 +25,37 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 | Antennas | the best of the goggles' four, chosen anew up to every few milliseconds |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
-| Recording | the Record button and the shortcut bar, with the goggles' own recorder: 30 fps, the goggles' UI is in it |
+| Recording | Record starts DJI's usual clip with the goggles' UI and requests a second recording of the camera fields without that UI |
 | Album | the picture pauses while a video plays and comes back by itself |
 | Flying O4 | ANALOG, a search and a new channel are refused while a connected O4 aircraft is armed, and for 10 s after its link is lost |
 | Sleep | no screensaver and no sleep while analog is on, with a signal or without: switch the goggles off after flying |
 | Camera view | a double tap on the goggles does nothing while analog is on: DJI's camera view cannot show beside the picture, and switching it off crashed DJI's media service again and again. Analog chosen while the camera view is on closes it first; if it does not close, analog is refused with a message |
 
 O4's link, battery and connection displays are hidden while analog is on.
+
+### Full-rate recording
+
+With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.
+**Full-rate recording** saves the fields before they reach the panel. It is on by default. Use the usual Record
+button or the shortcut bar. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
+Budget about **830 MB/minute** on the SD card for the fields alone.
+
+In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
+text files to the PC. The text file also marks the original MOV as analog for RotorCut. A slow card may drop
+fields; if there is too little space, only the fields recording stops. Neither condition stops DJI's recorder.
+The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
+An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
+
+```sh
+tg analog-export DJI_0123.TG.FLD --check
+tg analog-export DJI_0123.TG.FLD flight.mp4
+```
+
+Export needs ffmpeg with libx264; `--check` does not. It writes a 4:3, 1440x1080 H.264 MP4 and `flight.TG.TXT`.
+One field makes one picture at 60000/1001 fps for NTSC or 50 fps for PAL. Missing intervals repeat the preceding
+picture. A partial final field is ignored; corrupt headers, a change of standard or a timestamp gap over a minute
+are refused. The default is x264 CRF 23 to keep long exports smaller than CRF 18. Keep the fields file to retain
+the original pixels. Existing output files are never replaced.
 
 ## Limits
 

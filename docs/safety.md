@@ -24,6 +24,20 @@ menu.
 | I10 | The MCU head-attitude stream is switched only by the hub's IMU helper and stopper, with only the two fixed payloads, and every way the stream ends sends the stop (a forgotten stop writes a router error per packet into `/blackbox`: unbounded flash writes). | `core.hub` (`mcu.h` has no other command; the helper stops on unsubscribe, hub exit and hub death; the hub's stopper after a helper death; the `run/hub/imu_on` marker checked at every hub start and by `tgd` at the end of a session); tests |
 | I12 | The O4 radio is changed only in its RAM, only by the `analog` mod's service, and only where the radio's firmware has the expected words. The program added there has no command to transmit. Every way out of analog, a crash of the picture and a killed service included, restarts the radio with DJI's firmware; a power cycle does too. | `mods/analog/view/service.c`, `load.c`, `hook/hook.c`; `mods/analog/test/service.test.ts` |
 
+## Analog recording and flash writes
+
+A successful stock Record action changes a request in the session's run
+directory. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
+Only the writer thread touches the card. It opens the existing media directory on FAT/exFAT, keeps its directory
+descriptor across writes and never opens a DJI movie for writing or creates a directory. It creates its files
+exclusively. If the filesystem cannot rename without replacing an existing file, the fields keep their standalone
+name. An existing sidecar is not changed.
+
+The writer checks for 2 GiB of free space before creating a file and again at the two-second data-sync interval.
+An I/O error ends the take; short final fields can be discarded during export. The sync interval is not a bound
+on data loss after power failure. If a DJI clip does not appear within ten seconds or its size stops changing for
+three seconds, the fields recording ends without asking DJI to stop.
+
 ## Recovery ladder
 
 | Level | Trigger | Needs | Result |
@@ -186,6 +200,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: at range, next to other transmitters | **not yet tested** |
 | Analog: DJI's double tap for the camera view ignored while analog is on | host-tested (`mods/analog/test/entry_test.c`). The crash it prevents was seen on hardware twice (2026-12-09): a tap in analog left the corner grey, the next one aborted `dji_media_server`, which then aborted on every restart until a power cycle. **Validated on hardware** (2026-12-09): double taps in analog did nothing, DJI's camera view opened and worked in O4 mode, and was ignored again after switching back to analog. |
 | Analog: asked for while DJI's camera view is on | host-tested (`mods/analog/test/entry_test.c`). The bug was seen on hardware (2026-12-09): the view's pipeline holds the GUI's planes, the picture failed to start four times and the screen stayed black. Now the entry worker turns the view off with the double tap's own toggle, waits up to 8 s for VstManager's OFF and 1.5 s more, then starts the service; a view that stays on refuses analog with a message. **Validated on hardware** (2026-12-09): with the virtual liveview on in O4 mode, Select Aircraft > Analog turned it off in 0.3 s and the picture started 2 s later, no screen refusal, no `dji_media_server` abort; a double tap right after was ignored. The refusal path (a view that stays on) could not be forced: **not tested** |
+| Analog: full-rate fields recorder | Earlier recorder build, bench, one NTSC camera, permissive SELinux (2026-12-08): 16,387 fields in 274 s, zero drops reported by the ring, 13.78 MB/s. A 10.6 s slice exported at 60000/1001 fps with 637 distinct pictures in 637 frames. This PR's Record handoff, card checks, naming and export changes are host-tested only. Enforcing SELinux, PAL capture, CPU cost, a full card, removal and power loss have not been tested on goggles. |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Video-interface lock shared by PC Display and Screen Cast; a Screen Cast bridge signals the holder only when it is a live Screen Cast bridge (pid, start time and binary checked through a pidfd, then signalled through it; without a pidfd nothing is sent and the bridge says "close it first", the log naming the pidfd error) | host-tested (`device/lib/usbvideo/test`); **not yet validated** on hardware |
