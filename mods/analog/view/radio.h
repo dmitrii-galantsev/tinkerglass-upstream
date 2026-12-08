@@ -16,7 +16,13 @@ typedef struct {
     union { struct iqp_frame_hdr h; uint8_t bytes[RADIO_FRAME]; } u;
 } radio_frame_t;
 
-typedef struct { uint32_t frames, overruns, restarts; int failed; } radio_stats_t;
+typedef struct {
+    uint32_t frames, overruns, restarts; int failed;
+    /* from the radio's reports: samples lost to its ring and to its pauses, pauses, gain changes, the packer's
+     * cycles, and how long the stream had been silent when it last broke */
+    uint64_t ring_lost, paused, pack_cycles, packed;
+    uint32_t pauses, gains, silent_ms;
+} radio_stats_t;
 
 int  radio_open(void);                  /* 0, or -1: no radio, or no hook in it */
 int  radio_hooked(void);                /* only looks */

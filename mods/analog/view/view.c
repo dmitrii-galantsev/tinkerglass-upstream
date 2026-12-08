@@ -19,6 +19,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -626,6 +627,53 @@ static void gain_keep(int mhz) {
     fclose(f);
 }
 
+/* What a flight looked like, for reading afterwards (service.log is emptied when it grows): every 10 s the picture and
+ * the radio's numbers, and every break of the stream as it happens. Wall time, so that it lines up with the flight.
+ * Written by later.h's thread; a line that comes while the one before is still being written is dropped. */
+static void flight_log(const char *f, ...) {
+    char path[300], line[512];
+    if (!g_status) return;
+    beside_status(path, sizeof path, "radio.log");
+    const time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    int n = snprintf(line, sizeof line, "%04d-%02d-%02d %02d:%02d:%02d ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    va_list a;
+    va_start(a, f);
+    vsnprintf(line + n, sizeof line - n - 1, f, a);
+    va_end(a);
+    n = (int)strlen(line);
+    line[n] = '\n';
+    line[n + 1] = 0;
+    later_to(LATER_FLIGHT, path, line, 1);
+}
+
+static uint32_t g_flags;
+static void flight_report(int mhz, uint64_t t, uint64_t start) {
+    static uint64_t last, lost0, jumps0, steps0;
+    static unsigned fields0, synced0;
+    static radio_stats_t r0;
+    radio_stats_t r;
+    radio_stats(&r);
+    if (r.restarts != r0.restarts || r.failed != r0.failed)
+        flight_log("stream broke after %u ms without the radio's reports%s", r.silent_ms, r.failed ? ", given up" : ", starting it again");
+    if (!last) last = t;
+    if (t - last < 10000000u) { r0.restarts = r.restarts; r0.failed = r.failed; return; }
+    const double s = (t - last) / 1e6;
+    const unsigned f = V.fields - fields0;
+    pthread_mutex_lock(&C.mu);
+    const int pk = g_peak[g_ant];
+    pthread_mutex_unlock(&C.mu);
+    const double rate = RADIO_RATE * s;
+    flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
+               "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample",
+               (t - start) / 1e6, mhz, (g_flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", f / s, f ? (V.synced - synced0) * 100 / f : 0,
+               g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, (int)lrint(20 * log10((pk < 1 ? 1 : pk) / 2047.0)) - g_gain - 30, g_gain,
+               (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
+               r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0);
+    last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
+}
+
 int main(int argc, char **argv) {
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
@@ -680,6 +728,8 @@ int main(int argc, char **argv) {
     if (pthread_create(&th, NULL, scaler, NULL) != 0) goto out;
     scaling = 1;
     if (later_start() < 0) goto out;
+    g_flags = flags;
+    if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain);
     if (!file && radio_start(antennas, flags) < 0) goto out;
 
     const uint64_t start = now_us();
@@ -707,6 +757,7 @@ int main(int argc, char **argv) {
         const uint64_t t = now_us();
         if (!g_status && t - last >= 2000000) { report((t - last) / 1e6); last = t; }
         if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) { status(mhz); clock_keep(); last = t; }
+        if (g_status) flight_report(mhz, t, start);
     }
 out:
     if (cleaning) {
