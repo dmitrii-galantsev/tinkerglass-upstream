@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#define _GNU_SOURCE
+#include "fieldrec.h"
+#include "tg_contract.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/vfs.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { POLL_MS = 100 };
+static struct {
+    pthread_mutex_t lock;
+    pthread_t thread;
+    int started, quit;
+    char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], channel[16];
+    int mhz;
+    uint8_t *slots;
+    unsigned head, tail, seq, dropped, peak;
+} q = { .lock = PTHREAD_MUTEX_INITIALIZER };
+
+struct take {
+    int dir, fd, side, lines, paired;
+    char name[64], movie[16];
+    off_t size;
+    uint64_t wall, mono, growth, synced;
+};
+
+#ifdef FIELD_REC_TEST
+static pthread_mutex_t stall = PTHREAD_MUTEX_INITIALIZER;
+static unsigned name_ms = TG_LIMIT_ANALOG_REC_NAME_WAIT_MS, growth_ms = TG_LIMIT_ANALOG_REC_GROWTH_MS;
+void fieldrec_test_stall(int on) { if (on) pthread_mutex_lock(&stall); else pthread_mutex_unlock(&stall); }
+void fieldrec_test_waits(unsigned name, unsigned growth) { name_ms = name; growth_ms = growth; }
+void fieldrec_stats(fieldrec_stats_t *s) {
+    pthread_mutex_lock(&q.lock);
+    *s = (fieldrec_stats_t){ .recording = q.slots != NULL, .written = q.tail, .dropped = q.dropped, .ring_max = q.peak };
+    pthread_mutex_unlock(&q.lock);
+}
+#else
+#define name_ms TG_LIMIT_ANALOG_REC_NAME_WAIT_MS
+#define growth_ms TG_LIMIT_ANALOG_REC_GROWTH_MS
+#endif
+
+static uint64_t micros(clockid_t clock) {
+    struct timespec ts;
+    clock_gettime(clock, &ts);
+    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+static void stamp(char *dst, size_t n, uint64_t us, const char *fmt) {
+    time_t t = us / 1000000;
+    struct tm tm;
+    if (!gmtime_r(&t, &tm) || !strftime(dst, n, fmt, &tm)) dst[0] = 0;
+}
+
+static int enough_space(int dir) {
+    struct statvfs v;
+    if (fstatvfs(dir, &v) < 0) return 0;
+    return (uint64_t)v.f_bavail * v.f_frsize >= (uint64_t)TG_LIMIT_ANALOG_REC_MIN_FREE_MB * 1048576;
+}
+
+static int put(int fd, const void *data, size_t n) {
+    const uint8_t *p = data;
+    while (n) {
+        ssize_t k = write(fd, p, n);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return -1;
+        p += k;
+        n -= (size_t)k;
+    }
+    return 0;
+}
+
+static int create(int dir, const char *name) {
+    return openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+}
+
+static void marker(struct take *t) {
+    char marker[32], iso[32], text[256];
+    snprintf(marker, sizeof marker, "%.8s.TG.TXT", t->movie);
+    t->side = create(t->dir, marker);
+    if (t->side < 0) { perror("fields: create marker"); return; }
+    stamp(iso, sizeof iso, t->wall, "%Y-%m-%dT%H:%M:%SZ");
+    int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\nfields=%s\n",
+                     q.channel, q.mhz, iso, t->name);
+    if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
+    if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
+}
+
+static int newest(int dir, char name[16], struct stat *st) {
+    int scan = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan < 0) return 0;
+    DIR *d = fdopendir(scan);
+    if (!d) { close(scan); return 0; }
+    name[0] = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *s = e->d_name;
+        if (strlen(s) != 12 || strncmp(s, "DJI_", 4) || strspn(s + 4, "0123456789") != 4 || strcmp(s + 8, ".MOV")) continue;
+        struct stat v;
+        if (fstatat(dir, s, &v, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISREG(v.st_mode)) continue;
+        if (name[0] && (v.st_mtime < st->st_mtime || (v.st_mtime == st->st_mtime && strcmp(name, s) >= 0))) continue;
+        memcpy(name, s, 13);
+        *st = v;
+    }
+    closedir(d);
+    return name[0] != 0;
+}
+
+static void pair(struct take *t) {
+    char dst[32];
+    snprintf(dst, sizeof dst, "%.8s.TG.FLD", t->movie);
+    if (syscall(SYS_renameat2, t->dir, t->name, t->dir, dst, RENAME_NOREPLACE) == 0)
+        snprintf(t->name, sizeof t->name, "%s", dst);
+    else perror("fields: keeping standalone filename");
+    t->paired = 1;
+    t->growth = micros(CLOCK_MONOTONIC);
+    marker(t);
+}
+
+static int start(struct take *t, int stale) {
+    t->dir = open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct statfs fs;
+    if (t->dir < 0 || fstatfs(t->dir, &fs) < 0 || (fs.f_type != 0x2011bab0 && fs.f_type != 0x4d44)) return -1;
+    if (!enough_space(t->dir)) return -1;
+    struct stat st;
+    t->wall = micros(CLOCK_REALTIME);
+    t->mono = t->synced = micros(CLOCK_MONOTONIC);
+    if (newest(t->dir, t->movie, &st)) t->size = st.st_size;
+    if (stale && (!t->movie[0] || ((uint64_t)st.st_mtime + 1) * 1000000 + growth_ms * 1000 < t->wall)) return -1;
+    char date[32];
+    stamp(date, sizeof date, t->wall, "%Y%m%d-%H%M%S");
+    for (int i = 0; i < 100; i++) {
+        if (i) snprintf(t->name, sizeof t->name, "TG_%s-%d.FLD", date, i);
+        else snprintf(t->name, sizeof t->name, "TG_%s.FLD", date);
+        t->fd = create(t->dir, t->name);
+        if (t->fd >= 0 || errno != EEXIST) break;
+    }
+    if (t->fd < 0) return -1;
+    fld_file_t h = { .version = FLD_VERSION, .width = FLD_W, .chroma_width = FLD_CHROMA_W,
+                     .chroma_vsub = FLD_CHROMA_VSUB, .start_wall_us = t->wall, .start_mono_us = t->mono };
+    memcpy(h.magic, FLD_MAGIC, sizeof h.magic);
+    if (put(t->fd, &h, sizeof h) < 0) return -1;
+    uint8_t *slots = malloc((size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES);
+    if (!slots) return -1;
+    pthread_mutex_lock(&q.lock);
+    q.head = q.tail = q.seq = q.dropped = q.peak = 0;
+    q.slots = slots;
+    pthread_mutex_unlock(&q.lock);
+    return 0;
+}
+
+static const char *check_card(struct take *t) {
+    const uint64_t now = micros(CLOCK_MONOTONIC);
+    if (now - t->synced >= TG_LIMIT_ANALOG_REC_SYNC_S * 1000000) {
+        if (fdatasync(t->fd) < 0 || !enough_space(t->dir)) return "card full or inaccessible";
+        t->synced = now;
+    }
+    struct stat st;
+    if (t->paired) {
+        if (fstatat(t->dir, t->movie, &st, AT_SYMLINK_NOFOLLOW) < 0) return "DJI clip gone";
+        if (st.st_size != t->size) { t->size = st.st_size; t->growth = now; }
+        return now - t->growth > growth_ms * 1000 ? "DJI clip stopped growing" : NULL;
+    }
+    char name[16];
+    if (newest(t->dir, name, &st) && (strcmp(name, t->movie) ? ((uint64_t)st.st_mtime + 2) * 1000000 >= t->wall : st.st_size > t->size)) {
+        strcpy(t->movie, name);
+        t->size = st.st_size;
+        pair(t);
+    }
+    return !t->paired && now - t->mono > name_ms * 1000 ? "no active DJI clip" : NULL;
+}
+
+static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
+#ifdef FIELD_REC_TEST
+    pthread_mutex_lock(&stall); pthread_mutex_unlock(&stall);
+#endif
+    while (q.tail != end) {
+        fld_field_t *h = (void *)(slots + (q.tail % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
+        if (t->lines && h->lines != (unsigned)t->lines) return "video standard changed";
+        if (!t->lines && t->side >= 0 && dprintf(t->side, "standard=%s\n", h->lines == 288 ? "PAL" : "NTSC") < 0)
+            perror("fields: standard");
+        t->lines = h->lines;
+        if (put(t->fd, h, sizeof *h + FLD_W * h->lines * 3 / 2) < 0) return "field write failed";
+        pthread_mutex_lock(&q.lock);
+        q.tail++;
+        pthread_mutex_unlock(&q.lock);
+    }
+    return NULL;
+}
+
+static void finish(struct take *t, const char *why, int flush) {
+    pthread_mutex_lock(&q.lock);
+    uint8_t *slots = q.slots;
+    q.slots = NULL;
+    pthread_mutex_unlock(&q.lock);
+    if (slots && flush) {
+        const char *failure = drain(t, slots, q.head);
+        if (failure) why = failure;
+    }
+    if (t->fd >= 0) {
+        if (fdatasync(t->fd) < 0) perror("fields: final sync");
+        if (close(t->fd) < 0) perror("fields: close");
+    }
+    if (t->side >= 0) {
+        char iso[32];
+        stamp(iso, sizeof iso, micros(CLOCK_REALTIME), "%Y-%m-%dT%H:%M:%SZ");
+        if (dprintf(t->side, "end=%s\n", iso) < 0 || fdatasync(t->side) < 0) perror("fields: end marker");
+        close(t->side);
+    }
+    if (t->dir >= 0) close(t->dir);
+    fprintf(stderr, "fields: %s: %s, %u written, %u dropped\n", t->name, why, slots ? q.tail : 0, slots ? q.dropped : 0);
+    free(slots);
+}
+
+static void *writer(void *unused) {
+    (void)unused;
+    struct take t;
+    int active = 0, request = -1;
+    struct stat current = {0};
+    for (;;) {
+        pthread_mutex_lock(&q.lock);
+        const int quit = q.quit;
+        const unsigned end = q.head;
+        pthread_mutex_unlock(&q.lock);
+        struct stat st;
+        int want = !quit && stat(q.request, &st) == 0 && S_ISREG(st.st_mode);
+        if (request >= 0 && (!want || current.st_ino != st.st_ino || current.st_dev != st.st_dev)) {
+            if (active) finish(&t, "request ended", 1);
+            close(request);
+            request = -1;
+            active = 0;
+        }
+        if (quit) break;
+        if (want && request < 0) {
+            request = open(q.request, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+            char text[10];
+            if (request >= 0 && fstat(request, &current) == 0 && read(request, text, sizeof text) == 9 && !memcmp(text, "fields=1\n", 9)) {
+                t = (struct take){ .dir = -1, .fd = -1, .side = -1 };
+                active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
+                if (!active) finish(&t, "could not start", 0);
+            }
+        } else if (active) {
+            const char *why = drain(&t, q.slots, end);
+            if (!why) why = check_card(&t);
+            if (why) { finish(&t, why, 0); active = 0; }
+        }
+        usleep(POLL_MS * 1000);
+    }
+    return NULL;
+}
+
+void fieldrec_offer(const field_t *f, int clear) {
+    if (f->h != 240 && f->h != 288) return;
+    pthread_mutex_lock(&q.lock);
+    if (!q.slots) { pthread_mutex_unlock(&q.lock); return; }
+    unsigned seq = q.seq++;
+    if (q.head - q.tail == TG_LIMIT_ANALOG_REC_RING) { q.dropped++; pthread_mutex_unlock(&q.lock); return; }
+    fld_field_t *h = (void *)(q.slots + (q.head % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
+    *h = (fld_field_t){ .magic = FLD_FIELD_MAGIC, .seq = seq, .lines = f->h, .t_us = f->t_us,
+                        .flags = (f->lower ? FLD_FLAG_LOWER : 0) | (clear ? FLD_FLAG_CLEAR : 0) };
+    uint8_t *p = (void *)(h + 1);
+    memcpy(p, f->y, f->h * FLD_W);
+    p += f->h * FLD_W;
+    for (int l = 0; l < f->h; l++) h->torn += f->noise[l] >= BURST_BEGIN;
+    for (int plane = 0; plane < 2; plane++)
+        for (int l = 0; l < f->h; l += 2)
+            for (int x = 0; x < FLD_CHROMA_W; x++)
+                *p++ = (f->c[plane][l][x] + f->c[plane][l+1][x] + 1) >> 1;
+    q.head++;
+    if (q.head - q.tail > q.peak) q.peak = q.head - q.tail;
+    pthread_mutex_unlock(&q.lock);
+}
+
+int fieldrec_open(const char *ctl, const char *dir, const char *channel, int mhz) {
+    if (strlen(ctl) >= sizeof q.request || strlen(dir) >= sizeof q.path) return -1;
+    strcpy(q.request, ctl); strcpy(q.path, dir);
+    snprintf(q.channel, sizeof q.channel, "%s", channel);
+    q.mhz = mhz; q.quit = 0;
+    q.started = pthread_create(&q.thread, NULL, writer, NULL) == 0;
+    return q.started ? 0 : -1;
+}
+
+void fieldrec_close(void) {
+    if (!q.started) return;
+    pthread_mutex_lock(&q.lock);
+    q.quit = 1;
+    pthread_mutex_unlock(&q.lock);
+    pthread_join(q.thread, NULL);
+    q.started = 0;
+}
