@@ -25,6 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
+#include "fieldrec.h"
 #include "fm_cvbs_demod.h"
 #include "load.h"
 #include "offset.h"
@@ -248,6 +249,7 @@ static void *scaler(void *arg) {
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
         }
+        if (state == SHOW) fieldrec_offer(f, P.clear[i]);
         if (chase) {
             if (state == SHOW) { g_out.shown++; g_out.scale_us += busy; }
         } else if (b && state == SHOW) {
@@ -669,6 +671,8 @@ int main(int argc, char **argv) {
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
+    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, g_name, mhz) < 0)
+        fprintf(stderr, "fields: no writer: recording without the fields file\n");
     pace_init(&G.p, skew_now(&g_skew));
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
@@ -721,6 +725,7 @@ out:
     if (cleaning && !file && g_auto && g_status) gain_keep(mhz);
     screen_close();
     radio_close();
+    fieldrec_close();
     fflush(NULL);
     _exit(rc);                  /* not through the destructors of DJI's libraries */
 }

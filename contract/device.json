@@ -29,6 +29,8 @@
     "legacy_data_root": "/data/vendor/tinkerglass",
     "dev_tmp": "/data/local/tmp/tinkerglass-dev",
     "analog_dir": "/data/tinkerglass/data/analog",
+    "analog_record": "/data/vendor/tinkerglass/run/analog/record",
+    "sd_media_dir": "/mnt/media_rw/sdcard0/DCIM/100MEDIA",
     "radio_reset": "/sys/class/gpio/gpio0/value",
     "radio_power_1": "/sys/class/gpio/gpio96/value",
     "radio_power_2": "/sys/class/gpio/gpio99/value",
@@ -158,7 +160,12 @@
     "link_payload_max": 16384,
     "link_launch_take_ms": 2000,
     "link_ready_max_ms": 30000,
-    "menu_entries": 32
+    "menu_entries": 32,
+    "analog_rec_ring": 32,
+    "analog_rec_sync_s": 2,
+    "analog_rec_name_wait_ms": 10000,
+    "analog_rec_growth_ms": 3000,
+    "analog_rec_min_free_mb": 2048
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {
