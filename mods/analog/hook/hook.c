@@ -70,6 +70,11 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define L1C_RF_CUR_NF        0x71248f7cu  /* the same for what is tuned */
 /* Two branches of L1C's O4 search: its listening and candidate-found states. HOLD sends both
  * to the search's own "keep listening" exit, so it never stops the receiver. */
+/* The search uses four antennas, but at 20 MHz two. One call computes that for the receivers: instead, the number as
+ * configured. (The same for the search's O4 detector, which nobody needs here, restarts the radio.) */
+#define L1C_RX_COUNT         0x7302f8a8u
+#define L1C_RX_COUNT_STOCK   0xfe1ff7fbu  /* bl limit */
+#define L1C_RX_COUNT_ALL     0xbf004608u  /* mov r0, r1; nop */
 #define L1C_SEARCH_BR        0x7302a690u
 #define L1C_SEARCH_STOCK     0xe027e146u
 #define L1C_SEARCH_HOLD      0xe11ae11bu
@@ -155,16 +160,36 @@ static void search_release(void)
 /* Hold the search, but only on the channel and bw asked for (waiting up to wait_ms for the
  * radio to get there) and only if the firmware has the word we know. Otherwise nothing is
  * written and the stream runs with pauses. */
+static int code_swap(uint32_t addr, uint32_t from, uint32_t to)
+{
+    if (REG32(addr) != from) return 0;
+    REG32(addr) = to;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    return 1;
+}
+
+static uint32_t g_rx_on;        /* the receivers that were on in the last millisecond, a bit each */
+static uint32_t g_rx_asked;     /* requests since the search was let go */
+
 static void search_hold(uint32_t wait_ms)
 {
     if (REG32(L1C_SEARCH_BR) != L1C_SEARCH_STOCK) return;
-    uint32_t ms = 0u;
-    while (((REG32(L1C_RF_CUR_NF) ^ REG32(G3_SCAN_SLOT0_A)) & 0x00ffffffu) != 0u) {
+    /* with four receivers at 20 MHz: in a window that has all of them on. While streaming there is no time to wait: the
+     * stream looks at them every millisecond, and asks again with its next request. But not for ever: held with
+     * two is better than the search's pauses. */
+    const uint32_t all = REG32(L1C_RX_COUNT) == L1C_RX_COUNT_ALL;
+    uint32_t ms = 0u, was = REG32(RXDFE_TICKS(0u)), on = 0u;
+    if (all && wait_ms == 0u && (g_rx_on == 0x0fu || ++g_rx_asked > 8u)) on = 3u;
+    while (((REG32(L1C_RF_CUR_NF) ^ REG32(G3_SCAN_SLOT0_A)) & 0x00ffffffu) != 0u || (all && on < 3u)) {
         if (ms++ >= wait_ms) return;
         VTASK_DELAY(1);
+        const uint32_t t = REG32(RXDFE_TICKS(0u));
+        on = t != was ? on + 1u : 0u;
+        was = t;
     }
-    if (ms > 0u) VTASK_DELAY(35);   /* as in tune_5g_sync */
+    if (ms > 3u) VTASK_DELAY(35);   /* as in tune_5g_sync */
     REG32(L1C_SEARCH_BR) = L1C_SEARCH_HOLD;
+    g_rx_asked = 0u;
     __asm__ volatile("dsb sy\n\t" ::: "memory");
 }
 
@@ -308,6 +333,7 @@ static uint32_t pk_antenna_best(void)
         g_pk_ant.ticks[i] = t;
         g_pk_ant.x[i] = x[i];
     }
+    g_rx_on = (x[0] ? 1u : 0u) | (x[1] ? 2u : 0u) | (x[2] ? 4u : 0u) | (x[3] ? 8u : 0u);
     if (!g_pair || g_guard.stop) return antenna_pick(&g_pk_ant.a, x);
     return pair_choose(&g_scout, &g_pk_ant.a, x);
 }
@@ -698,7 +724,9 @@ static void pk_start(uint32_t base, uint32_t ant_mask, uint32_t flags)
     pk_ring_stop(base);
     if (bw == 4u || bw == 5u) {
         (void)set_bw_code(bw);
-        VTASK_DELAY(20);
+        if (bw == 5u) (void)code_swap(L1C_RX_COUNT, L1C_RX_COUNT_STOCK, L1C_RX_COUNT_ALL);
+        else          (void)code_swap(L1C_RX_COUNT, L1C_RX_COUNT_ALL, L1C_RX_COUNT_STOCK);
+        VTASK_DELAY(bw == 5u ? 60 : 20);
     }
     if (flags & IQP_F_HOLD) search_hold(400u);
     pk_ring_arm(base, ant_mask);
