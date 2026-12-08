@@ -1,0 +1,69 @@
+# Rolling build of the stack branch (STACK.md) on dmitrii-galantsev/tinkerglass-upstream: every push to
+# "stack" builds the bundle with the experimental mods and moves the one prerelease "stack" to that commit,
+# replacing its assets. Does nothing anywhere else (tinkerglass-org, other forks).
+name: Stack release
+run-name: "Stack release · ${{ github.sha }}"
+on:
+  push:
+    branches: [stack]
+permissions:
+  contents: write
+concurrency:
+  group: stack-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'dmitrii-galantsev/tinkerglass-upstream'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the bundle with the experimental mods
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          TG_VERSION_SUFFIX="stack-${SHA::7}" ./tg dev build --experimental
+      - name: Describe the stack
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git fetch --quiet https://github.com/tinkerglass-org/tinkerglass main:refs/remotes/official/main
+          base=$(git merge-base HEAD official/main)
+          {
+            echo "tinkerglass stack at ${SHA}"
+            echo "built $(date -u +%Y-%m-%dT%H:%MZ) from tinkerglass-org/tinkerglass main ${base:0:8} plus:"
+            echo
+            echo "merged into the stack (second parent = the head that was merged):"
+            git log --first-parent --merges --grep=' into stack$' --format='  %p  %s' "$base..HEAD" |
+              awk '{ printf "  %s  ", $2; for (i = 3; i <= NF; i++) printf "%s ", $i; print "" }'
+            echo
+            echo "commits on the stack, newest first (first parent only):"
+            git log --first-parent --format='  %h %s' "$base..HEAD"
+          } > out/STACK.txt
+          cat out/STACK.txt
+      - name: Move the stack release to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          zip=$(ls out/tinkerglass-*.zip)
+          test "$(echo "$zip" | wc -l)" = 1
+          notes="Rolling build of the stack branch at ${SHA:0:8}. Install: STACK.md in the branch. Contents: STACK.txt."
+          if gh release view stack >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/stack" -f sha="$SHA" -F force=true >/dev/null
+            gh release edit stack --prerelease --title "tinkerglass stack" --notes "$notes"
+          else
+            gh release create stack --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
+          fi
+          gh release upload stack "$zip" out/STACK.txt --clobber
+          gh release view stack --json assets --jq '.assets[].name' | while read -r name; do
+            case "$name" in "$(basename "$zip")" | STACK.txt) ;; *) gh release delete-asset stack "$name" --yes ;; esac
+          done
+          gh release view stack --json tagName,targetCommitish,assets --jq '[.tagName, .targetCommitish, ([.assets[].name] | join(" "))] | @tsv'
