@@ -9,6 +9,9 @@
 
 #define TG_ANALOG_TEST 1
 #include "../entry.c"
+#undef TG_PATH_ANALOG_RECORD
+static char test_request[128];
+#define TG_PATH_ANALOG_RECORD test_request
 #include "../record.c"
 #include "../playback.c"
 int stock_ui_analog(void) { return 1; }
@@ -22,6 +25,46 @@ static int fails;
 
 static int fake_run_path(int kind, const char *mod, char *out, int n) {
     return kind == TG_PATH_KIND_RUN && !mod ? snprintf(out, (size_t)n, "/run/test") : -1;
+}
+
+static int fake_state = IDLE, fake_result, fake_fields = 1;
+static void *fake_get(void) { return &fake_state; }
+static int get_state(void *p) { return *(int *)p; }
+static int fake_start(void *p) { if (!fake_result) *(int *)p = RECORDING; return fake_result; }
+static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
+static int get_fields(const char *mod, const char *key, char *buf, int n) {
+    return !mod && !strcmp(key, "record_fields") ? snprintf(buf, n, "%d", fake_fields) : -1;
+}
+static void no_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; }
+
+static void press_test(void) {
+    char dir[] = "/tmp/tg-press-XXXXXX";
+    if (!mkdtemp(dir)) { CHECK(0, "temporary directory"); return; }
+    snprintf(test_request, sizeof test_request, "%s/record", dir);
+    H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
+    R.get = fake_get; R.state = get_state; R.start = fake_start; R.stop = fake_stop;
+    fake_result = -1;
+    record_press(BY_QUICK_BAR, 0); record_step(1);
+    CHECK(access(test_request, F_OK) < 0, "a refused DJI start does not request fields");
+    fake_result = 0;
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == RECORDING && !access(test_request, F_OK), "successful press requests both recordings");
+    fake_result = -1;
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == RECORDING && !access(test_request, F_OK), "a refused DJI stop keeps the request");
+    fake_result = 0;
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == IDLE && access(test_request, F_OK) < 0, "a successful stop clears the request");
+    fake_fields = 0;
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == RECORDING && access(test_request, F_OK) < 0, "setting off keeps DJI alone");
+    record_step(0);
+    rmdir(dir);
+    fake_fields = 1;
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == RECORDING, "an unwritable request does not cancel DJI");
+    record_step(0);
+    H = NULL;
 }
 
 int main(void)
@@ -114,6 +157,7 @@ int main(void)
     CHECK(record_wanted(BY_RC, 0, 0) == 1, "the remote's button too");
     CHECK(record_wanted(BY_QUICK_BAR, 1, 0) == -1, "a long press (photo or video) does nothing");
     CHECK(record_wanted(BY_MOTOR_UP, 0, 0) == -1 && record_wanted(BY_MOTOR_OFF, 0, 1) == -1, "no aircraft's motors");
+    press_test();
 
     /* ---- what the message box says ---- */
     char msg[STOCK_UI_MESSAGE];

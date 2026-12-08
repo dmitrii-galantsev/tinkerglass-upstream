@@ -12,6 +12,9 @@
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#include <stdatomic.h>
+#include "files_lock.h"
+#include "tg_contract.h"
 
 #include "record.h"
 #include "stock_ui.h"
@@ -21,7 +24,13 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
-static volatile int g_ours;             /* started while analog */
+static atomic_uint generation;
+
+static void changed(int running)
+{
+    unsigned before = atomic_load(&generation);
+    while (!atomic_compare_exchange_weak(&generation, &before, ((before + 2) & ~1u) | (unsigned)running)) {}
+}
 
 int record_wanted(int trigger, int long_press, int running)
 {
@@ -36,10 +45,10 @@ int record_runs(void) { int s = state(); return s == STARTING || s == RECORDING;
 int record_press(int trigger, int long_press)
 {
     if (!R.get || !stock_ui_analog()) return 0;
-    int s = state(), want = s == STOPPING ? -1 : record_wanted(trigger, long_press, record_runs());
+    int s = state(), want = s == STOPPING ? -1 : record_wanted(trigger, long_press, s == STARTING || s == RECORDING);
     if (want < 0) return 1;
     int r = want ? R.start(R.get()) : R.stop(R.get());
-    if (r == 0) g_ours = want;
+    if (r == 0) changed(want);
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: %s (trigger %d, was %d): %d", want ? "start" : "stop", trigger, s, r);
     return 1;
 }
@@ -55,9 +64,24 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
 
 void record_step(int analog)
 {
-    if (analog || !g_ours) return;
-    g_ours = 0;
-    if (record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+    static unsigned handled = ~0u;
+    unsigned take = atomic_load(&generation);
+    if (!analog && (take & 1)) {
+        if (!atomic_compare_exchange_strong(&generation, &take, take & ~1u)) return;
+        take &= ~1u;
+        if (record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+    }
+    if (handled == take) return;
+    handled = take;
+    char value[8];
+    if (!(take & 1) || H->cfg_get(NULL, "record_fields", value, sizeof value) <= 0 || strcmp(value, "1")) {
+        unlink(TG_PATH_ANALOG_RECORD);
+        return;
+    }
+    if (files_replace(TG_PATH_ANALOG_RECORD, "fields=1\n", 9) < 0) {
+        unlink(TG_PATH_ANALOG_RECORD);
+        TG_LOG(H, TG_WARN, "could not request full-rate recording");
+    }
 }
 
 void record_start(const tg_host *host)
