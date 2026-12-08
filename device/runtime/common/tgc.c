@@ -599,9 +599,14 @@ static int cfg_stored(const char *text, const char *key, char *out, size_t n) {
 int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
     char p[TGC_PATH_MAX], text[8192], v[TGC_CFG_VALUE];
     cfg_path(mod, p, sizeof p);
-    int have = tgc_read(p, text, sizeof text) >= 0 && cfg_stored(text, key, v, sizeof v);
+    int read = tgc_read(p, text, sizeof text) >= 0;
+    int have = read && cfg_stored(text, key, v, sizeof v);
     tgc_cfg_field f;
     if (tgc_cfg_field_get(mod, key, &f)) {
+        if (read && !have && !strcmp(mod, TG_NETWORK_MOD) && !strcmp(key, "hotspot_5g") && cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
+            strcpy(v, "0");
+            have = 1;
+        }
         tgc_cfg_normalize(&f, have ? v : f.def, out, n);
         return (int)strlen(out);
     }
@@ -641,6 +646,17 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
         if (strcmp(had ? cur : f[i].def, val[i])) *reload = 1;
     }
     size_t len = 0;
+    if (!strcmp(mod, TG_NETWORK_MOD) && !cfg_stored(old, "hotspot_5g", cur, sizeof cur) &&
+        cfg_stored(old, "channel_5g", cur, sizeof cur) && !strcmp(cur, "off")) {
+        int channel = 0, toggle = 0;
+        for (int i = 0; i < count; i++) {
+            channel |= !strcmp(keys[i], "channel_5g");
+            toggle |= !strcmp(keys[i], "hotspot_5g");
+        }
+        tgc_cfg_field field;
+        if (channel && !toggle && tgc_cfg_field_get(mod, "hotspot_5g", &field))
+            len = (size_t)snprintf(out, sizeof out, "hotspot_5g=0\n");
+    }
     int done[MAXK] = { 0 }, rc;
     char *line = old;
     while (line && *line && len < sizeof out) {

@@ -23,6 +23,7 @@ export interface ConfigField {
   step?: number;
   unit?: string;          // int: shown after the value, e.g. "%"
   live?: boolean;         // the mod picks up a change by itself: saving needs no UI reload
+  secret?: boolean;       // string: a password; tg config and the app's form hide it
   help?: string;
 }
 
@@ -148,6 +149,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   for (const [k, f] of Object.entries(x.config ?? {})) {
     const text = /^[^\t\r\n|]{1,60}$/;
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
+    if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
     if (f.type === "enum") {
       for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
@@ -197,6 +199,16 @@ export function preloadPath(id: string): string {
 /** Whether saving these keys needs a UI reload (a restart of the mods): yes unless all are live. */
 export function needsReload(m: Manifest, keys: string[]): boolean {
   return keys.some((k) => !m.config?.[k]?.live);
+}
+
+/** The keys of values to hide unless the user asks for secrets. The values come from the installed
+ *  version, which this manifest (the local checkout's) may not match and the goggles do not describe:
+ *  only a key this manifest declares, and not as secret, is shown. */
+export function hiddenSettings(m: Manifest | undefined, values: Record<string, unknown>): string[] {
+  return Object.keys(values).filter((k) => {
+    const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
+    return !f || f.secret === true;
+  });
 }
 
 /** Serialize config values as the device-side key=value file. */
