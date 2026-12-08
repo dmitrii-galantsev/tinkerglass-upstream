@@ -16,6 +16,7 @@
     "restarts the goggles' O4 radio with a small receive program in its RAM while analog is on, and with DJI's firmware afterwards",
     "adds an ANALOG row to the stock Select Aircraft menu",
     "records what the goggles show with their own recorder while analog is on",
+    "writes decoded fields beside the goggles' recording on the SD card when full-rate recording is enabled",
     "hides the O4 link, aircraft battery and connection messages while analog is on",
     "keeps the goggles awake while analog is on",
     "adds an Analog FPV entry to the Tinkerglass console's Apps with the channel list, and a row on its Home"
@@ -28,6 +29,12 @@
       "analog_view": { "src": ["view/*.c"], "libs": ["dl", "m"], "cflags": ["-O3"] }
     },
     "images": { "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 } }
+  },
+  "config": {
+    "record_fields": {
+      "type": "bool", "label": "Full-rate recording", "default": true, "live": true,
+      "help": "Save decoded fields beside DJI's clip, about 830 MB per minute. Applies to the next recording."
+    }
   },
   "menu": [
     { "label": "Analog FPV", "subtitle": "Tune the analog radio, search the band", "run": "channels", "priority": 200, "icon": "assets/icon.rgba" }
