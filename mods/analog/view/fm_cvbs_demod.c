@@ -324,6 +324,59 @@ static void disc_phase8(const uint8_t *p, int n, int invert, uint8_t *prev, int1
     *prev = pv;
 }
 
+/* A click is one sample that lies more than 1.3 rad outside the range of its two neighbours
+ * (the threshold OpenDJI PR 15, 0x796935, found by trial). Both sides must be out of range:
+ * a monotonic edge never is, and neither is the neighbour of a click. */
+#define CVBS_SPIKE_Q13 10650
+
+static inline int spike_hit(int32_t l, int32_t c, int32_t r, int32_t *mean)
+{
+    const int32_t lo = l < r ? l : r, hi = l < r ? r : l;
+    const int32_t above = qsub16(c, hi), below = qsub16(lo, c);
+    *mean = (l + r) >> 1;
+    return (above > below ? above : below) > CVBS_SPIKE_Q13;
+}
+
+/* x[0 .. n-1] in place, judged by the samples as they were received. A sample needs its
+ * successor: `ahead`, the one after the block (written to x[n], which is free), else the
+ * last sample stays as it is (once per call). The first sample of the stream, and the first after a gap, has no
+ * predecessor and stays too. */
+static void despike_q13(fm_cvbs_demod_t *d, int16_t *x, int n, const int16_t *ahead)
+{
+    if (!d->despike || n < 1) return;
+    const int m = n + (ahead != NULL);
+    if (ahead) x[n] = *ahead;
+    const int16_t first = x[0], last = x[n - 1];
+    int32_t l = d->spk_prev;
+    int i = 0;
+#if CVBS_NEON
+    if (m >= 16) {
+        int16x8_t pv = vsetq_lane_s16(d->spk_prev, vdupq_n_s16(0), 7);
+        int16x8_t cur = vld1q_s16(x);
+        const int16x8_t vt = vdupq_n_s16(CVBS_SPIKE_Q13);
+        for (; i + 16 <= m; i += 8) {
+            const int16x8_t nxt = vld1q_s16(x + i + 8);
+            const int16x8_t lft = vextq_s16(pv, cur, 7), rgt = vextq_s16(cur, nxt, 1);
+            const int16x8_t out = vmaxq_s16(vqsubq_s16(cur, vmaxq_s16(lft, rgt)), vqsubq_s16(vminq_s16(lft, rgt), cur));
+            const uint16x8_t hit = vcgtq_s16(out, vt);
+            vst1q_s16(x + i, vbslq_s16(hit, vhaddq_s16(lft, rgt), cur));
+            pv = cur;
+            cur = nxt;
+        }
+        l = vgetq_lane_s16(pv, 7);
+    }
+#endif
+    for (; i < m - 1; i++) {
+        const int32_t c = x[i];
+        int32_t h;
+        if (spike_hit(l, c, x[i + 1], &h)) x[i] = (int16_t)h;
+        l = c;
+    }
+    if (!d->spk_have) x[0] = first;
+    d->spk_prev = last;
+    d->spk_have = 1;
+}
+
 /* ====================================================================================
  * Kernel 2: sync path
  *   m[k]  = mean of `dec` consecutive video samples (halving adds, Q13)
@@ -897,6 +950,7 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     if (sample_rate_hz == 0) sample_rate_hz = 15360000u;
     d->sample_rate_hz = sample_rate_hz;
     d->enable_color   = enable_color;
+    d->despike        = 1;
     d->force_std      = CVBS_STD_AUTO;
     d->detected_std   = CVBS_STD_NTSC;
     d->out_h          = 240;
@@ -1633,9 +1687,19 @@ static int process_any(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, ui
     return fields;
 }
 
+/* The discriminator output for the sample after a block, when the call has one */
+static const int16_t *phase8_ahead(const fm_cvbs_demod_t *d, uint8_t prev, const uint8_t *next, uint32_t left, int16_t *out)
+{
+    if (left == 0u) return NULL;
+    const int16_t k = (int16_t)(d->invert_fm ? -CVBS_PH8_K : CVBS_PH8_K);
+    *out = (int16_t)q15mul((int32_t)(int8_t)(uint8_t)(*next - prev) * 256, k);
+    return out;
+}
+
 int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count)
 {
     int fields = 0;
+    int16_t nx;
 
     /* Samples left over from the previous call are completed to a group of 16 first */
     if (d->ph_pend_n > 0) {
@@ -1645,6 +1709,7 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
         }
         if (d->ph_pend_n < 16) return 0;
         disc_phase8(d->ph_pend, 16, d->invert_fm, &d->ph_prev, d->vbuf + d->vb_len);
+        despike_q13(d, d->vbuf + d->vb_len, 16, phase8_ahead(d, d->ph_prev, ph, count, &nx));
         d->ph_pend_n = 0;
         fields += process_block(d, 16);
     }
@@ -1652,6 +1717,7 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *ph, uint32_t count
         uint32_t n = count & ~15u;
         if (n > (uint32_t)CVBS_BLOCK) n = (uint32_t)CVBS_BLOCK;
         disc_phase8(ph, (int)n, d->invert_fm, &d->ph_prev, d->vbuf + d->vb_len);
+        despike_q13(d, d->vbuf + d->vb_len, (int)n, phase8_ahead(d, ph[n - 1], ph + n, count - n, &nx));
         fields += process_block(d, (int)n);
         ph    += n;
         count -= n;
@@ -1720,6 +1786,7 @@ int fm_cvbs_skip(fm_cvbs_demod_t *d, uint32_t count)
     d->gap_line   = 1;
     d->pend_n     = 0;
     d->ph_pend_n  = 0;
+    d->spk_have   = 0;
     d->sy_int     = 0;
     d->in_sync    = 0;
     d->sync_run   = 0;
