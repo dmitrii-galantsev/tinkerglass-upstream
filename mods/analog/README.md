@@ -58,6 +58,8 @@ millisecond's boundary; the samples before and after it are joined in phase, so 
 
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.
+A single-sample spike in the demodulated video, which is what a click of the receiver is, is replaced by the mean of its two
+neighbours (and only if it lies outside their range by more than 1.3 rad: edges are left as they are).
 
 **The panel.** The lines are written into the picture that is on the panel, 1-2 ms before it draws them, instead of
 collecting a field first. For that the panel has to run exactly as fast as the camera: its timing is set once per picture,
@@ -140,5 +142,7 @@ On the goggles `bin/analog_view -f 5843` shows a channel and prints its statisti
 The receive hook, the sample format and the video decoder (`hook/`, `view/iq_pack.h`, `view/fm_cvbs_demod.*`) and the
 way to load the hook into the radio (`view/load.c`) come from [OpenDJI](https://github.com/LAP87/OpenDJI) by LAP87 and
 contributors, under the MIT licence ([view/LICENSE.OpenDJI](view/LICENSE.OpenDJI)). Thank you!
+
+The click filter's threshold comes from [OpenDJI PR 15](https://github.com/LAP87/OpenDJI/pull/15) by 0x796935.
 
 The display code (`view/screen.c`) is a reduced version of [PC Display](../pcdisplay)'s.
