@@ -38,6 +38,8 @@
 
 #include "files_lock.h"
 #include "tg.h"
+#include "tg_request.h"
+#include "tg_status.h"
 #include "entry.h"
 #include "record.h"
 #include "stock_ui.h"
@@ -136,6 +138,63 @@ static void last_line(const char *text, char *out, size_t n)
     }
 }
 
+/* Home's row and card, the LIVE footer and the pill (mod.json home, tg_status.h), from what the worker reads anyway.
+ * running: the service holds its lock; coming: analog was on last and the service is not up yet; failed: the
+ * service this UI saw gave up. */
+static int home_text(char *out, size_t n, long pid, const char *conf, const char *status, int running, int coming,
+                     int flying, int failed)
+{
+    static const char *const tones[] = { "grey", "green", "amber", "red", "blue" };
+    enum { GREY, GREEN, AMBER, RED, BLUE };
+    econf_t c;
+    conf_load(&c, conf);
+    char chan[40], tuned[40], name[8], detail[48];
+    if (c.freq) snprintf(chan, sizeof chan, "%s%d  \xc2\xb7  %d MHz", BANDS[c.band], c.channel + 1, c.freq);
+    else snprintf(chan, sizeof chan, "No channel yet");
+    snprintf(name, sizeof name, "%s%d", BANDS[c.band], c.channel + 1);
+    const char *ch = kv_find(status, "channel");
+    const int mhz = kv_int(status, "freq_mhz", 0);
+    if (ch && mhz) {
+        snprintf(name, sizeof name, "%.*s", (int)strcspn(ch, "\n"), ch);
+        snprintf(tuned, sizeof tuned, "%s  \xc2\xb7  %d MHz", name, mhz);
+    } else snprintf(tuned, sizeof tuned, "%s", chan);
+    int tone = GREY;
+    const char *value = "Off", *shortv = "Off";
+    snprintf(detail, sizeof detail, "%s", flying ? "O4 armed" : chan);
+    if (!running && !coming) {
+        if (failed) { tone = RED; value = "Failed"; shortv = "Failed"; snprintf(detail, sizeof detail, "Back to O4"); }
+    } else if (!running || !strncmp(status, "state=starting\n", 15)) {
+        tone = AMBER; value = "Starting\xe2\x80\xa6"; shortv = "Starting";
+        snprintf(detail, sizeof detail, "%s", chan);
+    } else if (!strncmp(status, "state=searching\n", 16)) {
+        tone = AMBER; value = "Searching"; shortv = "Search";
+        snprintf(detail, sizeof detail, "%s", c.scan_bands ? "Common bands" : "All channels");
+    } else if (!strncmp(status, "state=searched\n", 15)) {
+        tone = BLUE; value = "Pick a channel"; shortv = "Pick";
+        snprintf(detail, sizeof detail, "Search done");
+    } else if (!strncmp(status, "state=paused\n", 13)) {
+        tone = BLUE; value = chan; shortv = name;
+        snprintf(detail, sizeof detail, "Paused");
+    } else if (!strncmp(status, "state=viewing\n", 14)) {
+        value = tuned; shortv = name;
+        if (kv_int(status, "video", 1)) {
+            const char *std = kv_find(status, "standard");
+            tone = GREEN;
+            snprintf(detail, sizeof detail, "%.*s  \xc2\xb7  %d dB", std ? (int)strcspn(std, "\n") : 0, std ? std : "",
+                     kv_int(status, "signal_db", 0));
+        } else {
+            tone = AMBER;
+            snprintf(detail, sizeof detail, "No video");
+        }
+    } else {
+        tone = AMBER; value = "Stopping\xe2\x80\xa6"; shortv = "Stopping";
+        snprintf(detail, sizeof detail, "Back to O4");
+    }
+    const int k = snprintf(out, n, "pid=%ld\ntone=%s\nvalue=%s\ndetail=%s\nshort=%s\npill=picture %s -\n", pid, tones[tone],
+                           value, detail, shortv, tones[tone]);
+    return k > 0 && (size_t)k < n ? k : -1;
+}
+
 /* ---- the file side ------------------------------------------------------- */
 
 static long read_file(const char *path, char *buf, size_t n)
@@ -162,17 +221,12 @@ static int conf_set_mode(const char *path, const char *value)
 /* The menu's launch request (core.menu): "<mod> [args…]", picked up by the
  * UI's launch thread within ~100 ms. Written by rename so it is never read
  * half-written. */
-static int launch_app(const char *req_path, const char *args)
+static int launch_app(const char *prefix, const char *args)
 {
-    char tmp[300], line[128];
-    snprintf(tmp, sizeof tmp, "%s.tmp", req_path);
-    snprintf(line, sizeof line, "analog%s%s", args ? " " : "", args ? args : "");
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return -1;
-    ssize_t w = write(fd, line, strlen(line));
-    int ok = w == (ssize_t)strlen(line) && close(fd) == 0 && rename(tmp, req_path) == 0;
-    if (!ok) unlink(tmp);
-    return ok ? 0 : -1;
+    char line[128], path[TG_REQUEST_PATH];
+    int n = snprintf(line, sizeof line, "analog%s%s\n", args ? " " : "", args ? args : "");
+    if (n < 0 || (size_t)n >= sizeof line) return -1;
+    return tg_request_put(prefix, "analog", line, (size_t)n, path, sizeof path) == 0 ? 0 : -1;
 }
 
 static int64_t wall_ms(void)
@@ -186,7 +240,7 @@ static const tg_host *H;
 static char g_dir[96], g_cmd[192], g_conf[192], g_status[192];
 static char g_enter[192], g_menu[192], g_launch[192], g_leave[192];
 static char g_flying[192];
-static char g_lock[192], g_radio[192], g_view[300], g_hook[300], g_out[300];
+static char g_lock[192], g_radio[192], g_view[300], g_hook[300], g_out[300], g_home[300];
 
 /* One consumed press. Returns 0 on a clean decision, -1 when nothing should
  * happen (the files are consumed either way: a press is a press). */
@@ -353,7 +407,7 @@ static void no_signal(const char *status, char *out, size_t n)
     const char *ch = kv_find(status, "channel");
     out[0] = 0;
     if (strncmp(status, "state=viewing\n", 14) || kv_int(status, "video", 1)) return;
-    snprintf(out, n, "No video signal on %.*s (%d MHz). Check the video transmitter or select another channel in More > Analog Channel",
+    snprintf(out, n, "No video signal on %.*s (%d MHz). Check the video transmitter or select another channel in More > Tinkerglass > Apps > Analog FPV",
              ch ? (int)strcspn(ch, "\n") : 0, ch ? ch : "", kv_int(status, "freq_mhz", 0));
 }
 
@@ -373,6 +427,22 @@ static void stock_ui_step(void)
     if (g_coming > 0) g_coming--;
     stock_ui_set(on || g_coming > 0, connecting, msg);
     record_step(on);
+}
+
+static void home_step(void)
+{
+    static char conf[8192], status[512], last[TG_HOME_STATUS_MAX];
+    static int seen, failed;
+    char text[TG_HOME_STATUS_MAX];
+    if (!*g_home) return;
+    const int running = service_runs();
+    if (read_file(g_conf, conf, sizeof conf) < 0) conf[0] = 0;
+    if (read_file(g_status, status, sizeof status) < 0) status[0] = 0;
+    if (running) { seen = 1; failed = 0; }
+    else if (seen) { seen = 0; failed = !strncmp(status, "state=failed\n", 13); }
+    if (home_text(text, sizeof text, (long)getpid(), conf, running ? status : "", running, g_coming > 0,
+                  stock_ui_flying(), failed) < 0 || !strcmp(text, last)) return;
+    if (tg_status_store(g_home, text) == 0) snprintf(last, sizeof last, "%s", text);
 }
 
 static int was_analog(econf_t *c)
@@ -421,6 +491,7 @@ static void *worker(void *arg)
     for (int i = 0; i < START_AFTER_S * 4; i++) {
         stock_ui_step();    /* the service outlives a restart of the UI */
         flying_step();
+        home_step();
         usleep(POLL_MS * 1000);
     }
     service_resume();
@@ -430,16 +501,18 @@ static void *worker(void *arg)
         entry_step();
         service_step();
         stock_ui_step();
+        home_step();
         usleep(POLL_MS * 1000);
     }
     return NULL;
 }
 
-static void service_output_path(const tg_host *host, const char *fallback, char *out, size_t n)
+static void entry_run_paths(const tg_host *host, const char *fallback)
 {
     char run[200];
     const int have_run = host->path(TG_PATH_KIND_RUN, NULL, run, sizeof run) > 0;
-    snprintf(out, n, "%s/service.log", have_run ? run : fallback);
+    if (have_run) snprintf(g_home, sizeof g_home, "%s/" TG_HOME_STATUS, run);
+    snprintf(g_out, sizeof g_out, "%s/service.log", have_run ? run : fallback);
 }
 
 int analog_entry_start(const tg_host *host)
@@ -452,10 +525,10 @@ int analog_entry_start(const tg_host *host)
     snprintf(g_enter, sizeof g_enter, "%s/analog-enter", g_dir);
     snprintf(g_menu, sizeof g_menu, "%s/menu.cmd", g_dir);
     snprintf(g_leave, sizeof g_leave, "%s/analog-leave", g_dir);
-    snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH_REQ);
+    snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
     snprintf(g_lock, sizeof g_lock, "%s/service.lock", g_dir);      /* view/service.h */
     snprintf(g_radio, sizeof g_radio, "%s/radio", g_dir);
-    service_output_path(H, g_dir, g_out, sizeof g_out);
+    entry_run_paths(H, g_dir);
     char files[200];
     H->path(TG_PATH_KIND_FILES, NULL, files, sizeof files);
     snprintf(g_view, sizeof g_view, "%s/bin/analog_view", files);
@@ -480,4 +553,5 @@ service_act_t test_service(const char *cmds, int ours, int flying, const char *c
 int test_works(const char *status) { return works(status); }
 int test_set_mode(const char *path, const char *value) { return conf_set_mode(path, value); }
 void test_tune_cmd(char *out, size_t n, const char *conf) { econf_t c; conf_load(&c, conf); tune_cmd(out, n, &c); }
+int test_home(char *out, size_t n, const char *conf, const char *status, int running, int coming, int flying, int failed) { return home_text(out, n, 7, conf, status, running, coming, flying, failed); }
 #endif
