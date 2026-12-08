@@ -482,7 +482,9 @@ static int pk_ring_is_ours(uint32_t base)
 
 /* The hot loops: 16 samples per round, four ring words in (one cache line at bw=4) and one
  * word out at a time, everything in registers (the stack is uncached RAM too). One instance
- * per format and ring layout.
+ * per format and ring layout. At stride 4 a step of four samples spans two cache lines, and
+ * fetching them three steps ahead instead of one took the packer from 21.5 to 19.5 core cycles
+ * per sample at bw=5 (measured 2026-12-08, with the whole-cache maintenance of pk_pack).
  * Returns max(|I|, |Q|) over every 16th sample. */
 #define PK_B44(w, sh)  (((((w) >> (sh)) & 15u) << 4) | (((w) >> (sh) >> 16) & 15u))
 #define PK_BPH(w, sh)  iqp_phase_byte((w), (sh), iqp_phase_lut_rom)
@@ -497,8 +499,8 @@ static uint32_t NAME(const uint32_t *src, uint32_t rounds, uint32_t shift, uint3
         IQP_PEAK_UPDATE(pk, w);                                                         \
         for (const uint32_t *const e4 = src + 16u * (STRIDE); src != e4;) {             \
             uint32_t v, acc;                                                            \
-            __builtin_prefetch((const uint8_t *)src + 64, 0, 0);                        \
-            if ((STRIDE) > 2) __builtin_prefetch((const uint8_t *)src + 96, 0, 0);      \
+            __builtin_prefetch((const uint8_t *)src + ((STRIDE) > 2 ? 192 : 64), 0, 0); \
+            if ((STRIDE) > 2) __builtin_prefetch((const uint8_t *)src + 224, 0, 0);     \
             v = src[0];             acc  = BYTE(v, shift);                              \
             v = src[STRIDE];        acc |= BYTE(v, shift) << 8;                         \
             v = src[2 * (STRIDE)];  acc |= BYTE(v, shift) << 16;                        \
@@ -539,7 +541,11 @@ static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32
 }
 
 /* Pack n samples from ring offset *rd into dst, following the ring around its end.
- * Returns the level (max |I|, |Q| of a sparse scan). */
+ * Returns the level (max |I|, |Q| of a sparse scan).
+ * The 8 KiB D-cache is cleaned and emptied by set and way (256 operations) rather than the span
+ * invalidated by line (one per 32 bytes: 4088 per frame at bw=5): 25.2 against 21.5 core cycles
+ * per sample at bw=5, 13.8 against 12.4 at bw=4 (measured 2026-12-08). Cleaning keeps what
+ * the frame buffer already holds when a span follows the ring around its end. */
 static uint32_t pk_pack(uint32_t *rd, uint32_t n, uint32_t stride, uint32_t fmt, uint32_t shift,
                         uint32_t cached, uint8_t *dst)
 {
@@ -548,7 +554,7 @@ static uint32_t pk_pack(uint32_t *rd, uint32_t n, uint32_t stride, uint32_t fmt,
     while (n > 0u) {
         uint32_t span = (PK_RING_LEN - off) / step;
         if (span > n) span = n;
-        if (cached) pk_dcache_invalidate(PK_RING_BASE + off, span * step);
+        if (cached) pk_dcache_all(SCB_DCCISW);
         const uint32_t p = pk_span((const uint32_t *)(uintptr_t)(PK_RING_BASE + off), stride, span,
                                    fmt, shift, dst);
         if (p > pk) pk = p;
@@ -757,7 +763,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
     if (cached) pk_cache_on();
     st.ccr = REG32(SCB_CCR);
 
-    uint32_t rd = g_pk_rd, shift = g_pk_shift, lost = 0u, gap = 0u, stalls = 0u, spins = 0u, other = 0u;
+    uint32_t rd = g_pk_rd, shift = g_pk_shift, lost = 0u, gap = 0u, stalls = 0u, spins = 0u, other = 0u, busy = 0u;
     uint64_t cycles = 0u, usb_cycles = 0u;
     int ok = 1;
     while (st.frames < frames) {
@@ -814,6 +820,15 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
             if (d == 0u) { g_pk_ant.sent = g_pk_ant.a.now; g_pk_ant.pending = 0u; other = 1u; }
             else if (d / (4u * stride) < take) take = d / (4u * stride);
         }
+        /* When the ring never runs dry (at bw=5 when the packer is behind) the task would never sleep, and about 5.4 s
+         * later the radio resets and leaves USB (measured 6 of 6 times 2026-12-08; with a sleep every 16 frames, none in
+         * 45 s). */
+        if (busy > 16u) {
+            busy = 0u;
+            VTASK_DELAY(1);
+            g_pk_tick = REG32(DWT_CYCCNT);
+            continue;
+        }
         if (hold || avail < take * 4u * stride) {
             /* Packing and sending a frame takes most of its time, so the next one is nearly there, but a delay lasts until the next
              * tick and makes it up to 1 ms late. So only if that tick comes soon after the frame; otherwise wait here. Not
@@ -822,6 +837,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
             const uint32_t tick = g_pk_gw.cpt - (now - g_pk_tick) % g_pk_gw.cpt;       /* cycles until the next one */
             if (hold || spins >= PK_SPINS || left > g_pk_gw.cpt * 3u / 8u || (tick >= left && tick - left < g_pk_gw.cpt / PK_LATE)) {
                 spins = 0u;
+                busy = 0u;
                 VTASK_DELAY(1);
                 g_pk_tick = REG32(DWT_CYCCNT);
                 if (++stalls > 500u) { ok = 0; break; }
@@ -833,6 +849,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         }
         spins = 0u;
         stalls = 0u;
+        busy++;
 
         struct iqp_frame_hdr *fh = (struct iqp_frame_hdr *)buf;
         if (shift > IQP_SHIFT_MAX_IQ44) {
