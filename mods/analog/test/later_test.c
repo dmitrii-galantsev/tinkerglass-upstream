@@ -49,5 +49,24 @@ int main(int argc, char **argv) {
     later_stop();
     CHECK(!strcmp(text(a), "three\n"));
     CHECK(access(stuck, F_OK) != 0);
+
+    /* appended lines (radio.log), and the file set aside as .1 once it passes the limit */
+    char log[200], old[210];
+    snprintf(log, sizeof log, "%s/radio.log", argv[1]);
+    snprintf(old, sizeof old, "%s.1", log);
+    g_later.quit = 0;
+    CHECK(later_start() == 0);
+    CHECK(later_to(LATER_FLIGHT, log, "first\n", 1) == 1);
+    while (__atomic_load_n(&g_later.f[LATER_FLIGHT].full, __ATOMIC_ACQUIRE)) usleep(1000);
+    CHECK(later_to(LATER_FLIGHT, log, "second\n", 1) == 1);
+    later_stop();
+    CHECK(!strcmp(text(log), "first\nsecond\n"));
+    CHECK(truncate(log, LATER_APPEND_MAX + 1) == 0);
+    g_later.quit = 0;
+    CHECK(later_start() == 0);
+    CHECK(later_to(LATER_FLIGHT, log, "fresh\n", 1) == 1);
+    later_stop();
+    CHECK(!strcmp(text(log), "fresh\n"));
+    CHECK(access(old, F_OK) == 0);
     return fails != 0;
 }
