@@ -1,0 +1,13 @@
+id: checked-helper
+language: C
+severity: error
+message: Check the result before reporting success or continuing.
+rule:
+  kind: expression_statement
+  any:
+    - pattern: $FN($$$);
+    - pattern: (void)$FN($$$);
+    - pattern: (void)!$FN($$$);
+constraints:
+  FN:
+    regex: '^(tgc_copy_file|tgc_sha256_file|tgc_cfg_set|iface_flush|iface_add|sys_write|trash_put)$'

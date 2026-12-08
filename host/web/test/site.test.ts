@@ -24,7 +24,7 @@ const files = () => walk(SITE).map((f) => relative(SITE, f).split(sep).join("/")
 const read = (rel: string) => readFileSync(join(SITE, rel));
 
 /** Run the built worker's install against this build's files (with `override` replacing some). */
-async function installBuilt(override: Record<string, Uint8Array> = {}) {
+async function installBuilt(override: Record<string, Uint8Array<ArrayBuffer>> = {}) {
   const w = fakeWorker(`${BASE}service-worker.js`, (url) => {
     const rel = decodeURIComponent(new URL(url).pathname.slice(new URL(BASE).pathname.length));
     if (rel in override) return override[rel];

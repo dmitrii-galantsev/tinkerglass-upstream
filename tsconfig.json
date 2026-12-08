@@ -6,6 +6,11 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node", "w3c-web-usb"],
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
@@ -13,5 +18,5 @@
     "resolveJsonModule": true,
     "skipLibCheck": true
   },
-  "include": ["host/core/src", "host/cli/src", "device/**/*.test.ts", "mods/**/test/*.ts"]
+  "include": ["host/core/src", "host/cli/src", "host/core/test", "host/cli/test", "host/web/test", "device/**/*.test.ts", "mods/**/test/*.ts"]
 }

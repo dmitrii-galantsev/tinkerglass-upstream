@@ -1,0 +1,5 @@
+id: optional-log-await
+valid:
+  - 'const pid = await launch(control); o.onLog?.(`pid ${pid}`);'
+invalid:
+  - 'o.onLog?.(`bridge started (pid ${await launch(control)})`);'

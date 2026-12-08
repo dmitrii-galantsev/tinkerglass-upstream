@@ -13,6 +13,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      stress:
+        description: Run the threaded color test under TSan and repeat the hub and rollback races
+        type: boolean
+        default: false
 permissions:
   contents: read
 # a new push to a PR cancels its older run (whose preview would be stale anyway); main runs all
@@ -20,6 +25,55 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  quality:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@f53f5227a9e83886ab598c617f3c170fab62f0d3 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Check tracked files and lint rules
+        env:
+          QUALITY_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/quality"
+          "$RUNNER_TEMP/quality/bin/pip" install pre-commit==4.7.0
+          "$RUNNER_TEMP/quality/bin/pre-commit" run --all-files
+      - name: Check pull request commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git rev-list --no-merges "$BASE..$HEAD" > "$RUNNER_TEMP/commits"
+          while read -r commit; do
+            git show -s --format=%B "$commit" > "$RUNNER_TEMP/message"
+            node host/dev/commit-message.mjs "$RUNNER_TEMP/message" || { echo "failed: $commit"; exit 1; }
+          done < "$RUNNER_TEMP/commits"
+      - run: pnpm install --frozen-lockfile
+      - name: Run mod drivers with AddressSanitizer and UndefinedBehaviorSanitizer
+        env:
+          HOST_CC: clang-21
+        run: |
+          cc --version && "$HOST_CC" --version
+          pnpm test:sanitized
+      - name: Exercise thread and process interleavings
+        if: github.event_name == 'workflow_dispatch' && inputs.stress
+        run: |
+          b=mods/pcdisplay/bridge
+          clang-21 -g -O1 -fsanitize=thread -pthread -I"$b" -I"$b/gen" -Idevice/lib/nanopb -Idevice/sdk \
+            "$b/tests/packed_alpha_test.c" "$b/yuv2bgra.c" -o "$RUNNER_TEMP/packed-tsan"
+          "$RUNNER_TEMP/packed-tsan"
+          for run in 1 2 3; do
+            echo "race tests: run $run"
+            pnpm exec tsx --test --test-name-pattern='fan-out|a start that looks fine early' \
+              device/core/hub/test/hub.test.ts host/core/test/install.test.ts
+          done
   build:
     runs-on: ubuntu-latest
     permissions:

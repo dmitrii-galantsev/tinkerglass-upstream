@@ -1,0 +1,14 @@
+id: optional-log-await
+language: TypeScript
+severity: error
+message: Await the operation before logging; an absent logger skips its arguments.
+rule:
+  all:
+    - any:
+        - pattern: $OBJ.onLog?.($$$)
+        - pattern: onLog?.($$$)
+    - has:
+        field: arguments
+        has:
+          kind: await_expression
+          stopBy: end

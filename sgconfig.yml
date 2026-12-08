@@ -1,0 +1,3 @@
+ruleDirs: [host/dev/rules]
+testConfigs:
+  - testDir: host/dev/rule-tests

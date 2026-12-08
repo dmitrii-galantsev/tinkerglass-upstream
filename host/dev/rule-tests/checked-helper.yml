@@ -1,0 +1,7 @@
+id: checked-helper
+valid:
+  - 'if (iface_flush(ifname, NULL, 0)) return 1;'
+  - 'return tgc_copy_file(src, dst, mode);'
+invalid:
+  - 'if (deconfig) iface_flush(ifname, NULL, 0);'
+  - '(void)!sys_write(p, mode, b, size);'

@@ -231,6 +231,29 @@ The same calls drive the app's Remote panel (Developer mode).
 
 ## Tests
 
+### Before committing
+
+With Node and Python available, install `pre-commit` (`pipx install pre-commit==4.7.0` or
+`python -m pip install pre-commit==4.7.0` in a virtual environment). Run `pre-commit install`
+once per clone. The first run downloads pinned tools; later commits check just the staged files.
+`pnpm quality` runs the same file checks over the whole checkout, as CI does.
+
+- ShellCheck checks shell scripts; actionlint also checks the shell fragments in workflows.
+- ast-grep checks discarded results of selected file, config and network helpers, `system()`
+  in C tests, and awaited work inside an optional `onLog` call. The existing bridge USB test
+  with a fixed fixture directory is the exception to the shell rule. New fixtures should use
+  their own directory and filesystem calls. Rule examples live in `host/dev/rule-tests`.
+  Device path helper arguments are checked against `contract/device.json`; use its generated
+  macros instead of repeating literal paths or ready-marker names.
+  Bare calls to atomic-write and remount helpers are checked on added lines only: a cleanup
+  that must continue despite a failure can explicitly discard the result. This check compares
+  the index locally, or the CI checkout against `QUALITY_DIFF_BASE` (the PR base on a PR).
+- Markdown checks empty links, fragment links and link references, not wrapping or table style.
+- The commit-msg hook checks subject length, trailing periods and co-author trailers. CI checks
+  non-merge commits in a PR; imperative mood and body wording still need a reader.
+
+### Host tests
+
 `./tg dev test` runs every host test: the repository's `test` script (`pnpm test`) and the PC
 Display bridge's C tests (`mods/pcdisplay/bridge/tests/run.sh`). On Linux with a C compiler it
 runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc; Docker or
@@ -239,10 +262,13 @@ this machine's `node_modules` never meet the container's (pnpm's store is a volu
 `tinkerglass-dev-pnpm-store`). `--native` runs here regardless, `--container` forces the
 container. `tg doctor` says which way it will go.
 
-`TG_ASAN=1 pnpm test` builds the drivers of mod C code (`ccSanitized` in `host/testing.ts`) with
-ASan and UBSan, so an out-of-bounds access aborts the test. It is off by default: the ASan runtime
-of gcc 12 (the container's) crashes at random at start-up on kernels with 32-bit mmap
-randomisation, as on the CI runners.
+`HOST_CC=clang pnpm test:sanitized` runs the background, font pack/atlas and sound pattern
+drivers with ASan and UBSan on Linux. These are host binaries, not the shipped NDK build.
+This does not test cross-process ownership or every schedule: exercise those with dedicated
+handoff and failure-path tests. `TG_ASAN=1` also enables instrumentation of these drivers during
+`pnpm test`; avoid the older gcc 12 ASan runtime on kernels with 32-bit mmap randomisation.
+On a manual CI run, select **stress** to run the concurrent packed-color test under ThreadSanitizer
+and repeat the timing-sensitive hub fan-out and install rollback tests three times.
 
 If `docker` is installed but hangs (`docker info` never returns; Docker Desktop's backend log says
 `connect tcp 192.168.65.7:2375: operation timed out`), its engine is stuck even though the Docker

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { hostC } from "../../../host/testing.ts";
+import { ccSanitized, hostC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { validateManifest } from "../../../host/core/src/mod/manifest.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("sounds-");
 const BIN = join(TMP, "patterns");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", BIN, resolve(HERE, "patterns_driver.c"), "-lm"]);
+  ccSanitized(BIN, resolve(HERE, "patterns_driver.c"), ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-lm"]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 

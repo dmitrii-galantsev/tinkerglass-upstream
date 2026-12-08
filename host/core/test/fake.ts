@@ -17,7 +17,10 @@ export class FakeGoggles implements Device {
   switchable = true;
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
-  constructor(readonly root: string) {}
+  declare firmware?: Device["firmware"];
+  declare permissive?: Device["permissive"];
+  readonly root: string;
+  constructor(root: string) { this.root = root; }
 
   /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
   map(cmd: string): string {

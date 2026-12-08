@@ -1,0 +1,58 @@
+minimum_pre_commit_version: '4.5.1'
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+repos:
+  - repo: local
+    hooks:
+      - id: project-checks
+        name: Check C results, test cleanup and optional logging
+        language: python
+        additional_dependencies: [ast-grep-cli==0.51.3]
+        entry: ast-grep scan --report-style short --threads 2
+        files: '\.(c|h|ts)$'
+        exclude: '(/gen/|^device/lib/nanopb/)'
+      - id: project-rule-tests
+        name: Verify the project lint rules
+        language: python
+        additional_dependencies: [ast-grep-cli==0.51.3]
+        entry: ast-grep test --skip-snapshot-tests
+        files: '^(sgconfig.yml|host/dev/(rule-tests|rules)/)'
+        pass_filenames: false
+      - id: contract-paths
+        name: Check device path helper arguments against the contract
+        language: python
+        additional_dependencies: [ast-grep-cli==0.51.3]
+        entry: python host/dev/check-contract.py
+        files: '^(device|mods)/.*\.(c|h)$'
+        exclude: '(/gen/|^device/lib/nanopb/)'
+      - id: new-results
+        name: Check new uses of atomic-write and remount helpers
+        language: python
+        additional_dependencies: [ast-grep-cli==0.51.3]
+        entry: python host/dev/check-new-results.py
+        files: '^(device|mods)/.*\.(c|h)$'
+        exclude: '(/gen/|^device/lib/nanopb/)'
+      - id: shellcheck
+        name: ShellCheck
+        language: python
+        additional_dependencies: [shellcheck-py==0.11.0.1]
+        entry: shellcheck
+        types: [shell]
+      - id: actionlint
+        name: Validate GitHub workflows and their shell steps
+        language: python
+        additional_dependencies: [actionlint-py==1.7.12.25, shellcheck-py==0.11.0.1]
+        entry: actionlint -pyflakes= -color
+        files: '^\.github/workflows/.*\.ya?ml$'
+      - id: markdownlint
+        name: Check Markdown links and references
+        language: node
+        language_version: system
+        additional_dependencies: [markdownlint-cli2@0.24.2]
+        entry: markdownlint-cli2
+        types: [markdown]
+      - id: commit-message
+        name: Check commit message
+        language: system
+        entry: node host/dev/commit-message.mjs
+        stages: [commit-msg]

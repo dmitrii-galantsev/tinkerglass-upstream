@@ -16,7 +16,9 @@
   "scripts": {
     "tg": "node host/cli/src/main.ts",
     "test": "tsx --test --test-force-exit --import=./host/leftovers.ts \"host/**/*.test.ts\" \"device/**/*.test.ts\" \"mods/**/*.test.ts\"",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "quality": "pre-commit run --all-files",
+    "test:sanitized": "TG_ASAN=1 tsx --test mods/background/test/background.test.ts mods/osd_fonts/test/ofa.test.ts mods/osd_fonts/test/pack.test.ts mods/sounds/test/patterns.test.ts"
   },
   "devDependencies": {
     "@bufbuild/buf": "1.75.0",

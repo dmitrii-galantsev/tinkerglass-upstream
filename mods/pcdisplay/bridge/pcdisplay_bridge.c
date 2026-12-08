@@ -1089,7 +1089,7 @@ static int g_took_over = 0;
 /* $TG_RUN_DIR/ready: "<pid>" while this bridge serves its clients (core.link waits for it). */
 static void ready_write(void) {
     if (g_ready_path[0]) return;
-    snprintf(g_ready_path, sizeof g_ready_path, "%s", tmp_path("ready"));
+    snprintf(g_ready_path, sizeof g_ready_path, "%s", tmp_path(TG_FILE_APP_READY));
     char b[16];
     int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
     char tmp[300];

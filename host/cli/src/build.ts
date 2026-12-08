@@ -153,7 +153,7 @@ export async function build(
 
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
-  const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
+  const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
     "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, "-I", sdk, "-I", common];
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];

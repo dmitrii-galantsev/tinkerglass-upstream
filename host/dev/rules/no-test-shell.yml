@@ -1,0 +1,11 @@
+id: no-test-shell
+language: C
+severity: error
+message: Use filesystem calls for the fixture; do not interpolate test paths into a shell.
+files: ['**/test/**/*.c', '**/tests/**/*.c']
+ignores: ['mods/pcdisplay/bridge/tests/usb_bulk_test.c']
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '^system$'

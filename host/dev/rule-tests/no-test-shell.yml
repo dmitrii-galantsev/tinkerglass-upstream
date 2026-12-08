@@ -1,0 +1,3 @@
+id: no-test-shell
+valid: ['assert(unlink(file) == 0);']
+invalid: ['(void)!system("rm -rf " TG_USB_FFS_DIR);']

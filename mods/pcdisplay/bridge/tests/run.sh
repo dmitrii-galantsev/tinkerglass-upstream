@@ -13,24 +13,24 @@ mkdir -p "$OUT"
 export TG_RUN_DIR="$OUT/run"
 mkdir -p "$TG_RUN_DIR"
 CC="${HOST_CC:-gcc}"
-INC="-I$SRC -I$SRC/gen -I$ROOT/device/lib/nanopb -I$ROOT/device/sdk"
-CF="-std=gnu11 -Wall -Wextra -Wno-unused-parameter -pthread -g"
-PB="$SRC/gen/eyepiece-rpc.pb.c $ROOT/device/lib/nanopb/pb_common.c $ROOT/device/lib/nanopb/pb_encode.c $ROOT/device/lib/nanopb/pb_decode.c"
+CC_ARGS=("$CC" -std=gnu11 -Wall -Wextra -Wno-unused-parameter -pthread -g
+         "-I$SRC" "-I$SRC/gen" "-I$ROOT/device/lib/nanopb" "-I$ROOT/device/sdk")
+PB=("$SRC/gen/eyepiece-rpc.pb.c" "$ROOT"/device/lib/nanopb/{pb_common,pb_encode,pb_decode}.c)
 
 # unit tests: each includes the source under test
 for t in overlay_pool dispout_argb dispout_ownership; do
-  $CC $CF $INC "$HERE/${t}_test.c" $PB -ldl -lm -o "$OUT/$t-test"
+  "${CC_ARGS[@]}" "$HERE/${t}_test.c" "${PB[@]}" -ldl -lm -o "$OUT/$t-test"
   "$OUT/$t-test"
 done
-$CC $CF $INC "$HERE/packed_alpha_test.c" "$SRC/yuv2bgra.c" $PB -o "$OUT/color-test"
+"${CC_ARGS[@]}" "$HERE/packed_alpha_test.c" "$SRC/yuv2bgra.c" "${PB[@]}" -o "$OUT/color-test"
 "$OUT/color-test"
-$CC $CF $INC "$HERE/usb_bulk_test.c" -o "$OUT/usb-bulk-test"
+"${CC_ARGS[@]}" "$HERE/usb_bulk_test.c" -o "$OUT/usb-bulk-test"
 "$OUT/usb-bulk-test"
 
 # protocol tests against the host bridge
 bash "$SRC/build.sh" "$OUT" >/dev/null
-$CC $CF $INC "$HERE/reconfig_protocol_test.c" $PB -o "$OUT/reconfig-test"
-$CC $CF $INC "$HERE/stream_protocol_test.c" $PB -o "$OUT/stream-test"
+"${CC_ARGS[@]}" "$HERE/reconfig_protocol_test.c" "${PB[@]}" -o "$OUT/reconfig-test"
+"${CC_ARGS[@]}" "$HERE/stream_protocol_test.c" "${PB[@]}" -o "$OUT/stream-test"
 for test in reconfig before-configure wrong-codec; do
   "$OUT/pcdisplay_bridge_host" -N -H -1 -p 0 >"$OUT/bridge.log" 2>&1 &
   pid=$!

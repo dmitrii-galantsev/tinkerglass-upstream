@@ -21,7 +21,7 @@ export const HAVE_LINUX_CC = HAVE_CC && process.platform === "linux";
  *  without a report) on kernels that randomise mmap with 32 bits, as the CI runners do. */
 export function ccSanitized(bin: string, src: string, flags: string[]): void {
   const asan = process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [];
-  execFileSync("cc", [...asan, ...flags, "-o", bin, src]);
+  execFileSync(process.env.HOST_CC || "cc", [...asan, "-o", bin, src, ...flags]);
 }
 
 type Gate = Pick<typeof node, "test" | "describe" | "before" | "after" | "beforeEach" | "afterEach">;
