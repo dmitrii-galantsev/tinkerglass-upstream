@@ -32,6 +32,19 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 
 O4's link, battery and connection displays are hidden while analog is on.
 
+### Picture settings
+
+In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
+| `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
+| `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
+
+Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
+the samples lost to the ring and to pauses, and each break of the stream with how long it was silent.
+
 ### Full-rate recording
 
 With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.

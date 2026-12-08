@@ -28,6 +28,7 @@
 #include "antenna.h"
 #include "fieldrec.h"
 #include "fm_cvbs_demod.h"
+#include "settings.h"
 #include "load.h"
 #include "offset.h"
 #include "gain.h"
@@ -677,6 +678,9 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 int main(int argc, char **argv) {
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
+    int fixed_flags = 0;
+    analog_settings_t set;
+    settings_read(TG_PATH_CONFIG "/" SETTINGS_FILE, &set);
     const char *file = NULL;
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
@@ -689,7 +693,7 @@ int main(int argc, char **argv) {
         if (c == 'f') mhz = atoi(optarg);
         else if (c == 't') secs = atoi(optarg);
         else if (c == 'r') file = optarg;
-        else if (c == 'F') flags = (uint32_t)strtoul(optarg, NULL, 0);
+        else if (c == 'F') { flags = (uint32_t)strtoul(optarg, NULL, 0); fixed_flags = 1; }
         else if (c == 'g') { g_gain = atoi(optarg); g_auto = 0; }
         else if (c == 'a') antennas = atoi(optarg);
         else if (c == 's') g_status = optarg;
@@ -714,6 +718,7 @@ int main(int argc, char **argv) {
     if (!file && radio_tune(mhz) < 0) { fprintf(stderr, "radio: cannot tune to %d MHz\n", mhz); goto out; }
     picture_init();
     fm_cvbs_init(&D, RADIO_RATE, 1);
+    settings_apply(&set, &D.despike, &g_calm);
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
     int h, v;
@@ -728,6 +733,7 @@ int main(int argc, char **argv) {
     if (pthread_create(&th, NULL, scaler, NULL) != 0) goto out;
     scaling = 1;
     if (later_start() < 0) goto out;
+    if (!fixed_flags) flags = set.wide ? RADIO_FLAGS_20 : RADIO_FLAGS;
     g_flags = flags;
     if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain);
     if (!file && radio_start(antennas, flags) < 0) goto out;
@@ -756,7 +762,14 @@ int main(int argc, char **argv) {
         } else if (end) { fprintf(stderr, "the stream broke\n"); rc = 1; break; }
         const uint64_t t = now_us();
         if (!g_status && t - last >= 2000000) { report((t - last) / 1e6); last = t; }
-        if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) { status(mhz); clock_keep(); last = t; }
+        if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) {
+            status(mhz); clock_keep(); last = t;
+            /* the filters change at once; another bandwidth needs a new stream, which the service starts */
+            const int wide = set.wide;
+            settings_read(TG_PATH_CONFIG "/" SETTINGS_FILE, &set);
+            settings_apply(&set, &D.despike, &g_calm);
+            if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
+        }
         if (g_status) flight_report(mhz, t, start);
     }
 out:
