@@ -19,7 +19,7 @@ for row in result.stdout.splitlines():
     path = hit['file']
     if path not in hunks:
         diff = subprocess.check_output(['git', 'diff', '--no-color', '--no-ext-diff', '--no-textconv',
-                                        '-U0', *revision, '--', path], text=True, errors='replace')
+                                        '-U0', '--inter-hunk-context=0', *revision, '--', path], text=True, errors='replace')
         hunks[path] = [(int(n), int(n) + int(count or 1)) for n, count in
                        re.findall(r'^@@ -[\d,]+ \+(\d+)(?:,(\d+))? @@', diff, re.M)]
     start = hit['range']['start']['line'] + 1

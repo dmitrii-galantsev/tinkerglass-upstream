@@ -4,7 +4,9 @@ severity: error
 message: Check the result, or explicitly cast a best-effort cleanup to void.
 rule:
   kind: expression_statement
-  pattern: $FN($$$);
+  any:
+    - pattern: $FN($$$);
+    - pattern: (void)!$FN($$$);
 constraints:
   FN:
     regex: '^(vendor_ro|tgc_write_atomic|tgc_write_str|tgc_write_long|tgc_fsync_dir)$'
