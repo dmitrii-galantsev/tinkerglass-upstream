@@ -1,4 +1,4 @@
-import { announceProxiedMod, downloadProxiedMod, listKnownMods as listMods } from "#core/mod-proxy.ts";
+import { announceProxiedMod, downloadProxiedMod, fetchProxiedAttestations, listKnownMods as listMods } from "#core/mod-proxy.ts";
 import { modSource, type ModSource } from "#core/mod/source.ts";
 
 export function proxyUrl(): string {
@@ -16,6 +16,7 @@ async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
 }
 
 export const listKnownMods = () => marketplaceRequest(() => listMods(proxyUrl(), true));
+export const loadAttestations = (digest: string) => marketplaceRequest(() => fetchProxiedAttestations(proxyUrl(), digest));
 export const downloadBrowserMod = (source: ModSource, tag?: string) =>
   marketplaceRequest(() => downloadProxiedMod(proxyUrl(), source, tag));
 

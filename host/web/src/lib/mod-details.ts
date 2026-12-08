@@ -12,7 +12,7 @@ export type ModDetailsTarget =
 
 export type ModDetails = {
   manifest: Manifest; origin: string; source?: ModSource; tag?: string; digest?: string;
-  stars?: number | null; downloads?: number; yanked?: string;
+  stars?: number | null; downloads?: number; attestations?: number; yanked?: string;
   versions?: { tag: string; version: string }[];
 };
 
@@ -30,7 +30,7 @@ export async function loadModDetails(target: ModDetailsTarget, deps: {
     const mod = target.tag ? releases.find((item) => item.tag === target.tag) : compatible[0];
     if (!mod) throw new Error(target.tag ? "This release is not in the marketplace catalog." : "No compatible release is available.");
     return { manifest: mod.manifest, origin: "Remote", source: mod.source, tag: mod.tag, digest: mod.sha256,
-      stars: mod.stars, downloads: mod.downloads, yanked: mod.yanked,
+      stars: mod.stars, downloads: mod.downloads, attestations: mod.attestations, yanked: mod.yanked,
       versions: compatible.map(({ tag, version }) => ({ tag, version })) };
   }
   if (target.kind === "local") {

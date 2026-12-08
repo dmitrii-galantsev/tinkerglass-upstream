@@ -19,7 +19,8 @@ export interface ForgeRelease {
 export interface Forge {
   release(path: string, tag?: string): Promise<ForgeRelease>;
   stars(path: string): Promise<number>;
-  attestations(path: string, sha256: string): Promise<unknown[]>;
+  /** bundles with GitHub's attestation id when it can be told (from the bundle URL) */
+  attestations(path: string, sha256: string): Promise<{ bundle: unknown; githubId?: number }[]>;
   get(url: string, accept: string, max?: number, limitStatus?: number): Promise<Fetched>;
 }
 
@@ -115,11 +116,11 @@ export function makeForge(ctx: ForgeContext): Forge {
     async attestations(path, sha256) {
       let next: string | undefined = `${api}/repos/${path}/attestations/sha256:${sha256}?per_page=100`;
       const seen = new Set<string>();
-      const bundles: unknown[] = [];
+      const bundles: { bundle: unknown; githubId?: number }[] = [];
       let bytes = 0;
-      const add = (bundle: unknown) => {
+      const add = (bundle: unknown, githubId?: number) => {
         bytes += Buffer.byteLength(JSON.stringify(bundle));
-        if (bundles.push(bundle) > MAX_BUNDLES || bytes > MAX_BUNDLE_BYTES) throw new ProxyError(413, "too many attestations");
+        if (bundles.push({ bundle, ...(githubId !== undefined ? { githubId } : {}) }) > MAX_BUNDLES || bytes > MAX_BUNDLE_BYTES) throw new ProxyError(413, "too many attestations");
       };
       for (let page = 0; next; page++) {
         if (page >= 10) throw new ProxyError(502, "too many attestation pages");
@@ -142,7 +143,8 @@ export function makeForge(ctx: ForgeContext): Forge {
               throw new ProxyError(502, "invalid attestation bundle URL");
             const file = await getBundle(bundleUrl.href);
             if (file.status !== 200) throw new ProxyError(502, `bundle download answered HTTP ${file.status}`);
-            try { add(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decodeSnappyBlock(file.body, MAX_BUNDLE_BYTES)))); }
+            const githubId = Number(/\/(\d+)\.json\.sn$/.exec(bundleUrl.pathname)?.[1]);
+            try { add(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(decodeSnappyBlock(file.body, MAX_BUNDLE_BYTES))), Number.isSafeInteger(githubId) && githubId > 0 ? githubId : undefined); }
             catch (error) {
               if (error instanceof ProxyError) throw error;
               if (error instanceof SnappySizeError) throw new ProxyError(413, "attestation bundle exceeds size limit");

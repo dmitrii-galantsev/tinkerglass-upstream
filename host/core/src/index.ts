@@ -9,6 +9,7 @@ export * from "./install.ts";
 export * from "./legacy.ts";
 export * from "./mod/manifest.ts";
 export * from "./mod-attestation.ts";
+export * from "./sigstore.ts";
 export * from "./mod-identity.ts";
 export * from "./mod-compose.ts";
 export * from "./mod-installed.ts";

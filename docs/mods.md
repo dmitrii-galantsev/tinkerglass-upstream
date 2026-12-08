@@ -143,6 +143,11 @@ enforce attestations; their existing archive checks alone do not authenticate th
 The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
 verification. It checks structure and subject digest only; see
 [GitHub attestations](mod-proxy.md#attestations).
+The web detail page loads a release's bundles and verifies each in the browser (`host/core/src/sigstore.ts`): the
+DSSE signature, the Fulcio certificate chain and the Rekor signed entry timestamp, against the pinned
+Sigstore public-good trust root. Build provenance is shown as readable rows. Bundles from other Sigstore
+instances (such as GitHub's own for private repositories) show as not verified. The cards' key counter is the cached
+bundle count, not a verification result; installs still do not require attestations.
 
 ## Web panels
 
@@ -221,7 +226,7 @@ proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and con
 the list with `--sort=downloads` or `--sort=stars`.
 The proxy fetches and caches each release; the app checks its identity and archive
 again before use. The catalogue supports metadata search, source and maturity filters, and
-sorting by name, downloads, stars or author. Download counts cover only archives
+an attestation filter, and sorting by name, downloads, stars, attestations or author. Download counts cover only archives
 served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
 the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
 The catalog groups cached releases by repository and offers only non-yanked versions compatible with this site's

@@ -134,13 +134,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   async function lookup(ref: Ref, digest: string): Promise<void> {
     await flight(`a:${digest}`, async () => {
       try {
-        const found = (await ref.forge.attestations(ref.path, digest)).map((b) => parseAttestationBundle(b, digest));
+        const found = (await ref.forge.attestations(ref.path, digest)).map((b) => ({ bundle: parseAttestationBundle(b.bundle, digest), githubId: b.githubId }));
         const items = new Map<string, string>();
-        for (const b of found) items.set(bundleId(b), canonicalJson(b));
+        for (const { bundle } of found) items.set(bundleId(bundle), canonicalJson(bundle));
         const known = new Set(store.bundleIds(digest));
         const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
         if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
         if (fresh.length) store.addBundles(digest, fresh);
+        for (const { bundle, githubId } of found) if (githubId !== undefined) store.setGithubId(digest, bundleId(bundle), githubId);
         store.setCheck(digest, iso(), null);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -259,6 +260,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return {
       sha256: digest,
       bundles: selected.map((id) => store.readBundle(id)).filter((b) => b !== undefined),
+      githubIds: selected.filter((id) => store.readBundle(id) !== undefined).map((id) => store.bundleGithubId(digest, id)),
       github: check ? { checkedAt: check.checked_at, ...(check.error ? { error: check.error } : {}) } : null,
       ...(after !== undefined ? { next: ids.length > 1 ? selected[0] : null } : {}),
     };

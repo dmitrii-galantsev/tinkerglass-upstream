@@ -37,7 +37,7 @@ test("catalog filters and sorts metadata without treating missing stars as zero"
   const source = modSource("https://github.com/owner/example");
   const mods: ListedMod[] = [
     { kind: "local", mod: { id: alpha.id, directory: "alpha", manifest: alpha } },
-    { kind: "remote", mod: { source, tag: "v1.2.0", sha256: "a".repeat(64), id: beta.id, name: beta.name, version: beta.version, summary: beta.summary, manifest: beta, stars: 0, downloads: 0 } },
+    { kind: "remote", mod: { source, tag: "v1.2.0", sha256: "a".repeat(64), id: beta.id, name: beta.name, version: beta.version, summary: beta.summary, manifest: beta, stars: 0, downloads: 0, attestations: 0 } },
     { kind: "local", mod: { id: "missing", directory: "missing" } },
   ];
   assert.deepEqual(filterMods(mods, "ADA horizon", "all", "all", "name").map((item) => item.mod.id), ["alpha"]);
@@ -56,9 +56,12 @@ test("catalog sorts proxy downloads and stars independently, including zero and 
   const remote = (id: string, downloads: number, stars: number | null): ListedMod => ({
     kind: "remote", mod: { id, name: id, summary: m.summary, version: m.version, manifest: { ...m, id, name: id },
       source: modSource(`https://github.com/owner/${id}`), tag: "v1.0.0", sha256: "a".repeat(64),
-      downloads, stars },
+      downloads, stars, attestations: id === "alpha" ? 2 : id === "gamma" ? 1 : 0 },
   });
   const mods: ListedMod[] = [remote("alpha", 1, 9), remote("beta", 3, 0), remote("gamma", 0, null)];
+  assert.deepEqual(filterMods(mods, "", "all", "all", "attestations").map((item) => item.mod.id), ["alpha", "gamma", "beta"]);
+  assert.deepEqual(filterMods(mods, "", "all", "all", "name", "yes").map((item) => item.mod.id), ["alpha", "gamma"]);
+  assert.deepEqual(filterMods(mods, "", "all", "all", "name", "no").map((item) => item.mod.id), ["beta"]);
   assert.deepEqual(filterMods(mods, "", "all", "all", "downloads").map((item) => item.mod.id), ["beta", "alpha", "gamma"]);
   assert.deepEqual(filterMods(mods, "", "all", "all", "stars").map((item) => item.mod.id), ["alpha", "beta", "gamma"]);
 });
@@ -67,7 +70,7 @@ test("catalog groups cached releases by source and selects compatible non-yanked
   const source = modSource("https://github.com/owner/example");
   const version = (tag: string, range: string, yanked?: string): KnownMod => {
     const m = manifest("alpha", tag.slice(1), { platforms: { zv902: range } });
-    return { source, tag, sha256: "a".repeat(64), attestations: null, id: m.id, name: m.name,
+    return { source, tag, sha256: "a".repeat(64), attestations: 0, id: m.id, name: m.name,
       summary: m.summary, version: m.version, manifest: m, downloads: 0, stars: null, ...(yanked !== undefined ? { yanked } : {}) };
   };
   const versions = [version("v1.0.0", "^1.0.0"), version("v2.0.0", "^2.0.0"),
@@ -108,7 +111,7 @@ test("mod details resolve the exact source, checkout, or installed version", asy
   const released = manifest("alpha", "2.0.0", { description: "Released" });
   const source = modSource("https://github.com/owner/example");
   const mod: KnownMod = { source, tag: "v2.0.0", sha256: "a".repeat(64), id: "alpha",
-    name: released.name, version: released.version, summary: released.summary, manifest: released, stars: 4, downloads: 3 };
+    name: released.name, version: released.version, summary: released.summary, manifest: released, stars: 4, downloads: 3, attestations: 0 };
   const older: KnownMod = { ...mod, tag: "v1.0.0", version: local.version, manifest: local };
   const incompatible: KnownMod = { ...mod, tag: "v3.0.0", version: "3.0.0",
     manifest: manifest("alpha", "3.0.0", { platforms: { zv902: "^2.0.0" } }) };

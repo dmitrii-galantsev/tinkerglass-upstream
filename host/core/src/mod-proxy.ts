@@ -2,6 +2,7 @@ import { device } from "./contract.ts";
 import { boundedBody, type GitHubRelease } from "./github-mod.ts";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
 import { verifyModReleaseIdentity } from "./mod-identity.ts";
+import { parseAttestationBundle, type SigstoreBundle } from "./mod-attestation.ts";
 import { modSource, sameModSource, type ModSource } from "./mod/source.ts";
 
 export interface KnownMod {
@@ -16,6 +17,8 @@ export interface KnownMod {
   manifest: Extract<Manifest, { schema: 3 }>;
   downloads: number;
   stars: number | null;
+  /** cached attestation bundles for this archive; not a verification result */
+  attestations: number;
   yanked?: string;
 }
 
@@ -94,8 +97,10 @@ export async function listKnownMods(proxy: string, allReleases = false): Promise
           (manifest.license !== undefined && typeof manifest.license !== "string"))
         throw new Error("invalid mod proxy release listing");
       const yanked = modYank ?? ("yanked" in release && typeof release.yanked === "string" ? release.yanked : undefined);
+      const attestations = "attestations" in release && typeof release.attestations === "number" &&
+        Number.isSafeInteger(release.attestations) && release.attestations > 0 ? release.attestations : 0;
       return {
-        source, tag: release.tag, id: manifest.id, name: manifest.name, summary: manifest.summary,
+        source, tag: release.tag, attestations, id: manifest.id, name: manifest.name, summary: manifest.summary,
         sha256: release.sha256,
         version: manifest.version, manifest, downloads, stars,
         ...(yanked !== undefined ? { yanked } : {}),
@@ -152,4 +157,19 @@ export async function downloadProxiedMod(proxy: string, input: ModSource, tag?: 
   return verifyModReleaseIdentity(source, {
     schema: 1, source: source.url, tag: resolved, releaseId: release, assetId: asset, sha256,
   }, archive);
+}
+
+/** The proxy's stored bundles for an archive digest; each one is checked to attest that digest. */
+export async function fetchProxiedAttestations(proxy: string, digest: string): Promise<{ bundle: SigstoreBundle; githubId?: number }[]> {
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error("invalid archive digest");
+  const response = await request(`${modProxyUrl(proxy)}/attestations/sha256/${digest}`);
+  const value: unknown = JSON.parse(new TextDecoder().decode(await boundedBody(response, 16 * 1024 * 1024)));
+  if (!value || typeof value !== "object" || !("bundles" in value) || !Array.isArray(value.bundles))
+    throw new Error("invalid mod proxy attestation set");
+  const ids: unknown = "githubIds" in value ? value.githubIds : [];
+  return value.bundles.map((bundle: unknown, i) => {
+    const id = Array.isArray(ids) ? ids[i] : undefined;
+    return { bundle: parseAttestationBundle(bundle, digest),
+      ...(typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? { githubId: id } : {}) };
+  });
 }

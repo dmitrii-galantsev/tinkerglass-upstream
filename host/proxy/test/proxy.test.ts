@@ -534,8 +534,9 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
   try {
     h.gh.state.attestations = [bundle(sha), bundle(sha)];
     await h.call(`${REPO}/-/releases/latest/archive`);
-    const set = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[]; github: { checkedAt: string } };
+    const set = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[]; githubIds: (number | null)[]; github: { checkedAt: string } };
     assert.equal(set.bundles.length, 1);
+    assert.deepEqual(set.githubIds, [null], "inline bundles carry no GitHub attestation id");
     assert.ok(set.github.checkedAt);
     h.gh.state.attestations = [bundle("0".repeat(64))];
     const mod = await (await h.call(REPO, { method: "POST" })).json() as { releases: { attestations: number }[] };

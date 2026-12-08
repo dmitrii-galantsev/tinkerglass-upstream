@@ -42,6 +42,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
       CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
     `);
+    if (!(this.db.prepare("PRAGMA table_info(bundles)").all() as unknown as { name: string }[]).some((c) => c.name === "github_id"))
+      this.db.exec("ALTER TABLE bundles ADD COLUMN github_id INTEGER");
   }
 
   close() { this.db.close(); }
@@ -92,6 +94,14 @@ export class Store {
     this.db.prepare("UPDATE releases SET downloads = downloads + 1 WHERE mod = ? AND tag = ?").run(key, tag);
   }
 
+  bundleGithubId(digest: string, id: string): number | null {
+    const row = this.db.prepare("SELECT github_id FROM bundles WHERE digest = ? AND id = ?").get(digest, id) as unknown as { github_id: number | null } | undefined;
+    return row?.github_id ?? null;
+  }
+  /** Remember GitHub's attestation id for bundles stored before it was known. */
+  setGithubId(digest: string, id: string, githubId: number) {
+    this.db.prepare("UPDATE bundles SET github_id = ? WHERE digest = ? AND id = ? AND github_id IS NULL").run(githubId, digest, id);
+  }
   bundleIds(digest: string): string[] {
     return (this.db.prepare("SELECT id FROM bundles WHERE digest = ? ORDER BY id").all(digest) as unknown as { id: string }[]).map((r) => r.id);
   }

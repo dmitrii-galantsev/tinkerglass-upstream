@@ -50,13 +50,16 @@ export function isGitHubSource(source: ModSource | undefined, url: string | null
 
 export function filterMods(
   mods: ListedMod[], query: string, origin: "all" | "local" | "remote",
-  status: "all" | ModMaturity, sort: "name" | "stars" | "downloads" | "author",
+  status: "all" | ModMaturity, sort: "name" | "stars" | "downloads" | "attestations" | "author",
+  attested: "all" | "yes" | "no" = "all",
 ): ListedMod[] {
   const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   return mods.filter(({ kind, mod }) => {
     if (origin !== "all" && kind !== origin) return false;
     const manifest = mod.manifest;
     if (status !== "all" && (!manifest || modMaturity(manifest) !== status)) return false;
+    const count = kind === "remote" ? mod.attestations : 0;
+    if (attested === "yes" && !count || attested === "no" && count) return false;
     const text = [
       mod.id, manifest?.name, manifest?.summary, manifest?.description, manifest?.version,
       manifest?.license, ...(manifest ? authorNames(manifest) : []),
@@ -67,6 +70,10 @@ export function filterMods(
     ].filter((value): value is string => typeof value === "string").join(" ").toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   }).sort((a, b) => {
+    if (sort === "attestations") {
+      const order = compareModCounts(a.kind === "remote" ? a.mod.attestations : null, b.kind === "remote" ? b.mod.attestations : null);
+      if (order) return order;
+    }
     if (sort === "stars" || sort === "downloads") {
       const order = compareModCounts(a.kind === "remote" ? a.mod[sort] : null, b.kind === "remote" ? b.mod[sort] : null);
       if (order) return order;

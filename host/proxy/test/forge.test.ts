@@ -20,10 +20,10 @@ test("GitHub URL-only attestations decode bounded Snappy without forwarding cred
     const url = String(input);
     calls.push({ url, auth: new Headers(init?.headers).get("authorization") });
     if (url.includes("/attestations/"))
-      return Response.json({ attestations: [{ bundle_url: "https://tmaproduction.blob.core.windows.net/container/bundle.json.sn?sig=signed" }] });
+      return Response.json({ attestations: [{ bundle_url: "https://tmaproduction.blob.core.windows.net/container/77798539.json.sn?sig=signed" }] });
     return new Response(snappyLiteral(JSON.stringify(bundle)), { headers: { "content-type": "application/x-snappy" } });
   };
-  assert.deepEqual(await make(fetch).attestations("owner/repo", digest), [bundle]);
+  assert.deepEqual(await make(fetch).attestations("owner/repo", digest), [{ bundle, githubId: 77798539 }]);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].auth, "Bearer not-forwarded");
   assert.equal(calls[1].auth, null);

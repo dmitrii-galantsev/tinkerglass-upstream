@@ -7,7 +7,7 @@
   import Icon, { type IconName } from "./Icon.svelte";
   import ModStats from "./ModStats.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], onversion, stars = null, downloads = null, yanked, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+  let { id, manifest, version, source, tag, versions = [], onversion, stars = null, downloads = null, attestations = null, yanked, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
     id: string;
     manifest?: Manifest;
     version?: string;
@@ -17,6 +17,7 @@
     onversion?: (tag: string) => void;
     stars?: number | null;
     downloads?: number | null;
+    attestations?: number | null;
     yanked?: string;
     local?: boolean;
     selected?: boolean;
@@ -50,6 +51,7 @@
 
   {#if manifest}
     <p class="summary">{manifest.summary}</p>
+    <div class="meta">
     {#if versions.length && tag}
       <label class="version">Version
         <select value={tag} onchange={(event) => onversion?.(event.currentTarget.value)} {disabled}>
@@ -58,11 +60,12 @@
       </label>
     {/if}
     <div class="facts">
-      <ModStats {stars} {downloads} />
+      <ModStats {stars} {downloads} {attestations} />
       {#if sourceUrl}<a class="fact link" href={source && tag ? modReleaseUrl(source, tag) : sourceUrl}>{#if github}<Icon name="github" size={14} />{/if} {github ? "GitHub" : "Source"} ↗</a>{/if}
       <span class="origin" class:local>{local ? "Local" : "Remote"}</span>
       {#if modMaturity(manifest) !== "stable"}<span class="pill warn">{maturityLabel(modMaturity(manifest))}</span>{/if}
       {#if manifest.web?.panel}<span class="fact">Web panel</span>{/if}
+    </div>
     </div>
   {:else}
     <p class="small muted">Mod details unavailable in the current bundle.</p>
@@ -96,6 +99,7 @@
   h3 a:hover { color: var(--accent); text-decoration: underline; }
   .summary { color: var(--muted); line-height: 1.5; }
   .byline { color: var(--muted); font-size: 13px; }
+  .meta { display: grid; gap: 14px; margin-top: auto; }
   .version { display: grid; gap: 5px; font-size: 13px; font-weight: 620; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .fact { padding: 4px 9px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }

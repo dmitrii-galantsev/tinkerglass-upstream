@@ -75,8 +75,9 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
   (number or null), `latest?`, `yanked?`, `releases[]` (newest first).
 - **Release:** `tag`, `releaseId`, `assetId`, `sha256`, `size`, `manifest` (the release's `mod.json`), `firstSeen`,
   `downloads`, `attestations` (bundle count), `yanked?`.
-- **Attestation set:** `{ sha256, bundles: [...], github: { checkedAt, error? } | null }`; `github` is null until a GitHub
-  lookup ran.
+- **Attestation set:** `{ sha256, bundles: [...], githubIds: [...], github: { checkedAt, error? } | null }`; `github` is null until a GitHub
+  lookup ran. `githubIds[i]` is GitHub's attestation id for `bundles[i]` (taken from the bundle URL, so null for uploads and
+  bundles stored before it was recorded; a later announce fills it in), the page is `https://github.com/<owner>/<repo>/attestations/<id>`.
 
 ## Releases
 

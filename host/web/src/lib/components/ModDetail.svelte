@@ -3,14 +3,16 @@
   import { resolve } from "$app/paths";
   import { goto } from "$app/navigation";
   import AuthorLinks from "./AuthorLinks.svelte";
-  import { modReleaseUrl } from "#core/mod-source.ts";
-  import { modMaturity } from "#core/manifest.ts";
+  import { modArchiveUrl, modReleaseUrl } from "#core/mod/source.ts";
+  import { modMaturity } from "#core/mod/manifest.ts";
+  import { device } from "#core/contract.ts";
   import { app, localMods } from "#web/app.svelte.ts";
   import { maturityLabel, isGitHubSource, safeModLink, spdxLicenseUrl } from "#web/mod-catalog.ts";
   import { loadModDetails, type ModDetails, type ModDetailsTarget } from "#web/mod-details.ts";
   import { listKnownMods } from "#web/mod-proxy.ts";
   import Icon from "#web/components/Icon.svelte";
   import ModStats from "#web/components/ModStats.svelte";
+  import ModAttestations from "#web/components/ModAttestations.svelte";
   import { highlightJson } from "#web/json-highlight.ts";
 
   let { target }: { target: ModDetailsTarget } = $props();
@@ -92,18 +94,11 @@
     </div>
   {:else if detail && manifest}
     <header class="card hero">
-      <div class="row">
-        <span class="pill accent">
-          {detail.origin}
-        </span>{#if modMaturity(manifest) !== "stable"}<span class="pill warn">
-            {maturityLabel(modMaturity(manifest))}
-          </span>{/if}
+      <div class="title">
+        <h1>{manifest.name}</h1>
+        {#if manifest.authors?.length}<p class="muted byline">by <AuthorLinks authors={manifest.authors} /></p>{/if}
       </div>
-      <h1>{manifest.name}</h1>
       <p class="lead">{manifest.summary}</p>
-      {#if manifest.authors?.length}<p class="muted">
-          By <AuthorLinks authors={manifest.authors} />
-        </p>{/if}
       {#if detail.source && detail.tag && detail.versions?.length}
         <label class="version">Version
           <select value={detail.tag} onchange={(event) => {
@@ -123,11 +118,13 @@
         </label>
       {/if}
       <div class="badges">
+        <ModStats stars={detail.stars} downloads={detail.downloads} attestations={detail.attestations} />
         {#if sourceUrl}<a class="badge link" href={detail.source && detail.tag ? modReleaseUrl(detail.source, detail.tag) : sourceUrl}>
             {#if github}<Icon name="github" size={14} />{/if}
             {github ? "GitHub" : "Source"} ↗
           </a>{/if}
-        <ModStats stars={detail.stars} downloads={detail.downloads} />
+        <span class="badge origin" class:local={detail.origin !== "Remote"}>{detail.origin}</span>
+        {#if modMaturity(manifest) !== "stable"}<span class="badge warn">{maturityLabel(modMaturity(manifest))}</span>{/if}
         {#if manifest.web?.panel}<span class="badge">Web panel</span>{/if}
       </div>
       {#if detail.yanked}<p class="note warn" role="alert">
@@ -209,6 +206,11 @@
           </div>
         {/if}
       </dl>
+      <details class="manifest">
+        <summary>Complete manifest</summary>
+        <p class="small muted">Includes build, settings, data slots, menu entries and declared links.</p>
+        <pre><code>{#each highlightJson(manifest) as token}<span class={token.kind}>{token.text}</span>{/each}</code></pre>
+      </details>
     </section>
     {#if manifest.capabilities?.length}
       <section class="card section">
@@ -241,13 +243,7 @@
         {/if}
       </section>
     {/if}
-    <section class="card section">
-      <h2>Complete manifest</h2>
-      <p class="small muted">
-        Includes build, settings, data slots, menu entries and declared links.
-      </p>
-      <pre><code>{#each highlightJson(manifest) as token}<span class={token.kind}>{token.text}</span>{/each}</code></pre>
-    </section>
+    {#if detail.digest}<ModAttestations digest={detail.digest} archiveUrl={detail.source && detail.tag ? modArchiveUrl(detail.source, detail.tag) : undefined} repoUrl={detail.source?.url} />{/if}
   {/if}
 </section>
 
@@ -258,6 +254,7 @@
   }
   .hero,
   .section {
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
     min-width: 0;
   }
@@ -278,7 +275,11 @@
     align-items: center;
     gap: 6px;
   }
-  .row :global(.pill) { padding: 4px 9px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+  .title { display: grid; gap: 4px; }
+  .title h1, .byline { margin: 0; }
+  .byline { font-size: 13px; }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); }
+  .badge.origin.local { background: var(--accent-soft); color: var(--accent); }
   .badge {
     display: inline-flex;
     align-items: center;
@@ -321,7 +322,14 @@
     margin: 0;
     padding-left: 22px;
   }
+  summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  /* not a grid: the details content slot would size its column to the widest manifest line */
+  .manifest { min-width: 0; }
+  .manifest p { margin: 8px 0 10px; }
   pre {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
     margin: 0;
     padding: 16px;
     overflow-x: auto;
