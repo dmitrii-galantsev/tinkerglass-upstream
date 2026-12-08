@@ -58,7 +58,7 @@ jobs:
           notes="Rolling build of the stack branch at ${SHA:0:8}. Install: STACK.md in the branch. Contents: STACK.txt."
           if gh release view stack >/dev/null 2>&1; then
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/stack" -f sha="$SHA" -F force=true >/dev/null
-            gh release edit stack --prerelease --title "tinkerglass stack" --notes "$notes"
+            gh release edit stack --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
           else
             gh release create stack --prerelease --target "$SHA" --title "tinkerglass stack" --notes "$notes"
           fi
