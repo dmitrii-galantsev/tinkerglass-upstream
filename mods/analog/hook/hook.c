@@ -601,13 +601,13 @@ static uint32_t pk_ring_len(uint32_t flags)
 }
 
 /* A fresh start: the ring stopped, then the bw code if one was asked for, then armed.
- * (Changing bw at every chunk of a running stream, as the first version did, is what
- * killed the hook at bw=3 on 2026-12-07; whether bw=3 works now is not yet known.) */
+ * Only 4 (10 MHz) and 5 (20 MHz) are the radio's modes: bw=3 halted L1C on 2026-12-07 (the
+ * first version changed bw at every chunk of a running stream), and the others are unknown. */
 static void pk_start(uint32_t base, uint32_t ant_mask, uint32_t flags)
 {
     const uint32_t bw = (flags >> 8) & 15u;
     pk_ring_stop(base);
-    if (bw >= 1u && bw <= 6u) {
+    if (bw == 4u || bw == 5u) {
         (void)set_bw_code(bw);
         VTASK_DELAY(20);
     }
