@@ -28,6 +28,7 @@ import { screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
+import { analogExport } from "./analog.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
@@ -543,6 +544,18 @@ register("doctor", {
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
     }
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
+    return 0;
+  },
+});
+
+register("analog-export", {
+  summary: "export analog fields as constant-rate H.264 (NTSC 59.94 or PAL 50 fps)",
+  usage: "tg analog-export FILE.TG.FLD [OUT.mp4] [--check] [--ffmpeg=PATH]",
+  run: async (a, out) => {
+    if (!a.pos.length || a.pos.length > 2) throw new Error("usage: tg analog-export FILE.TG.FLD [OUT.mp4] [--check]");
+    if (a.flags.has("ffmpeg") && !flagStr(a, "ffmpeg")) throw new Error("--ffmpeg needs a path");
+    const r = await analogExport({ file: a.pos[0]!, out: a.pos[1], check: a.flags.has("check"), ffmpeg: flagStr(a, "ffmpeg"), log: progress(a, out) });
+    out(`${r.out ?? a.pos[0]}: ${r.info.fields} fields, ${r.info.frames} frames, ${r.info.seconds.toFixed(2)} s${r.info.cut ? " (incomplete final field)" : ""}`, { ok: true, ...r });
     return 0;
   },
 });
