@@ -169,6 +169,8 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: PAL, with the panel at 50 Hz | on the goggles with a synthetic signal only (2026-12-08): 8 of 8 starts, 11 of 11 switches between PAL and NTSC while it is shown. With a PAL camera: **not yet tested** |
 | Analog: NTSC colour with a weak burst | **validated on hardware** with one bench transmitter on R2. The decoder accepted the burst on 99.99% of lines in a three-second capture. |
 | Analog: PAL colour with a weak burst, PAL line comb | synthetic signals only (2026-12-08): decoding takes 12 of the 20 ms of a field on the goggles. With a PAL camera: **not yet tested** |
+| Analog: the click filter (single-sample spikes of the demodulated video) | Host and Arm reference comparisons pass. On the goggles, the fused decoder reproduced the previous filter's pixels on a saved NTSC capture and used less CPU. Its effect on a live weak picture has not been checked with matched fields. |
+| Analog: experimental 20 MHz reception | Bench tests on R2 produced NTSC colour without a channel change, but the stream repeatedly broke. Normal viewing uses 10 MHz. |
 | Analog: at range, next to other transmitters | **not yet tested** |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
