@@ -14,8 +14,8 @@
  *  - the "menu" service (tg_menu_api) for entries with a C callback.
  *
  * Launch requests (tg_request.h, contract files.launch): a line "<entry id or mod id> [extra
- * args...]" starts that entry's app as a tap does (same environment except
- * TG_LAUNCHED_BY=request, same SELinux domain as the UI), with the extra args after the entry's
+ * args...]" starts that entry's app as a tap does (same environment, same SELinux domain as the
+ * UI; TG_LAUNCHED_BY=request unless the console wrote it), with the extra args after the entry's
  * own. The console, tgd, core.link and `tg dev open` use them instead of starting apps from the
  * ADB shell, whose domain and environment differ.
  *
@@ -262,7 +262,8 @@ static void on_tap(void *obj) {
 
 static char g_launch[300];   /* the requests' prefix: <run>/menu/launch- */
 
-static void launch_request(char *line) {
+/* by: as for a tap */
+static void launch_request(char *line, const char *by) {
     line[strcspn(line, "\r\n")] = 0;
     char *save = NULL, *name = strtok_r(line, " ", &save);
     if (!name) return;
@@ -275,15 +276,19 @@ static void launch_request(char *line) {
     for (char *a = strtok_r(NULL, " ", &save); a && c.nargs < MAX_ARGS; a = strtok_r(NULL, " ", &save))
         snprintf(c.args[c.nargs++], sizeof c.args[0], "%s", a);
     TG_LOG(H, TG_INFO, "launch request: %s (%d arg%s)", c.id, c.nargs, c.nargs == 1 ? "" : "s");
-    launch(&c, "request");
+    launch(&c, by);
 }
 
+/* The console's Apps rows are the goggles' own menu for the mods (the More menu has only the core entries), so its
+ * requests start an app as a tap does; every other writer (the PC through core.link or ADB, tgd) is a request. */
 static void take_requests(void) {
-    char paths[TG_REQUEST_MAX][TG_REQUEST_PATH];
+    char paths[TG_REQUEST_MAX][TG_REQUEST_PATH], console[sizeof g_launch + 16];
+    snprintf(console, sizeof console, "%ssettings-", g_launch);
     int n = tg_request_list(g_launch, paths, TG_REQUEST_MAX);
     for (int i = 0; i < n; i++) {
         char line[512];
-        if (tg_request_take(paths[i], line, sizeof line) > 0) launch_request(line);
+        const char *by = strncmp(paths[i], console, strlen(console)) ? "request" : "menu";
+        if (tg_request_take(paths[i], line, sizeof line) > 0) launch_request(line, by);
     }
 }
 

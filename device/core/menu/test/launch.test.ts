@@ -28,15 +28,16 @@ async function until(ok: () => boolean, what: string) {
 
 function setup() {
   const dir = mkdtempSync(join(TMP, "run-"));
-  const out = join(dir, "out"), app = join(dir, "app");
-  writeFileSync(app, `#!/bin/sh\necho "$*" >> "${out}"\n`);
+  const out = join(dir, "out"), by = join(dir, "by"), app = join(dir, "app");
+  writeFileSync(app, `#!/bin/sh\necho "$*" >> "${out}"\necho "$* $TG_LAUNCHED_BY" >> "${by}"\n`);
   chmodSync(app, 0o755);
   const drive = (...cmds: string[]) =>
     execFileSync(BIN, [join(dir, "launch-"), app], { input: ["line demo.0|1|Demo|||mods/demo/bin/app|", ...cmds].join("\n") + "\n" })
       .toString().trim().split("\n").slice(1);
   const started = () => (existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean).sort() : []);
   const left = () => readdirSync(dir).filter((f) => f.includes("launch-"));
-  return { dir, drive, started, left };
+  const launchedBy = () => (existsSync(by) ? readFileSync(by, "utf8").split("\n").filter(Boolean).sort() : []);
+  return { dir, drive, started, left, launchedBy };
 }
 
 test("a request left while the worker reads another waits for its next turn", async () => {
@@ -48,6 +49,13 @@ test("a request left while the worker reads another waits for its next turn", as
   drive("take");
   await until(() => started().length === 2, "the next turn starts it");
   assert.deepEqual(left(), [], "taken requests are gone");
+});
+
+test("the console's requests start an app as a tap does (TG_LAUNCHED_BY=menu); the PC's and tgd's are requests", async () => {
+  const { drive, launchedBy } = setup();
+  drive("from settings demo.0 apps", "from link demo.0 pc", "from host demo.0 adb", "from tgd demo.0 boot", "take");
+  await until(() => launchedBy().length === 4, "all four started");
+  assert.deepEqual(launchedBy(), ["adb request", "apps menu", "boot request", "pc request"]);
 });
 
 test("requests from several writers at once: each started once", async () => {
