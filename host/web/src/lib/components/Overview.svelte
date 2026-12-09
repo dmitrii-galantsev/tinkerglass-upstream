@@ -11,17 +11,38 @@
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
+  import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod-installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
-  import { IS_DEV } from "#web/site.ts";
 
   const s = $derived(app.status);
+  const installedDir = $derived(app.status?.dir);
+  let marketplace = $state<InstalledMods | null>(null);
+  let marketplaceError = $state("");
+  $effect(() => {
+    const g = app.g, link = app.link, dev = app.dev, dir = installedDir;
+    marketplace = null;
+    marketplaceError = "";
+    if (!g || !dir) return;
+    let active = true;
+    const read = link ? readInstalledModsFrom(() => g.status(), async (path, limit) => {
+      const bytes = await link.readWhole(path, limit + 1);
+      if (!bytes) throw new Error(`installed file missing: ${path}`);
+      if (bytes.length > limit) throw new Error(`installed file exceeds size limit: ${path}`);
+      return new TextDecoder().decode(bytes);
+    }) : dev ? readInstalledMods(dev) : Promise.reject(new Error("installed metadata is unavailable"));
+    read.then((snapshot) => { if (active) marketplace = snapshot; },
+      (error) => { if (active) marketplaceError = error instanceof Error ? error.message : String(error); });
+    return () => { active = false; };
+  });
   // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going
   const phase = $derived(
     app.lost ? "lost" : !s?.session.running ? (s?.disabled ? "paused" : "stopped") : app.running ? "running" : "starting",
   );
   const installedMods = $derived(
     (s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => ({
-      ...m, manifest: app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest,
+      ...m, manifest: marketplace?.mods.find((item) => item.id === m.id)?.release?.manifest ??
+        marketplace?.mods.find((item) => item.id === m.id)?.local?.meta.manifest ??
+        app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest,
     })),
   );
   let selectedId = $state<string | null>(null);
@@ -38,8 +59,12 @@
   let confirmRemove = $state(false);
   const fwOk = $derived(app.fw?.status === "supported");
 
-  const without = (id: string) => app.install(installedMods.map((m) => m.id).filter((x) => x !== id), { ram: false });
-  const update = (ram: boolean) => app.install(app.update?.selection ?? app.selection(), { ram });
+  const without = (_id: string) => { app.screen = "install"; };
+  // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
+  const update = () => {
+    if (installedMods.length) app.screen = "marketplace";
+    else void app.install(app.update?.selection ?? app.selection(), { ram: false });
+  };
   const upd = $derived(app.update);
   // a crash notice can be dismissed; it comes back only for a different crash
   const dismissedKey = "tg.crash.dismissed";
@@ -146,17 +171,9 @@
           {#if upd.core}<li>tinkerglass' core</li>{/if}
         </ul>
       {/if}
-      {#if upd.gone.length}<span>Not in this version any more{IS_DEV ? "" : ", so the update removes it"}: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
-      {#if IS_DEV}
-        <span>Try runs this version until the goggles restart; the installed version comes back afterwards. A persistent update replaces the installed version{app.bootState === "on" ? " and keeps start at power-on" : ""}.</span>
-        <div class="row">
-          <button class="primary" onclick={() => update(true)} disabled={!!app.busy}><Icon name="play" size={18} /> Try until restart</button>
-          <button onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update permanently</button>
-        </div>
-      {:else}
-        <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
-        <div><button class="primary" onclick={() => update(false)} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
-      {/if}
+      {#if upd.gone.length}<span>Not in this version any more, so the update removes it: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
+      <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
+      <div><button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> {installedMods.length ? "Review update" : "Update"}</button></div>
     </div>
   {/if}
 
@@ -167,6 +184,7 @@
   </div>
 
   {#if tab === "mods"}
+    {#if marketplaceError}<p class="small" role="alert">Installed mod metadata: {marketplaceError}</p>{/if}
     {#if installedMods.length}
       <div class="mods-layout">
         <aside class="mods-rail">
@@ -193,7 +211,8 @@
         <div class="mods-detail">
           {#each installedMods as m (m.id)}
             <div class="mods-pane" class:hidden={m.id !== selectedId}>
-              <ModCard id={m.id} version={m.version} manifest={m.manifest}
+              <ModCard id={m.id} version={m.version} manifest={m.manifest} snapshot={marketplace}
+                active={m.id === selectedId}
                 ondirty={(d) => { if (!!dirtyMods[m.id] !== d) dirtyMods[m.id] = d; }} />
             </div>
           {/each}
@@ -202,7 +221,7 @@
     {:else}
       <div class="card empty">
         <span class="ico"><Icon name="puzzle" size={24} /></span>
-        <h3>No mods yet</h3>
+        <h3>No mods installed yet</h3>
         <p class="muted">Only the core services are installed. Add a mod to see it here.</p>
       </div>
       <div><button onclick={() => (app.screen = "install")} disabled={!!app.busy}><Icon name="puzzle" size={18} /> Add or remove mods</button></div>

@@ -44,6 +44,8 @@
     "index": "index",
     "menu": "menu",
     "settings": "settings",
+    "mod_release": "release.json",
+    "mod_panel": "panel",
     "ui_fonts": "lib/ui",
     "tgd": "bin/tgd",
     "usbd": "bin/tg-usbd",

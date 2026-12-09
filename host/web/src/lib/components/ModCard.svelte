@@ -1,26 +1,28 @@
 <script lang="ts">
-  import { untrack, type Component } from "svelte";
+  import { untrack } from "svelte";
+  import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
+  import { safeModLink } from "#web/mod-catalog.ts";
   import { needsReload, parseConfig, type Manifest } from "#core/mod/manifest.ts";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import type { InstalledMods } from "#core/mod-installed.ts";
+  import { modSource } from "#core/mod/source.ts";
+  import AvailableMod from "./AvailableMod.svelte";
+  import ExternalPanel from "./ExternalPanel.svelte";
+  import Icon from "./Icon.svelte";
 
-  let { id, version, manifest, ondirty }: { id: string; version: string; manifest?: Manifest; ondirty?: (dirty: boolean) => void } = $props();
+  let { id, version, manifest, snapshot, active = true, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; ondirty?: (dirty: boolean) => void } = $props();
 
-  // first-party panels: mods/<id>/web/Panel.svelte, compiled into the site; a panel's
-  // `handles` lists the settings it shows itself, which the form below leaves out
-  type PanelModule = { default: Component<{ manifest: Manifest }>; handles?: string[] };
-  const panels = import.meta.glob("../../../../../mods/*/web/Panel.svelte") as Record<string, () => Promise<PanelModule>>;
-  const panelKey = $derived(Object.keys(panels).find((k) => k.includes(`/mods/${id}/web/`)));
-  let panel = $state<PanelModule | null>(null);
-  $effect(() => {
-    const key = panelKey;
-    panel = null;
-    if (key) panels[key]().then((m) => { if (panelKey === key) panel = m; });
-  });
-  // with a panel, its settings show once it has loaded (no flash of a field it replaces)
-  const fields = $derived(
-    !manifest?.config || (panelKey && !panel) ? [] : Object.entries(manifest.config).filter(([k]) => !panel?.handles?.includes(k)),
-  );
+  const installed = $derived(snapshot?.mods.find((item) => item.id === id));
+  const fields = $derived(Object.entries(manifest?.config ?? {}));
+  // a panel replaces the generic settings only while it can run: stored on the goggles and not failed to load
+  let panelError = $state("");
+  const hasPanel = $derived(!!snapshot && !panelError &&
+    !!((installed?.release?.panel?.stored && installed.release.panel) || installed?.local?.meta.panel));
+  const panelDeclared = $derived(!!(installed?.release?.panel || installed?.local?.meta.panel || manifest?.web?.panel));
+  // metadata still loading: show neither the panel nor the generic settings it would replace
+  const loadingPanel = $derived(!snapshot && !!manifest?.web?.panel);
+  $effect(() => { void snapshot?.dir; void snapshot?.ram; void version; panelError = ""; });
+  const source = $derived(installed?.release ? modSource(installed.release.identity.source) : undefined);
 
   type Value = boolean | string | number;
   let values = $state<Record<string, Value>>({});
@@ -40,7 +42,6 @@
   );
   // a save of this mod just finished: the pill says "Saved" in place for a moment (no extra row)
   const justSaved = $derived(app.savedFor === id);
-  const iconName = $derived<IconName>(id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle");
 
   // as the goggles store them (they check each value against the installed schema)
   const stored = (v: Value) => (typeof v === "boolean" ? (v ? "1" : "0") : String(v));
@@ -70,7 +71,7 @@
     const g = app.g;
     void app.configTick;
     void app.status;
-    if (!manifest?.config || !g) return;
+    if (hasPanel || !manifest?.config || !g) return;
     g.getConfig(id).then((c) => {
       const fresh = parseConfig(manifest!, Object.entries(c).map(([k, v]) => `${k}=${v}`).join("\n"));
       savedValues = { ...fresh };
@@ -88,18 +89,16 @@
   }
 </script>
 
-<article class="card mod">
-  <header class="mod-head">
-    <div class="mod-title-row">
-      <span class="mod-badge"><Icon name={iconName} size={22} /></span>
-      <div class="stack tight">
-        <div class="row title-line">
-          <h3>{manifest?.name ?? id}</h3>
-          <span class="muted small">{version}</span>
-        </div>
-        {#if manifest}<p class="muted">{manifest.summary}</p>{/if}
-      </div>
-    </div>
+<AvailableMod {id} {manifest} {version} {source} tag={installed?.release?.identity.tag}
+  detailHref={resolve("/mod/installed/[id]", { id })}
+  local={!!installed?.local}>
+  {#if manifest?.links?.companions?.length}
+    <p class="small">Works with: {#each manifest.links.companions as c, i (c.url)}{i ? ", " : ""}{#if safeModLink(c.url)}<a href={safeModLink(c.url) ?? undefined}>{c.label}</a>{:else}{c.label}{/if}{/each}</p>
+  {/if}
+
+  <hr class="mod-divider" />
+
+  {#if !hasPanel && !loadingPanel}
     <div class="save-pill">
       {#if saveMode === "dirty"}
         <span class="pill warn">Unsaved changes</span>
@@ -113,17 +112,25 @@
         <span class="pill idle">Session only</span>
       {/if}
     </div>
-  </header>
-
-  {#if manifest?.links?.companions?.length}
-    <p class="small">Works with: {#each manifest.links.companions as c, i (c.url)}{i ? ", " : ""}<a href={c.url}>{c.label}</a>{/each}</p>
   {/if}
 
-  {#if panel && manifest}
-    <panel.default {manifest} />
+  {#if snapshot && installed && hasPanel}
+    {#if active}
+      {#key `${snapshot.dir}:${snapshot.ram}:${version}`}
+        <ExternalPanel {snapshot} mod={installed} onerror={(message) => { panelError = message; }} />
+      {/key}
+    {/if}
+  {:else if panelError}
+    <p class="small" role="alert">The panel failed to load: {panelError} Generic settings are shown instead.</p>
+  {:else if panelDeclared && !loadingPanel}
+    <p class="small muted">This mod's panel is not stored on the goggles; install it again to use it. Generic settings are shown instead.</p>
   {/if}
 
-  {#if manifest && fields.length}
+  {#if loadingPanel}
+    <p class="small muted" role="status">Loading…</p>
+  {/if}
+
+  {#if !hasPanel && !loadingPanel && manifest && fields.length}
     <form class="stack fields" onsubmit={(e) => { e.preventDefault(); save(); }}>
       {#each fields as [key, f] (key)}
         <div class="field">
@@ -160,7 +167,7 @@
     </form>
   {/if}
 
-  {#if manifest?.data && !panelKey}
+  {#if !hasPanel && !loadingPanel && manifest?.data}
     <div class="stack tight">
       {#each Object.entries(manifest.data) as [key, slot] (key)}
         <label class="small">{slot.label}
@@ -169,7 +176,7 @@
     </div>
   {/if}
 
-  {#if saveMode === "auto" || (saveMode === "manual" && !dirty)}
+  {#if !hasPanel && !loadingPanel && (saveMode === "auto" || (saveMode === "manual" && !dirty))}
     <p class="small muted save-hint">
       {#if saveMode === "auto"}
         Changes apply and save to the goggles immediately.
@@ -178,32 +185,10 @@
       {/if}
     </p>
   {/if}
-
-  {#if manifest}
-    <details class="small details-box">
-      <summary>Details</summary>
-      <div class="stack tight details-body">
-        {#if manifest.description}<p>{manifest.description}</p>{/if}
-        {#if manifest.capabilities?.length}<p>Does: {manifest.capabilities.join(" · ")}</p>{/if}
-        {#if manifest.schema === 2 && manifest.firmware}<p>Tested on firmware {manifest.firmware.join(", ")}</p>{/if}
-        {#if manifest.links?.source}<p><a href={manifest.links.source}>Source code</a></p>{/if}
-      </div>
-    </details>
-  {/if}
-</article>
+</AvailableMod>
 
 <style>
-  /* a mod's card wears the accent gradient along its top edge */
-  .mod { position: relative; overflow: hidden; padding: 24px; gap: 16px; }
-  .mod::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--grad); }
-  .mod-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 16px;
-    padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-  .mod-title-row { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1 1 280px; }
-  .mod-badge { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; flex: none;
-    background: var(--accent-soft); color: var(--accent); }
-  .title-line { gap: 8px; align-items: baseline; }
-  h3 { font-size: 18px; }
-  h3 + .muted { font-weight: 500; }
+  .mod-divider { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--line); }
   .tight { gap: 5px; }
   /* the save state swaps text in place: the pill keeps its width, so nothing moves */
   .save-pill { display: flex; justify-content: flex-end; }
@@ -215,6 +200,4 @@
     padding: 12px 14px; border-radius: var(--r-sm); background: var(--warn-soft);
     border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
   .save-hint { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }
-  .details-box { border-top: 1px solid var(--line); padding-top: 12px; }
-  .details-body { padding-top: 8px; }
 </style>

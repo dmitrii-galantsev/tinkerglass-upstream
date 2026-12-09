@@ -2,11 +2,14 @@
   // Install (or change the mods): the mods to choose from, already ticked as recommended,
   // one primary action. "Try" (until the goggles restart) is the secondary one, except on
   // PR previews, where it comes first.
-  import { app } from "#web/app.svelte.ts";
+  import { app, localModIds } from "#web/app.svelte.ts";
   import { isCore, isExperimental, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
+  import MarketplaceInstall from "./MarketplaceInstall.svelte";
+  import LocalInstall from "./LocalInstall.svelte";
+  import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
   const mods = $derived(
     (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (app.devMode || !isExperimental(m.manifest))),
@@ -30,6 +33,7 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
+  let localMode = $state(true);
   const icon = (m: Manifest): IconName => m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
 
   function toggle(id: string, on: boolean) {
@@ -38,6 +42,16 @@
   const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])], { ram });
 </script>
 
+{#if localModIds.length}
+  <div class="row">
+    <button class:primary={localMode} aria-pressed={localMode} disabled={blocked} onclick={() => { localMode = true; }}>Local development</button>
+    <button class:primary={!localMode} aria-pressed={!localMode} disabled={blocked} onclick={() => { localMode = false; }}>Marketplace</button>
+  </div>
+  {#if localMode}<LocalInstall />{:else}<MarketplaceInstall />{/if}
+{:else if app.status?.mods?.some((mod) => mod.kind !== "core") ||
+    (app.bundle && !app.bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)))}
+  <MarketplaceInstall />
+{:else}
 <div class="stack">
   {#if app.legacy?.running}
     <div class="note warn">
@@ -54,15 +68,7 @@
   {/if}
 
   {#if !reinstall}
-    <div class="note warn" data-testid="experimental-warning">
-      <Icon name="alert" />
-      <strong>Experimental software.</strong>
-      <span>
-        tinkerglass is early and not made or supported by DJI. It has been tested with firmware 01.00.1600
-        only. Installing it can have unexpected effects on your goggles, and you use it at your own risk. Any failure
-        falls back to the stock menu, and stock system files are never changed.
-      </span>
-    </div>
+    <ExperimentalWarning />
   {/if}
 
   <div class="card main">
@@ -140,6 +146,7 @@
     <details class="small"><summary>Connection details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
   {/if}
 </div>
+{/if}
 
 <style>
   .main { padding: 26px; gap: 18px; }

@@ -64,13 +64,13 @@ test("schema rejects malformed manifest fields while preserving semantic checks"
 test("build discovery and bundle reader reject schema-invalid manifests", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-schema-"));
   try {
-    mkdirSync(join(dir, "mods/example"), { recursive: true });
+    mkdirSync(join(dir, "device/core/example"), { recursive: true });
     const invalid = { ...manifest, build: { preload: { src: 42 } } };
-    writeFileSync(join(dir, "mods/example/mod.json"), JSON.stringify(invalid));
-    assert.throws(() => discoverMods(dir), /mods\/example\/mod\.json.*\/build\/preload\/src/);
+    writeFileSync(join(dir, "device/core/example/mod.json"), JSON.stringify({ ...invalid, schema: 2, id: "core.example" }));
+    assert.throws(() => discoverMods(dir), /device\/core\/example\/mod\.json.*\/build\/preload\/src/);
     for (const json of [false, true]) {
       const args = [join(root, "host/cli/src/main.ts"), "dev", "proto-mod",
-        `--dir=${join(dir, "mods/example")}`, ...(json ? ["--json"] : [])];
+        `--dir=${join(dir, "device/core/example")}`, ...(json ? ["--json"] : [])];
       const cli = spawnSync(process.execPath, args, { encoding: "utf8" });
       assert.equal(cli.status, 1, cli.stderr);
       const message = json ? JSON.parse(cli.stdout).error : cli.stdout;
