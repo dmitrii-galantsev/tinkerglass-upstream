@@ -39,11 +39,13 @@ static int fake_run_path(int kind, const char *mod, char *out, int n) {
 }
 
 static int fake_state = IDLE, fake_result, fake_fields = 1;
+static const char *setting = "DJI 30 fps";
 static void *fake_get(void) { return &fake_state; }
 static int get_state(void *p) { return *(int *)p; }
 static int fake_start(void *p) { if (!fake_result) *(int *)p = RECORDING; return fake_result; }
 static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
 static int get_fields(const char *mod, const char *key, char *buf, int n) {
+    if (!mod && !strcmp(key, "recording")) return snprintf(buf, n, "%s", setting);
     return !mod && !strcmp(key, "record_fields") ? snprintf(buf, n, "%d", fake_fields) : -1;
 }
 static void no_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; }
@@ -70,6 +72,36 @@ static void press_test(void) {
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && access(test_request, F_OK) < 0, "setting off keeps DJI alone");
     record_step(0);
+    setting = "H.264 full rate"; record_step(1);
+    record_press(BY_QUICK_BAR, 0); record_step(1);
+    char request[16];
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "avc=1\n"), "H.264 suppresses the DJI DVR");
+    CHECK(!record_runs(), "no REC until the writer has a field");
+    int writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB) == 0 && pwrite(writer, "2", 1, 4) == 1, "writer confirms start");
+    record_step(1); CHECK(record_runs(), "confirmed recording");
+    setting = "DJI 30 fps"; record_step(1);
+    record_press(BY_RC, 0); record_step(1); record_press(BY_RC, 0);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 7 && request[6] == '!', "no DJI DVR while the encoder drains");
+    fake_analog = 0;
+    CHECK(record_press(BY_RC, 0) == 1, "drain still owns Record when the picture goes digital");
+    fake_analog = 1;
+    close(writer); record_step(1); CHECK(!record_runs(), "end clears REC");
+    setting = "Raw full rate"; record_step(1); record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "raw=1\n"), "raw suppresses the DJI DVR");
+    writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses full card");
+    close(writer); record_step(1); record_step(1);
+    CHECK(!record_runs() && access(test_request, F_OK) < 0, "refusal cancels request and REC");
+    setting = "DJI 30 fps"; record_step(1);
+    files_replace(test_request, "avc=2\n!", 7);
+    writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB), "recording outlives its UI");
+    record_start(H);
+    R.get = fake_get; R.state = get_state; R.start = fake_start; R.stop = fake_stop;
+    record_step(1); record_press(BY_RC, 0);
+    CHECK(fake_state == IDLE && access(test_request, F_OK) == 0, "restarted UI waits for its previous encoder");
+    close(writer); record_step(1);
     rmdir(dir);
     fake_fields = 1;
     record_press(BY_RC, 0); record_step(1);
@@ -280,6 +312,8 @@ int main(void)
     CHECK(strstr(home, "tone=green\nvalue=B3  \xc2\xb7  5771 MHz\ndetail=NTSC  \xc2\xb7  -62 dB\nshort=B3\npill=picture green -\n"), "a picture: what is tuned, not what is remembered");
     test_home(home, sizeof home, tuned, "state=viewing\nlink=0\nvideo=0\nchannel=R5\nfreq_mhz=5806\n", 1, 0, 0, 0);
     CHECK(strstr(home, "tone=amber\nvalue=R5  \xc2\xb7  5806 MHz\ndetail=No video\n"), "no video");
+    test_home(home, sizeof home, tuned, "state=viewing\nvideo=0\nrecording_s=12\n", 1, 0, 0, 0);
+    CHECK(strstr(home, "detail=Recording 12 s  ·  No video\n"), "recording duration without hiding signal loss");
     test_home(home, sizeof home, tuned, "state=digital\nlink=0\n", 1, 0, 0, 0);
     CHECK(strstr(home, "value=Stopping\xe2\x80\xa6\n"), "the service on its way out");
     test_home(home, sizeof home, tuned, "", 0, 0, 0, 1);

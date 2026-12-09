@@ -28,7 +28,7 @@ menu.
 
 A successful stock Record action changes a request in the session's run
 directory. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
-Only the writer thread touches the card. It opens the existing media directory on FAT/exFAT, keeps its directory
+Only the writer thread and, in H.264 mode, its encoder child touch the card. The writer opens the existing media directory on FAT/exFAT, keeps its directory
 descriptor across writes and never opens a DJI movie for writing or creates a directory. It creates its files
 exclusively. If the filesystem cannot rename without replacing an existing file, the fields keep their standalone
 name. An existing sidecar is not changed.
@@ -37,6 +37,18 @@ The writer checks for 2 GiB of free space before creating a file and again at th
 An I/O error ends the take; short final fields can be discarded during export. The sync interval is not a bound
 on data loss after power failure. If a DJI clip does not appear within ten seconds or its size stops changing for
 three seconds, the fields recording ends without asking DJI to stop.
+
+In the experimental standalone modes, no DJI movie is expected. The Record button requests an MP4 or raw fields
+without starting DJI's DVR. The encoder child uses the system's OMX AVC component, not HEVC. It gets shared field
+buffers and the descriptor of an exclusively created MP4. An encoder failure does not end the picture process. The
+writer acknowledges the request after the first field and holds its lock until the child has stopped; a button press
+cannot switch to the DVR during that drain. A fragmented MP4 publishes each batch of samples after syncing its data.
+
+**Validated on the host:** standalone naming and timing, isolation of a killed encoder, decoding the committed MP4
+prefix after encoder loss and a partial media write. **Validated on hardware in a separate encoder probe:** AVC of
+prerecorded NTSC fields on Goggles 3. **Not validated on hardware:** both standalone Record modes, the stock REC
+timer and SD indicators, DJI album and numbering, actual power loss, PAL, and full-rate encoding alongside a live
+network cast. DJI recording remains the default.
 
 ## Recovery ladder
 

@@ -11,7 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/file.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
 #include <sys/syscall.h>
@@ -28,10 +35,13 @@ static struct {
     int mhz;
     uint8_t *slots;
     unsigned head, tail, seq, dropped, peak;
+    uint64_t since;
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 struct take {
-    int dir, fd, side, lines, paired;
+    int dir, fd, side, lines, paired, own, avc, sock;
+    pid_t encoder;
+    unsigned sent;
     char name[64], movie[16];
     off_t size, at, flushed;
     uint64_t wall, mono, growth, synced;
@@ -56,6 +66,13 @@ static uint64_t micros(clockid_t clock) {
     struct timespec ts;
     clock_gettime(clock, &ts);
     return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+int fieldrec_seconds(void) {
+    pthread_mutex_lock(&q.lock);
+    int seconds = q.slots && q.tail ? (int)((micros(CLOCK_MONOTONIC) - q.since) / 1000000) : -1;
+    pthread_mutex_unlock(&q.lock);
+    return seconds;
 }
 
 static void stamp(char *dst, size_t n, uint64_t us, const char *fmt) {
@@ -92,8 +109,8 @@ static void marker(struct take *t) {
     t->side = create(t->dir, marker);
     if (t->side < 0) { perror("fields: create marker"); return; }
     stamp(iso, sizeof iso, t->wall, "%Y-%m-%dT%H:%M:%SZ");
-    int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\nfields=%s\n",
-                     q.channel, q.mhz, iso, t->name);
+    int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\n%s=%s\n",
+                     q.channel, q.mhz, iso, t->avc ? "video" : "fields", t->name);
     if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
     if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
 }
@@ -129,14 +146,69 @@ static void pair(struct take *t) {
     marker(t);
 }
 
-static int start(struct take *t, int stale) {
-    t->dir = open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    struct statfs fs;
-    if (t->dir < 0 || fstatfs(t->dir, &fs) < 0 || (fs.f_type != 0x2011bab0 && fs.f_type != 0x4d44)) return -1;
-    if (!enough_space(t->dir)) return -1;
+static int encoder(struct take *t, uint8_t **slots) {
+    const size_t bytes = (size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES;
+    const int ring = (int)syscall(SYS_memfd_create, "analog-fields", 0);
+    int sv[2] = { -1, -1 };
+    if (ring < 0 || ftruncate(ring, (off_t)bytes) < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) goto fail;
+    *slots = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring, 0);
+    if (*slots == MAP_FAILED) { *slots = NULL; goto fail; }
+    char a[5][16];
+    snprintf(a[0], sizeof a[0], "%d", ring);
+    snprintf(a[1], sizeof a[1], "%d", sv[1]);
+    snprintf(a[2], sizeof a[2], "%d", t->fd);
+    snprintf(a[3], sizeof a[3], "%d", TG_LIMIT_ANALOG_REC_RING);
+    snprintf(a[4], sizeof a[4], "%d", TG_LIMIT_ANALOG_REC_AVC_KBPS);
+    char *argv[] = { "analog_view", "encode", a[0], a[1], a[2], a[3], a[4], NULL };
+    const pid_t parent = getpid();
+    t->encoder = fork();
+    if (t->encoder == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent) _exit(127);
+        fcntl(ring, F_SETFD, 0); fcntl(sv[1], F_SETFD, 0); fcntl(t->fd, F_SETFD, 0);
+        execv("/proc/self/exe", argv);
+        _exit(127);
+    }
+    if (t->encoder < 0) { munmap(*slots, bytes); *slots = NULL; goto fail; }
+    close(sv[1]);
+    close(ring);
+    t->sock = sv[0];
+    fcntl(t->sock, F_SETFL, O_NONBLOCK);
+    return 0;
+fail:
+    if (ring >= 0) close(ring);
+    if (sv[0] >= 0) { close(sv[0]); close(sv[1]); }
+    return -1;
+}
+
+static int own_file(struct take *t) {
+    int scan = openat(t->dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan < 0) return -1;
+    DIR *d = fdopendir(scan);
+    if (!d) { close(scan); return -1; }
+    int last = 0;
+    struct dirent *e;
+    errno = 0;
+    while ((e = readdir(d))) {
+        const char *s = e->d_name;
+        if (strncasecmp(s, "DJI_", 4) || strspn(s + 4, "0123456789") != 4 || s[8] != '.') continue;
+        int number = atoi(s + 4);
+        if (number > last) last = number;
+    }
+    int err = errno;
+    closedir(d);
+    if (err) return -1;
+    for (int i = last + 1; i <= 9999; i++) {
+        snprintf(t->movie, sizeof t->movie, "DJI_%04d", i);
+        snprintf(t->name, sizeof t->name, "%.8s.%s", t->movie, t->avc ? "MP4" : "TG.FLD");
+        t->fd = create(t->dir, t->name);
+        if (t->fd >= 0 || errno != EEXIST) break;
+    }
+    return t->fd;
+}
+
+static int stock_file(struct take *t, int stale) {
     struct stat st;
-    t->wall = micros(CLOCK_REALTIME);
-    t->mono = t->synced = micros(CLOCK_MONOTONIC);
     if (newest(t->dir, t->movie, &st)) t->size = st.st_size;
     if (stale && (!t->movie[0] || ((uint64_t)st.st_mtime + 1) * 1000000 + growth_ms * 1000 < t->wall)) return -1;
     char date[32];
@@ -147,15 +219,32 @@ static int start(struct take *t, int stale) {
         t->fd = create(t->dir, t->name);
         if (t->fd >= 0 || errno != EEXIST) break;
     }
-    if (t->fd < 0) return -1;
-    fld_file_t h = { .version = FLD_VERSION, .width = FLD_W, .chroma_width = FLD_CHROMA_W,
-                     .chroma_vsub = FLD_CHROMA_VSUB, .start_wall_us = t->wall, .start_mono_us = t->mono };
-    memcpy(h.magic, FLD_MAGIC, sizeof h.magic);
-    if (put(t->fd, &h, sizeof h) < 0) return -1;
-    t->at = sizeof h;
-    uint8_t *slots = malloc((size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES);
-    if (!slots) return -1;
+    return t->fd;
+}
+
+static int start(struct take *t, int stale) {
+    t->dir = open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct statfs fs;
+    if (t->dir < 0 || fstatfs(t->dir, &fs) < 0 || (fs.f_type != 0x2011bab0 && fs.f_type != 0x4d44)) return -1;
+    if (!enough_space(t->dir)) return -1;
+    t->wall = micros(CLOCK_REALTIME);
+    t->mono = t->synced = micros(CLOCK_MONOTONIC);
+    if ((t->own ? own_file(t) : stock_file(t, stale)) < 0) return -1;
+    uint8_t *slots = NULL;
+    if (t->avc) {
+        if (encoder(t, &slots) < 0) return -1;
+    } else {
+        fld_file_t h = { .version = FLD_VERSION, .width = FLD_W, .chroma_width = FLD_CHROMA_W,
+                         .chroma_vsub = FLD_CHROMA_VSUB, .start_wall_us = t->wall, .start_mono_us = t->mono };
+        memcpy(h.magic, FLD_MAGIC, sizeof h.magic);
+        if (put(t->fd, &h, sizeof h) < 0) return -1;
+        t->at = sizeof h;
+        slots = malloc((size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES);
+        if (!slots) return -1;
+    }
+    if (t->own) marker(t);
     pthread_mutex_lock(&q.lock);
+    q.since = t->mono;
     q.head = q.tail = q.seq = q.dropped = q.peak = 0;
     q.slots = slots;
     pthread_mutex_unlock(&q.lock);
@@ -168,6 +257,7 @@ static const char *check_card(struct take *t) {
         if (fdatasync(t->fd) < 0 || !enough_space(t->dir)) return "card full or inaccessible";
         t->synced = now;
     }
+    if (t->own) return NULL;
     struct stat st;
     if (t->paired) {
         if (fstatat(t->dir, t->movie, &st, AT_SYMLINK_NOFOLLOW) < 0) return "DJI clip gone";
@@ -199,16 +289,43 @@ static int behind(struct take *t, size_t n) {
     return 0;
 }
 
+static const char *standard(struct take *t, const fld_field_t *h) {
+    if (t->lines && h->lines != (unsigned)t->lines) return "video standard changed";
+    if (!t->lines && t->side >= 0 && dprintf(t->side, "standard=%s\n", h->lines == 288 ? "PAL" : "NTSC") < 0)
+        perror("fields: standard");
+    t->lines = h->lines;
+    return NULL;
+}
+
+static const char *hand_over(struct take *t, uint8_t *slots, unsigned end) {
+    for (; t->sent != end; t->sent++) {
+        const char *why = standard(t, (void *)(slots + (t->sent % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES));
+        if (why) return why;
+        const uint32_t slot = t->sent % TG_LIMIT_ANALOG_REC_RING;
+        const ssize_t n = send(t->sock, &slot, sizeof slot, MSG_NOSIGNAL);
+        if (n < 0 && errno == EAGAIN) break;
+        if (n != sizeof slot) return "encoder stopped";
+    }
+    uint32_t back;
+    for (;;) {
+        const ssize_t n = recv(t->sock, &back, sizeof back, 0);
+        if (n < 0 && errno == EAGAIN) return NULL;
+        if (n != sizeof back || q.tail == t->sent || back != q.tail % TG_LIMIT_ANALOG_REC_RING) return "encoder stopped";
+        pthread_mutex_lock(&q.lock);
+        q.tail++;
+        pthread_mutex_unlock(&q.lock);
+    }
+}
+
 static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
 #ifdef FIELD_REC_TEST
     pthread_mutex_lock(&stall); pthread_mutex_unlock(&stall);
 #endif
+    if (t->avc) return hand_over(t, slots, end);
     while (q.tail != end) {
         fld_field_t *h = (void *)(slots + (q.tail % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
-        if (t->lines && h->lines != (unsigned)t->lines) return "video standard changed";
-        if (!t->lines && t->side >= 0 && dprintf(t->side, "standard=%s\n", h->lines == 288 ? "PAL" : "NTSC") < 0)
-            perror("fields: standard");
-        t->lines = h->lines;
+        const char *why = standard(t, h);
+        if (why) return why;
         const size_t n = sizeof *h + FLD_W * h->lines * 3 / 2;
         if (put(t->fd, h, n) < 0 || behind(t, n) < 0) return "field write failed";
         pthread_mutex_lock(&q.lock);
@@ -216,6 +333,35 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
         pthread_mutex_unlock(&q.lock);
     }
     return NULL;
+}
+
+static const char *stop_encoder(struct take *t, uint8_t *slots, unsigned end) {
+    const char *why = NULL;
+    const uint64_t until = micros(CLOCK_MONOTONIC) + (TG_LIMIT_ANALOG_REC_AVC_STOP_MS + 1000) * 1000ull;
+    while (!why && q.tail != end && micros(CLOCK_MONOTONIC) < until) {
+        why = hand_over(t, slots, end);
+        struct pollfd p = { t->sock, POLLIN, 0 };
+        if (!why && q.tail != end) poll(&p, 1, 20);
+    }
+    shutdown(t->sock, SHUT_WR);
+    int status = 0;
+    for (;;) {
+        const pid_t r = waitpid(t->encoder, &status, WNOHANG);
+        if (r == t->encoder) break;
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0) return "encoder wait failed";
+        if (micros(CLOCK_MONOTONIC) > until) {
+            kill(t->encoder, SIGKILL);
+            waitpid(t->encoder, &status, 0);
+            return "encoder did not stop";
+        }
+        uint32_t back[TG_LIMIT_ANALOG_REC_RING];
+        if (recv(t->sock, back, sizeof back, 0) < 0 && errno != EAGAIN) {}
+        usleep(10000);
+    }
+    t->encoder = 0;
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) return "encoder failed";
+    return !why && q.tail != end ? "encoder did not drain" : why;
 }
 
 static void finish(struct take *t, const char *why, int flush) {
@@ -227,6 +373,11 @@ static void finish(struct take *t, const char *why, int flush) {
         const char *failure = drain(t, slots, q.head);
         if (failure) why = failure;
     }
+    if (t->encoder > 0) {
+        const char *failure = stop_encoder(t, slots, flush && !strcmp(why, "request ended") ? q.head : t->sent);
+        if (failure && !strcmp(why, "request ended")) why = failure;
+    }
+    if (t->sock >= 0) close(t->sock);
     if (t->fd >= 0) {
         if (fdatasync(t->fd) < 0) perror("fields: final sync");
         if (close(t->fd) < 0) perror("fields: close");
@@ -240,13 +391,14 @@ static void finish(struct take *t, const char *why, int flush) {
     if (t->dir >= 0) close(t->dir);
     fprintf(stderr, "fields: %s: %s, %u written, %u dropped, ring peak %u of %d\n", t->name, why, slots ? q.tail : 0,
             slots ? q.dropped : 0, slots ? q.peak : 0, TG_LIMIT_ANALOG_REC_RING);
-    free(slots);
+    if (t->avc && slots) munmap(slots, (size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES);
+    if (!t->avc) free(slots);
 }
 
 static void *writer(void *unused) {
     (void)unused;
     struct take t;
-    int active = 0, request = -1;
+    int active = 0, request = -1, confirmed = 0;
     struct stat current = {0};
     uint64_t polled = 0;
     /* At nice 0 among DJI's threads it waited for a core for most of each second and the ring overflowed while a
@@ -263,11 +415,12 @@ static void *writer(void *unused) {
         const unsigned end = q.head;
         pthread_mutex_unlock(&q.lock);
         const uint64_t now = micros(CLOCK_MONOTONIC);
-        const int poll = quit || now - polled >= POLL_MS * 1000;
-        if (poll) {
+        const int check = quit || now - polled >= POLL_MS * 1000;
+        if (check) {
             polled = now;
             struct stat st;
             int want = !quit && stat(q.request, &st) == 0 && S_ISREG(st.st_mode);
+            if (want && active && t.own && current.st_ino == st.st_ino && current.st_dev == st.st_dev && st.st_size != 6) want = 0;
             if (request >= 0 && (!want || current.st_ino != st.st_ino || current.st_dev != st.st_dev)) {
                 if (active) finish(&t, "request ended", 1);
                 close(request);
@@ -276,20 +429,50 @@ static void *writer(void *unused) {
             }
             if (quit) break;
             if (want && request < 0) {
-                request = open(q.request, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-                char text[10];
-                if (request >= 0 && fstat(request, &current) == 0 && read(request, text, sizeof text) == 9 && !memcmp(text, "fields=1\n", 9)) {
-                    t = (struct take){ .dir = -1, .fd = -1, .side = -1 };
+                request = open(q.request, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+                char text[16];
+                const ssize_t n = request >= 0 && fstat(request, &current) == 0 ? read(request, text, sizeof text) : -1;
+                const int live = n == 6 && (text[4] == '1' || text[4] == '2') && text[5] == '\n';
+                const int paired = n == 9 && !memcmp(text, "fields=1\n", 9), avc = live && !memcmp(text, "avc=", 4);
+                const int raw = live && !memcmp(text, "raw=", 4);
+                if (paired || raw || avc) {
+                    if (!paired) {
+                        if (flock(request, LOCK_EX | LOCK_NB) < 0) continue;
+                        if (stat(q.request, &st) < 0 || st.st_size != 6 || current.st_ino != st.st_ino || current.st_dev != st.st_dev) {
+                            flock(request, LOCK_UN);
+                            continue;
+                        }
+                    }
+                    confirmed = 0;
+                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = !paired, .avc = avc };
                     active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
-                    if (!active) finish(&t, "could not start", 0);
+                    if (!active) {
+                        finish(&t, "could not start", 0);
+                        if (t.own) {
+                            if (pwrite(request, "0", 1, 4) < 0) perror("fields: refuse");
+                            flock(request, LOCK_UN);
+                        }
+                    }
                 }
                 continue;
             }
         }
         if (active) {
             const char *why = drain(&t, q.slots, end);
-            if (!why && poll) why = check_card(&t);
-            if (why) { finish(&t, why, 0); active = 0; }
+            if (!why && check) why = check_card(&t);
+            if (!why && t.own && q.tail && !confirmed) {
+                if (pwrite(request, "2", 1, 4) == 1) confirmed = 1;
+                else why = "could not confirm recording";
+            }
+            if (why) {
+                if (t.own && pwrite(request, "0", 1, 4) < 0) perror("fields: end");
+                finish(&t, why, 0); active = 0;
+                if (t.own) flock(request, LOCK_UN);
+            }
+            if (active && t.avc && q.tail != end && t.sent == end) {
+                struct pollfd p = { t.sock, POLLIN, 0 };
+                poll(&p, 1, 4);
+            }
         } else usleep(POLL_MS * 1000);
     }
     return NULL;
@@ -339,5 +522,6 @@ void fieldrec_close(void) {
     pthread_cond_signal(&q.more);
     pthread_mutex_unlock(&q.lock);
     pthread_join(q.thread, NULL);
+    pthread_cond_destroy(&q.more);
     q.started = 0;
 }

@@ -16,7 +16,7 @@
     "restarts the goggles' O4 radio with a small receive program in its RAM while analog is on, and with DJI's firmware afterwards",
     "adds an ANALOG row to the stock Select Aircraft menu",
     "records what the goggles show with their own recorder while analog is on",
-    "writes decoded fields beside the goggles' recording on the SD card when full-rate recording is enabled",
+    "writes raw fields alongside the default recording, or records the analog picture alone as raw fields or hardware H.264 on the SD card",
     "hides the O4 link, aircraft battery and connection messages while analog is on",
     "keeps the goggles awake while analog is on",
     "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
@@ -37,6 +37,10 @@
     "click_filter": { "type": "bool", "label": "Click filter", "default": true, "live": true, "help": "Replaces single-sample clicks of a weak signal (white and black dots). Applies at once." },
     "temporal_filter": { "type": "bool", "label": "Temporal filter", "default": true, "live": true, "help": "Mixes still parts of the picture with the frame before: less grain. Applies at once." },
     "search_on_open": { "type": "bool", "label": "Search on open", "default": true, "live": true, "help": "Opening the channel list searches the band by itself when the last search is old or found no video. Never while a picture is on air, and a search stops the picture." },
+    "recording": {
+      "type": "enum", "label": "Recording", "default": "DJI 30 fps", "options": ["DJI 30 fps", "H.264 full rate", "Raw full rate"], "live": true,
+      "help": "What Record makes while analog is on. DJI 30 fps: DJI's clip of the screen, with the fields beside it when Full-rate recording is on. H.264 full rate: our picture at the camera's field rate as an MP4, about 75 MB per minute, and no DJI clip. Raw full rate: the fields alone. Applies to the next recording."
+    },
     "record_fields": {
       "type": "bool", "label": "Full-rate recording", "default": true, "live": true,
       "help": "Save decoded fields beside DJI's clip, about 830 MB per minute. Applies to the next recording."
