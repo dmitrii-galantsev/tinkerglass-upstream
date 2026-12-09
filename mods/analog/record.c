@@ -93,7 +93,8 @@ int record_wanted(int trigger, int long_press, int running)
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
 int record_runs(void) { int s = state(); return (atomic_load(&own) > 0 && atomic_load(&confirmed)) || s == STARTING || s == RECORDING; }
 int record_requested(void) { int s = state(); return atomic_load(&own) > 0 || s == STARTING || s == RECORDING; }
-int record_quiet(void) { return !atomic_load(&own) && state() == IDLE; }
+/* without DJI's recorder in sight, never quiet: the converter must not run beside a recording it cannot see */
+int record_quiet(void) { return R.get && !atomic_load(&own) && state() == IDLE; }
 
 int record_press(int trigger, int long_press)
 {

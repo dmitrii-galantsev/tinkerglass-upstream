@@ -36,6 +36,7 @@
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -155,7 +156,8 @@ static void convert_text(const conv_view_t *cv, char *detail, size_t n, char *sh
         snprintf(tag, tn, "%u%%", cv->percent);
         break;
     case CV_WAIT:
-        snprintf(detail, n, "Waiting: %s", cv->why ? cv->why : "recording");
+        if (cv->why) snprintf(detail, n, "Waiting: %s", cv->why);
+        else snprintf(detail, n, "Waiting");
         snprintf(tag, tn, "%u%%", cv->percent);
         break;
     case CV_FAILED:
@@ -481,11 +483,13 @@ static long long mono_ms(void)
 typedef enum { C_NOTHING, C_START, C_STOP } conv_act_t;
 
 /* blocked: a recording (DJI's or ours, draining included), an armed O4 aircraft or no card. The converter runs only
- * with none of them for analog_convert_quiet_s, and not before a failed run's retry time */
-static conv_act_t convert_decide(int running, int maybe, int blocked, long long now, long long clear_since, long long retry_at)
+ * with none of them for analog_convert_quiet_s, and not before a failed run's retry time. held: given up for now
+ * (runs that crashed, hung or failed in a row; a full card whose free space has not changed) */
+static conv_act_t convert_decide(int running, int maybe, int held, int blocked, long long now, long long clear_since,
+                                 long long retry_at)
 {
     if (running) return blocked ? C_STOP : C_NOTHING;
-    if (!maybe || blocked || now < retry_at) return C_NOTHING;
+    if (!maybe || held || blocked || now < retry_at) return C_NOTHING;
     return now - clear_since >= TG_LIMIT_ANALOG_CONVERT_QUIET_S * 1000 ? C_START : C_NOTHING;
 }
 
@@ -493,12 +497,36 @@ static pthread_mutex_t g_conv_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_conv_fd = -1;              /* our end of its control socket, under g_conv_lock */
 static atomic_llong g_conv_hold;
 static char g_conv_lockfile[200];
+enum { KILLED_NOT, KILLED_STOP, KILLED_SILENT };
 static struct {
     long pid;
-    int code, paced, maybe, card, full, encoder;
-    long long clear_since, retry_at, stop_at;
+    int code, paced, maybe, card, full, encoder, given_up, abnormal, killed;
+    long long clear_since, retry_at, stop_at, heard;
+    unsigned long long full_free;
     conv_view_t view;
 } CV = { .maybe = 1, .paced = -1 };
+
+static unsigned long long card_free(void)
+{
+    struct statvfs v;
+    return statvfs(TG_PATH_SD_ANALOG_DIR, &v) == 0 ? (unsigned long long)v.f_bavail * v.f_frsize : 0;
+}
+
+/* The converter says something at least every second while it works; silence means a hang inside DJI's code */
+static int convert_silent(long long now)
+{
+    return CV.pid > 0 && CV.killed == KILLED_NOT && now - CV.heard > TG_LIMIT_ANALOG_CONVERT_SILENT_S * 1000LL;
+}
+
+/* Given up for now: runs that crashed, hung or failed in a row, or a full card whose free space has not changed */
+static int convert_held(unsigned long long free_now)
+{
+    const unsigned long long d = free_now > CV.full_free ? free_now - CV.full_free : CV.full_free - free_now;
+    return CV.abnormal >= TG_LIMIT_ANALOG_CONVERT_FAIL_MAX || (CV.full_free && d < 16ull << 20);
+}
+
+/* Paced while a picture is viewed; with analog off only once the bench has shown that unpaced is safe */
+static int convert_paced(int viewing) { return viewing || !TG_LIMIT_ANALOG_CONVERT_FAST_OFF; }
 
 void convert_hold(void)
 {
@@ -539,6 +567,9 @@ static void convert_line(const char *l)
     case 'x':
         CV.code = atoi(l + 2);
         break;
+    case 'g':
+        CV.given_up = atoi(l + 2);
+        break;
     }
 }
 
@@ -548,13 +579,24 @@ static void convert_gone(long long now)
     close(g_conv_fd);
     g_conv_fd = -1;
     pthread_mutex_unlock(&g_conv_lock);
+    /* a kill this UI asked for to stop it counts as stopped; a kill for silence as a failed run */
+    const int code = CV.killed == KILLED_STOP ? 3 : CV.killed == KILLED_SILENT ? 4 : CV.code;
+    const int silent = CV.killed == KILLED_SILENT;
     CV.pid = 0;
     CV.stop_at = 0;
-    if (CV.code == 0) { CV.maybe = 0; CV.view.state = CV_NONE; return; }
-    if (CV.code == 3) { CV.view.state = CV_WAIT; return; }
+    CV.killed = KILLED_NOT;
+    CV.abnormal = code == 0 || code == 3 ? 0 : CV.abnormal + 1;
+    if (code == 0) {
+        CV.maybe = 0;
+        CV.view = (conv_view_t){ .state = CV.given_up ? CV_FAILED : CV_NONE, .failed = (unsigned)CV.given_up };
+        return;
+    }
+    if (code == 3) { CV.view.state = CV_WAIT; return; }
     CV.retry_at = now + TG_LIMIT_ANALOG_CONVERT_RETRY_S * 1000LL;
     CV.view.state = CV.full ? CV_FULL : CV_FAILED;
-    TG_LOG(H, TG_WARN, "converter: %s (exit %d)", CV.full ? "card full" : CV.encoder ? "no encoder" : "a take failed", CV.code);
+    CV.full_free = CV.full ? card_free() : 0;
+    TG_LOG(H, TG_WARN, "converter: %s (exit %d, %d in a row)", silent ? "silent, killed" : CV.full ? "card full" : CV.encoder ? "no encoder" : "a take failed",
+           code, CV.abnormal);
 }
 
 static void convert_read(long long now)
@@ -565,6 +607,7 @@ static void convert_read(long long now)
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (n <= 0) { convert_gone(now); return; }
         b[n] = 0;
+        CV.heard = now;
         convert_line(b);
     }
 }
@@ -618,29 +661,40 @@ static void convert_step(void)
     const int card = stat(TG_PATH_SD_ANALOG_DIR, &st) == 0 && S_ISDIR(st.st_mode);
     const int quiet = record_quiet(), flying = stock_ui_flying(), blocked = !quiet || flying || !card;
     if (!quiet || (card && !CV.card)) CV.maybe = 1;
+    if (!quiet) { CV.abnormal = 0; CV.full_free = 0; }        /* a new take: try again */
     CV.card = card;
     const long long hold = atomic_load(&g_conv_hold);
     if (blocked) CV.clear_since = now;
     if (hold > CV.clear_since) CV.clear_since = hold;
     if (g_conv_fd >= 0) convert_read(now);
     const int running = g_conv_fd >= 0;
-    CV.view.why = !quiet ? "recording" : flying ? "O4 armed" : "no card";
-    if (running && !blocked && CV.paced != service_runs()) {
-        CV.paced = service_runs();
-        convert_send(CV.paced ? 'P' : 'U');
+    CV.view.why = !quiet ? "recording" : flying ? "O4 armed" : !card ? "no card" : NULL;
+    if (running && convert_silent(now)) {
+        TG_LOG(H, TG_WARN, "converter: nothing heard for %d s, killed", TG_LIMIT_ANALOG_CONVERT_SILENT_S);
+        CV.killed = KILLED_SILENT;
+        kill((pid_t)CV.pid, SIGKILL);
+    }
+    const int paced = convert_paced(service_runs());
+    if (running && !blocked && CV.paced != paced) {
+        CV.paced = paced;
+        convert_send(paced ? 'P' : 'U');
     }
     char keep[4];
-    switch (convert_decide(running, CV.maybe, blocked, now, CV.clear_since, CV.retry_at)) {
+    switch (convert_decide(running, CV.maybe, convert_held(CV.full_free ? card_free() : 0), blocked, now, CV.clear_since, CV.retry_at)) {
     case C_START:
         CV.code = 4;
-        CV.full = CV.encoder = 0;
+        CV.heard = now;
+        CV.full = CV.encoder = CV.given_up = 0;
         CV.paced = -1;
         CV.view = (conv_view_t){ .state = CV.view.state == CV_WAIT ? CV_WAIT : CV_NONE, .percent = 0 };
         if (convert_start(!H || H->cfg_get(NULL, "keep_raw", keep, sizeof keep) <= 0 || strcmp(keep, "0")) == 0)
             TG_LOG(H, TG_INFO, "converter started");
         break;
     case C_STOP:
-        if (CV.stop_at && now - CV.stop_at > TG_LIMIT_ANALOG_REC_AVC_STOP_MS && CV.pid > 0) kill((pid_t)CV.pid, SIGKILL);
+        if (CV.stop_at && now - CV.stop_at > TG_LIMIT_ANALOG_REC_AVC_STOP_MS && CV.pid > 0 && CV.killed == KILLED_NOT) {
+            CV.killed = KILLED_STOP;
+            kill((pid_t)CV.pid, SIGKILL);
+        }
         if (!CV.stop_at) { convert_send('S'); CV.stop_at = now; }
         break;
     case C_NOTHING:
@@ -787,6 +841,11 @@ int test_set_mode(const char *path, const char *value) { return conf_set_mode(pa
 void test_tune_cmd(char *out, size_t n, const char *conf) { econf_t c; conf_load(&c, conf); tune_cmd(out, n, &c); }
 int test_home(char *out, size_t n, const char *conf, const char *status, int running, int coming, int flying, int failed) { return home_text(out, n, 7, conf, status, running, coming, flying, failed, NULL); }
 int test_home_conv(char *out, size_t n, const char *status, const conv_view_t *cv) { return home_text(out, n, 7, "", status, 1, 0, 0, 0, cv); }
-conv_act_t test_convert(int running, int maybe, int blocked, long long now, long long clear, long long retry) { return convert_decide(running, maybe, blocked, now, clear, retry); }
+conv_act_t test_convert(int running, int maybe, int blocked, long long now, long long clear, long long retry) { return convert_decide(running, maybe, 0, blocked, now, clear, retry); }
+conv_act_t test_convert_held(int held) { return convert_decide(0, 1, held, 0, 10000, 0, 0); }
+void test_convert_gone(int code, int killed) { CV.code = code; CV.killed = killed; g_conv_fd = -1; convert_gone(0); }
+int test_convert_silent(long pid, long long heard, long long now) { CV.pid = pid; CV.heard = heard; CV.killed = KILLED_NOT; return convert_silent(now); }
+int test_convert_paced(int viewing) { return convert_paced(viewing); }
+int test_convert_full(unsigned long long full_free, unsigned long long free_now) { CV.full_free = full_free; return convert_held(free_now); }
 void test_convert_line(const char *l) { convert_line(l); }
 #endif
