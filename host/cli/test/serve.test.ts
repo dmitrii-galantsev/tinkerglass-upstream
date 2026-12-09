@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Device } from "../../core/src/device.ts";
+import { serveNetwork, stopServing } from "../src/serve.ts";
+
+/** Goggles that take a launch request at once and then behave as `after` says. */
+function fake(opts: { log: { id: string; text: string }; status?: boolean; after: (line: string, state: { log: { id: string; text: string }; status: boolean }) => void }) {
+  const state = { log: opts.log, status: opts.status ?? false };
+  const requests: string[] = [];
+  const dev: Device = {
+    label: "fake",
+    async sh(cmd) {
+      if (cmd.startsWith("printf")) {
+        const line = /printf '%s\\n' '(.*)' > /.exec(cmd)![1];
+        requests.push(line);
+        opts.after(line, state);
+        return { out: "", code: 0 };
+      }
+      if (cmd.includes("/menu/launch-host-")) return { out: "", code: 1 };
+      if (cmd.startsWith("set -- $(ls -i")) return { out: `${state.log.id}\n${state.log.text}`, code: 0 };
+      if (cmd.includes("/status")) return { out: "", code: state.status ? 0 : 1 };
+      throw new Error(`unexpected command: ${cmd}`);
+    },
+    async push() {},
+    async pull() { return new Uint8Array(); },
+  };
+  return { dev, requests };
+}
+
+const old = { id: "10", text: "5 not serving: stale\n" };
+
+test("--serve asks for the network and reports where the new bridge listens, ignoring the old log", async () => {
+  const { dev, requests } = fake({ log: old, after: (_l, s) => { s.log = { id: "11", text: "1 mode network (asked)\n2 listening on 192.168.4.1 TCP 47800\n" }; } });
+  assert.match(await serveNetwork(dev, () => {}, 2000), /192\.168\.4\.1:47800/);
+  assert.deepEqual(requests, ["screencast --network"]);
+});
+
+test("--serve throws the bridge's reason when the network has no link", async () => {
+  const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "12", text: "1 not serving: the network mod has no link to give (switch Network on)\n" }; } });
+  await assert.rejects(serveNetwork(dev, () => {}, 2000), /the network mod has no link to give/);
+});
+
+test("--serve does not take an old bridge's log for the answer and times out with the tail", async () => {
+  const { dev } = fake({ log: { id: "10", text: "5 listening on 10.0.0.1 TCP 1\n" }, after: () => {} });
+  await assert.rejects(serveNetwork(dev, () => {}, 600), /did not start listening/);
+});
+
+test("--serve refuses a bridge that chose USB (one that predates --network)", async () => {
+  const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "13", text: "1 mode usb (asked)\n" }; } });
+  await assert.rejects(serveNetwork(dev, () => {}, 2000), /does not know --network/);
+});
+
+test("--stop waits for the bridge to go, and says so when none ran", async () => {
+  const running = fake({ log: old, status: true, after: (l, s) => { if (l === "screencast --stop") setTimeout(() => { s.status = false; }, 300); } });
+  assert.equal(await stopServing(running.dev, 3000), true);
+  assert.deepEqual(running.requests, ["screencast --stop"]);
+  const none = fake({ log: old, after: () => {} });
+  assert.equal(await stopServing(none.dev, 3000), false);
+  const stuck = fake({ log: old, status: true, after: () => {} });
+  await assert.rejects(stopServing(stuck.dev, 500), /did not stop/);
+});
+
+test("tg screencast --serve and --stop take only --serial, and not both", async () => {
+  await import("../src/commands.ts");
+  const { commands } = await import("../src/registry.ts");
+  const run = (flags: Record<string, string | true>, pos: string[] = []) =>
+    commands.screencast!.run({ cmd: "screencast", pos, flags: new Map(Object.entries(flags)), json: false }, () => {});
+  await assert.rejects(run({ serve: true, stop: true }), /not both/);
+  await assert.rejects(run({ serve: true, discover: true }), /--serve takes only --serial \(got --discover\)/);
+  await assert.rejects(run({ stop: true, out: "x" }), /--stop takes only --serial/);
+  await assert.rejects(run({ serve: "yes" }), /takes no value/);
+  await assert.rejects(run({ serve: true }, ["x"]), /unexpected screencast argument: x/);
+});

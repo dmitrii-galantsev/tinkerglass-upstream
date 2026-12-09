@@ -3,7 +3,7 @@
   // one primary action. "Try" (until the goggles restart) is the secondary one, except on
   // PR previews, where it comes first.
   import { app, localModIds } from "#web/app.svelte.ts";
-  import { isCore, isExperimental, modMaturity, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
+  import { isCore, isExperimental, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
@@ -15,6 +15,22 @@
     (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (app.devMode || !isExperimental(m.manifest))),
   );
   let chosen = $state<string[]>(app.selection());
+  /** What the chosen mods require (the install adds it whatever its box says): id → the name of a mod that needs it */
+  const required = $derived.by(() => {
+    const byId = new Map((app.bundle?.meta.mods ?? []).map((m) => [m.manifest.id, m.manifest]));
+    const out = new Map<string, string>();
+    const add = (m: Manifest | undefined) => {
+      for (const r of m ? requiredIds(m) : []) if (!isCore(r) && !out.has(r)) { out.set(r, m!.name); add(byId.get(r)); }
+    };
+    for (const id of chosen) add(byId.get(id));
+    return out;
+  });
+  /** What the install adds, counted from the whole bundle: a chosen experimental mod stays chosen with Developer mode off */
+  const picked = $derived(
+    (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (chosen.includes(m.manifest.id) || required.has(m.manifest.id))),
+  );
+  const selected = $derived(picked.length);
+  const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
   let localMode = $state(true);
@@ -23,7 +39,7 @@
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
   }
-  const go = (ram: boolean) => app.install(chosen, { ram });
+  const go = (ram: boolean) => app.install([...new Set([...chosen, ...required.keys()])], { ram });
 </script>
 
 {#if localModIds.length}
@@ -77,16 +93,18 @@
     <ul class="mods" aria-label="Mods">
       {#each mods as m (m.manifest.id)}
         {@const x = m.manifest}
-        {@const on = chosen.includes(x.id)}
+        {@const needed = required.get(x.id)}
+        {@const on = chosen.includes(x.id) || !!needed}
         <li>
           <label class="mod" class:on>
-            <input type="checkbox" checked={on} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
+            <input type="checkbox" checked={on} disabled={!!needed} onchange={(e) => toggle(x.id, e.currentTarget.checked)} />
             <span class="mico"><Icon name={icon(x)} size={22} /></span>
             <span class="body">
               <span class="name"><strong>{x.name}</strong>
                 {#if x.default}<span class="pill accent">Recommended</span>{/if}
                 {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
               <span class="muted small">{x.summary}</span>
+              {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
               {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, device.platform, app.fw.version))}
                 <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}.</span>
               {:else if x.schema === 2 && x.firmware && app.fw?.status === "supported" && app.fw.version && !x.firmware.includes(app.fw.version)}
@@ -99,6 +117,13 @@
       {/each}
     </ul>
 
+    {#if hidden}
+      <p class="muted small" data-testid="hidden-selection">
+        {hidden} chosen experimental mod{hidden === 1 ? " is" : "s are"} not listed while Developer mode is off, and
+        {hidden === 1 ? "is" : "are"} installed with the rest.
+      </p>
+    {/if}
+
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
     {#if !app.legacy?.running}
     <div class="row actions">
@@ -107,14 +132,14 @@
         <button class="big" onclick={() => go(false)} disabled={blocked}>Install</button>
       {:else}
         <button class="primary big" onclick={() => go(false)} disabled={blocked}>
-          <Icon name="download" /> {reinstall ? `Install ${chosen.length} mod${chosen.length === 1 ? "" : "s"}` : "Install"}
+          <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
         </button>
         <!-- not when installed: a try would hide the installed mods until the next restart -->
         {#if !reinstall}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
       {/if}
     </div>
     {/if}
-    <p class="small muted">{chosen.length} of {mods.length} selected. The display and menu services come with every install.</p>
+    <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>
   </div>
 
   {#if app.lines.length}

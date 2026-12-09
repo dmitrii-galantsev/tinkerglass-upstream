@@ -26,6 +26,7 @@ export interface ConfigField {
   step?: number;
   unit?: string;          // int: shown after the value, e.g. "%"
   live?: boolean;         // the mod picks up a change by itself: saving needs no UI reload
+  secret?: boolean;       // string: a password; tg config and the app's form hide it
   help?: string;
 }
 
@@ -42,7 +43,7 @@ export interface BuildUnit {
   libs?: string[];        // -l<lib>
   cflags?: string[];
   include?: string[];     // -I directories relative to the mod directory
-  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
+  use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
 export interface BuildProto {
@@ -67,7 +68,7 @@ export interface HomeDecl {
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui", "nanopb"] as const;
+export const SDK_LIBS = ["ui", "nanopb", "usbvideo"] as const;
 
 export interface ModAuthor {
   name: string;
@@ -141,6 +142,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
   }
   const bins = Object.keys(x.build?.bins ?? {});
+  // the preload is built without them: the libraries start threads, own the screen or the USB interface, all wrong inside the stock UI
+  if (x.build?.preload?.use?.length) fail("build.preload cannot use SDK libraries (they are for build.bins)");
   if (x.build?.protos !== undefined) {
     if (x.build.protos.some((proto) => {
       const name = proto.proto.split("/").pop()!;
@@ -167,6 +170,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
     const text = /^[^\t\r\n|\0]{1,60}$/;
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
+    if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
     if (f.type === "enum") {
       for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
@@ -211,6 +215,9 @@ export const supportsFirmware = (manifest: Manifest, platform: string, version: 
     ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
+/** The ids a mod requires, either schema. */
+export const requiredIds = (manifest: Manifest): string[] =>
+  Array.isArray(manifest.requires) ? manifest.requires : Object.keys(manifest.requires ?? {});
 export const authorNames = (manifest: Manifest) =>
   (manifest.authors ?? []).map((author) => typeof author === "string" ? author : author.name);
 
@@ -232,6 +239,16 @@ export function preloadPath(id: string): string {
 /** Whether saving these keys needs a UI reload (a restart of the mods): yes unless all are live. */
 export function needsReload(m: Manifest, keys: string[]): boolean {
   return keys.some((k) => !m.config?.[k]?.live);
+}
+
+/** The keys of values to hide unless the user asks for secrets. The values come from the installed
+ *  version, which this manifest (the local checkout's) may not match and the goggles do not describe:
+ *  only a key this manifest declares, and not as secret, is shown. */
+export function hiddenSettings(m: Manifest | undefined, values: Record<string, unknown>): string[] {
+  return Object.keys(values).filter((k) => {
+    const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
+    return !f || f.secret === true;
+  });
 }
 
 /** Serialize config values as the device-side key=value file. */

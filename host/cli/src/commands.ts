@@ -18,21 +18,39 @@ import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../../co
 import { readLocalModRelease } from "../../core/src/mod-compose.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
 import { defaultSelection, fitsRamInstall } from "../../core/src/plan.ts";
+import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
-import { build, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
+import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { DEV, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
+import { screencast } from "./screencast.ts";
+import { serveNetwork, stopServing } from "./serve.ts";
+import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
+import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader } from "./mod-reader.ts";
 import { enablePlan } from "../../core/src/duml.ts";
 
-const serial = (a: Args) => (typeof a.flags.get("serial") === "string" ? String(a.flags.get("serial")) : undefined);
+/** `--serial S` (with a space) parses as a bare flag and a positional: refused, or the command would act on
+ *  whichever goggles are connected */
+const serial = (a: Args) => {
+  const s = a.flags.get("serial");
+  if (s === undefined) return undefined;
+  if (typeof s !== "string" || !s) throw new Error("--serial needs a value: --serial=SERIAL");
+  return s;
+};
+/** A bare switch such as --show-secrets; `--show-secrets=false` is refused, not taken as yes */
+const shows = (a: Args, k: string) => {
+  const v = a.flags.get(k);
+  if (typeof v === "string") throw new Error(`--${k} takes no value`);
+  return v === true;
+};
 const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
 /** Progress lines, each with the seconds since the command started (where the time goes). */
 const T0 = Date.now();
@@ -261,10 +279,12 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
     note("bridge and kernel lines left out: the goggles' uptime is not readable");
     return out.sort((x, y) => x.t - y.t);
   }
-  const bridge = await dev.sh(`tail -n ${lines} ${shq(devPath("run", "pcdisplay/bridge.log"))} 2>/dev/null`);
-  for (const l of bridge.out.split("\n")) {
-    const m = /^(\d+) (.*)$/.exec(l);
-    if (m) { const t = boot + Number(m[1]); out.push({ t, line: `${iso(t)} B bridge ${m[2]}` }); }
+  for (const [mod, tag] of [["pcdisplay", "bridge"], ["screencast", "screencast"]]) {
+    const bridge = await dev.sh(`tail -n ${lines} ${shq(devPath("run", `${mod}/bridge.log`))} 2>/dev/null`);
+    for (const l of bridge.out.split("\n")) {
+      const m = /^(\d+) (.*)$/.exec(l);
+      if (m) { const t = boot + Number(m[1]); out.push({ t, line: `${iso(t)} B ${tag} ${m[2]}` }); }
+    }
   }
   // periodic chatter of the radio, the DSPs, the clock and /blackbox, at every few seconds
   const noise = "WCN BASE: info: (tx|rx):|\\[DSPF\\]: dsp:[0-9] monitor thread|\\(sys_time_record\\)|\\(spc_manager\\) INFO, path";
@@ -280,7 +300,7 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
 }
 
 register("logs", {
-  summary: "the goggles' tinkerglass log (-f: follow; --mod=<id>: one module; --since=90s|5m|session|<date>; --grep=<regex>; --all: one timeline with the bridge (B) and kernel (K) logs, in wall time; --bridge: PC Display bridge log alone; --report=file.json: every log, whole, as the app's report)",
+  summary: "the goggles' tinkerglass log (-f: follow; --mod=<id>: one module; --since=90s|5m|session|<date>; --grep=<regex>; --all: one timeline with the PC Display and Screen Cast bridge (B) and kernel (K) logs, in wall time; --bridge: PC Display bridge log alone; --report=file.json: every log, whole, as the app's report)",
   usage: "tg logs [-f|--follow] [--mod=<id>] [--lines=N] [--since=90s|5m|session|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
@@ -568,25 +588,53 @@ register("start", {
   },
 });
 
+/** Show a mod's settings, or change some through the goggles' one writer (`tgd config set`:
+ *  checked against the installed schema); a change that is not live reloads the session. */
+async function config(a: Args, out: Out, mod: string, values: Record<string, string>) {
+  const dev = await connectDevice(serial(a));
+  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
+  const r = await setConfig(dev, mod, values);
+  if (r.reload) {
+    const s = await reloadSession(dev, { log: progress(a, out) });
+    if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
+  }
+  return r;
+}
+
+/** This checkout's manifest of a mod; undefined (everything hidden) when the checkout cannot say. */
+function localManifest(mod: string): Manifest | undefined {
+  try { return discoverMods(ROOT).find((m) => m.manifest.id === mod)?.manifest; }
+  catch { return undefined; }   // a broken mod.json elsewhere must not fail a change already made
+}
+
 register("config", {
-  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods)",
-  usage: "tg config <mod> [key=value ...]",
+  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods); passwords, and settings this checkout's mod.json does not declare, show only with --show-secrets",
+  usage: "tg config <mod> [key=value ...] [--show-secrets]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
     if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
-    const dev = await connectDevice(serial(a));
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
       if (i < 1) throw new Error(`expected key=value, got ${s}`);
       values[s.slice(0, i)] = s.slice(i + 1);
     }
-    const r = sets.length ? await setConfig(dev, mod, values) : { config: await getConfig(dev, mod), reload: false };
-    if (r.reload) {
-      const s = await reloadSession(dev, { log: progress(a, out) });
-      if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
+    const showAll = shows(a, "show-secrets");
+    if (mod === "network") {
+      const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
+      if (values.channel_5g === "off") delete values.channel_5g;
+      Object.assign(values, toConfig(networkChanges(new Map(enums))));
     }
-    out(Object.entries(r.config).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: r.config, reload: r.reload });
+    const r = await config(a, out, mod, values);
+    const manifest = localManifest(mod);
+    const hidden = showAll ? [] : hiddenSettings(manifest, r.config);
+    const shown = Object.fromEntries(Object.entries(r.config).filter(([k]) => !hidden.includes(k)));
+    const text = Object.entries(r.config).map(([k, v]) => {
+      if (!hidden.includes(k)) return `${k}=${v}`;
+      const unknown = !(manifest?.config && Object.hasOwn(manifest.config, k));
+      return `${k}=(hidden: ${unknown ? "not in this checkout's mod.json; " : ""}--show-secrets shows it)`;
+    });
+    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload });
     return 0;
   },
 });
@@ -709,10 +757,92 @@ register("doctor", {
   },
 });
 
+register("network", {
+  summary: "show or change the Network mod's hotspot or join settings; passwords show only with --show-psk. the More → Tinkerglass → Apps → Network switch turns the link on and off; More → Tinkerglass → Apps → Screen Cast streams over it while it is up (tg screencast --discover)",
+  usage: NETWORK_USAGE,
+  run: async (a, out) => {
+    const show = shows(a, "show-psk");
+    const r = await config(a, out, "network", toConfig(networkChanges(a.flags, a.pos)));
+    const n = installedNetwork(r.config);
+    out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
+    return 0;
+  },
+});
+
+register("screencast", {
+  summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network)",
+  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]\n       tg screencast --serve [--serial=S]   start the goggles' bridge on the Network link (needs it up; no USB fallback), then watch with --discover\n       tg screencast --stop [--serial=S]    stop the running bridge",
+  run: (a, out) => stdoutErrors(a, async () => {
+    if (a.flags.has("serve") || a.flags.has("stop")) {
+      const serve = shows(a, "serve"), stop = shows(a, "stop");
+      if (serve === stop) throw new Error(serve ? "use --serve or --stop, not both" : "--serve and --stop take no value");
+      const which = serve ? "serve" : "stop";
+      for (const k of a.flags.keys()) if (!["serve", "stop", "serial", "json"].includes(k)) throw new Error(`--${which} takes only --serial (got --${k})`);
+      if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
+      const dev = await connectDevice(serial(a));
+      if (which === "serve") {
+        const line = await serveNetwork(dev, progress(a, out));
+        out(line, { ok: true, serving: true });
+      } else {
+        const was = await stopServing(dev);
+        out(was ? "stopped the Screen Cast bridge" : "no Screen Cast bridge was running", { ok: true, stopped: was });
+      }
+      return 0;
+    }
+    // a flag that takes a value must have one: `--fps` alone is an error, not the default
+    for (const k of ["source", "scale", "fps", "out", "serial"])
+      if (a.flags.has(k) && typeof a.flags.get(k) !== "string") throw new Error(`--${k} needs a value (--${k}=…)`);
+    const num = (k: string, ok: (n: number) => boolean, what: string) => {
+      const v = flagStr(a, k);
+      if (v === undefined) return undefined;
+      const n = Number(v);
+      if (!Number.isInteger(n) || !ok(n)) throw new Error(`--${k} must be ${what}`);
+      return n;
+    };
+    const scale = num("scale", (n) => device.limits.screencap_scales.includes(n), device.limits.screencap_scales.join(", ")) as 1 | 2 | 4 | undefined;
+    const fps = num("fps", (n) => n >= 1 && n <= device.limits.screencast_fps_max, `1..${device.limits.screencast_fps_max}`);
+    // the liveview unless a drone option (size, rate) asks for the drone's picture
+    const source = flagStr(a, "source") ?? (scale !== undefined || fps !== undefined ? "drone" : "liveview");
+    if (source !== "liveview" && source !== "drone") throw new Error("--source must be liveview or drone");
+    if (source === "liveview" && (scale !== undefined || fps !== undefined))
+      throw new Error("--source=liveview is H.264 at the size and rate the goggles encode it: no --scale or --fps");
+    const format = source === "drone" ? "nv12" : "h264";
+    const host = flagStr(a, "host");
+    const discover = a.flags.has("discover");
+    if (a.flags.has("host") && !host) throw new Error("--host needs HOST or HOST:PORT");
+    if (host && discover) throw new Error("use --host or --discover, not both");
+    const discoveryPort = num("discovery-port", (n) => n >= 1 && n <= 65535, "a port (1..65535)");
+    if (a.flags.has("discovery-port") && (discoveryPort === undefined || !discover)) throw new Error("--discovery-port=PORT goes with --discover");
+    const networked = !!host || discover;
+    if (networked && serial(a)) throw new Error("--serial selects a USB device; use it without --host or --discover");
+    if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
+    if (networked && format === "nv12" && scale !== undefined && scale !== 4) throw new Error("NV12 over the network needs --scale=4");
+    const castScale = networked && format === "nv12" ? 4 : scale;
+    const tcp = a.flags.get("tcp");
+    const port = typeof tcp === "string" ? num("tcp", (n) => n >= 1 && n <= 65535, "a port (1..65535)") : undefined;
+    const file = flagStr(a, "out");
+    const sink = tcp !== undefined ? "tcp" : file ? "file" : a.flags.has("stdout") ? "stdout" : "ffplay";
+    // with --stdout the frames own stdout: say everything else on stderr
+    const log = sink === "stdout" ? (s: string) => void process.stderr.write(`${s}\n`) : progress(a, out);
+    const why = await screencast({ want: { format, scale: castScale, fps }, sink, file, port, serial: serial(a), host, discover, discoveryPort, log });
+    if (sink === "stdout") log(`screen cast ended: ${why}`);
+    else out(`screen cast ended: ${why}`, { ok: true, ended: why });
+    return 0;
+  }),
+});
+
+/** With --stdout the frames own stdout: errors (bad flags, no goggles, a broken sink) go to stderr. */
+async function stdoutErrors(a: Args, run: () => Promise<number>): Promise<number> {
+  if (!a.flags.has("stdout") || a.flags.has("tcp") || flagStr(a, "out")) return run();
+  try { return await run(); }
+  catch (e) { process.stderr.write(`error: ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
+}
+
 register("adb", {
   summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky)",
-  usage: "tg adb [--scan] [--yes]",
+  usage: "tg adb [--serial=S] [--scan] [--yes]",
   run: async (a, out) => {
+    const ser = serial(a) ?? process.env.ANDROID_SERIAL;
     let usbMod: UsbModule;
     try {
       usbMod = (await import("usb")) as unknown as UsbModule;
@@ -722,10 +852,11 @@ register("adb", {
     const { enableAdb } = await import("../../core/src/usb.ts");
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
     const devs = await usb.getDevices();
-    // DJI's VID is shared: the goggles and an air unit can be on the bus at the same
-    // time, and the air unit usually enumerates first. Prefer the goggles by name.
     const dji = devs.filter((x) => x.vendorId === device.usb.vid);
-    const d = dji.find((x) => /goggle/i.test(x.productName ?? "")) ?? dji[0];
+    const matches = ser ? dji.filter((x) => x.serialNumber === ser) : dji;
+    if (ser && !matches.length) throw new Error("no DJI USB device matches the requested serial; no device was switched");
+    if (ser && matches.length > 1) throw new Error("several DJI USB devices match the requested serial; no device was switched");
+    const d = matches.find((x) => /goggle/i.test(x.productName ?? "")) ?? matches[0];
     if (!d) throw new Error(unopenedReason(usbMod));
     const r = await enableAdb(usb, {
       log: progress(a, out),
@@ -740,7 +871,7 @@ register("adb", {
     // wait until the goggles are back in ADB mode
     let up = false, last: Error | null = null;
     for (let i = 0; i < 20 && !up; i++) {
-      try { await connectDevice(serial(a)); up = true; } catch (e) { last = e as Error; await sleep(1000); }
+      try { await connectDevice(ser); up = true; } catch (e) { last = e as Error; await sleep(1000); }
     }
     if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
     out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...r });

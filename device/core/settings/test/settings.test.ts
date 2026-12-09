@@ -78,6 +78,21 @@ const reload = (r: string) => existsSync(join(r, "data/tinkerglass/run/reload.re
 const RAIL = "DOWN,DOWN,OK";        // Home -> Mod settings
 const SYSTEM = "DOWN,DOWN,DOWN,DOWN,OK"; // Home -> System
 
+test("the goggles' 5 GHz switch reads legacy off before saving the next press", () => {
+  const network = validateManifest({ ...background, id: "network", config: {
+    hotspot_5g: {type: "bool", label: "5 GHz hotspot", default: true, live: true},
+    channel_5g: {type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true},
+  } });
+  const r = root(undefined, bundle(network));
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
+  run(r, `${RAIL},OK,RIGHT,BACK,BACK`);
+  assert.equal(conf(r, "network"), "channel_5g=off\nhotspot_5g=1\n");
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
+  run(r, `${RAIL},OK,DOWN,RIGHT,BACK,BACK`);
+  assert.match(conf(r, "network"), /^channel_5g=48$/m);
+  assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
+});
+
 test("schema lines come from mod.json config (strings too, for the readers; the screen skips them)", () => {
   const named = validateManifest({
     schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },

@@ -367,6 +367,10 @@ device-native mod code runs with device privileges.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
+- `string` settings are text fields in the app (the goggles' settings app leaves them out); with
+  `"secret": true` (a password) the app's field is a password field and `tg config` hides the
+  value unless `--show-secrets`. That only masks it: the config file holds it in plain text,
+  mode 0644, readable by any process on the goggles (and over ADB).
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
@@ -382,6 +386,9 @@ device-native mod code runs with device privileges.
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
+- Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
+  interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
+  `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu shows only the core entries (Tinkerglass, and entries a preload adds with the
   menu service); the mods' `menu` entries are in the Tinkerglass console's Apps category, by
@@ -396,7 +403,9 @@ device-native mod code runs with device privileges.
   `tg` or the app).
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
   without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
-  `TG_RUN_ROOT` set.
+  `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
+  menu, or a row in the console's Apps), `request` for any other launch request (`tg dev open`, the
+  control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
 
 ## A mod's own contract
 
