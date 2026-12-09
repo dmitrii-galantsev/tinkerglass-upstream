@@ -49,9 +49,12 @@ static void *hub_thread(void *arg) {
             tg_hub_welcome w;
             int st, ver = 0;
             fd = tg_hub_open_v("pcdisplay", &w, &st, &ver);
-            if (fd >= 0 && (st = tg_hub_subscribe(fd, TG_HUB_TOPIC_IMU)) != TG_HUB_OK) {
-                tg_hub_close(fd);
-                fd = -1;
+            if (fd >= 0) {
+                st = tg_hub_subscribe(fd, TG_HUB_TOPIC_IMU);
+                if (st != TG_HUB_OK) {
+                    tg_hub_close(fd);
+                    fd = -1;
+                }
             }
             if (fd < 0) {
                 if (!warned++) {
@@ -116,6 +119,7 @@ int headtrack_stop_cli(void) {
     root = getenv("TG_ROOT") ? getenv("TG_ROOT") : "";
 #endif
     snprintf(hub, sizeof hub, "%s%s/%s", root, TG_PATH_CURRENT, TG_FILE_HUB);
+    unsetenv("LD_PRELOAD"); /* the hub must not load the mods meant for dji_glasses */
     execl(hub, "tinkerglass_hub", "-Z", (char *)NULL);
     fprintf(stderr, "[tinkerglass] MCU attitude: no tinkerglass hub at %s (%s); this bridge never starts the stream\n",
             hub, strerror(errno));

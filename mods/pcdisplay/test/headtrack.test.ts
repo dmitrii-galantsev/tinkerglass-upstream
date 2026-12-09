@@ -2,7 +2,7 @@
 // device/core/hub/mcu_fake.c) and a TCP client standing in for the PC.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../host/testing.ts";
@@ -95,7 +95,7 @@ async function pc(port: number) {
       if (m.type === "log") state.logs.push(m.line);
     }
   });
-  const headtrack = (on: boolean) => sock!.write(encode.control(CONTROL.HEADTRACK, on));
+  const headtrack = (on: boolean) => sock.write(encode.control(CONTROL.HEADTRACK, on));
   return { sock, state, headtrack };
 }
 
@@ -144,6 +144,15 @@ test(
     hub.kill("SIGTERM");
   },
 );
+
+test("the hub stopper exec drops LD_PRELOAD", () => {
+  const r = makeRoot();
+  const hub = join(r.dir, "vendor/tinkerglass/current/core/bin/tinkerglass_hub");
+  rmSync(hub);
+  writeFileSync(hub, '#!/bin/sh\ntest "$1" = -Z && test -z "${LD_PRELOAD+x}"\n', { mode: 0o755 });
+  const child = spawnSync(BRIDGE, ["-Z"], { env: { ...r.env, LD_PRELOAD: "" }, encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+});
 
 test("without a hub: no head tracking, nothing sent, and -Z says why", { timeout: 60_000 }, async () => {
   const r = makeRoot();
