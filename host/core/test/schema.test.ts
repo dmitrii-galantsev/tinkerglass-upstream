@@ -32,6 +32,9 @@ test("schema rejects malformed manifest fields while preserving semantic checks"
   assert.doesNotThrow(() => validateModSchema(manifest));
   for (const [patch, path] of [
     [{ build: { preload: { src: 1 } } }, /\/build\/preload\/src/],
+    [{ build: { ...manifest.build, images: { "radio.bin": { src: "a.c", ld: "a.ld", max: 0 } } } }, /\/build\/images\/radio.bin\/max/],
+    [{ build: { ...manifest.build, images: { "radio.bin": { src: "../a.c", ld: "a.ld", max: 1 } } } }, /\/build\/images\/radio.bin\/src/],
+    [{ build: { ...manifest.build, images: { "../radio": { src: "a.c", ld: "a.ld", max: 1 } } } }, /\/build\/images/],
     [{ config: { enabled: { type: "bool", label: "Enabled", default: 0 } } }, /\/config\/enabled\/default/],
     [{ links: { companions: [{ label: "site" }] } }, /\/links\/companions\/0/],
     [{ authors: [{ name: "A", website: "https://example.org/%zz" }] }, /\/authors\/0\/website/],
