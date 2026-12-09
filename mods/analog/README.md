@@ -66,16 +66,19 @@ The analog `service.log` ends each take with the fields written and dropped and 
 about half a second). The writer runs at nice -20 and sends each field to the card as it arrives: at nice 0 it
 waited for a core most of the time while a Screen Cast ran, and dropped up to 16 fields in 15 s.
 The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
-An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
+An interrupted or unpaired take keeps a standalone `TG_*.FLD` name in `TINKERGLASS/ANALOG` instead, and the text
+file names it there.
 
-With `Raw full rate` there is no MOV: the writer creates `TGA_nnnn.TG.FLD` and `TGA_nnnn.TG.TXT`, numbered after
-the largest `TGA_nnnn.*` on the card. `H.264 full rate` writes `TGA_nnnn.MP4` and `TGA_nnnn.TG.TXT`: the hardware
+With `Raw full rate` there is no MOV: the writer creates `TAKE-nnnn.TG.FLD` and `TAKE-nnnn.TG.TXT` in
+`TINKERGLASS/ANALOG` on the card (it makes the two folders), numbered after the largest `TAKE-nnnn.*` there.
+`H.264 full rate` writes `TAKE-nnnn.MP4` and `TAKE-nnnn.TG.TXT` there: the hardware
 AVC encoder gets a 640×480 NTSC or 640×576 PAL picture per field (lines interpolated, as `tg analog-export` scales
 both fields alike), with no goggles UI. Playback is
 4:3; a missing field lengthens the preceding picture. A setting change does not switch recorders in the middle of a
-take. When the encoder cannot start, the take records raw fields instead (`TGA_nnnn.TG.FLD`): DJI's message box and
-Home say so. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
-an MP4 of ours.
+take. When the encoder cannot start, the take records raw fields instead (`TAKE-nnnn.TG.FLD`): DJI's message box and
+Home say so. Our takes stay out of `DCIM` and have no DCF-shaped name (four characters and four digits): DJI's
+scanner counted our `TGA_nnnn` files in `DCIM/100MEDIA` and set its next clip number to 1. DJI's Album does not list
+our takes.
 
 While H.264 or raw is the selected recording, the picture keeps the last half second of fields and, for H.264, a
 process with the encoder already open waits for the press: a take begins with the first field after the press, and
