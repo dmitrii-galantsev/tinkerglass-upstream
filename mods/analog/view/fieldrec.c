@@ -35,6 +35,7 @@ static struct {
     int mhz;
     uint8_t *slots;
     unsigned head, tail, seq, dropped, peak, lines;
+    int fallback;
     uint64_t since;
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
@@ -67,6 +68,8 @@ static uint64_t micros(clockid_t clock) {
     clock_gettime(clock, &ts);
     return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
+
+int fieldrec_fallback(void) { return __atomic_load_n(&q.fallback, __ATOMIC_RELAXED); }
 
 int fieldrec_seconds(void) {
     pthread_mutex_lock(&q.lock);
@@ -251,9 +254,18 @@ static int start(struct take *t, int stale) {
     t->mono = t->synced = micros(CLOCK_MONOTONIC);
     if ((t->own ? own_file(t) : stock_file(t, stale)) < 0) return -1;
     uint8_t *slots = NULL;
-    if (t->avc) {
-        if (encoder(t, &slots) < 0) return -1;
-    } else {
+    /* an encoder that cannot start leaves the take to raw fields under the same number */
+    const int fallback = t->avc && encoder(t, &slots) < 0;
+    if (fallback) {
+        fprintf(stderr, "fields: %s: the encoder did not start, recording raw fields\n", t->name);
+        close(t->fd);
+        unlinkat(t->dir, t->name, 0);
+        t->avc = 0;
+        snprintf(t->name, sizeof t->name, "%.8s.TG.FLD", t->movie);
+        if ((t->fd = create(t->dir, t->name)) < 0) return -1;
+    }
+    __atomic_store_n(&q.fallback, fallback, __ATOMIC_RELAXED);
+    if (!t->avc) {
         fld_file_t h = { .version = FLD_VERSION, .width = FLD_W, .chroma_width = FLD_CHROMA_W,
                          .chroma_vsub = FLD_CHROMA_VSUB, .start_wall_us = t->wall, .start_mono_us = t->mono };
         memcpy(h.magic, FLD_MAGIC, sizeof h.magic);

@@ -33,6 +33,7 @@ int fieldrec_open(const char *ctl, const char *dir, const char *channel, int mhz
 void fieldrec_offer(const field_t *f, int clear);
 void fieldrec_close(void);
 int fieldrec_seconds(void);
+int fieldrec_fallback(void);    /* the take asked for H.264 records raw fields */
 #ifdef FIELD_REC_TEST
 typedef struct { int recording; unsigned written, dropped, ring_max; } fieldrec_stats_t;
 void fieldrec_stats(fieldrec_stats_t *s);

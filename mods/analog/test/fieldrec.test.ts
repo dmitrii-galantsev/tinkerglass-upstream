@@ -41,6 +41,7 @@ const SCENARIOS: [string, string][] = [
   ["djistop", "DJI's clip stops growing: the recording ends with it and its sidecar gets the end"],
   ["raw", "standalone raw takes the next TGA_ number, never one of DJI's, and needs no stock movie"],
   ["avc", "standalone MP4 owns its name, timer and end marker"],
+  ["fallback", "an encoder that cannot start: the take records raw fields under the same number and says so"],
   ["crash", "an encoder killed mid-take leaves the picture able to record again"],
   ["avc-backlog", "stopping drains every accepted field and reports those the ring rejected"],
 ];

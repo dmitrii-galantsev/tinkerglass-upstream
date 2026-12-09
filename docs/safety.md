@@ -49,7 +49,7 @@ prefix after encoder loss and a partial media write. **On Goggles 3, NTSC, 20 MH
 viewer (2026-12-09):** the H.264 mode made playable MP4s without a DJI MOV, but dropped 182 of 843 and 240 of 797
 fields. The largest holes came after field 32. Raw kept all 662 fields in its take. The on-screen timer stayed at
 00:00 for both standalone modes; it advanced for DJI. The SD indicator returned after recording stopped. DJI's
-next MOV reused our MP4's number rather than skipping it. DJI recording remains the default. Playback in the
+next MOV reused our MP4's number rather than skipping it. DJI recording was the default then. Playback in the
 goggles' Album, actual power loss and PAL recording have not been validated. **On Goggles 3, NTSC R2, live picture, 20 MHz,
 Wi-Fi joined, one network cast viewer (2026-12-09, later):** with `TGA_nnnn` names, the encoder opened before the
 writer takes fields and the MP4 written from its own thread, two H.264 takes kept every field (2130 and 1393
@@ -58,7 +58,8 @@ was removed afterwards). Live view held 29.8 fps on average in every
 mode (2 s samples down to 28.9, raw too; 29.85 without recording), the cast viewer 29.6 to 29.9 fps. The REC
 sign's time ticked with our own take (00:03 at 5 s, 00:09 at 10 s, from the first field) through
 `DeviceMiscLiveviewRecordTime_Push`, and the shortcut's red went at the stop. DJI's next MOV after our `TGA_`
-files was `DJI_1763`. Album, power loss and PAL still not validated.
+files was `DJI_1763`. Album, power loss and PAL still not validated. `H.264 full rate` is the default since; the raw fallback when the
+encoder cannot start is host-tested only.
 
 ## Recovery ladder
 

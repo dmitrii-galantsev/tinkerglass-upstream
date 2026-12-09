@@ -529,6 +529,7 @@ static void scenario_restart(void) {
 
 static void own_take(int avc, int broken) {
     char ctl[500], path[500], names[2][64];
+    const int mp4 = avc && !getenv("TG_FAKE_ENC_FAIL");
     mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
     mov("DJI_99999.MOV", 64, 20);
     mov("TGA_0006.TG.TXT", 8, 30); mov("tga_0007.mp4", 8, 30); mov("TGA_00099.MP4", 8, 30);
@@ -553,6 +554,7 @@ static void own_take(int avc, int broken) {
     if (broken) CHECK(wait_ms(stopped, 2500) == 0, "encoder failure did not end the take");
     if (!broken) {
         CHECK(recording() && fieldrec_seconds() >= 0, "no active take timer");
+        CHECK(fieldrec_fallback() == (avc && !mp4), "fallback reported %d", fieldrec_fallback());
         usleep(1000000);
         CHECK(fieldrec_seconds() >= 1, "timer did not advance");
     }
@@ -572,12 +574,15 @@ static void own_take(int avc, int broken) {
     CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
     path_of(path, sizeof path, "DJI_1761.TG.TXT");
     CHECK(access(path, F_OK) < 0, "an own take took a number of DJI's");
-    path_of(path, sizeof path, avc ? "TGA_0008.MP4" : "TGA_0008.TG.FLD");
+    path_of(path, sizeof path, mp4 ? "TGA_0008.MP4" : "TGA_0008.TG.FLD");
     struct stat st;
-    CHECK(stat(path, &st) == 0 && (avc ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
+    CHECK(stat(path, &st) == 0 && (mp4 ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
     path_of(path, sizeof path, "TGA_0008.TG.TXT");
     s = slurp(path, &n);
-    CHECK(s && strstr(s, avc ? "video=TGA_0008.MP4\n" : "fields=TGA_0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    path_of(path, sizeof path, "TGA_0008.MP4");
+    CHECK(mp4 || access(path, F_OK) < 0, "an MP4 the encoder never wrote is left");
+    path_of(path, sizeof path, "TGA_0008.TG.TXT");
+    CHECK(s && strstr(s, mp4 ? "video=TGA_0008.MP4\n" : "fields=TGA_0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
     free(s);
     if (broken) {
         put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
@@ -588,6 +593,7 @@ static void own_take(int avc, int broken) {
 
 static void scenario_raw(void) { own_take(0, 0); }
 static void scenario_avc(void) { own_take(1, 0); }
+static void scenario_fallback(void) { setenv("TG_FAKE_ENC_FAIL", "1", 1); own_take(1, 0); }
 static void scenario_crash(void) { setenv("TG_FAKE_ENC_CRASH", "45", 1); own_take(1, 1); }
 static void scenario_torn(void) { setenv("TG_FAKE_ENC_TORN", "1", 1); own_take(1, 1); }
 
@@ -619,7 +625,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
