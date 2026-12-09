@@ -10,6 +10,8 @@ export const SOURCE: Source = import.meta.env.VITE_TG_SOURCE === "preview" ? "pr
 export const IS_DEV = SOURCE === "preview" && import.meta.env.VITE_TG_DEV === "1";
 /** the fork's stack site (stack-pages.yml): open pull requests merged onto main, not a release */
 export const IS_STACK = SOURCE === "preview" && import.meta.env.VITE_TG_STACK === "1";
+/** the `stack` commit this site was built from (the workflow's github.sha; the bundle version ends in its first 7 characters) */
+export const STACK_SHA: string | undefined = /^[0-9a-f]{40}$/.test(import.meta.env.VITE_TG_STACK_SHA ?? "") ? import.meta.env.VITE_TG_STACK_SHA : undefined;
 export const PREVIEW_PR: string | undefined = import.meta.env.VITE_TG_PR || undefined;
 /** the pull request's title when the preview was built (shown in the preview banner) */
 export const PREVIEW_TITLE: string | undefined = import.meta.env.VITE_TG_PR_TITLE?.trim() || undefined;

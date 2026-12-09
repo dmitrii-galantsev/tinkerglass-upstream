@@ -77,6 +77,7 @@ jobs:
           TG_BASE: /tinkerglass-upstream
           VITE_TG_SOURCE: preview
           VITE_TG_STACK: "1"
+          VITE_TG_STACK_SHA: ${{ github.sha }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
         run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
       - name: The built site works offline (service worker precaches all of it, manifest and icons)

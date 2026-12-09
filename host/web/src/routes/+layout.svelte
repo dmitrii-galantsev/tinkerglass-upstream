@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, IS_STACK, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { DISCORD_URL, IS_DEV, IS_STACK, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, SOURCE_URL, STACK_SHA, VERSION } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -48,6 +48,11 @@
           {/if}
         </span></div>
         <span class="pv-body">{IS_STACK ? "Unreviewed, and only partly validated on hardware. Use it at your own risk." : IS_DEV ? "This build may be unstable. Use it at your own risk." : "Nobody has reviewed it yet. Use it only if you trust the change."} "Try" runs it until the goggles restart.</span>
+        {#if IS_STACK && STACK_SHA && SOURCE_URL}
+          <span class="pv-body" data-testid="stack-commit">Built from commit <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener"><code>{STACK_SHA.slice(0, 7)}</code></a>
+            of the stack branch. <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener">Latest stack release</a>,
+            <a href="{SOURCE_URL}/releases/download/stack-latest/STACK.txt" target="_blank" rel="noopener">what it contains</a>.</span>
+        {/if}
       </div>
     </div>
   {/if}

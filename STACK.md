@@ -10,7 +10,7 @@
 
 It needs the goggles on firmware `01.00.1600`. On Windows the goggles' *BULK Interface (Interface 4)* needs the WinUSB
 driver once ([Zadig](https://zadig.akeo.ie); the page's Connect help says how). The page carries the stack's own bundle,
-rebuilt on every push of `stack`, and is unreviewed code: read [Safety](#safety) first.
+rebuilt on every push of `stack` (its banner links the exact commit it was built from), and is unreviewed code: read [Safety](#safety) first.
 
 This branch (`stack` in [dmitrii-galantsev/tinkerglass-upstream](https://github.com/dmitrii-galantsev/tinkerglass-upstream))
 is what runs on the author's DJI Goggles 3: [tinkerglass](https://github.com/tinkerglass-org/tinkerglass)'s `main`
