@@ -15,15 +15,15 @@ rebuilt on every push of `stack` (its banner links the exact commit it was built
 This branch (`stack` in [dmitrii-galantsev/tinkerglass-upstream](https://github.com/dmitrii-galantsev/tinkerglass-upstream))
 is what runs on the author's DJI Goggles 3: [tinkerglass](https://github.com/tinkerglass-org/tinkerglass)'s `main`
 plus the open pull requests below, merged in this order and rebuilt whenever one of them moves.
+[#76](https://github.com/tinkerglass-org/tinkerglass/pull/76) (the goggles' console) and [#77](https://github.com/tinkerglass-org/tinkerglass/pull/77)
+(safer install and rollback on `/vendor`) are in `main` now.
 Every push builds a bundle; the one prerelease [`stack-latest`](https://github.com/dmitrii-galantsev/tinkerglass-upstream/releases/tag/stack-latest)
 always holds the newest zip and `STACK.txt` (what it was built from).
 
 | Part | What it adds |
 |---|---|
-| [#77](https://github.com/tinkerglass-org/tinkerglass/pull/77) | install, retirement and rollback on `/vendor` keep a version's files while something still runs or maps them, and the installer checks more before it swaps |
-| [#76](https://github.com/tinkerglass-org/tinkerglass/pull/76) | the goggles' five-key console (More → Tinkerglass) with a Home that mods declare |
-| [#79](https://github.com/tinkerglass-org/tinkerglass/pull/79) | Screen Cast over USB and Wi-Fi, and the Network mod (hotspot or join) |
-| glue (`users/dgalants/stack-home`) | #76 and #79 merged, with Home rows and status files for Network and Screen Cast and the Apps paths in their texts |
+| [#79](https://github.com/tinkerglass-org/tinkerglass/pull/79) (rebased, `5b82c54e`) | Screen Cast over USB and Wi-Fi, and the Network mod (hotspot or join) |
+| glue (`users/dgalants/stack-home`) | #79 on the console (#76), with Home rows and status files for Network and Screen Cast and the Apps paths in their texts |
 | [#84](https://github.com/tinkerglass-org/tinkerglass/pull/84) (MacieGx) with `users/dgalants/stack-analog` | Analog FPV, merged onto the glue (its files under `/data/tinkerglass`, its radio image in the schema 3 manifest), then our analog work: see below |
 | this commit | `STACK.md` and the workflow that builds the release |
 
@@ -144,5 +144,5 @@ Tapping BACK repeatedly from power-on until about 25 s in starts the stock menu 
   it on. It refuses while DJI's own Wi-Fi is on.
 - **Screen Cast** over the network has no password and no encryption: anyone on that network can watch. Use it on a
   network you trust, or over USB.
-- #77 and #76 change install, rollback and boot code. docs/safety.md marks each of those paths as validated on
+- The install, rollback and boot code (#77 and #76, in main now) is new. docs/safety.md marks each of those paths as validated on
   hardware or only host-tested; read it before relying on `./tg rollback`.
