@@ -17,6 +17,13 @@ typedef struct {
 } ui_font;
 
 #define UI_FRAMES 3
+#define UI_DIRTY_MAX 32
+
+typedef struct { int x0, y0, x1, y1; } ui_rect;      /* even, half-open, inside the canvas */
+typedef struct {
+    ui_rect r[UI_DIRTY_MAX];
+    int n;                                           /* -1: the whole frame */
+} ui_dirty;
 
 /* popup mode: the card the UI shows over itself (core.display), most of the screen */
 #define POP_X 340
@@ -46,9 +53,15 @@ struct tg_ui {
     uint8_t *va[UI_FRAMES];
     int busy[UI_FRAMES];
     uint8_t *nv12;                   /* staging (cached) before the copy to the frame */
+    ui_dirty dirty[UI_FRAMES];       /* what each frame slot lacks of the staging frame */
+    int staged;                      /* the staging frame holds a whole conversion */
     pthread_mutex_t mu;
     uint32_t pushed;
     int dump_n;                      /* host builds */
+    int check_rects;                 /* TG_UI_CHECK_RECTS=1 */
+    uint32_t *shadow;                /* the canvas as the declared boxes say it is */
+    uint8_t *chk_ref;                /* full conversion to compare a frame slot with */
+    uint32_t chk_rng;
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
     int row_box_ok;
 };

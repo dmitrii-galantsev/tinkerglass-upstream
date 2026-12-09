@@ -48,6 +48,7 @@ uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 #define LUMA (STRIDE * TG_UI_H)
 #define FRAME_BYTES (LUMA + LUMA / 2)
 
+/* Reference conversion of the whole canvas; the present path uses conv_rect, which must match it byte for byte. */
 __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
     uint8_t *uv = out + LUMA;
     for (int y = 0; y < TG_UI_H; y += 2) {
@@ -67,6 +68,98 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
             c[x + 1] = (uint8_t)(128 + ((112 * rs - 102 * gs - 10 * bs + 128) >> 8));
         }
     }
+}
+
+/* The same arithmetic over a rectangle, with the luma rows split from the chroma so the compiler vectorises them
+ * (14 ns/px scalar, measured). */
+static void conv_rect(const uint32_t *px, uint8_t *out, ui_rect r) {
+    uint8_t *uv = out + LUMA;
+    for (int y = r.y0; y < r.y1; y += 2) {
+        const uint32_t *r0 = px + (size_t)y * TG_UI_W, *r1 = r0 + TG_UI_W;
+        uint8_t *y0 = out + (size_t)y * STRIDE, *y1 = y0 + STRIDE, *c = uv + (size_t)(y / 2) * STRIDE;
+        for (int x = r.x0; x < r.x1; x++) {
+            const uint32_t a = r0[x], b = r1[x];
+            y0[x] = (uint8_t)(16 + ((47 * ((a >> 16) & 255) + 157 * ((a >> 8) & 255) + 16 * (a & 255) + 128) >> 8));
+            y1[x] = (uint8_t)(16 + ((47 * ((b >> 16) & 255) + 157 * ((b >> 8) & 255) + 16 * (b & 255) + 128) >> 8));
+        }
+        for (int x = r.x0; x < r.x1; x += 2) {
+            const uint32_t q0 = r0[x], q1 = r0[x + 1], q2 = r1[x], q3 = r1[x + 1];
+            const int rs = (((q0 >> 16) & 255) + ((q1 >> 16) & 255) + ((q2 >> 16) & 255) + ((q3 >> 16) & 255)) >> 2;
+            const int gs = (((q0 >> 8) & 255) + ((q1 >> 8) & 255) + ((q2 >> 8) & 255) + ((q3 >> 8) & 255)) >> 2;
+            const int bs = ((q0 & 255) + (q1 & 255) + (q2 & 255) + (q3 & 255)) >> 2;
+            c[x] = (uint8_t)(128 + ((-26 * rs - 87 * gs + 112 * bs + 128) >> 8));
+            c[x + 1] = (uint8_t)(128 + ((112 * rs - 102 * gs - 10 * bs + 128) >> 8));
+        }
+    }
+}
+
+/* A declared box clipped to the canvas, then grown to even coordinates (a chroma sample covers 2x2 pixels). */
+static int rect_norm(tg_ui_box b, ui_rect *r) {
+    int x0 = b.x, y0 = b.y, x1 = (int)b.x + b.w, y1 = (int)b.y + b.h;
+    if (b.w <= 0 || b.h <= 0) return 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > TG_UI_W) x1 = TG_UI_W;
+    if (y1 > TG_UI_H) y1 = TG_UI_H;
+    if (x1 <= x0 || y1 <= y0) return 0;
+    *r = (ui_rect){ x0 & ~1, y0 & ~1, (x1 + 1) & ~1, (y1 + 1) & ~1 };
+    return 1;
+}
+
+static int rect_in(ui_rect a, ui_rect b) { return a.x0 >= b.x0 && a.y0 >= b.y0 && a.x1 <= b.x1 && a.y1 <= b.y1; }
+
+static void dirty_add(ui_dirty *d, ui_rect r) {
+    if (d->n < 0) return;
+    for (int i = 0; i < d->n;) {
+        if (rect_in(r, d->r[i])) return;
+        if (rect_in(d->r[i], r)) d->r[i] = d->r[--d->n];
+        else i++;
+    }
+    if (d->n == UI_DIRTY_MAX) { d->n = -1; return; }
+    d->r[d->n++] = r;
+}
+
+/* Convert what changed into the staging frame (the whole canvas for boxes == NULL, and until the staging frame
+ * has been whole once) and record it for every frame slot. Returns 0 when there is nothing to show. */
+static int stage_boxes(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (!boxes || !ui->staged) {
+        conv_rect(ui->px, ui->nv12, (ui_rect){ 0, 0, TG_UI_W, TG_UI_H });
+        for (int s = 0; s < UI_FRAMES; s++) ui->dirty[s].n = -1;
+        ui->staged = 1;
+        return 1;
+    }
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        ui_rect r;
+        if (!rect_norm(boxes[i], &r)) continue;
+        conv_rect(ui->px, ui->nv12, r);
+        for (int s = 0; s < UI_FRAMES; s++) dirty_add(&ui->dirty[s], r);
+        k++;
+    }
+    return k;
+}
+
+/* Bring one frame slot up to the staging frame: its rows of each box it lacks, or all of it. */
+static void slot_fill(tg_ui *ui, int slot) {
+    ui_dirty *d = &ui->dirty[slot];
+    uint8_t *dst = ui->va[slot];
+    if (d->n < 0) {
+        memcpy(dst, ui->nv12, FRAME_BYTES);
+    } else {
+        for (int i = 0; i < d->n; i++) {
+            const ui_rect r = d->r[i];
+            const size_t len = (size_t)(r.x1 - r.x0);
+            for (int y = r.y0; y < r.y1; y++) {
+                const size_t o = (size_t)y * STRIDE + r.x0;
+                memcpy(dst + o, ui->nv12 + o, len);
+            }
+            for (int y = r.y0 / 2; y < r.y1 / 2; y++) {
+                const size_t o = LUMA + (size_t)y * STRIDE + r.x0;
+                memcpy(dst + o, ui->nv12 + o, len);
+            }
+        }
+    }
+    d->n = 0;
 }
 
 /* ---- screenshots (tg dev snap) while the app is in front --------------------- */
@@ -292,10 +385,11 @@ static void screen_close(tg_ui *ui) {
     }
 }
 
-int tg_ui_present(tg_ui *ui) {
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (boxes && n <= 0) return 0;
     if (ui->popup) return popup_present(ui);
     if (!ui->disp) return -1;
-    to_nv12(ui->px, ui->nv12);
+    if (!stage_boxes(ui, boxes, n)) return 0;
     int slot = -1;
     for (int t = 0; t < 50 && slot < 0; t++) {   /* the display returns a frame once the next one shows */
         pthread_mutex_lock(&ui->mu);
@@ -305,7 +399,7 @@ int tg_ui_present(tg_ui *ui) {
         if (slot < 0) usleep(10000);
     }
     if (slot < 0) { ui_log(ui, 'W', "no free frame"); return -1; }
-    memcpy(ui->va[slot], ui->nv12, FRAME_BYTES);
+    slot_fill(ui, slot);
     if (H.push_frame(ui->disp, ui->plane, ui->desc[slot]) != 0) {
         pthread_mutex_lock(&ui->mu);
         ui->busy[slot] = 0;
@@ -467,7 +561,62 @@ static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }
 static void keys_close(tg_ui *ui) { (void)ui; }
 
-int tg_ui_present(tg_ui *ui) {
+/* TG_UI_CHECK_RECTS=1: the canvas must equal what the declared boxes say it is (a shadow canvas that only
+ * the boxes update), and the frame slots, filled the way the device fills them, must equal a full conversion. */
+static void check_abort(const char *what, int x, int y, uint32_t got, uint32_t want) {
+    fprintf(stderr, "tg_ui: undeclared change: %s differs at (%d,%d): has %08x, declared %08x\n", what, x, y, (unsigned)got, (unsigned)want);
+    abort();
+}
+
+static void check_canvas(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    const size_t px = (size_t)TG_UI_W * TG_UI_H;
+    if (!ui->shadow) {
+        ui->shadow = malloc(px * 4);
+        if (!ui->shadow) abort();
+        memcpy(ui->shadow, ui->px, px * 4);
+    } else if (!boxes) {
+        memcpy(ui->shadow, ui->px, px * 4);
+    } else {
+        for (int i = 0; i < n; i++) {
+            ui_rect r;
+            tg_ui_box b = boxes[i];
+            if (!rect_norm(b, &r)) continue;
+            int x0 = b.x < 0 ? 0 : b.x, y0 = b.y < 0 ? 0 : b.y;
+            int x1 = b.x + b.w > TG_UI_W ? TG_UI_W : b.x + b.w, y1 = b.y + b.h > TG_UI_H ? TG_UI_H : b.y + b.h;
+            for (int y = y0; y < y1; y++)
+                memcpy(ui->shadow + (size_t)y * TG_UI_W + x0, ui->px + (size_t)y * TG_UI_W + x0, (size_t)(x1 - x0) * 4);
+        }
+    }
+    if (memcmp(ui->shadow, ui->px, px * 4) == 0) return;
+    for (size_t i = 0; i < px; i++)
+        if (ui->shadow[i] != ui->px[i]) check_abort("canvas", (int)(i % TG_UI_W), (int)(i / TG_UI_W), ui->px[i], ui->shadow[i]);
+}
+
+static void check_slot(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (!stage_boxes(ui, boxes, n)) return;
+    ui->chk_rng = ui->chk_rng * 1664525u + 1013904223u;
+    const int slot = (int)((ui->chk_rng >> 16) % UI_FRAMES);
+    slot_fill(ui, slot);
+    to_nv12(ui->px, ui->chk_ref);
+    for (int y = 0; y < TG_UI_H + TG_UI_H / 2; y++)
+        if (memcmp(ui->va[slot] + (size_t)y * STRIDE, ui->chk_ref + (size_t)y * STRIDE, TG_UI_W)) {
+            const uint8_t *a = ui->va[slot] + (size_t)y * STRIDE, *b = ui->chk_ref + (size_t)y * STRIDE;
+            int x = 0;
+            while (a[x] == b[x]) x++;
+            fprintf(stderr, "tg_ui: frame slot %d differs from a full conversion at %s row %d, byte %d: has %02x, want %02x\n",
+                    slot, y < TG_UI_H ? "luma" : "chroma", y < TG_UI_H ? y : y - TG_UI_H, x, a[x], b[x]);
+            abort();
+        }
+}
+
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    int shown = !boxes;
+    for (int i = 0; boxes && i < n && !shown; i++) shown = rect_norm(boxes[i], &(ui_rect){ 0 });
+    if (ui->check_rects) {
+        check_canvas(ui, boxes, n);
+        if (shown) check_slot(ui, boxes, n);
+    }
+    if (!shown) return 0;
     if (ui->popup) popup_present(ui);
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
@@ -503,10 +652,7 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
 }
 #endif
 
-int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
-    if (boxes && n <= 0) return 0;
-    return tg_ui_present(ui);
-}
+int tg_ui_present(tg_ui *ui) { return tg_ui_present_rects(ui, NULL, 0); }
 
 /* ---- open / close -------------------------------------------------------- */
 
@@ -526,6 +672,16 @@ static tg_ui *open_common(const char *app, int popup) {
     if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
     else tgc_join(fonts, sizeof fonts, TG_PATH_CURRENT, TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
+#ifdef TG_HOST
+    const char *chk = getenv("TG_UI_CHECK_RECTS");
+    ui->check_rects = chk && !strcmp(chk, "1");
+    if (ui->check_rects) {
+        ui->nv12 = calloc(1, FRAME_BYTES);
+        ui->chk_ref = calloc(1, FRAME_BYTES);
+        for (int i = 0; i < UI_FRAMES; i++) ui->va[i] = calloc(1, FRAME_BYTES);
+        if (!ui->nv12 || !ui->chk_ref || !ui->va[UI_FRAMES - 1]) goto fail;
+    }
+#endif
     if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
     if (popup) {
         /* the UI shows the card over itself; wait for core.display to say so */
@@ -576,5 +732,10 @@ void tg_ui_close(tg_ui *ui) {
     ui_fonts_free(ui);
     free(ui->px);
     free(ui->nv12);
+#ifdef TG_HOST
+    for (int i = 0; i < UI_FRAMES; i++) free(ui->va[i]);
+    free(ui->chk_ref);
+    free(ui->shadow);
+#endif
     free(ui);
 }

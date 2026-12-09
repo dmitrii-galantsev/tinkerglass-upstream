@@ -180,6 +180,11 @@ requires the same nanopb generator as `./tg dev proto`.
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
+- `tg_ui_present` converts and copies the whole canvas. An app that redraws only part of it
+  calls `tg_ui_present_rects(ui, boxes, n)` with the boxes that changed since its last present
+  (clipped, grown to even coordinates); only those rows are converted and copied. Host builds run
+  with `TG_UI_CHECK_RECTS=1` abort, naming the first pixel, when the canvas differs from what the
+  declared boxes say.
 - Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
