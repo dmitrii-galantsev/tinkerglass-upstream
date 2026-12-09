@@ -34,12 +34,12 @@ static struct {
     char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], channel[16];
     int mhz;
     uint8_t *slots;
-    unsigned head, tail, seq, dropped, peak;
+    unsigned head, tail, seq, dropped, peak, lines;
     uint64_t since;
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 struct take {
-    int dir, fd, side, lines, paired, own, avc, sock;
+    int dir, fd, side, lines, paired, own, avc, woven, sock;
     pid_t encoder;
     unsigned sent;
     char name[64], movie[16];
@@ -153,13 +153,17 @@ static int encoder(struct take *t, uint8_t **slots) {
     if (ring < 0 || ftruncate(ring, (off_t)bytes) < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) goto fail;
     *slots = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring, 0);
     if (*slots == MAP_FAILED) { *slots = NULL; goto fail; }
-    char a[5][16];
+    char a[7][16];
     snprintf(a[0], sizeof a[0], "%d", ring);
     snprintf(a[1], sizeof a[1], "%d", sv[1]);
     snprintf(a[2], sizeof a[2], "%d", t->fd);
     snprintf(a[3], sizeof a[3], "%d", TG_LIMIT_ANALOG_REC_RING);
     snprintf(a[4], sizeof a[4], "%d", TG_LIMIT_ANALOG_REC_AVC_KBPS);
-    char *argv[] = { "analog_view", "encode", a[0], a[1], a[2], a[3], a[4], NULL };
+    pthread_mutex_lock(&q.lock);
+    snprintf(a[5], sizeof a[5], "%u", q.lines ? q.lines : 240);
+    pthread_mutex_unlock(&q.lock);
+    snprintf(a[6], sizeof a[6], "%d", t->woven);
+    char *argv[] = { "analog_view", "encode", a[0], a[1], a[2], a[3], a[4], a[5], a[6], NULL };
     const pid_t parent = getpid();
     t->encoder = fork();
     if (t->encoder == 0) {
@@ -173,6 +177,21 @@ static int encoder(struct take *t, uint8_t **slots) {
     close(sv[1]);
     close(ring);
     t->sock = sv[0];
+    /* the ring starts once the encoder is open (hwenc.c, HWENC_READY) */
+    struct pollfd p = { t->sock, POLLIN, 0 };
+    uint32_t ready = 0;
+    if (poll(&p, 1, TG_LIMIT_ANALOG_REC_AVC_START_MS) != 1 || recv(t->sock, &ready, sizeof ready, 0) != sizeof ready ||
+        ready != 0xffffffffu) {
+        fprintf(stderr, "fields: the encoder did not open\n");
+        kill(t->encoder, SIGKILL);
+        waitpid(t->encoder, NULL, 0);
+        t->encoder = 0;
+        close(t->sock);
+        t->sock = -1;
+        munmap(*slots, bytes);
+        *slots = NULL;
+        return -1;
+    }
     fcntl(t->sock, F_SETFL, O_NONBLOCK);
     return 0;
 fail:
@@ -181,6 +200,8 @@ fail:
     return -1;
 }
 
+/* Our own takes have a prefix of their own: DJI numbers its clips from a counter of its own and gave its next MOV
+ * the number of our MP4 (2026-12-09) */
 static int own_file(struct take *t) {
     int scan = openat(t->dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (scan < 0) return -1;
@@ -191,7 +212,7 @@ static int own_file(struct take *t) {
     errno = 0;
     while ((e = readdir(d))) {
         const char *s = e->d_name;
-        if (strncasecmp(s, "DJI_", 4) || strspn(s + 4, "0123456789") != 4 || s[8] != '.') continue;
+        if (strncasecmp(s, "TGA_", 4) || strspn(s + 4, "0123456789") != 4 || s[8] != '.') continue;
         int number = atoi(s + 4);
         if (number > last) last = number;
     }
@@ -199,7 +220,7 @@ static int own_file(struct take *t) {
     closedir(d);
     if (err) return -1;
     for (int i = last + 1; i <= 9999; i++) {
-        snprintf(t->movie, sizeof t->movie, "DJI_%04d", i);
+        snprintf(t->movie, sizeof t->movie, "TGA_%04d", i);
         snprintf(t->name, sizeof t->name, "%.8s.%s", t->movie, t->avc ? "MP4" : "TG.FLD");
         t->fd = create(t->dir, t->name);
         if (t->fd >= 0 || errno != EEXIST) break;
@@ -433,7 +454,8 @@ static void *writer(void *unused) {
                 char text[16];
                 const ssize_t n = request >= 0 && fstat(request, &current) == 0 ? read(request, text, sizeof text) : -1;
                 const int live = n == 6 && (text[4] == '1' || text[4] == '2') && text[5] == '\n';
-                const int paired = n == 9 && !memcmp(text, "fields=1\n", 9), avc = live && !memcmp(text, "avc=", 4);
+                const int paired = n == 9 && !memcmp(text, "fields=1\n", 9), woven = live && !memcmp(text, "avw=", 4);
+                const int avc = woven || (live && !memcmp(text, "avc=", 4));
                 const int raw = live && !memcmp(text, "raw=", 4);
                 if (paired || raw || avc) {
                     if (!paired) {
@@ -444,7 +466,7 @@ static void *writer(void *unused) {
                         }
                     }
                     confirmed = 0;
-                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = !paired, .avc = avc };
+                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = !paired, .avc = avc, .woven = woven };
                     active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
                     if (!active) {
                         finish(&t, "could not start", 0);
@@ -481,6 +503,7 @@ static void *writer(void *unused) {
 void fieldrec_offer(const field_t *f, int clear) {
     if (f->h != 240 && f->h != 288) return;
     pthread_mutex_lock(&q.lock);
+    q.lines = (unsigned)f->h;
     if (!q.slots) { pthread_mutex_unlock(&q.lock); return; }
     unsigned seq = q.seq++;
     if (q.head - q.tail == TG_LIMIT_ANALOG_REC_RING) { q.dropped++; pthread_mutex_unlock(&q.lock); return; }

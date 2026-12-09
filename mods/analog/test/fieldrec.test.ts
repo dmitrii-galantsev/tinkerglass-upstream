@@ -39,7 +39,7 @@ const SCENARIOS: [string, string][] = [
   ["restart", "a request older than that while DJI's clip grows: kept, and the fields file joins the clip"],
   ["noname", "DJI's clip never appears: the recording ends by itself, no sidecar"],
   ["djistop", "DJI's clip stops growing: the recording ends with it and its sidecar gets the end"],
-  ["raw", "standalone raw uses the next free DJI number and needs no stock movie"],
+  ["raw", "standalone raw takes the next TGA_ number, never one of DJI's, and needs no stock movie"],
   ["avc", "standalone MP4 owns its name, timer and end marker"],
   ["crash", "an encoder killed mid-take leaves the picture able to record again"],
   ["avc-backlog", "stopping drains every accepted field and reports those the ring rejected"],
@@ -82,7 +82,7 @@ for (const [scenario, count] of [["avc", 65], ["crash", 30], ["torn", 30]] as co
       writeFileSync(fixture, Buffer.concat([size, payload, Buffer.alloc((-payload.length) & 3), ...extra]));
       const r = spawnSync(join(BIN, "fieldrec_test"), [scenario, dir], { encoding: "utf8", timeout: 15000, env: { ...process.env, TG_FAKE_ENC_BUFFER: fixture } });
       assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-      const file = join(dir, "DJI_1761.MP4");
+      const file = join(dir, "TGA_0008.MP4");
       const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_packets", "-of", "json", file], { encoding: "utf8" }));
       assert.equal(info.streams[0].codec_name, "h264");
       assert.equal(info.streams[0].display_aspect_ratio, "4:3");

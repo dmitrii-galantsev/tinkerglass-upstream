@@ -19,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { IN_BUFS = 4, OUT_BUFS = 6, PENDING = 64, FRAGMENT = 60 };
+enum { IN_BUFS = 8, OUT_BUFS = 6, PENDING = 64, FRAGMENT = 60, JOBS = 16 };
 
 typedef struct { uint64_t at; uint32_t size; uint8_t key; } sample_t;
 typedef struct { uint8_t *b; size_t n, cap; } buf_t;
@@ -33,7 +33,7 @@ static struct {
     int n_free_in, n_done_out, state, error;
     uint64_t pending[PENDING], first;
     unsigned head, tail;
-    int width, height, pal;
+    int width, height, pal, woven;
     uint8_t sps[128], pps[64];
     size_t sps_n, pps_n;
     uint64_t at;
@@ -86,7 +86,8 @@ static void close_box(buf_t *b, size_t at) {
 static void full(buf_t *b, unsigned version, unsigned flags) { u8(b, version); u8(b, flags >> 16); u16(b, flags & 0xffff); }
 static void matrix(buf_t *b) { u32(b, 0x10000); u32(b, 0); u32(b, 0); u32(b, 0); u32(b, 0x10000); u32(b, 0); u32(b, 0); u32(b, 0); u32(b, 0x40000000); }
 
-static uint32_t timescale(void) { return E.pal ? 50 : 60000; }
+/* One picture per field (59.94 or 50 a second), or per woven pair of fields (29.97 or 25) */
+static uint32_t timescale(void) { return (E.pal ? 50 : 60000) >> E.woven; }
 static uint32_t field_units(void) { return E.pal ? 1 : 1001; }
 
 static int mp4_init(void) {
@@ -142,9 +143,61 @@ static int mp4_init(void) {
     return r;
 }
 
+/* The card is written by a thread of its own: a sync of the card held the encoder's loop for tens of ms at a time,
+ * the writer's ring filled meanwhile and fields were lost */
+typedef struct { buf_t head, media; int init; } job_t;
+static struct {
+    pthread_mutex_t mu;
+    pthread_cond_t more, room;
+    job_t q[JOBS];
+    unsigned in, out;
+    int started, done, error;
+    pthread_t thread;
+} W = { .mu = PTHREAD_MUTEX_INITIALIZER, .more = PTHREAD_COND_INITIALIZER, .room = PTHREAD_COND_INITIALIZER };
+
+static void *card(void *unused) {
+    (void)unused;
+    for (;;) {
+        pthread_mutex_lock(&W.mu);
+        while (W.in == W.out && !W.done) pthread_cond_wait(&W.more, &W.mu);
+        if (W.in == W.out) { pthread_mutex_unlock(&W.mu); return NULL; }
+        job_t j = W.q[W.out % JOBS];
+        const int failed = W.error;
+        pthread_mutex_unlock(&W.mu);
+        int ok = !failed && (!j.init || mp4_init() == 0);
+        const off_t type = (off_t)E.at + 4;
+        ok = ok && put(j.head.b, j.head.n) == 0 && put(j.media.b, j.media.n) == 0 && fdatasync(E.out) == 0 &&
+             pwrite(E.out, "moof", 4, type) == 4;
+        free(j.head.b);
+        free(j.media.b);
+        pthread_mutex_lock(&W.mu);
+        W.out++;
+        if (!ok) W.error = 1;
+        pthread_cond_signal(&W.room);
+        pthread_mutex_unlock(&W.mu);
+    }
+}
+
+static int card_start(void) {
+    W.started = pthread_create(&W.thread, NULL, card, NULL) == 0;
+    return W.started ? 0 : -1;
+}
+
+static int card_end(void) {
+    if (!W.started) return 0;
+    pthread_mutex_lock(&W.mu);
+    W.done = 1;
+    pthread_cond_signal(&W.more);
+    pthread_mutex_unlock(&W.mu);
+    pthread_join(W.thread, NULL);
+    W.started = 0;
+    return W.error ? -1 : 0;
+}
+
 static int fragment(uint64_t next) {
     if (!E.n) return 0;
-    if (!E.fragments && (E.sps_n < 4 || !E.pps_n || !E.samples[0].key || mp4_init() < 0)) return -1;
+    const int init = !E.fragments;
+    if (init && (E.sps_n < 4 || !E.pps_n || !E.samples[0].key)) return -1;
     buf_t b = { 0 };
     size_t moof = open_box(&b, "free"), x = open_box(&b, "mfhd");
     full(&b, 0, 0); u32(&b, ++E.fragments); close_box(&b, x);
@@ -159,11 +212,18 @@ static int fragment(uint64_t next) {
     }
     close_box(&b, x); close_box(&b, traf); close_box(&b, moof);
     u32(&b, (uint32_t)E.media.n + 8); bytes(&b, "mdat", 4);
-    off_t type = (off_t)E.at + 4;
-    int ok = put(b.b, b.n) == 0 && put(E.media.b, E.media.n) == 0 && fdatasync(E.out) == 0 && pwrite(E.out, "moof", 4, type) == 4;
-    free(b.b);
-    E.n = 0; E.media.n = 0;
-    return ok ? 0 : -1;
+    E.n = 0;
+    pthread_mutex_lock(&W.mu);
+    while (W.in - W.out == JOBS && !W.error) pthread_cond_wait(&W.room, &W.mu);
+    const int failed = W.error;
+    if (!failed) {
+        W.q[W.in++ % JOBS] = (job_t){ b, E.media, init };
+        pthread_cond_signal(&W.more);
+    }
+    pthread_mutex_unlock(&W.mu);
+    if (failed) { free(b.b); free(E.media.b); }
+    E.media = (buf_t){ 0 };
+    return failed || !W.started ? -1 : 0;
 }
 
 static size_t start_code(const uint8_t *d, size_t i, size_t n) {
@@ -238,6 +298,24 @@ static void to_nv12(const uint8_t *slot, uint8_t *dst, int stride, int slice) {
         uint8_t *d = uv + r * stride;
         for (int x = 0; x < FLD_CHROMA_W; x++) { d[2 * x] = b[x]; d[2 * x + 1] = c[x]; }
     }
+}
+
+/* Two fields, the upper one's lines first, into one NV12 frame; 4:2:0 chroma rows alternate between the fields too */
+static void weave_nv12(const uint8_t *upper, const uint8_t *lower, uint8_t *dst, int stride, int slice) {
+    const int lines = (int)((const fld_field_t *)upper)->lines;
+    const uint8_t *field[2] = { upper + sizeof(fld_field_t), lower + sizeof(fld_field_t) };
+    for (int l = 0; l < 2 * lines; l++) memcpy(dst + l * stride, field[l & 1] + (l >> 1) * FLD_W, FLD_W);
+    uint8_t *uv = dst + stride * slice;
+    for (int r = 0; r < lines; r++) {
+        const uint8_t *cb = field[r & 1] + FLD_W * lines + (r >> 1) * FLD_CHROMA_W, *cr = cb + FLD_CHROMA_W * lines / 2;
+        uint8_t *d = uv + r * stride;
+        for (int x = 0; x < FLD_CHROMA_W; x++) { d[2 * x] = cb[x]; d[2 * x + 1] = cr[x]; }
+    }
+}
+
+static void fill(uint8_t *dst, const uint8_t *a, const uint8_t *b, int stride, int slice) {
+    if (b) weave_nv12(a, b, dst, stride, slice);
+    else to_nv12(a, dst, stride, slice);
 }
 
 static int port_picture(omx_buffer_t *b) {
@@ -358,12 +436,12 @@ static omx_buffer_t *enc_take_input(void) {
     return b;
 }
 
-static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
+static int enc_submit(omx_buffer_t *b, const uint8_t *slot, const uint8_t *lower, int64_t t_us) {
     b->nOffset = 0;
     b->nFlags = slot ? 0 : OMX_FLAG_EOS;
     b->nFilledLen = slot ? (uint32_t)(stride * slice * 3 / 2) : 0;
     b->nTimeStamp = t_us;
-    if (slot) to_nv12(slot, b->pBuffer, stride, slice);
+    if (slot) fill(b->pBuffer, slot, lower, stride, slice);
     return C->EmptyThisBuffer(C, b) == 0 ? 0 : -1;
 }
 
@@ -413,12 +491,12 @@ static int enc_open(unsigned kbps) {
     return 0;
 }
 static omx_buffer_t *enc_take_input(void) { return E.n_free_in ? E.free_in[--E.n_free_in] : NULL; }
-static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
+static int enc_submit(omx_buffer_t *b, const uint8_t *slot, const uint8_t *lower, int64_t t_us) {
     (void)t_us;
     uint8_t *pic = (uint8_t *)b;
     if (!slot) fake_eos = 1;
     if (slot) {
-        to_nv12(slot, pic, FLD_W, E.height);
+        fill(pic, slot, lower, FLD_W, E.height);
         const int key = fake_n % 30 == 0;
         fake_n++;
         if (getenv("TG_FAKE_ENC_CRASH") && fake_n == (unsigned)atoi(getenv("TG_FAKE_ENC_CRASH"))) raise(SIGKILL);
@@ -439,21 +517,44 @@ static int enc_drain(int *eos) { *eos = fake_eos; return 0; }
 static void enc_close(void) {}
 #endif
 
+/* ready: the encoder is open; the writer starts its ring only then, as opening it took seconds on a busy goggles */
+#define HWENC_READY 0xffffffffu
+
+static int give_back(uint32_t slot) { return write(E.sock, &slot, sizeof slot) == sizeof slot ? 0 : -1; }
+
+static int submit(const uint8_t *s, const uint8_t *lower) {
+    omx_buffer_t *b = enc_take_input();
+    if (!b) return 1;
+    const fld_field_t *f = (const fld_field_t *)s;
+    if (E.head - E.tail == PENDING) return -1;
+    if (!E.head) E.first = f->t_us;
+    E.pending[E.head++ % PENDING] = f->t_us;
+    return enc_submit(b, s, lower, (int64_t)f->t_us) < 0 ? -1 : 0;
+}
+
 int hwenc_main(int argc, char **argv) {
-    if (argc != 7) return 2;
+    if (argc != 9) return 2;
     const int ring = atoi(argv[2]);
     E.sock = atoi(argv[3]);
     E.out = atoi(argv[4]);
     E.slots = (unsigned)atoi(argv[5]);
     const unsigned kbps = (unsigned)atoi(argv[6]);
-    if (pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0 || !E.slots) return 1;
+    const int lines = atoi(argv[7]);
+    E.woven = atoi(argv[8]) != 0;
+    if ((lines != 240 && lines != 288) || pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0 || !E.slots) return 1;
     E.ring = mmap(NULL, (size_t)E.slots * FLD_SLOT_BYTES, PROT_READ, MAP_SHARED, ring, 0);
     if (E.ring == MAP_FAILED) return 1;
     if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -20) < 0) perror("encoder: priority");
+    E.width = FLD_W;
+    E.height = 2 * lines;
+    E.pal = lines == 288;
+    if (enc_open(kbps) < 0 || card_start() < 0) { fprintf(stderr, "encoder: could not start\n"); return 1; }
+    const uint32_t ready = HWENC_READY;
+    if (write(E.sock, &ready, sizeof ready) != sizeof ready) return 1;
     uint32_t queue[64];
     unsigned queued = 0;
-    int opened = 0, ended = 0, eos = 0, eos_sent = 0;
-    uint64_t until = 0;
+    int ended = 0, eos = 0, eos_sent = 0;
+    uint64_t until = 0, period = (E.pal ? 20000 : 1001000 / 60) * 3 / 2;
     while (!eos) {
         struct pollfd p[2] = { { E.wake[0], POLLIN, 0 }, { E.sock, ended || queued == 64 ? 0 : POLLIN, 0 } };
         if (poll(p, 2, ended ? 100 : 1000) < 0 && errno != EINTR) return 1;
@@ -463,38 +564,32 @@ int hwenc_main(int argc, char **argv) {
             if (n > 0) queued += (unsigned)n / sizeof *queue;
             if (n == 0) ended = 1;
         }
+        /* woven: an upper field waits in its slot for the lower one after it; one without its pair is a picture alone */
         while (queued) {
-            const unsigned slot = queue[0];
-            if (slot >= E.slots) return 1;
-            const uint8_t *s = E.ring + (size_t)slot * FLD_SLOT_BYTES;
+            if (queue[0] >= E.slots || (queued > 1 && queue[1] >= E.slots)) return 1;
+            const uint8_t *s = E.ring + (size_t)queue[0] * FLD_SLOT_BYTES;
             const fld_field_t *f = (const fld_field_t *)s;
-            if (!opened) {
-                E.width = FLD_W;
-                E.height = 2 * (int)f->lines;
-                E.pal = f->lines == 288;
-                if (enc_open(kbps) < 0) { fprintf(stderr, "encoder: could not start\n"); return 1; }
-                opened = 1;
-            }
             if ((int)f->lines * 2 != E.height) { fprintf(stderr, "encoder: the video standard changed\n"); ended = 1; queued = 0; break; }
-            omx_buffer_t *b = enc_take_input();
-            if (!b) break;
-            if (E.head - E.tail == PENDING) return 1;
-            if (!E.head) E.first = f->t_us;
-            E.pending[E.head++ % PENDING] = f->t_us;
-            if (enc_submit(b, s, (int64_t)f->t_us) < 0) return 1;
-            if (write(E.sock, &slot, sizeof slot) != sizeof slot) return 1;
-            memmove(queue, queue + 1, --queued * sizeof *queue);
+            const int upper = !(f->flags & FLD_FLAG_LOWER);
+            if (E.woven && upper && queued == 1 && !ended) break;
+            const fld_field_t *g = E.woven && upper && queued > 1 ? (const fld_field_t *)(E.ring + (size_t)queue[1] * FLD_SLOT_BYTES) : NULL;
+            const int pair = g && (g->flags & FLD_FLAG_LOWER) && g->lines == f->lines && g->t_us > f->t_us && g->t_us - f->t_us < period;
+            const int r = submit(s, pair ? (const uint8_t *)g : NULL);
+            if (r > 0) break;
+            if (r < 0 || give_back(queue[0]) < 0 || (pair && give_back(queue[1]) < 0)) return 1;
+            const unsigned used = pair ? 2 : 1;
+            queued -= used;
+            memmove(queue, queue + used, queued * sizeof *queue);
         }
-        if (opened && enc_drain(&eos) < 0) return 1;
-        if (ended && !queued && !opened) break;
-        if (ended && !queued && opened && !eos) {
+        if (enc_drain(&eos) < 0) return 1;
+        if (ended && !queued && !eos) {
             omx_buffer_t *b = eos_sent ? NULL : enc_take_input();
-            if (b) { if (enc_submit(b, NULL, 0) < 0) return 1; eos_sent = 1; until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS; }
+            if (b) { if (enc_submit(b, NULL, NULL, 0) < 0) return 1; eos_sent = 1; until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS; }
             if (eos_sent && now_ms() > until) { fprintf(stderr, "encoder: no end of stream\n"); break; }
         }
     }
-    if (fragment(E.last_field + 1) < 0 || fdatasync(E.out) < 0) { perror("encoder: finish MP4"); return 1; }
+    if (fragment(E.last_field + 1) < 0 || card_end() < 0) { perror("encoder: finish MP4"); return 1; }
     enc_close();
     fprintf(stderr, "encoder: %u pictures\n", E.pictures);
-    return (!eos || E.head != E.tail || E.pictures != E.head) && opened;
+    return !eos || E.head != E.tail || E.pictures != E.head;
 }
