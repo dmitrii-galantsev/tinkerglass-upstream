@@ -293,6 +293,8 @@ static struct {
 static uint32_t g_pair, g_pair_request, g_pair_base;
 static pair_scout_t g_scout;
 static pair_guard_t g_guard;
+static pair_cache_t g_pair_cache;
+static struct iqp_pair_trace g_pair_trace;
 #define ANT_FULL 1650u      /* a peak 2 dB under full scale: 2 to 3 ms later it may clip */
 
 #define DUMP_CTL(mask) (1u | (1u << 8) | ((mask) << 16))
@@ -511,8 +513,8 @@ static int pk_ring_is_ours(uint32_t base)
 #define PK_B44(w, sh)  (((((w) >> (sh)) & 15u) << 4) | (((w) >> (sh) >> 16) & 15u))
 #define PK_BPH(w, sh)  iqp_phase_byte((w), (sh), iqp_phase_lut_rom)
 
-#define PK_SPAN_FN(NAME, STRIDE, BYTE)                                                  \
-__attribute__((noinline))                                                               \
+#define PK_SPAN_FN(NAME, STRIDE, BYTE, OPT)                                             \
+__attribute__((noinline)) OPT                                                           \
 static uint32_t NAME(const uint32_t *src, uint32_t rounds, uint32_t shift, uint32_t *dst) \
 {                                                                                       \
     uint32_t pk = 0u;                                                                   \
@@ -533,11 +535,11 @@ static uint32_t NAME(const uint32_t *src, uint32_t rounds, uint32_t shift, uint3
     }                                                                                   \
     return pk;                                                                          \
 }
-PK_SPAN_FN(pk_span44_1, 1, PK_B44)
-PK_SPAN_FN(pk_span44_2, 2, PK_B44)
-PK_SPAN_FN(pk_span44_4, 4, PK_B44)
-PK_SPAN_FN(pk_spanph_1, 1, PK_BPH)
-PK_SPAN_FN(pk_spanph_2, 2, PK_BPH)
+PK_SPAN_FN(pk_span44_1, 1, PK_B44, __attribute__((minsize)))
+PK_SPAN_FN(pk_span44_2, 2, PK_B44, __attribute__((minsize)))
+PK_SPAN_FN(pk_span44_4, 4, PK_B44, __attribute__((minsize)))
+PK_SPAN_FN(pk_spanph_1, 1, PK_BPH, )
+PK_SPAN_FN(pk_spanph_2, 2, PK_BPH, )
 
 /* Stride 4 is bw=5's 30.72 Msps (a sample in every second word) taken down to 15.36: each phase is that of the mean of
  * two neighbouring samples, a [1 1] filter against what would fold into the band. At -68 to -74 dB (2026-12-08,
@@ -634,7 +636,7 @@ static uint32_t pk_level(uint32_t rd, uint32_t n, uint32_t stride)
     return pk;
 }
 
-static __attribute__((noinline)) pair_mix_t pk_pack_pair(uint32_t *rd, unsigned n, uint8_t *dst)
+static __attribute__((noinline)) pair_mix_t pk_pack_pair(uint32_t *rd, unsigned n, uint8_t *dst, int continuous)
 {
     const uint32_t *ring = (const uint32_t *)(uintptr_t)PK_RING_BASE;
     const uint32_t *src = ring + *rd/4;
@@ -642,13 +644,24 @@ static __attribute__((noinline)) pair_mix_t pk_pack_pair(uint32_t *rd, unsigned 
     if (first > n) first = n;
     pk_dcache_all(SCB_DCCISW);
     pair_meter_t *meters = (pair_meter_t *)(void *)dst;
-    pair_mix_t p = first >= n-first ? pair_fit(src, first, meters) : pair_fit(ring, n-first, meters);
+    const uint32_t f0 = REG32(DWT_CYCCNT);
+    const int fresh = pair_refit(&g_pair_cache,n,continuous);
+    if (fresh) g_pair_cache.mix = first >= n-first ? pair_fit(src, first, meters) : pair_fit(ring, n-first, meters);
+    const uint32_t s0 = REG32(DWT_CYCCNT);
+    const pair_mix_t p = g_pair_cache.mix;
     if (p.c || p.s) {
         pair_span(src, first, dst, p);
         if (n > first) pair_span(ring, n-first, dst+first, p);
     } else {
         (void)pk_span(src+p.primary, 2, first, IQP_FMT_PHASE8, p.shift, dst);
         if (n > first) (void)pk_span(ring+p.primary, 2, n-first, IQP_FMT_PHASE8, p.shift, dst+first);
+    }
+    if (!g_guard.stop && n >= 2048) {
+        g_pair_trace.span16 = (REG32(DWT_CYCCNT)-s0)/(n/16u);
+        if (fresh) {
+            g_pair_trace.fits++; g_pair_trace.fit16 = (s0-f0)/(n/16u);
+            g_pair_trace.even = p.even; g_pair_trace.dup0 = p.dup0; g_pair_trace.dup1 = p.dup1;
+        }
     }
     *rd = (*rd + n*8u) % PK_RING_LEN;
     return p;
@@ -814,6 +827,10 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
         g_pair_base = ant_mask;
         pair_zero(&g_scout, sizeof g_scout);
         pair_zero(&g_guard, sizeof g_guard);
+        g_pair_cache.reuse = 0;
+        pair_zero(&g_pair_trace, sizeof g_pair_trace);
+        g_pair_trace.magic = IQP_PAIR_TRACE_MAGIC;
+        g_pair_trace.clock = g_pk_gw.cpt;
         g_pk_ant.on = ant_mask == 0x0fu;
         g_pk_ant.pending = 0u;
         g_pk_ant.sent = ant_mask == 12;
@@ -832,8 +849,9 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
     struct iqp_stats st;
     pk_stats_init(&st);
     const uint32_t t0 = XTASK_GET_TICK();
-    struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_STREAM_PACKED, IQP_STATUS(n, fmt, resumed),
-                            frames * frame_bytes + (uint32_t)sizeof(st) };
+    const uint32_t trace = pair && (flags & IQP_F_PAIR_TRACE) ? IQP_STATUS_PAIR_TRACE : 0u;
+    struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_STREAM_PACKED, IQP_STATUS(n, fmt, resumed) | trace,
+                            frames * frame_bytes + (uint32_t)sizeof(st) + (trace ? (uint32_t)sizeof(g_pair_trace) : 0u) };
     if (usb_send_all(dev, (const uint8_t *)&hdr, sizeof(hdr)) < 0) {
         pk_ring_stop(base);
         return;
@@ -853,6 +871,14 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
             if (++stalls > 500u) { ok = 0; break; }
             continue;
         }
+        if (g_pair && !g_guard.stop && g_pk_gw.valid) {
+            const uint32_t dt = now-g_pk_gw.t, at = wr-PK_RING_BASE;
+            if (dt <= 2u*g_pk_gw.cpt) {
+                if (g_pair_trace.dma_cycles >= 20u*g_pk_gw.cpt) { g_pair_trace.dma_cycles >>= 1; g_pair_trace.dma_bytes >>= 1; }
+                g_pair_trace.dma_cycles += dt;
+                g_pair_trace.dma_bytes += at >= g_pk_gw.w ? at-g_pk_gw.w : at+PK_RING_LEN-g_pk_gw.w;
+            }
+        }
         pk_gap_watch(wr - PK_RING_BASE, now);
         /* whole samples at any stride (a pause leaves the pointer 0, 32 or 64 bytes past a
          * subframe boundary, and the frame before it ends exactly there) */
@@ -861,7 +887,7 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
         if (avail > st.max_backlog) st.max_backlog = avail;
         /* The writer is about to lap the reader: skip ahead and tell the receiver how much */
         if (avail > (PK_RING_LEN * 3u) / 4u) {
-            if (g_pair) g_guard.stop = 1;
+            if (g_pair) pair_overrun(&g_guard, &g_pair_trace, avail);
             const uint32_t keep = PK_RING_LEN / 4u;
             if (g_pk_ant.pending && (g_pk_ant.at + PK_RING_LEN - rd) % PK_RING_LEN <= avail - keep) {
                 pk_antenna_arrived();
@@ -949,7 +975,7 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
         const uint32_t c0 = REG32(DWT_CYCCNT);
         uint32_t peak, mixed = 0, missing = 0, ant = g_pk_ant.on ? g_pk_ant.sent : 0u;
         if (g_pair) {
-            const pair_mix_t p = pk_pack_pair(&rd, take, buf + sizeof(*fh));
+            const pair_mix_t p = pk_pack_pair(&rd, take, buf + sizeof(*fh), whole && (flags & IQP_F_HOLD) && !g_pk_ant.pending);
             ant = (g_pk_ant.on ? 2u*g_pk_ant.sent : (g_pair_base == 12 ? 2u : 0u)) + (unsigned)p.primary;
             peak = p.peak;
             shift = p.shift;
@@ -976,7 +1002,18 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
         shift = iqp_pick_shift(fmt, peak, shift);
         if (buf_cached) pk_dcache_clean((uint32_t)(uintptr_t)buf, frame_bytes);
         const uint32_t c1 = REG32(DWT_CYCCNT);
-        if (g_pair && take >= 2048) pair_guard(&g_guard, c1-c0 > take*(g_pk_gw.cpt/spms)*11u/20u, missing);
+        if (g_pair && !g_guard.stop) {
+            g_pair_trace.frames++;
+            if (take >= 2048) {
+                const uint32_t cost = c1-c0, limit = take*(g_pk_gw.cpt/spms)*11u/20u, q = cost/(take/16u);
+                g_pair_trace.backlog = avail;
+                g_pair_trace.pack16 = q;
+                g_pair_trace.mean16 = g_pair_trace.mean16 ? (3u*g_pair_trace.mean16+q+2u)/4u : q;
+                if (q > g_pair_trace.peak16) g_pair_trace.peak16 = q;
+                g_pair_trace.limit16 = limit/(take/16u);
+                pair_timing(&g_guard,cost,limit,missing);
+            }
+        }
         cycles += (uint32_t)(c1 - c0);
         const int sent = usb_send_all(dev, buf, frame_bytes);
         usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - c1);
@@ -1003,7 +1040,10 @@ static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t f
     if (ok) {
         /* frames the receiver still expects are not coming if we bailed out; the stats
          * trailer is only meaningful after a complete stream */
-        usb_send_all(dev, (const uint8_t *)&st, sizeof(st));
+        if (usb_send_all(dev, (const uint8_t *)&st, sizeof(st)) >= 0 && trace) {
+            g_pair_trace.reason = g_guard.stop;
+            usb_send_all(dev, (const uint8_t *)&g_pair_trace, sizeof(g_pair_trace));
+        }
     }
 }
 
