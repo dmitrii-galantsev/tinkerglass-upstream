@@ -262,6 +262,7 @@ static int read_all(int fd, void *p, size_t n) {
 }
 
 static int read_all_bulk(int fd, void *p, size_t n) {
+    if (fd < 0) return -1;
     size_t requested = n;
     uint8_t *b = p;
     uint64_t deadline = now_us() + 5000000;
@@ -1004,7 +1005,7 @@ static void serve_client(int fd, int usb_bulk) {
             pthread_mutex_unlock(&g_q_mu);
             if (!matches) {
                 vlog("protocol: video without a matching acknowledged Configure");
-                shutdown(fd, SHUT_RDWR);
+                if (fd >= 0) shutdown(fd, SHUT_RDWR);
                 break;
             }
             uint32_t n = (uint32_t)video.length;
@@ -1036,7 +1037,7 @@ static void serve_client(int fd, int usb_bulk) {
             } else if (status == EP_CONFIGURE_FAILED) {
                 vlog("configuration failed; closing connection");
                 configured = 0;
-                shutdown(fd, SHUT_RDWR);
+                if (fd >= 0) shutdown(fd, SHUT_RDWR);
             } else {
                 vlog("configuration rejected (status %u); keeping the active stream", status);
             }
@@ -1381,19 +1382,23 @@ int main(int argc, char **argv) {
 
     if (opt_port >= 0) {
         ls = g_ls = socket(AF_INET, SOCK_STREAM, 0);
-        int one = 1;
-        setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         struct sockaddr_in addr = { .sin_family = AF_INET, .sin_port = htons((uint16_t)opt_port) };
         addr.sin_addr.s_addr = htonl(opt_any_addr ? INADDR_ANY : INADDR_LOOPBACK);
-        if (bind(ls, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(ls, 1) < 0) {
-            vlog("bind/listen :%d failed: %s (USB only)", opt_port, strerror(errno));
-            close(ls);
-            ls = g_ls = -1;
-        } else {
-            socklen_t al = sizeof(addr); /* -p 0: the port the kernel picked (tests) */
-            if (getsockname(ls, (struct sockaddr *)&addr, &al) == 0) opt_port = ntohs(addr.sin_port);
-            vlog("listening on %s:%d", opt_any_addr ? "0.0.0.0" : "127.0.0.1", opt_port);
-            ready_write();
+        int one = 1;
+        if (ls < 0)
+            vlog("socket: %s (USB only)", strerror(errno));
+        else {
+            (void)setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+            if (bind(ls, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(ls, 1) < 0) {
+                vlog("bind/listen :%d failed: %s (USB only)", opt_port, strerror(errno));
+                close(ls);
+                ls = g_ls = -1;
+            } else {
+                socklen_t al = sizeof(addr);
+                if (getsockname(ls, (struct sockaddr *)&addr, &al) == 0) opt_port = ntohs(addr.sin_port);
+                vlog("listening on %s:%d", opt_any_addr ? "0.0.0.0" : "127.0.0.1", opt_port);
+                ready_write();
+            }
         }
     }
 
