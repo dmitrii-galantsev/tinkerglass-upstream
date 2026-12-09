@@ -15,8 +15,24 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("menu-launch-");
 const BIN = join(TMP, "launch");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-format-truncation", "-Werror", "-std=gnu11", "-U_FORTIFY_SOURCE",
-    "-DTG_HOST", "-I", resolve(HERE, "../../../sdk"), "-o", BIN, resolve(HERE, "launch_driver.c"), "-ldl", "-lpthread"]);
+  execFileSync("cc", [
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Wno-unused-function",
+    "-Wno-format-truncation",
+    "-Werror",
+    "-std=gnu11",
+    "-U_FORTIFY_SOURCE",
+    "-DTG_HOST",
+    "-I",
+    resolve(HERE, "../../../sdk"),
+    "-o",
+    BIN,
+    resolve(HERE, "launch_driver.c"),
+    "-ldl",
+    "-lpthread",
+  ]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -28,12 +44,18 @@ async function until(ok: () => boolean, what: string) {
 
 function setup() {
   const dir = mkdtempSync(join(TMP, "run-"));
-  const out = join(dir, "out"), app = join(dir, "app");
+  const out = join(dir, "out"),
+    app = join(dir, "app");
   writeFileSync(app, `#!/bin/sh\necho "$*" >> "${out}"\n`);
   chmodSync(app, 0o755);
   const drive = (...cmds: string[]) =>
-    execFileSync(BIN, [join(dir, "launch-"), app], { input: ["line demo.0|1|Demo|||mods/demo/bin/app|", ...cmds].join("\n") + "\n" })
-      .toString().trim().split("\n").slice(1);
+    execFileSync(BIN, [join(dir, "launch-"), app], {
+      input: ["line demo.0|1|Demo|||mods/demo/bin/app|", ...cmds].join("\n") + "\n",
+    })
+      .toString()
+      .trim()
+      .split("\n")
+      .slice(1);
   const started = () => (existsSync(out) ? readFileSync(out, "utf8").split("\n").filter(Boolean).sort() : []);
   const left = () => readdirSync(dir).filter((f) => f.includes("launch-"));
   return { dir, drive, started, left };
@@ -61,7 +83,7 @@ test("requests from several writers at once: each started once", async () => {
 test("a new UI drops every request from before it, unread, and leaves a writer's unpublished one alone", async () => {
   const { dir, drive, started, left } = setup();
   writeFileSync(join(dir, ".launch-host-1-1"), "demo.0 aside\n");
-  drive(...Array.from({ length: 20 }, (_, i) => `put demo.0 old${i}`), "stale");   // more than one batch
+  drive(...Array.from({ length: 20 }, (_, i) => `put demo.0 old${i}`), "stale"); // more than one batch
   assert.deepEqual(left(), [".launch-host-1-1"]);
   await sleep(100);
   assert.deepEqual(started(), [], "never started");
@@ -69,7 +91,16 @@ test("a new UI drops every request from before it, unread, and leaves a writer's
 
 test("the More menu: core entries only, and no hidden one", () => {
   const { drive } = setup();
-  assert.deepEqual(drive("line core.settings.0|100|Tinkerglass|||core/bin/s|", "line core.tool.0|110|Tool|||core/bin/t||hidden|",
-    "line demo.1|200|Other|||mods/demo/bin/o||app|", "more core.settings.0", "more core.tool.0", "more demo.0", "more demo.1"),
-  ["added", "added", "added", "more 1", "more 0", "more 0", "more 0"]);
+  assert.deepEqual(
+    drive(
+      "line core.settings.0|100|Tinkerglass|||core/bin/s|",
+      "line core.tool.0|110|Tool|||core/bin/t||hidden|",
+      "line demo.1|200|Other|||mods/demo/bin/o||app|",
+      "more core.settings.0",
+      "more core.tool.0",
+      "more demo.0",
+      "more demo.1",
+    ),
+    ["added", "added", "added", "more 1", "more 0", "more 0", "more 0"],
+  );
 });

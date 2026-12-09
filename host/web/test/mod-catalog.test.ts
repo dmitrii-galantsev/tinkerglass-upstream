@@ -14,13 +14,25 @@ test("mod catalog displays manifest validation errors", async () => {
     const compiled = join(tmp, "catalog.js");
     writeFileSync(compiled, compile(readFileSync(source, "utf8"), { filename: source, generate: "server" }).js.code);
     const { default: Catalog } = await import(pathToFileURL(compiled).href);
-    const manifest = { schema: 3, id: "example", name: "Example", version: "1.0.0", summary: "test",
-      sdk: "*", platforms: { zv902: "*" }, build: { preload: { src: ["main.c"] } } };
+    const manifest = {
+      schema: 3,
+      id: "example",
+      name: "Example",
+      version: "1.0.0",
+      summary: "test",
+      sdk: "*",
+      platforms: { zv902: "*" },
+      build: { preload: { src: ["main.c"] } },
+    };
     const valid = render(Catalog, { props: { found: { "mods/example/mod.json": manifest } } }).body;
     assert.match(valid, /Example/);
-    const invalid = render(Catalog, { props: { found: {
-      "mods/example/mod.json": { ...manifest, build: { preload: { src: 42 } } },
-    } } }).body;
+    const invalid = render(Catalog, {
+      props: {
+        found: {
+          "mods/example/mod.json": { ...manifest, build: { preload: { src: 42 } } },
+        },
+      },
+    }).body;
     assert.match(invalid, /role="alert"/);
     assert.match(invalid, /mods\/example\/mod\.json.*\/build\/preload\/src.*must be array/);
   } finally {

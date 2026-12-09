@@ -8,30 +8,48 @@ import { install } from "../src/install.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
   manifest: validateManifest({
-    schema: 3, sdk: "^1.0.0", id, name: id, version: "1.0.0",
+    schema: 3,
+    sdk: "^1.0.0",
+    id,
+    name: id,
+    version: "1.0.0",
     platforms: { zv902: "1.0.1600" },
-    summary: "test", build: { preload: { src: ["main.c"] } }, ...extra,
+    summary: "test",
+    build: { preload: { src: ["main.c"] } },
+    ...extra,
   }),
   files: [],
 });
 
 function bundle(mods: BundleMod[], version = "0.3.0", sdk = "1.0.0"): Bundle {
-  return { meta: { schema: 1, name: "tinkerglass", version, sdk, runtime: { files: [] }, mods },
-    files: new Map(), source: "local" };
+  return {
+    meta: { schema: 1, name: "tinkerglass", version, sdk, runtime: { files: [] }, mods },
+    files: new Map(),
+    source: "local",
+  };
 }
 
 test("schema 3 requires an SDK SemVer range", () => {
-  for (const sdk of [undefined, null, "", "not a range", 1])
-    assert.throws(() => mod("broken", { sdk }), /sdk/);
+  for (const sdk of [undefined, null, "", "not a range", 1]) assert.throws(() => mod("broken", { sdk }), /sdk/);
   assert.throws(() => mod("broken", { tinkerglass: ">=0.3.0" }), /tinkerglass/);
   assert.equal(mod("valid", { sdk: ">=1.0.0 <2.0.0" }).manifest.schema, 3);
 });
 
 test("schema 3 requires platforms mapping platform IDs to SemVer ranges", () => {
   for (const platforms of [
-    undefined, null, {}, [], "zv902", [null], { zv902: 1 }, { zv902: "" }, { zv902: "not a range" },
-    { "Goggles 3": "1.0.1600" }, { "zv902\n": "1.0.1600" },
-  ]) assert.throws(() => mod("broken", { platforms }), /platforms/);
+    undefined,
+    null,
+    {},
+    [],
+    "zv902",
+    [null],
+    { zv902: 1 },
+    { zv902: "" },
+    { zv902: "not a range" },
+    { "Goggles 3": "1.0.1600" },
+    { "zv902\n": "1.0.1600" },
+  ])
+    assert.throws(() => mod("broken", { platforms }), /platforms/);
   assert.throws(() => mod("broken", { firmware: ["01.00.1600"] }), /firmware/);
   const m = mod("valid", { platforms: { zv902: ">=1.0.1600 <2.0.0", other: "2.0.1" } }).manifest;
   assert.equal(m.schema === 3 && m.platforms.zv902, ">=1.0.1600 <2.0.0");
@@ -54,23 +72,53 @@ test("schema 3 platform ranges match the firmware of that platform only", () => 
 
 test("install preflights SDK and firmware before any device operation", async () => {
   let operations = 0;
-  const unexpected = async (): Promise<never> => { operations++; throw new Error("unexpected device operation"); };
+  const unexpected = async (): Promise<never> => {
+    operations++;
+    throw new Error("unexpected device operation");
+  };
   const dev = { label: "unused", permissive: false, sh: unexpected, push: unexpected, pull: unexpected };
   const b = bundle([mod("example")]);
-  await assert.rejects(install(dev, bundle([mod("example")], "0.3.0", "2.0.0"), { mods: ["example"], bootStart: false }, {
-    firmware: firmwareInfo("01.00.1600"), target: "ram", log: () => {},
-  }), /requires mod SDK/);
+  await assert.rejects(
+    install(
+      dev,
+      bundle([mod("example")], "0.3.0", "2.0.0"),
+      { mods: ["example"], bootStart: false },
+      {
+        firmware: firmwareInfo("01.00.1600"),
+        target: "ram",
+        log: () => {},
+      },
+    ),
+    /requires mod SDK/,
+  );
   for (const version of [null, "01.00.1700"]) {
-    await assert.rejects(install(dev, b, { mods: ["example"], bootStart: false }, {
-      firmware: firmwareInfo(version), target: "ram", log: () => {},
-    }), version === null ? /known firmware version/ : /not compatible/);
+    await assert.rejects(
+      install(
+        dev,
+        b,
+        { mods: ["example"], bootStart: false },
+        {
+          firmware: firmwareInfo(version),
+          target: "ram",
+          log: () => {},
+        },
+      ),
+      version === null ? /known firmware version/ : /not compatible/,
+    );
   }
   assert.equal(operations, 0);
 });
 
 test("schema 3 validates structured authors and maturity while accepting legacy metadata", () => {
-  const author = { name: "Ada", email: "ada@example.org", github: "https://github.com/ada",
-    x: "https://x.example/ada", mastodon: "https://social.example/@ada", website: "https://ada.example", discord: "https://discord.example/ada" };
+  const author = {
+    name: "Ada",
+    email: "ada@example.org",
+    github: "https://github.com/ada",
+    x: "https://x.example/ada",
+    mastodon: "https://social.example/@ada",
+    website: "https://ada.example",
+    discord: "https://discord.example/ada",
+  };
   const modern = mod("alpha", { authors: [author], maturity: "beta" }).manifest;
   assert.deepEqual(authorNames(modern), ["Ada"]);
   assert.equal(modMaturity(modern), "beta");
@@ -80,25 +128,36 @@ test("schema 3 validates structured authors and maturity while accepting legacy 
   assert.equal(modMaturity(mod("stable").manifest), "stable");
   for (const extra of [
     { maturity: "experimental" },
-    { authors: [null] }, { authors: [{ name: "" }] }, { authors: [{ name: "Ada", email: "bad" }] },
-    { authors: [{ name: "Ada", github: "javascript:alert(1)" }] }, { authors: [{ name: "Ada", discord: "https://u:p@example.org" }] },
+    { authors: [null] },
+    { authors: [{ name: "" }] },
+    { authors: [{ name: "Ada", email: "bad" }] },
+    { authors: [{ name: "Ada", github: "javascript:alert(1)" }] },
+    { authors: [{ name: "Ada", discord: "https://u:p@example.org" }] },
     { authors: [{ name: "Ada", website: ["https://example.org"] }] },
-  ]) assert.throws(() => mod("broken", extra));
+  ])
+    assert.throws(() => mod("broken", extra));
 });
 
 test("schema 3 rejects experimental and schema 2 retains its legacy behavior", () => {
   for (const extra of [{ experimental: true }, { experimental: false }, { maturity: "alpha", experimental: true }])
     assert.throws(() => mod("legacy", extra), /experimental/);
   const legacy = validateManifest({
-    schema: 2, id: "legacy", name: "legacy", version: "1.0.0", summary: "test",
-    experimental: true, build: { preload: { src: ["main.c"] } },
+    schema: 2,
+    id: "legacy",
+    name: "legacy",
+    version: "1.0.0",
+    summary: "test",
+    experimental: true,
+    build: { preload: { src: ["main.c"] } },
   });
   assert.equal(modMaturity(legacy), "alpha");
   assert.equal(isExperimental(legacy), true);
 });
 
 test("maturity controls default selection and warns on end of life", () => {
-  const mods = ["stable", "alpha", "beta", "eol"].map((maturity) => mod(`mod_${maturity}`, { default: true, maturity }));
+  const mods = ["stable", "alpha", "beta", "eol"].map((maturity) =>
+    mod(`mod_${maturity}`, { default: true, maturity }),
+  );
   const b = bundle(mods);
   assert.deepEqual(defaultSelection(b), ["mod_stable"]);
   assert.match(resolveSelection(b, ["mod_eol"], null).warnings.join("\n"), /end-of-life/);
@@ -111,26 +170,50 @@ test("schema 3 selection validates versions, requirements and conflicts", () => 
   assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.3.0-pr-1"), ["alpha", "beta"], null));
   assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.4.0"), ["alpha", "beta"], null));
   assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.3.0", "1.5.0"), ["alpha", "beta"], null));
-  assert.throws(() => resolveSelection(bundle([alpha, beta], "0.3.0", "2.0.0"), ["alpha", "beta"], null), /requires mod SDK/);
+  assert.throws(
+    () => resolveSelection(bundle([alpha, beta], "0.3.0", "2.0.0"), ["alpha", "beta"], null),
+    /requires mod SDK/,
+  );
   assert.throws(() => resolveSelection(bundle([alpha, mod("beta")]), ["alpha", "beta"], null), /requires beta/);
-  assert.throws(() => resolveSelection(bundle([alpha, beta, mod("gamma")]), ["alpha", "beta", "gamma"], null), /conflicts with gamma/);
+  assert.throws(
+    () => resolveSelection(bundle([alpha, beta, mod("gamma")]), ["alpha", "beta", "gamma"], null),
+    /conflicts with gamma/,
+  );
   assert.throws(() => resolveSelection(bundle([alpha, alpha]), ["alpha"], null), /duplicate mod id/);
 });
 
 test("schema 2 requirements remain automatic", () => {
   const legacy: BundleMod = {
-    manifest: validateManifest({ schema: 2, id: "legacy", name: "legacy", version: "1.0.0", summary: "test",
-      requires: ["beta"], build: { preload: { src: ["main.c"] } } }),
+    manifest: validateManifest({
+      schema: 2,
+      id: "legacy",
+      name: "legacy",
+      version: "1.0.0",
+      summary: "test",
+      requires: ["beta"],
+      build: { preload: { src: ["main.c"] } },
+    }),
     files: [],
   };
-  assert.deepEqual(resolveSelection(bundle([legacy, mod("beta")]), ["legacy"], null).mods.map((item) => item.manifest.id),
-    ["legacy", "beta"]);
+  assert.deepEqual(
+    resolveSelection(bundle([legacy, mod("beta")]), ["legacy"], null).mods.map((item) => item.manifest.id),
+    ["legacy", "beta"],
+  );
 });
 
 test("schema 2 retains legacy versions, authors, defaults and array conflicts", () => {
   const legacy = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
-    manifest: validateManifest({ schema: 2, id, name: id, version: "legacy-1", summary: "test",
-      authors: ["Ada <ada@example.org>"], default: true, build: { preload: { src: ["main.c"] } }, ...extra }),
+    manifest: validateManifest({
+      schema: 2,
+      id,
+      name: id,
+      version: "legacy-1",
+      summary: "test",
+      authors: ["Ada <ada@example.org>"],
+      default: true,
+      build: { preload: { src: ["main.c"] } },
+      ...extra,
+    }),
     files: [],
   });
   const alpha = legacy("alpha", { requires: ["beta"], conflicts: ["gamma", "old_name"] });
@@ -138,8 +221,14 @@ test("schema 2 retains legacy versions, authors, defaults and array conflicts", 
   const gamma = legacy("gamma", { experimental: true });
   const b = bundle([alpha, beta, gamma], "legacy-platform");
   assert.deepEqual(authorNames(alpha.manifest), ["Ada <ada@example.org>"]);
-  assert.deepEqual([alpha, beta, gamma].map(({ manifest }) => modMaturity(manifest)), ["stable", "stable", "alpha"]);
+  assert.deepEqual(
+    [alpha, beta, gamma].map(({ manifest }) => modMaturity(manifest)),
+    ["stable", "stable", "alpha"],
+  );
   assert.deepEqual(defaultSelection(b), ["alpha", "beta"]);
-  assert.deepEqual(resolveSelection(b, ["alpha"], null).mods.map(({ manifest }) => manifest.id), ["alpha", "beta"]);
+  assert.deepEqual(
+    resolveSelection(b, ["alpha"], null).mods.map(({ manifest }) => manifest.id),
+    ["alpha", "beta"],
+  );
   assert.throws(() => resolveSelection(b, ["alpha", "gamma"], null), /alpha conflicts with gamma/);
 });

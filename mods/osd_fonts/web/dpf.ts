@@ -19,10 +19,14 @@ export const SHEETS = [
  *  little-endian words, CLEAR 0x100, END 0x101. Widths follow the *decoder's* table schedule. */
 export function lzwEncode(src: Uint8Array): Uint8Array {
   const words: number[] = [];
-  let bits = 0, nbits = 0;
-  let width = 9, decFree = 0x102, prevEmitted = false;
-  const table = new Map<number, number>();   // key = (code << 8) | byte
-  let nxt = 0x102, cur = -1;
+  let bits = 0,
+    nbits = 0;
+  let width = 9,
+    decFree = 0x102,
+    prevEmitted = false;
+  const table = new Map<number, number>(); // key = (code << 8) | byte
+  let nxt = 0x102,
+    cur = -1;
 
   // JavaScript numbers are good to 2^53, and shifts truncate at 32 bits, so the accumulator
   // is kept as a plain number and drained 32 bits at a time (it never holds more than 44)
@@ -30,7 +34,7 @@ export function lzwEncode(src: Uint8Array): Uint8Array {
     bits += code * 2 ** nbits;
     nbits += width;
     while (nbits >= 32) {
-      words.push(bits % 2 ** 32 >>> 0);
+      words.push((bits % 2 ** 32) >>> 0);
       bits = Math.floor(bits / 2 ** 32);
       nbits -= 32;
     }
@@ -51,10 +55,16 @@ export function lzwEncode(src: Uint8Array): Uint8Array {
 
   clear();
   for (const byte of src) {
-    if (cur < 0) { cur = byte; continue; }
+    if (cur < 0) {
+      cur = byte;
+      continue;
+    }
     const key = (cur << 8) | byte;
     const hit = table.get(key);
-    if (hit !== undefined) { cur = hit; continue; }
+    if (hit !== undefined) {
+      cur = hit;
+      continue;
+    }
     emit(cur);
     if (nxt < 4096) table.set(key, nxt++);
     else clear();
@@ -62,7 +72,7 @@ export function lzwEncode(src: Uint8Array): Uint8Array {
   }
   if (cur >= 0) emit(cur);
   emit(0x101);
-  if (nbits > 0) words.push(bits % 2 ** 32 >>> 0);   // pad out the last word
+  if (nbits > 0) words.push((bits % 2 ** 32) >>> 0); // pad out the last word
   const out = new Uint8Array(words.length * 4);
   const dv = new DataView(out.buffer);
   words.forEach((w, i) => dv.setUint32(i * 4, w >>> 0, true));
@@ -70,9 +80,13 @@ export function lzwEncode(src: Uint8Array): Uint8Array {
 }
 
 /** One sheet's pixels: RGBA, white ink, coverage in alpha - what the engine premultiplies. */
-export function sheetPixels(name: string, draw: (ctx: CanvasRenderingContext2D, sheet: typeof SHEETS[number]) => void): { name: string; cw: number; ch: number; w: number; h: number; rows: number; rgba: Uint8Array } {
+export function sheetPixels(
+  name: string,
+  draw: (ctx: CanvasRenderingContext2D, sheet: (typeof SHEETS)[number]) => void,
+): { name: string; cw: number; ch: number; w: number; h: number; rows: number; rgba: Uint8Array } {
   const sheet = SHEETS.find((s) => s.name === name)!;
-  const w = sheet.cw * 16, h = sheet.ch * 4;
+  const w = sheet.cw * 16,
+    h = sheet.ch * 4;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -86,9 +100,9 @@ export function sheetPixels(name: string, draw: (ctx: CanvasRenderingContext2D, 
 /** Assemble the .dpf bytes for a list of rendered sheets. */
 export function buildDpf(sheets: ReturnType<typeof sheetPixels>[]): Uint8Array {
   const head = new Uint8Array(8 + 64 * sheets.length);
-  head.set([0x44, 0x50, 0x46, 0x31], 0);          // "DPF1"
+  head.set([0x44, 0x50, 0x46, 0x31], 0); // "DPF1"
   const hv = new DataView(head.buffer);
-  hv.setUint16(4, 1, true);                        // version
+  hv.setUint16(4, 1, true); // version
   hv.setUint16(6, sheets.length, true);
   let off = head.length;
   const streams: Uint8Array[] = [];
@@ -103,9 +117,12 @@ export function buildDpf(sheets: ReturnType<typeof sheetPixels>[]): Uint8Array {
     hv.setUint16(h + 40, 16, true);
     hv.setUint16(h + 42, s.rows, true);
     hv.setUint32(h + 44, off, true);
-    const px = new Uint8Array(s.rgba.length);       // straight alpha, white ink
+    const px = new Uint8Array(s.rgba.length); // straight alpha, white ink
     for (let j = 0; j < s.rgba.length; j += 4) {
-      px[j] = 255; px[j + 1] = 255; px[j + 2] = 255; px[j + 3] = s.rgba[j + 3];
+      px[j] = 255;
+      px[j + 1] = 255;
+      px[j + 2] = 255;
+      px[j + 3] = s.rgba[j + 3];
     }
     const stream = lzwEncode(px);
     streams.push(stream);
@@ -114,7 +131,10 @@ export function buildDpf(sheets: ReturnType<typeof sheetPixels>[]): Uint8Array {
   const out = new Uint8Array(off);
   out.set(head, 0);
   let at = head.length;
-  for (const s of streams) { out.set(s, at); at += s.length; }
+  for (const s of streams) {
+    out.set(s, at);
+    at += s.length;
+  }
   return out;
 }
 
@@ -123,7 +143,8 @@ function sizeFor(ctx: CanvasRenderingContext2D, family: string, cw: number, cap:
   for (let px = Math.round(cap / 0.7); px > 8; px--) {
     ctx.font = `${px}px "${family}"`;
     let widest = 0;
-    for (let code = 0x21; code <= 0x5f; code++) widest = Math.max(widest, ctx.measureText(String.fromCharCode(code)).width);
+    for (let code = 0x21; code <= 0x5f; code++)
+      widest = Math.max(widest, ctx.measureText(String.fromCharCode(code)).width);
     if (widest <= cw - 6) return px;
   }
   return 8;
@@ -131,18 +152,21 @@ function sizeFor(ctx: CanvasRenderingContext2D, family: string, cw: number, cap:
 
 /** Rasterise the ASCII cells of `family` into a text layer (.dpf bytes). */
 export function fontToTextLayer(family: string): Uint8Array {
-  const sheets = SHEETS.map((s) => sheetPixels(s.name, (ctx, sheet) => {
-    const px = sizeFor(ctx, family, sheet.cw, sheet.cap);
-    ctx.font = `${px}px "${family}"`;
-    ctx.textBaseline = "alphabetic";
-    ctx.textAlign = "left";
-    for (let code = TEXT_LO; code <= TEXT_HI; code++) {
-      const ch = String.fromCharCode(code);
-      const w = ctx.measureText(ch).width;
-      const r = Math.floor((code - TEXT_LO) / 16), c = (code - TEXT_LO) % 16;
-      ctx.fillText(ch, c * sheet.cw + Math.max(0, (sheet.cw - w) / 2), r * sheet.ch + sheet.baseline);
-    }
-  }));
+  const sheets = SHEETS.map((s) =>
+    sheetPixels(s.name, (ctx, sheet) => {
+      const px = sizeFor(ctx, family, sheet.cw, sheet.cap);
+      ctx.font = `${px}px "${family}"`;
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
+      for (let code = TEXT_LO; code <= TEXT_HI; code++) {
+        const ch = String.fromCharCode(code);
+        const w = ctx.measureText(ch).width;
+        const r = Math.floor((code - TEXT_LO) / 16),
+          c = (code - TEXT_LO) % 16;
+        ctx.fillText(ch, c * sheet.cw + Math.max(0, (sheet.cw - w) / 2), r * sheet.ch + sheet.baseline);
+      }
+    }),
+  );
   return buildDpf(sheets);
 }
 
@@ -168,7 +192,10 @@ export function lzwDecode(stream: Uint8Array, expect: number): Uint8Array {
     return v;
   };
   const out: number[] = [];
-  let table: number[][] = [], free = 0x102, width = 9, prev: number[] | null = null;
+  let table: number[][] = [],
+    free = 0x102,
+    width = 9,
+    prev: number[] | null = null;
   const reset = () => {
     table = Array.from({ length: 258 }, (_, i) => (i < 256 ? [i] : []));
     free = 0x102;
@@ -179,7 +206,10 @@ export function lzwDecode(stream: Uint8Array, expect: number): Uint8Array {
   while (out.length < expect) {
     const c = read(width);
     if (c < 0 || c === 0x101) break;
-    if (c === 0x100) { reset(); continue; }
+    if (c === 0x100) {
+      reset();
+      continue;
+    }
     let entry: number[];
     if (c < free) entry = table[c];
     else if (c === free && prev) entry = [...prev, prev[0]];
@@ -197,8 +227,14 @@ export function lzwDecode(stream: Uint8Array, expect: number): Uint8Array {
 }
 
 export type Sheet = {
-  name: string; cw: number; ch: number; cols: number; rows: number;
-  w: number; h: number; rgba: Uint8Array;
+  name: string;
+  cw: number;
+  ch: number;
+  cols: number;
+  rows: number;
+  w: number;
+  h: number;
+  rgba: Uint8Array;
 };
 
 /** Parse a .dpf into its sheets, pixels decoded. */
@@ -210,9 +246,12 @@ export function readSheets(d: Uint8Array): Sheet[] {
   for (let i = 0; i < count; i++) {
     const h = 8 + 64 * i;
     const name = new TextDecoder().decode(d.subarray(h, h + 32)).replace(/\0+$/, "");
-    const cw = dv.getUint16(h + 32, true), ch = dv.getUint16(h + 34, true);
-    const w = dv.getUint16(h + 36, true), hh = dv.getUint16(h + 38, true);
-    const cols = dv.getUint16(h + 40, true), rows = dv.getUint16(h + 42, true);
+    const cw = dv.getUint16(h + 32, true),
+      ch = dv.getUint16(h + 34, true);
+    const w = dv.getUint16(h + 36, true),
+      hh = dv.getUint16(h + 38, true);
+    const cols = dv.getUint16(h + 40, true),
+      rows = dv.getUint16(h + 42, true);
     const off = dv.getUint32(h + 44, true);
     const end = i + 1 < count ? dv.getUint32(8 + 64 * (i + 1) + 44, true) : d.length;
     out.push({ name, cw, ch, cols, rows, w, h: hh, rgba: lzwDecode(d.subarray(off, end), w * hh * 4) });
@@ -231,12 +270,15 @@ export function drawRow(canvas: HTMLCanvasElement, sheet: Sheet, codes: number[]
   const first = sheet.rows === 4 ? TEXT_LO : 0;
   codes.forEach((code, i) => {
     const idx = code - first;
-    const r = Math.floor(idx / 16), c = idx % 16;
+    const r = Math.floor(idx / 16),
+      c = idx % 16;
     for (let y = 0; y < sheet.ch; y++) {
       for (let x = 0; x < sheet.cw; x++) {
-        const src = (((r * sheet.ch + y) * sheet.w) + c * sheet.cw + x) * 4;
+        const src = ((r * sheet.ch + y) * sheet.w + c * sheet.cw + x) * 4;
         const dst = (y * w + i * sheet.cw + x) * 4;
-        img.data[dst] = 255; img.data[dst + 1] = 255; img.data[dst + 2] = 255;
+        img.data[dst] = 255;
+        img.data[dst + 1] = 255;
+        img.data[dst + 2] = 255;
         img.data[dst + 3] = sheet.rgba[src + 3];
       }
     }

@@ -15,7 +15,10 @@ export function parseArgs(argv: string[]): Args {
   const pos: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--") { pos.push(...argv.slice(i + 1)); break; }
+    if (a === "--") {
+      pos.push(...argv.slice(i + 1));
+      break;
+    }
     if (a.startsWith("--")) {
       const eq = a.indexOf("=");
       if (eq > 0) flags.set(a.slice(2, eq), a.slice(eq + 1));
@@ -29,13 +32,21 @@ export function parseArgs(argv: string[]): Args {
 }
 
 register(`${DEV}build`, {
-  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
+  summary:
+    "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
   usage: "tg dev build [--only=<id,...>] [--experimental]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
-    const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(s) });
+    const r = await build(ROOT, {
+      only,
+      experimental: a.flags.has("experimental"),
+      log: a.json ? undefined : (s) => out(s),
+    });
     for (const w of r.warnings) out(`warning: ${w}`);
-    out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
+    out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, {
+      ok: true,
+      ...r,
+    });
     return 0;
   },
 });
@@ -70,8 +81,7 @@ register(`${DEV}schema`, {
   summary: "regenerate JSON Schema validators",
   usage: "tg dev schema",
   run: (a, out) => {
-    for (const flag of a.flags.keys())
-      if (flag !== "json") throw new Error(`unknown schema option --${flag}`);
+    for (const flag of a.flags.keys()) if (flag !== "json") throw new Error(`unknown schema option --${flag}`);
     const changed = writeValidators(ROOT);
     out(changed ? `updated ${VALIDATORS_PATH}` : "up to date", { ok: true, changed });
     return 0;
@@ -88,8 +98,10 @@ function wrap(text: string, width: number): string[] {
   const lines: string[] = [];
   let line = "";
   for (const word of text.split(" ")) {
-    if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; }
-    else line = line ? `${line} ${word}` : word;
+    if (line && line.length + 1 + word.length > width) {
+      lines.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
   }
   if (line) lines.push(line);
   return lines;
@@ -104,7 +116,8 @@ function help(out: Out) {
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
   const list = (dev: boolean) => {
     // the usage on a line of its own, its description below it, wrapped (never at the terminal's edge)
-    for (const [n, c] of listed) if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage}`, ...wrap(c.summary, WIDTH - 6).map((l) => `      ${l}`));
+    for (const [n, c] of listed)
+      if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage}`, ...wrap(c.summary, WIDTH - 6).map((l) => `      ${l}`));
   };
   list(false);
   lines.push("", "Developing tinkerglass (build this tree, try it in RAM, drive the goggles, test):");
@@ -118,7 +131,10 @@ export async function main(argv: string[]): Promise<number> {
     if (a.json) process.stdout.write(JSON.stringify(data ?? { ok: true, message: human }) + "\n");
     else if (human) process.stdout.write(human + "\n");
   };
-  if (a.cmd === "help" || a.flags.has("help")) { help(out); return 0; }
+  if (a.cmd === "help" || a.flags.has("help")) {
+    help(out);
+    return 0;
+  }
   const c = commands[a.cmd];
   if (!c) {
     out(`unknown command: ${a.cmd} (see ./tg help)`, { ok: false, error: `unknown command ${a.cmd}` });

@@ -8,17 +8,19 @@ function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("cannot load image")); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("cannot load image"));
+    };
     img.src = url;
   });
 }
 
-function drawFitted(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
-  fit: "cover" | "contain",
-): void {
+function drawFitted(ctx: CanvasRenderingContext2D, img: HTMLImageElement, fit: "cover" | "contain"): void {
   const scale =
     fit === "cover"
       ? Math.max(SCREEN_W / img.width, SCREEN_H / img.height)

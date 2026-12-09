@@ -14,12 +14,15 @@ import { fakeWorker } from "./fakeworker.ts";
 
 const SITE = resolve(process.env.TG_SITE ?? fileURLToPath(new URL("../build", import.meta.url)));
 const SW = join(SITE, "service-worker.js");
-const skip = !existsSync(SW) && process.env.TG_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (./tg web --build)`;
+const skip =
+  !existsSync(SW) && process.env.TG_SITE_TEST !== "1" && `no ${relative(process.cwd(), SW)} (./tg web --build)`;
 // the SW finds its base path from its own URL; any base works for the test
 const BASE = "https://site.test/some/base/";
 
 const walk = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)],
+  );
 const files = () => walk(SITE).map((f) => relative(SITE, f).split(sep).join("/"));
 const read = (rel: string) => readFileSync(join(SITE, rel));
 
@@ -34,8 +37,12 @@ async function installBuilt(override: Record<string, Uint8Array<ArrayBuffer>> = 
   const g = globalThis as Record<string, unknown>;
   const saved = { self: g.self, location: g.location };
   g.self = w.scope;
-  g.location = w.scope.location;   // SvelteKit's prologue reads the global
-  try { await import(`${pathToFileURL(SW).href}?run=${Math.random()}`); } finally { Object.assign(g, saved); }
+  g.location = w.scope.location; // SvelteKit's prologue reads the global
+  try {
+    await import(`${pathToFileURL(SW).href}?run=${Math.random()}`);
+  } finally {
+    Object.assign(g, saved);
+  }
   return w;
 }
 
@@ -44,17 +51,24 @@ test("built site: the service worker precaches the whole build", { skip }, async
   await w.install();
   const cached = [...[...w.caches.stores.values()][0].entries.keys()].map((u) => u.slice(BASE.length)).sort();
   // every file of the build except the worker itself; pages as their folder URL
-  const expected = files().filter((f) => f !== "service-worker.js").map((f) => f.replace(/(^|\/)index\.html$/, "$1")).sort();
+  const expected = files()
+    .filter((f) => f !== "service-worker.js")
+    .map((f) => f.replace(/(^|\/)index\.html$/, "$1"))
+    .sort();
   assert.deepEqual(cached, expected);
   for (const page of ["", "app/", "mods/", "about/"]) assert.ok(cached.includes(page), `page ${page || "/"}`);
-  for (const f of ["bundle/tinkerglass.zip", "manifest.webmanifest", "_app/version.json"]) assert.ok(cached.includes(f), f);
+  for (const f of ["bundle/tinkerglass.zip", "manifest.webmanifest", "_app/version.json"])
+    assert.ok(cached.includes(f), f);
   assert.ok(cached.filter((f) => f.startsWith("_app/immutable/")).length >= 10, "the hashed assets");
 });
 
 test("built site: app, worker and bundle are one pair", { skip }, async () => {
   const sha = createHash("sha256").update(read("bundle/tinkerglass.zip")).digest("hex");
   assert.ok(readFileSync(SW, "utf8").includes(sha), "the worker knows this bundle's hash");
-  assert.ok(files().some((f) => f.startsWith("_app/immutable/") && f.endsWith(".js") && read(f).includes(sha)), "the app knows it too");
+  assert.ok(
+    files().some((f) => f.startsWith("_app/immutable/") && f.endsWith(".js") && read(f).includes(sha)),
+    "the app knows it too",
+  );
   const w = await installBuilt({ "bundle/tinkerglass.zip": new TextEncoder().encode("another deploy's bundle") });
   await assert.rejects(w.install(), /not the bundle this version was built with/);
 });
@@ -63,7 +77,10 @@ test("built site: installable manifest with existing icons, linked from every pa
   const url = `${BASE}manifest.webmanifest`;
   const manifest = JSON.parse(read("manifest.webmanifest").toString()) as { name: string };
   const { start, icons } = checkManifest(manifest, url);
-  assert.ok(existsSync(join(SITE, start.pathname.slice(new URL(BASE).pathname.length), "index.html")), "start_url is a page");
+  assert.ok(
+    existsSync(join(SITE, start.pathname.slice(new URL(BASE).pathname.length), "index.html")),
+    "start_url is a page",
+  );
   for (const i of icons) {
     const png = readPng(read(i.url.pathname.slice(new URL(BASE).pathname.length)));
     assert.deepEqual([png.w, png.h], [i.size, i.size], i.src);

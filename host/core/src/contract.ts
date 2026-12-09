@@ -7,7 +7,7 @@ export { device, firmware };
 export type FirmwareStatus = "supported" | "untested" | "unknown";
 
 export interface FirmwareInfo {
-  version: string | null;        // formal version from the DUML handshake, e.g. "01.00.1600"
+  version: string | null; // formal version from the DUML handshake, e.g. "01.00.1600"
   status: FirmwareStatus;
   latest: string;
   adbCmdId: number;
@@ -23,9 +23,14 @@ export function firmwareInfo(version: string | null): FirmwareInfo {
   const e = version ? fw[version] : undefined;
   // the kernel and DUML values are one set for every firmware
   return {
-    version, status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown", latest: firmware.latest,
-    adbCmdId: firmware.adb_cmd_id, selinuxState: firmware.selinux_state, selinuxEnforceOffset: firmware.selinux_enforce_offset,
-    bootStart: e?.boot_start === true, bootStartNote: e ? e.boot_start_note : "untested firmware",
+    version,
+    status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown",
+    latest: firmware.latest,
+    adbCmdId: firmware.adb_cmd_id,
+    selinuxState: firmware.selinux_state,
+    selinuxEnforceOffset: firmware.selinux_enforce_offset,
+    bootStart: e?.boot_start === true,
+    bootStartNote: e ? e.boot_start_note : "untested firmware",
   };
 }
 

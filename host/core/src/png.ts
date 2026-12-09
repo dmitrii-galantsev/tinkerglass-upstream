@@ -16,19 +16,22 @@ export function crc32(b: Uint8Array): number {
 
 export function encodePng(w: number, h: number, rgba: Uint8Array): Uint8Array<ArrayBuffer> {
   if (rgba.length !== w * h * 4) throw new Error(`png: ${rgba.length} bytes for ${w}x${h} RGBA`);
-  const raw = new Uint8Array((w * 4 + 1) * h);   // each row: filter byte 0, then the pixels
+  const raw = new Uint8Array((w * 4 + 1) * h); // each row: filter byte 0, then the pixels
   for (let y = 0; y < h; y++) raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
   const ihdr = new Uint8Array(13);
   const v = new DataView(ihdr.buffer);
   v.setUint32(0, w);
   v.setUint32(4, h);
-  ihdr[8] = 8;   // bit depth
-  ihdr[9] = 6;   // colour type RGBA
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // colour type RGBA
   const chunks = [chunk("IHDR", ihdr), chunk("IDAT", zlibSync(raw)), chunk("IEND", new Uint8Array(0))];
   const out = new Uint8Array(8 + chunks.reduce((n, c) => n + c.length, 0));
   out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   let at = 8;
-  for (const c of chunks) { out.set(c, at); at += c.length; }
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
   return out;
 }
 

@@ -9,4 +9,4 @@ rule:
     - pattern: (void)!$FN($$$);
 constraints:
   FN:
-    regex: '^(vendor_ro|tgc_write_atomic|tgc_write_str|tgc_write_long|tgc_fsync_dir)$'
+    regex: "^(vendor_ro|tgc_write_atomic|tgc_write_str|tgc_write_long|tgc_fsync_dir)$"

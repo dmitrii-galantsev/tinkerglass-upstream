@@ -16,14 +16,28 @@ const SDK = resolve(HERE, "../../../sdk");
 const TMP = tmpDir("popup-");
 const BIN = join(TMP, "popup");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", SDK, "-o", BIN, resolve(HERE, "popup_driver.c")]);
+  execFileSync("cc", [
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-std=gnu11",
+    "-I",
+    SDK,
+    "-o",
+    BIN,
+    resolve(HERE, "popup_driver.c"),
+  ]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 /** Run commands; returns each answer (the lines before its "--"). */
 function run(lines: string[]): string[] {
   const out = execFileSync(BIN, { input: lines.join("\n") + "\n" }).toString();
-  return out.split("--\n").slice(0, -1).map((b) => b.trim());
+  return out
+    .split("--\n")
+    .slice(0, -1)
+    .map((b) => b.trim());
 }
 
 test("the first frame is the whole card; the reader copies all of it", () => {
@@ -37,11 +51,24 @@ test("a change publishes only its rectangle (card coordinates), and the next rea
 });
 
 test("a frame without changes is not published", () => {
-  assert.deepEqual(run(["write", "write", "fill 0 0 1 1 ffabcdef", "write"]), ["published 2 0 0 10 5", "unchanged 2", "unchanged 2"]);
+  assert.deepEqual(run(["write", "write", "fill 0 0 1 1 ffabcdef", "write"]), [
+    "published 2 0 0 10 5",
+    "unchanged 2",
+    "unchanged 2",
+  ]);
 });
 
 test("a reader that missed a frame copies the whole card", () => {
-  const r = run(["write", "read", "fill 3 1 4 2 ff010203", "write", "fill 10 5 12 6 ff040506", "write", "read", "same"]);
+  const r = run([
+    "write",
+    "read",
+    "fill 3 1 4 2 ff010203",
+    "write",
+    "fill 10 5 12 6 ff040506",
+    "write",
+    "read",
+    "same",
+  ]);
   assert.deepEqual(r.slice(4), ["read 6 0 0 10 5 ok", "same"]);
 });
 

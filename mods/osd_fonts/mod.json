@@ -12,22 +12,11 @@
   "default": false,
   "build": {
     "preload": {
-      "src": [
-        "osd_fonts.c",
-        "goggles_font.c"
-      ],
-      "cflags": [
-        "-U_FORTIFY_SOURCE"
-      ]
+      "src": ["osd_fonts.c", "goggles_font.c"],
+      "cflags": ["-U_FORTIFY_SOURCE"]
     }
   },
-  "assets": [
-    "assets/*.dpf",
-    "assets/*.ofa",
-    "FONTS.md",
-    "LICENSE-GPL3.txt",
-    "OFL.txt"
-  ],
+  "assets": ["assets/*.dpf", "assets/*.ofa", "FONTS.md", "LICENSE-GPL3.txt", "OFL.txt"],
   "data": {
     "pack": {
       "label": "Your own typeface (.dpf)",
@@ -71,24 +60,14 @@
       "label": "Overlay symbols",
       "default": "auto",
       "live": true,
-      "options": [
-        "auto",
-        "dji",
-        "inav",
-        "betaflight"
-      ],
+      "options": ["auto", "dji", "inav", "betaflight"],
       "help": "auto = the canvas's own symbols; dji = DJI's own art with your typeface (nothing of it is stored)."
     },
     "goggles_font": {
       "type": "enum",
       "label": "Goggles OSD typeface",
       "default": "dji",
-      "options": [
-        "dji",
-        "inav",
-        "atkinson",
-        "uploaded"
-      ],
+      "options": ["dji", "inav", "atkinson", "uploaded"],
       "help": "The goggles' own readouts (voltage, battery, timer, bitrate). dji = DJI's own typeface, nothing served. A change reloads the goggles' UI (about a second)."
     }
   },

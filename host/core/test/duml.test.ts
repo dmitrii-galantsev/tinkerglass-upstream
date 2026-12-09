@@ -25,13 +25,16 @@ test("enable plan: handshake of 28 frames, known cmd_id first, no candidates unl
   assert.equal(p.enable[10], 100);
   assert.equal(p.candidates.length, 0);
   const s = enablePlan(100, [100, 101, 102]);
-  assert.deepEqual(s.candidates.map((c) => c[10]), [101, 102]);
+  assert.deepEqual(
+    s.candidates.map((c) => c[10]),
+    [101, 102],
+  );
 });
 
 test("parses the firmware version from a fragmented handshake answer", () => {
   const xml = '<dji><device id="wm170" formal="01.00.1600"/></dji>';
   const bytes = new TextEncoder().encode(xml);
-  const hdr = [0x1b, 0x2a, 0x10, 0x27, 0x80, 0x00, 0x01];   // routing bytes of a reply
+  const hdr = [0x1b, 0x2a, 0x10, 0x27, 0x80, 0x00, 0x01]; // routing bytes of a reply
   const a = frame([...hdr, ...bytes.subarray(0, 20)]);
   const b = frame([...hdr, ...bytes.subarray(20)]);
   const blob = new Uint8Array([...a, ...b]);

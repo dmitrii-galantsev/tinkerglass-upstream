@@ -20,14 +20,30 @@ const ZZ = [
   35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47,
   55, 62, 63,
 ];
-const NAMES: Record<number, string> = { 0xd8: "SOI", 0xe0: "APP0", 0xdb: "DQT", 0xc0: "SOF0", 0xc4: "DHT", 0xda: "SOS", 0xd9: "EOI" };
+const NAMES: Record<number, string> = {
+  0xd8: "SOI",
+  0xe0: "APP0",
+  0xdb: "DQT",
+  0xc0: "SOF0",
+  0xc4: "DHT",
+  0xda: "SOS",
+  0xd9: "EOI",
+};
 
-interface Huff { maxcode: Int32Array; valptr: Int32Array; mincode: Int32Array; vals: Uint8Array }
+interface Huff {
+  maxcode: Int32Array;
+  valptr: Int32Array;
+  mincode: Int32Array;
+  vals: Uint8Array;
+}
 
 /** canonical codes from the code-length counts (T.81 Annex C, F.2.2.3) */
 function huffman(bits: Uint8Array, vals: Uint8Array): Huff {
-  const maxcode = new Int32Array(17).fill(-1), valptr = new Int32Array(17), mincode = new Int32Array(17);
-  let code = 0, k = 0;
+  const maxcode = new Int32Array(17).fill(-1),
+    valptr = new Int32Array(17),
+    mincode = new Int32Array(17);
+  let code = 0,
+    k = 0;
   for (let len = 1; len <= 16; len++) {
     valptr[len] = k;
     mincode[len] = code;
@@ -43,7 +59,8 @@ function huffman(bits: Uint8Array, vals: Uint8Array): Huff {
 
 // cos((2x+1)uπ/16) · C(u)/2
 const IDCT: number[][] = Array.from({ length: 8 }, (_, x) =>
-  Array.from({ length: 8 }, (_, u) => (u ? 1 : Math.SQRT1_2) / 2 * Math.cos(((2 * x + 1) * u * Math.PI) / 16)));
+  Array.from({ length: 8 }, (_, u) => ((u ? 1 : Math.SQRT1_2) / 2) * Math.cos(((2 * x + 1) * u * Math.PI) / 16)),
+);
 
 function idct(c: Float64Array, out: Float64Array): void {
   const tmp = new Float64Array(64);
@@ -64,12 +81,16 @@ function idct(c: Float64Array, out: Float64Array): void {
 export function decodeJpeg(buf: Uint8Array): Jpeg {
   let p = 0;
   const u16 = (i: number) => (buf[i] << 8) | buf[i + 1];
-  const fail = (m: string): never => { throw new Error(`JPEG at byte ${p}: ${m}`); };
+  const fail = (m: string): never => {
+    throw new Error(`JPEG at byte ${p}: ${m}`);
+  };
   const markers: string[] = [];
   const tables: Record<string, number> = {};
   const quant: (Uint16Array | undefined)[] = [];
-  const dc: (Huff | undefined)[] = [], ac: (Huff | undefined)[] = [];
-  let width = 0, height = 0;
+  const dc: (Huff | undefined)[] = [],
+    ac: (Huff | undefined)[] = [];
+  let width = 0,
+    height = 0;
   let components: Jpeg["components"] = [];
   let scan: { comp: number; dc: number; ac: number }[] = [];
   let planes: Float64Array[] = [];
@@ -82,8 +103,12 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
     const m = buf[p + 1];
     const name = NAMES[m] ?? fail(`unexpected marker 0x${m.toString(16)}`);
     markers.push(name);
-    if (m === 0xd9) { p += 2; break; }
-    const len = u16(p + 2), seg = buf.subarray(p + 4, p + 2 + len);
+    if (m === 0xd9) {
+      p += 2;
+      break;
+    }
+    const len = u16(p + 2),
+      seg = buf.subarray(p + 4, p + 2 + len);
     if (p + 2 + len > buf.length) fail("segment past the end");
     if (m === 0xe0) {
       if (String.fromCharCode(...seg.subarray(0, 5)) !== "JFIF\0") fail("APP0 is not JFIF");
@@ -91,7 +116,10 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
       for (let i = 0; i < seg.length; i += 65) {
         if (seg[i] >> 4) fail("16-bit quantisation table");
         const q = new Uint16Array(64);
-        for (let k = 0; k < 64; k++) { q[ZZ[k]] = seg[i + 1 + k]; if (!q[ZZ[k]]) fail("zero in a quantisation table"); }
+        for (let k = 0; k < 64; k++) {
+          q[ZZ[k]] = seg[i + 1 + k];
+          if (!q[ZZ[k]]) fail("zero in a quantisation table");
+        }
         quant[seg[i] & 15] = q;
       }
     } else if (m === 0xc0) {
@@ -99,11 +127,13 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
       height = u16(p + 5);
       width = u16(p + 7);
       components = [];
-      for (let i = 0; i < seg[5]; i++) components.push({ id: seg[6 + 3 * i], sampling: seg[7 + 3 * i], table: seg[8 + 3 * i] });
+      for (let i = 0; i < seg[5]; i++)
+        components.push({ id: seg[6 + 3 * i], sampling: seg[7 + 3 * i], table: seg[8 + 3 * i] });
       if (components.some((c) => c.sampling !== 0x11)) fail("subsampled component");
     } else if (m === 0xc4) {
       for (let i = 0; i < seg.length;) {
-        const tc = seg[i], bits = seg.subarray(i + 1, i + 17);
+        const tc = seg[i],
+          bits = seg.subarray(i + 1, i + 17);
         const n = bits.reduce((a, b) => a + b, 0);
         const h = huffman(bits, seg.subarray(i + 17, i + 17 + n));
         tables[tc.toString(16).padStart(2, "0")] = n;
@@ -131,7 +161,9 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
 
   // ---- the scan ----
   function decodeScan(start: number): number {
-    let q = start, acc = 0, n = 0;
+    let q = start,
+      acc = 0,
+      n = 0;
     const bit = (): number => {
       if (!n) {
         if (q >= buf.length) fail("scan runs past the end");
@@ -146,7 +178,11 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
       n--;
       return (acc >> n) & 1;
     };
-    const receive = (s: number) => { let v = 0; for (let i = 0; i < s; i++) v = (v << 1) | bit(); return v; };
+    const receive = (s: number) => {
+      let v = 0;
+      for (let i = 0; i < s; i++) v = (v << 1) | bit();
+      return v;
+    };
     const extend = (v: number, s: number) => (s && v < 1 << (s - 1) ? v - (1 << s) + 1 : v);
     const symbol = (h: Huff) => {
       let code = bit();
@@ -156,26 +192,35 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
       }
       return fail("bad Huffman code");
     };
-    const bw = Math.ceil(width / 8), bh = Math.ceil(height / 8);
+    const bw = Math.ceil(width / 8),
+      bh = Math.ceil(height / 8);
     planes = components.map(() => new Float64Array(bw * 8 * bh * 8));
     const pred = components.map(() => 0);
-    const coef = new Float64Array(64), px = new Float64Array(64);
+    const coef = new Float64Array(64),
+      px = new Float64Array(64);
     for (let by = 0; by < bh; by++)
       for (let bx = 0; bx < bw; bx++)
         for (const sc of scan) {
-          const c = components[sc.comp], qt = quant[c.table] ?? fail("missing quantisation table");
-          const hd = dc[sc.dc] ?? fail("missing DC table"), ha = ac[sc.ac] ?? fail("missing AC table");
+          const c = components[sc.comp],
+            qt = quant[c.table] ?? fail("missing quantisation table");
+          const hd = dc[sc.dc] ?? fail("missing DC table"),
+            ha = ac[sc.ac] ?? fail("missing AC table");
           coef.fill(0);
           const t = symbol(hd);
           if (t > 11) fail("DC category > 11");
           pred[sc.comp] += extend(receive(t), t);
           coef[0] = pred[sc.comp] * qt[0];
           for (let k = 1; k < 64;) {
-            const rs = symbol(ha), r = rs >> 4, s = rs & 15;
+            const rs = symbol(ha),
+              r = rs >> 4,
+              s = rs & 15;
             if (!s) {
-              if (r === 15) { k += 16; continue; }
+              if (r === 15) {
+                k += 16;
+                continue;
+              }
               if (r) fail("bad AC symbol");
-              break;   // EOB
+              break; // EOB
             }
             k += r;
             if (k > 63) fail("AC run past the block");
@@ -193,11 +238,15 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
   }
 
   function toRgb(): Uint8Array {
-    const out = new Uint8Array(width * height * 3), stride = Math.ceil(width / 8) * 8;
+    const out = new Uint8Array(width * height * 3),
+      stride = Math.ceil(width / 8) * 8;
     const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) {
-        const i = y * stride + x, Y = planes[0][i], cb = planes[1][i] - 128, cr = planes[2][i] - 128;
+        const i = y * stride + x,
+          Y = planes[0][i],
+          cb = planes[1][i] - 128,
+          cr = planes[2][i] - 128;
         const o = (y * width + x) * 3;
         out[o] = clamp(Y + 1.402 * cr);
         out[o + 1] = clamp(Y - 0.344136 * cb - 0.714136 * cr);

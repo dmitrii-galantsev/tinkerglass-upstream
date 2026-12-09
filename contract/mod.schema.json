@@ -47,10 +47,7 @@
         },
         "protos": { "type": "array", "items": { "$ref": "#/$defs/buildProto" } }
       },
-      "anyOf": [
-        { "required": ["preload"] },
-        { "required": ["bins"], "properties": { "bins": { "minProperties": 1 } } }
-      ]
+      "anyOf": [{ "required": ["preload"] }, { "required": ["bins"], "properties": { "bins": { "minProperties": 1 } } }]
     },
     "assets": { "$ref": "#/$defs/strings" },
     "menu": { "type": "array", "items": { "$ref": "#/$defs/menuEntry" } },
@@ -108,10 +105,7 @@
           "authors": {
             "type": "array",
             "items": {
-              "oneOf": [
-                { "type": "string", "pattern": "\\S" },
-                { "$ref": "#/$defs/author" }
-              ]
+              "oneOf": [{ "type": "string", "pattern": "\\S" }, { "$ref": "#/$defs/author" }]
             }
           },
           "requires": { "$ref": "#/$defs/constraints" },
@@ -176,10 +170,7 @@
       "required": ["proto", "options", "out", "generated"],
       "properties": {
         "proto": {
-          "allOf": [
-            { "$ref": "#/$defs/relativePath" },
-            { "pattern": "(^|/)[A-Za-z0-9._-]+\\.proto$" }
-          ]
+          "allOf": [{ "$ref": "#/$defs/relativePath" }, { "pattern": "(^|/)[A-Za-z0-9._-]+\\.proto$" }]
         },
         "options": { "$ref": "#/$defs/relativePath" },
         "out": { "$ref": "#/$defs/relativePath" },
@@ -225,10 +216,7 @@
           "minItems": 2,
           "maxItems": 12,
           "items": {
-            "allOf": [
-              { "$ref": "#/$defs/configText" },
-              { "pattern": "^\\S([\\s\\S]*\\S)?$" }
-            ]
+            "allOf": [{ "$ref": "#/$defs/configText" }, { "pattern": "^\\S([\\s\\S]*\\S)?$" }]
           }
         },
         "min": { "type": "integer", "default": 0 },
@@ -239,9 +227,18 @@
         "help": { "type": "string" }
       },
       "allOf": [
-        { "if": { "properties": { "type": { "const": "bool" } } }, "then": { "properties": { "default": { "type": "boolean" } } } },
-        { "if": { "properties": { "type": { "const": "string" } } }, "then": { "properties": { "default": { "type": "string" } } } },
-        { "if": { "properties": { "type": { "const": "int" } } }, "then": { "properties": { "default": { "type": "integer" } } } },
+        {
+          "if": { "properties": { "type": { "const": "bool" } } },
+          "then": { "properties": { "default": { "type": "boolean" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "string" } } },
+          "then": { "properties": { "default": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "int" } } },
+          "then": { "properties": { "default": { "type": "integer" } } }
+        },
         { "if": { "properties": { "type": { "const": "enum" } } }, "then": { "required": ["options"] } }
       ]
     },

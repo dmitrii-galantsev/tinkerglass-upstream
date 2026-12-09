@@ -23,8 +23,13 @@ export interface Report {
 /** Both rotations of tinkerglass.log (tgd caps each at the contract's log_bytes, so "all" fits). */
 const ALL_LINES = Math.ceil((2 * device.limits.log_bytes) / 40);
 
-export async function collectReport(dev: Device, o: { client: string; firmware: string | null; status: TgdStatus | null; host?: string[] }): Promise<Report> {
-  const logs: Record<string, string> = { "tinkerglass.log": await log(dev, ALL_LINES).catch((e) => `(unreadable: ${e})`) };
+export async function collectReport(
+  dev: Device,
+  o: { client: string; firmware: string | null; status: TgdStatus | null; host?: string[] },
+): Promise<Report> {
+  const logs: Record<string, string> = {
+    "tinkerglass.log": await log(dev, ALL_LINES).catch((e) => `(unreadable: ${e})`),
+  };
   const bridge = devPath("run", "pcdisplay/bridge.log");
   for (const p of [`${bridge}.1`, bridge]) {
     const r = await dev.sh(`cat ${shq(p)} 2>/dev/null`);

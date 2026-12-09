@@ -19,7 +19,10 @@ before(() => {
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const run = (lines: string[]) =>
-  execFileSync(BIN, { input: lines.join("\n") + "\n" }).toString().trim().split("\n");
+  execFileSync(BIN, { input: lines.join("\n") + "\n" })
+    .toString()
+    .trim()
+    .split("\n");
 
 test("suppress hides by opacity, restore brings the UI's opacity back; visibility never changes", () => {
   assert.deepEqual(run(["tick 1", "show", "tick 1", "tick 0", "show", "tick 0", "show"]), [

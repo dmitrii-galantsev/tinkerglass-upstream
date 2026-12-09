@@ -15,9 +15,25 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("loader-health-");
 const BIN = join(TMP, "health");
 before(() => {
-  execFileSync("cc", ["-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-format-truncation", "-std=gnu11",
-    "-I", resolve(HERE, "../../../sdk"), "-I", resolve(HERE, "../../common"), "-o", BIN, resolve(HERE, "health_driver.c"),
-    resolve(HERE, "../../common/tgc.c"), "-ldl", "-lpthread"]);
+  execFileSync("cc", [
+    "-DTG_HOST",
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-format-truncation",
+    "-std=gnu11",
+    "-I",
+    resolve(HERE, "../../../sdk"),
+    "-I",
+    resolve(HERE, "../../common"),
+    "-o",
+    BIN,
+    resolve(HERE, "health_driver.c"),
+    resolve(HERE, "../../common/tgc.c"),
+    "-ldl",
+    "-lpthread",
+  ]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -25,7 +41,10 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 function reports(drawnAt: number) {
   const root = mkdtempSync(join(TMP, "root-"));
   for (const d of ["run", "log"]) mkdirSync(join(root, "data/tinkerglass", d), { recursive: true });
-  const out = execFileSync(BIN, [String(drawnAt)], { env: { ...process.env, TG_ROOT: root } }).toString().trim().split("\n");
+  const out = execFileSync(BIN, [String(drawnAt)], { env: { ...process.env, TG_ROOT: root } })
+    .toString()
+    .trim()
+    .split("\n");
   const end = out.pop()!;
   return { seen: out.map((l) => [+l.split(" ")[0], +/frames=(-?\d+)/.exec(l)![1]]), end };
 }

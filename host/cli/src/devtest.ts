@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
-const STORE = "tinkerglass-dev-pnpm-store";   // volume: pnpm's package store, kept between runs
+const STORE = "tinkerglass-dev-pnpm-store"; // volume: pnpm's package store, kept between runs
 const BRIDGE_TESTS = "mods/pcdisplay/bridge/tests/run.sh";
 
 const ok = (cmd: string, args: string[], timeout?: number) =>
@@ -35,8 +35,10 @@ export function containerRuntime(): string | null {
 export function noRuntimeReason(): string {
   const installed = ["docker", "podman"].filter((rt) => ok(rt, ["--version"], 10_000));
   if (!installed.length) return "neither docker nor podman is installed";
-  return `${installed.join(" and ")} installed, but its engine does not answer (no reply within 10 s, or an error): `
-    + "start it, or restart it if it seems to run (Docker Desktop: Troubleshoot → Restart, or quit and start it)";
+  return (
+    `${installed.join(" and ")} installed, but its engine does not answer (no reply within 10 s, or an error): ` +
+    "start it, or restart it if it seems to run (Docker Desktop: Troubleshoot → Restart, or quit and start it)"
+  );
 }
 
 function native(): number {
@@ -52,10 +54,15 @@ function native(): number {
 
 function container(): number {
   const rt = containerRuntime();
-  if (!rt) throw new Error(`no container for the tests that need Linux and a C compiler: ${noRuntimeReason()}. `
-    + "./tg dev test --native runs the rest (those are reported as skipped)");
+  if (!rt)
+    throw new Error(
+      `no container for the tests that need Linux and a C compiler: ${noRuntimeReason()}. ` +
+        "./tg dev test --native runs the rest (those are reported as skipped)",
+    );
   // pnpm at package.json's version ("pnpm@12.23.0" is also what npm installs)
-  const pnpm = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).packageManager ?? "pnpm").split("+")[0];
+  const pnpm = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).packageManager ?? "pnpm").split(
+    "+",
+  )[0];
   const built = run(rt, ["build", "--quiet", "--build-arg", `PNPM=${pnpm}`, "--tag", IMAGE, join(ROOT, "host/dev")]);
   if (built !== 0) return built;
   // the checkout read-only; the tests run in a copy, so nothing in it changes and this machine's
@@ -67,11 +74,25 @@ function container(): number {
     "pnpm test",
     `bash ${BRIDGE_TESTS}`,
   ].join(" && ");
-  return run(rt, ["run", "--rm", "--tmpfs", "/tmp:exec,mode=1777", "--volume", `${ROOT}:/src:ro`, "--volume", `${STORE}:/pnpm-store`, IMAGE, "sh", "-c", script]);
+  return run(rt, [
+    "run",
+    "--rm",
+    "--tmpfs",
+    "/tmp:exec,mode=1777",
+    "--volume",
+    `${ROOT}:/src:ro`,
+    "--volume",
+    `${STORE}:/pnpm-store`,
+    IMAGE,
+    "sh",
+    "-c",
+    script,
+  ]);
 }
 
 register(`${DEV}test`, {
-  summary: "every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
+  summary:
+    "every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
   usage: "tg dev test [--native|--container]",
   run: (a) => {
     if (a.flags.has("native")) return native();

@@ -27,20 +27,32 @@ export interface ModRelease {
 }
 
 const safePath = (path: string) =>
-  path.length <= device.limits.max_path && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) &&
+  path.length <= device.limits.max_path &&
+  /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) &&
   !path.split("/").some((part) => part === "." || part === "..");
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
 function panelFile(value: unknown): PanelFile {
-  if (!object(value) || typeof value.path !== "string" || !safePath(value.path) ||
-      typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 0 ||
-      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256))
+  if (
+    !object(value) ||
+    typeof value.path !== "string" ||
+    !safePath(value.path) ||
+    typeof value.size !== "number" ||
+    !Number.isSafeInteger(value.size) ||
+    value.size < 0 ||
+    typeof value.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(value.sha256)
+  )
     throw new Error("invalid release file entry");
   return { path: value.path, size: value.size, sha256: value.sha256 };
 }
 
-export function writeModRelease(meta: ModReleaseMeta, files: Map<string, Uint8Array>, panel = new Map<string, Uint8Array>()): Uint8Array {
+export function writeModRelease(
+  meta: ModReleaseMeta,
+  files: Map<string, Uint8Array>,
+  panel = new Map<string, Uint8Array>(),
+): Uint8Array {
   const entries: Record<string, Uint8Array> = { "release.json": strToU8(JSON.stringify(meta, null, 2) + "\n") };
   for (const [path, data] of files) entries[`files/${path}`] = data;
   for (const [path, data] of panel) entries[`panel/${path}`] = data;
@@ -60,12 +72,17 @@ function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, 
   const stream = new Unzip((file) => {
     if (!safePath(file.name) || names.has(file.name)) fail(new Error(`bad or duplicate archive entry ${file.name}`));
     names.add(file.name);
-    if (names.size > device.limits.max_files || (file.compression !== 0 && file.compression !== 8) ||
-        (file.size !== undefined && (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > zip.length)) ||
-        (file.originalSize !== undefined &&
-          (!Number.isSafeInteger(file.originalSize) || file.originalSize < 0 || file.originalSize > maxBytes)) ||
-        (file.size !== undefined && file.originalSize !== undefined &&
-          file.compression === 0 && file.size !== file.originalSize))
+    if (
+      names.size > device.limits.max_files ||
+      (file.compression !== 0 && file.compression !== 8) ||
+      (file.size !== undefined && (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > zip.length)) ||
+      (file.originalSize !== undefined &&
+        (!Number.isSafeInteger(file.originalSize) || file.originalSize < 0 || file.originalSize > maxBytes)) ||
+      (file.size !== undefined &&
+        file.originalSize !== undefined &&
+        file.compression === 0 &&
+        file.size !== file.originalSize)
+    )
       fail(new Error(`invalid archive entry sizes or compression: ${file.name}`));
     if (file.originalSize !== undefined && (declaredTotal += file.originalSize) > maxBytes)
       fail(new Error("mod archive exceeds unpacked limits"));
@@ -112,14 +129,12 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
   validateReleaseSchema(value);
-  if (value.sdk !== device.sdk)
-    throw new Error(`release.json: SDK ${value.sdk} does not match ${device.sdk}`);
+  if (value.sdk !== device.sdk) throw new Error(`release.json: SDK ${value.sdk} does not match ${device.sdk}`);
   const manifest = validateManifest(value.manifest, "release manifest");
   if (manifest.schema !== 3) throw new Error("standalone mod requires a schema 3 manifest");
   if (tag !== undefined && tag !== manifest.version && tag !== `v${manifest.version}`)
     throw new Error(`release tag ${tag} does not match mod version ${manifest.version}`);
-  if (!!manifest.web?.panel !== (value.panel !== undefined))
-    throw new Error("release panel must match the manifest");
+  if (!!manifest.web?.panel !== (value.panel !== undefined)) throw new Error("release panel must match the manifest");
   const files = new Map<string, Uint8Array>();
   const entries: FileEntry[] = [];
   const seen = new Set<string>();
@@ -131,14 +146,17 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
     seen.add(file.path);
     const relative = file.path.slice(root.length);
     const preload = relative === `${manifest.id}.so` && !!manifest.build?.preload;
-    const bin = relative.startsWith("bin/") && !!manifest.build?.bins &&
-      Object.hasOwn(manifest.build.bins, relative.slice(4));
+    const bin =
+      relative.startsWith("bin/") && !!manifest.build?.bins && Object.hasOwn(manifest.build.bins, relative.slice(4));
     const asset = relative.startsWith("assets/") && !!manifest.assets?.length;
-    if (!(preload || bin || asset) ||
-        item.mode !== (bin ? "0755" : "0644") || item.label !== (bin ? "exec" : preload ? "lib" : "file"))
+    if (
+      !(preload || bin || asset) ||
+      item.mode !== (bin ? "0755" : "0644") ||
+      item.label !== (bin ? "exec" : preload ? "lib" : "file")
+    )
       throw new Error(`invalid mode, label or path for ${file.path}`);
     const data = raw[`files/${file.path}`];
-    if (!data || data.length !== file.size || await sha256Hex(data) !== file.sha256)
+    if (!data || data.length !== file.size || (await sha256Hex(data)) !== file.sha256)
       throw new Error(`hash mismatch for ${file.path}`);
     files.set(file.path, data);
     entries.push({ ...file, mode: bin ? "0755" : "0644", label: bin ? "exec" : preload ? "lib" : "file" });
@@ -156,14 +174,22 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
     for (const file of panelEntries) {
       if (panel.has(file.path)) throw new Error(`duplicate panel file ${file.path}`);
       const data = raw[`panel/${file.path}`];
-      if (!data || data.length !== file.size || await sha256Hex(data) !== file.sha256)
+      if (!data || data.length !== file.size || (await sha256Hex(data)) !== file.sha256)
         throw new Error(`hash mismatch for panel/${file.path}`);
       panel.set(file.path, data);
     }
     if (!panel.has(value.panel.entry)) throw new Error("panel entry missing");
     panelMeta = { entry: value.panel.entry, files: panelEntries };
   }
-  const expected = new Set(["release.json", ...entries.map((f) => `files/${f.path}`), ...[...panel.keys()].map((p) => `panel/${p}`)]);
+  const expected = new Set([
+    "release.json",
+    ...entries.map((f) => `files/${f.path}`),
+    ...[...panel.keys()].map((p) => `panel/${p}`),
+  ]);
   for (const name of names) if (!expected.has(name)) throw new Error(`unlisted archive entry ${name}`);
-  return { meta: { schema: 1, sdk: device.sdk, manifest, files: entries, ...(panelMeta ? { panel: panelMeta } : {}) }, files, panel };
+  return {
+    meta: { schema: 1, sdk: device.sdk, manifest, files: entries, ...(panelMeta ? { panel: panelMeta } : {}) },
+    files,
+    panel,
+  };
 }

@@ -23,8 +23,10 @@ export async function selinuxMode(dev: Device): Promise<SelinuxMode> {
 
 export function devmemScript(fw: FirmwareInfo): string {
   const addrs = fw.selinuxState.join(" ");
-  return `for A in ${addrs}; do V=$(busybox devmem $A 32 2>/dev/null) || continue; ` +
-    `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
+  return (
+    `for A in ${addrs}; do V=$(busybox devmem $A 32 2>/dev/null) || continue; ` +
+    `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`
+  );
 }
 
 /** The one sentence for goggles that stayed enforcing: the warning when they connect and the
@@ -51,8 +53,11 @@ export async function connected(dev: Device): Promise<void> {
  *  remount /vendor or write /cache), and while the mode is unknown. */
 export function requirePermissive(dev: Device): void {
   if (dev.permissive !== false) return;
-  throw new Error(dev.firmware ? stayedEnforcing(dev.firmware)
-    : "the SELinux mode is not known: the ADB connection did not finish opening; reconnect");
+  throw new Error(
+    dev.firmware
+      ? stayedEnforcing(dev.firmware)
+      : "the SELinux mode is not known: the ADB connection did not finish opening; reconnect",
+  );
 }
 
 /** The mode after a switch. Right after it the shell's answers can get lost for a few seconds

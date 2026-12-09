@@ -14,19 +14,36 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("keyfilter-");
 const BIN = join(TMP, "keyfilter");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", BIN, resolve(HERE, "keyfilter_driver.c")]);
+  execFileSync("cc", [
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-std=gnu11",
+    "-o",
+    BIN,
+    resolve(HERE, "keyfilter_driver.c"),
+  ]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const EV_SYN = 0, EV_KEY = 1, EV_MSC = 4;
-const OK = 28, BACK = 158, UP = 108, POWER = 116;
+const EV_SYN = 0,
+  EV_KEY = 1,
+  EV_MSC = 4;
+const OK = 28,
+  BACK = 158,
+  UP = 108,
+  POWER = 116;
 const SYN = `ev ${EV_SYN} 0 0`;
 const key = (code: number, value: number) => `ev ${EV_KEY} ${code} ${value}`;
 
 /** Run a script; returns the kept events of each "read" as "type code value" lines. */
 function run(lines: string[]): string[][] {
   const out = execFileSync(BIN, { input: lines.join("\n") + "\n" }).toString();
-  return out.split("--\n").slice(0, -1).map((b) => b.split("\n").filter(Boolean));
+  return out
+    .split("--\n")
+    .slice(0, -1)
+    .map((b) => b.split("\n").filter(Boolean));
 }
 
 test("no app in front: everything passes", () => {
@@ -62,8 +79,19 @@ test("a read of only filtered keys keeps nothing (the reader then waits or gets 
 
 test("UI shown with claimed keys: only those are kept from the UI, the others pass", () => {
   const [shown, none] = run([
-    `claim ${OK} ${BACK}`, key(OK, 1), key(OK, 0), key(UP, 1), key(UP, 0), key(BACK, 1), key(BACK, 0), SYN, "read",
-    "claim", key(OK, 1), key(OK, 0), "read",
+    `claim ${OK} ${BACK}`,
+    key(OK, 1),
+    key(OK, 0),
+    key(UP, 1),
+    key(UP, 0),
+    key(BACK, 1),
+    key(BACK, 0),
+    SYN,
+    "read",
+    "claim",
+    key(OK, 1),
+    key(OK, 0),
+    "read",
   ]);
   assert.deepEqual(shown, [`1 ${UP} 1`, `1 ${UP} 0`, "0 0 0"], "OK and Back are the app's");
   assert.deepEqual(none, [`1 ${OK} 1`, `1 ${OK} 0`], "a UI menu is open: nothing is claimed");

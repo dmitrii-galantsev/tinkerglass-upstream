@@ -8,8 +8,8 @@ import { validateModSchema } from "../schema.ts";
 export interface MenuEntry {
   label: string;
   subtitle?: string;
-  icon?: string;          // file in the mod's assets (NC01 RGBA)
-  run: string;            // name of one of build.bins
+  icon?: string; // file in the mod's assets (NC01 RGBA)
+  run: string; // name of one of build.bins
   args?: string[];
   priority?: number;
   kind?: "app" | "toggle" | "action" | "hidden";
@@ -20,29 +20,29 @@ export interface ConfigField {
   type: "bool" | "string" | "enum" | "int";
   label: string;
   default: boolean | string | number;
-  options?: string[];     // enum: the values, shown as they are written
-  min?: number;           // int
+  options?: string[]; // enum: the values, shown as they are written
+  min?: number; // int
   max?: number;
   step?: number;
-  unit?: string;          // int: shown after the value, e.g. "%"
-  live?: boolean;         // the mod picks up a change by itself: saving needs no UI reload
+  unit?: string; // int: shown after the value, e.g. "%"
+  live?: boolean; // the mod picks up a change by itself: saving needs no UI reload
   help?: string;
 }
 
 export interface DataSlot {
   label: string;
-  accept: string;         // MIME pattern for the web file picker
-  file: string;           // name under data/<id>/
+  accept: string; // MIME pattern for the web file picker
+  file: string; // name under data/<id>/
   max_kb: number;
   help?: string;
 }
 
 export interface BuildUnit {
-  src: string[];          // globs relative to the mod directory
-  libs?: string[];        // -l<lib>
+  src: string[]; // globs relative to the mod directory
+  libs?: string[]; // -l<lib>
   cflags?: string[];
-  include?: string[];     // -I directories relative to the mod directory
-  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
+  include?: string[]; // -I directories relative to the mod directory
+  use?: ("ui" | "nanopb")[]; // SDK libraries compiled in (device/lib/<name>)
 }
 
 export interface BuildProto {
@@ -55,15 +55,15 @@ export interface BuildProto {
 /** What the mod shows on the goggles' Home, rail and status pills (docs/mods.md, Home). Readings
  *  come from the status file the mod writes in its run dir; without a live one, `idle` shows. */
 export interface HomeDecl {
-  order?: number;         // place on Home, lower first (cards, rows, pills, footer)
-  glyph?: string;         // one of contract home.glyphs
-  status?: string;        // file name in run/<id>/, default contract home.status
-  idle?: string;          // the reading without a live status
-  hint?: string;          // the line under it
-  card?: boolean;         // a card at the top of Home
-  footer?: string;        // a line in the rail's LIVE footer, with this label
-  pills?: string[];       // pills by DJI's readouts, each a glyph while it is idle
-  logs?: { label: string; file: string }[];  // log files in run/<id>/ for the Logs screen
+  order?: number; // place on Home, lower first (cards, rows, pills, footer)
+  glyph?: string; // one of contract home.glyphs
+  status?: string; // file name in run/<id>/, default contract home.status
+  idle?: string; // the reading without a live status
+  hint?: string; // the line under it
+  card?: boolean; // a card at the top of Home
+  footer?: string; // a line in the rail's LIVE footer, with this label
+  pills?: string[]; // pills by DJI's readouts, each a glyph while it is idle
+  logs?: { label: string; file: string }[]; // log files in run/<id>/ for the Logs screen
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
@@ -95,7 +95,7 @@ interface ManifestFields {
   default?: boolean;
   capabilities?: string[];
   build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; protos?: BuildProto[] };
-  assets?: string[];      // globs relative to the mod directory
+  assets?: string[]; // globs relative to the mod directory
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
   data?: Record<string, DataSlot>;
@@ -103,16 +103,32 @@ interface ManifestFields {
   web?: { panel?: string };
 }
 
-export type Manifest = ManifestFields & (
-  | { schema: 2; authors?: string[]; experimental?: boolean; firmware?: string[]; requires?: string[]; conflicts?: string[] }
-  | { schema: 3; authors?: (ModAuthor | string)[]; maturity?: ModMaturity;
-      sdk: string; platforms: ModPlatforms;
-      requires?: Record<string, string>; conflicts?: Record<string, string> }
-);
+export type Manifest = ManifestFields &
+  (
+    | {
+        schema: 2;
+        authors?: string[];
+        experimental?: boolean;
+        firmware?: string[];
+        requires?: string[];
+        conflicts?: string[];
+      }
+    | {
+        schema: 3;
+        authors?: (ModAuthor | string)[];
+        maturity?: ModMaturity;
+        sdk: string;
+        platforms: ModPlatforms;
+        requires?: Record<string, string>;
+        conflicts?: Record<string, string>;
+      }
+  );
 
 /** Throws with a readable message when the manifest is invalid. */
 export function validateManifest(m: unknown, where = "mod.json"): Manifest {
-  const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
+  const fail = (msg: string): never => {
+    throw new Error(`${where}: ${msg}`);
+  };
   validateModSchema(m, where);
   const x = m;
   if (x.schema === 3) {
@@ -127,7 +143,11 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
           const value = author[field];
           if (value === undefined) continue;
           let url: URL;
-          try { url = new URL(value); } catch { fail(`author ${field} must be an HTTP(S) URL`); }
+          try {
+            url = new URL(value);
+          } catch {
+            fail(`author ${field} must be an HTTP(S) URL`);
+          }
           if (!["http:", "https:"].includes(url!.protocol) || url!.username || url!.password)
             fail(`author ${field} must be an HTTP(S) URL`);
         }
@@ -135,21 +155,31 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
     if (!/^\d/.test(x.version) || !valid(x.version)) fail("version must be a SemVer version");
     if (!validRange(x.sdk)) fail("sdk must be a SemVer range");
-    for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts]] as const) {
+    for (const [field, constraints] of [
+      ["requires", x.requires],
+      ["conflicts", x.conflicts],
+    ] as const) {
       for (const [id, range] of Object.entries(constraints ?? {}))
         if (!validRange(range)) fail(`${field}: ${id} must have a SemVer range`);
     }
   }
   const bins = Object.keys(x.build?.bins ?? {});
   if (x.build?.protos !== undefined) {
-    if (x.build.protos.some((proto) => {
-      const name = proto.proto.split("/").pop()!;
-      const stem = name.slice(0, -6);
-      return !proto.generated.includes(`${stem}.pb.c`) || !proto.generated.includes(`${stem}.pb.h`);
-    }))
+    if (
+      x.build.protos.some((proto) => {
+        const name = proto.proto.split("/").pop()!;
+        const stem = name.slice(0, -6);
+        return !proto.generated.includes(`${stem}.pb.c`) || !proto.generated.includes(`${stem}.pb.h`);
+      })
+    )
       fail("build.protos must declare relative schema, options, output and generated filenames");
     // keep only the validated fields: anything else (e.g. a `ts` output) must stay inert
-    x.build.protos = x.build.protos.map(({ proto, options, out, generated }) => ({ proto, options, out, generated: [...generated] }));
+    x.build.protos = x.build.protos.map(({ proto, options, out, generated }) => ({
+      proto,
+      options,
+      out,
+      generated: [...generated],
+    }));
     const outputs = new Set<string>();
     const inputs = new Set(x.build.protos.flatMap((proto) => [proto.proto, proto.options]));
     for (const proto of x.build.protos)
@@ -161,7 +191,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   }
   for (const e of x.menu ?? []) {
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
-    if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
+    if ((e.kind === "toggle") !== (e.state !== undefined))
+      fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
   }
   for (const [k, f] of Object.entries(x.config ?? {})) {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
@@ -173,7 +204,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
     }
     if (f.type === "int") {
-      const min = f.min ?? 0, max = f.max ?? 100;
+      const min = f.min ?? 0,
+        max = f.max ?? 100;
       if (min >= max) fail(`config ${k}: bad int range`);
       if (Number(f.default) < min || Number(f.default) > max) fail(`config ${k}: default out of range`);
       if (f.unit !== undefined && !/^[^\t\r\n|\0]{1,8}$/.test(f.unit)) fail(`config ${k}: bad unit`);
@@ -203,16 +235,20 @@ function validateHome(h: HomeDecl, fail: (msg: string) => never) {
 export const isCore = (id: string) => id.startsWith("core.");
 
 export const modMaturity = (manifest: Manifest): ModMaturity =>
-  manifest.schema === 3 ? manifest.maturity ?? "stable" : manifest.experimental ? "alpha" : "stable";
+  manifest.schema === 3 ? (manifest.maturity ?? "stable") : manifest.experimental ? "alpha" : "stable";
 /** "01.00.1600" → "1.0.1600": firmware versions carry leading zeros SemVer forbids. */
-const firmwareSemver = (version: string) => version.split(".").map((part) => String(Number(part))).join(".");
+const firmwareSemver = (version: string) =>
+  version
+    .split(".")
+    .map((part) => String(Number(part)))
+    .join(".");
 export const supportsFirmware = (manifest: Manifest, platform: string, version: string): boolean =>
   manifest.schema === 3
     ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
 export const authorNames = (manifest: Manifest) =>
-  (manifest.authors ?? []).map((author) => typeof author === "string" ? author : author.name);
+  (manifest.authors ?? []).map((author) => (typeof author === "string" ? author : author.name));
 
 /** run/ and data/ directory name of a module: core.display → display */
 export function dirName(id: string): string {

@@ -14,29 +14,29 @@ Both are drawn by different paths of the UI, so the mod has one hook for each (`
 
 That overlay is not text the goggles rasterise: it is a character grid drawn from four bitmap font
 atlases, `MxDisplayPort{BF,INAV}{HD,Auto}Font`. Each is a 16-column sheet of cells whose index is
-`code = row*16 + col`; which one is used depends on the goggles' *Canvas layout* (30×16 default,
-53×20 HD) and *FC type* (BF / INAV) settings. This mod serves its own sheets in their place.
+`code = row*16 + col`; which one is used depends on the goggles' _Canvas layout_ (30×16 default,
+53×20 HD) and _FC type_ (BF / INAV) settings. This mod serves its own sheets in their place.
 
 **The typeface and the symbols are two settings.** A sheet holds the ASCII cells (0x20–0x5F) and
 the symbol cells (units, batteries, arrows, artificial horizon); the mod takes the first from the
 text layer and everything else from the icons layer, and composes them when the goggles ask for an
 atlas. That is why the two choices do not multiply into files.
 
-| `font=` | Text from | Licence |
-|---|---|---|
-| `auto` (default) | the canvas's own set: Betaflight's art on the BF canvas, INAV's on the INAV canvas | GPL-3.0 |
-| `inav` | INAV's digital OSD set, 36×54 native (1:1 on HD, 1.222× on Auto) | GPL-3.0 |
-| `betaflight`, `clarity`, `default`, `bold`, `digital`, `large`, `vision` | Betaflight's MAX7456 fonts, 12×18 at an integer 3× | GPL-3.0 |
-| `atkinson` | Atkinson Hyperlegible, rasterised at DJI's cap | SIL OFL 1.1 |
-| `uploaded` | your own font, converted in the app | user's |
-| `dji` | DJI's own typeface, read from the running UI (nothing of it is stored) | — |
+| `font=`                                                                  | Text from                                                                          | Licence     |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ----------- |
+| `auto` (default)                                                         | the canvas's own set: Betaflight's art on the BF canvas, INAV's on the INAV canvas | GPL-3.0     |
+| `inav`                                                                   | INAV's digital OSD set, 36×54 native (1:1 on HD, 1.222× on Auto)                   | GPL-3.0     |
+| `betaflight`, `clarity`, `default`, `bold`, `digital`, `large`, `vision` | Betaflight's MAX7456 fonts, 12×18 at an integer 3×                                 | GPL-3.0     |
+| `atkinson`                                                               | Atkinson Hyperlegible, rasterised at DJI's cap                                     | SIL OFL 1.1 |
+| `uploaded`                                                               | your own font, converted in the app                                                | user's      |
+| `dji`                                                                    | DJI's own typeface, read from the running UI (nothing of it is stored)             | —           |
 
-| `icons=` | Symbols from |
-|---|---|
-| `auto` (default) | the canvas's own set |
-| `betaflight` / `inav` | that set's symbols, on both canvases (mapped by meaning) |
-| `dji` | DJI's own art, read from the running UI — nothing of it is redistributed |
-| `dji` + `font=dji` | nothing served: the OSD stays exactly stock |
+| `icons=`              | Symbols from                                                             |
+| --------------------- | ------------------------------------------------------------------------ |
+| `auto` (default)      | the canvas's own set                                                     |
+| `betaflight` / `inav` | that set's symbols, on both canvases (mapped by meaning)                 |
+| `dji`                 | DJI's own art, read from the running UI — nothing of it is redistributed |
+| `dji` + `font=dji`    | nothing served: the OSD stays exactly stock                              |
 
 `font=auto icons=auto` is what a flight wants and the default. Betaflight's 12×18 art is one bit
 per pixel, so it can only be scaled by an integer factor: its cap comes out at 24 px against
@@ -49,12 +49,12 @@ second part, below.
 On the goggles, with an aircraft sending a Betaflight OSD (`tg dev snap`, the air unit idle so
 the video is black):
 
-| | |
-|---|---|
-| ![DJI's own atlas](screenshots/stock.png) | ![font=auto icons=auto](screenshots/auto.png) |
-| DJI's (`font=dji icons=dji`) | `auto` (default): Betaflight's own art on the BF canvas |
-| ![font=inav](screenshots/inav.png) | ![font=atkinson icons=inav](screenshots/atkinson-inav-symbols.png) |
-| `font=inav`: INAV's text, Betaflight's symbols | `font=atkinson icons=inav` |
+|                                                |                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------ |
+| ![DJI's own atlas](screenshots/stock.png)      | ![font=auto icons=auto](screenshots/auto.png)                      |
+| DJI's (`font=dji icons=dji`)                   | `auto` (default): Betaflight's own art on the BF canvas            |
+| ![font=inav](screenshots/inav.png)             | ![font=atkinson icons=inav](screenshots/atkinson-inav-symbols.png) |
+| `font=inav`: INAV's text, Betaflight's symbols | `font=atkinson icons=inav`                                         |
 
 ### Changing it
 
@@ -131,11 +131,11 @@ The four stock OSD text faces (`DuFontOSDFontSize22/26/32/38`) are bitmap resour
 the UI library. The renderer asks its font engine for each glyph through exported functions, so
 `goggles_font.c` answers three of them and passes everything else through:
 
-| Hook | Ours | Otherwise |
-|---|---|---|
-| `EwFntGetGlyphMetrics` | our glyph's ink, **DJI's advance** | passthrough |
-| `EwFntIsGlyphAvailable` | yes for the codepoints we ship | passthrough |
-| `EwFntLoadGlyph` | copy 8-bit coverage into the renderer's surface | passthrough |
+| Hook                    | Ours                                            | Otherwise   |
+| ----------------------- | ----------------------------------------------- | ----------- |
+| `EwFntGetGlyphMetrics`  | our glyph's ink, **DJI's advance**              | passthrough |
+| `EwFntIsGlyphAvailable` | yes for the codepoints we ship                  | passthrough |
+| `EwFntLoadGlyph`        | copy 8-bit coverage into the renderer's surface | passthrough |
 
 Two rules make it safe:
 
@@ -148,15 +148,15 @@ Two rules make it safe:
 
 ![goggles_font=dji, atkinson, inav on the goggles](screenshots/goggles-dji-atkinson-inav.png)
 
-*`goggles_font=dji`, `atkinson`, `inav` on the goggles (`tg dev snap`): the readouts change, their
-spacing, DJI's icons and the popup's UI font do not.*
+_`goggles_font=dji`, `atkinson`, `inav` on the goggles (`tg dev snap`): the readouts change, their
+spacing, DJI's icons and the popup's UI font do not._
 
-| `goggles_font=` | Source | Licence |
-|---|---|---|
-| `dji` (default) | DJI's own faces, nothing served | — |
-| `inav` | INAV's 24×36 character set (`resources/osd/digital/default/24x36`) | GPL-3.0 |
-| `atkinson` | Atkinson Hyperlegible | SIL OFL 1.1 |
-| `uploaded` | `data/osd_fonts/osd_fonts.ofa`, written by the app | yours |
+| `goggles_font=` | Source                                                             | Licence     |
+| --------------- | ------------------------------------------------------------------ | ----------- |
+| `dji` (default) | DJI's own faces, nothing served                                    | —           |
+| `inav`          | INAV's 24×36 character set (`resources/osd/digital/default/24x36`) | GPL-3.0     |
+| `atkinson`      | Atkinson Hyperlegible                                              | SIL OFL 1.1 |
+| `uploaded`      | `data/osd_fonts/osd_fonts.ofa`, written by the app                 | yours       |
 
 The INAV/Betaflight character sets are **uppercase only** — 0x20–0x5F is text and 0x60–0xFF is
 symbols — so lowercase codepoints are served with the uppercase glyph, and nothing above 0x5F is

@@ -17,7 +17,9 @@ import { isMainThread } from "node:worker_threads";
 // fork() passes execArgv on, and the cwd-relative --import fails in a child with another cwd; the
 // inherited marker is all a child needs. A Worker gets the preload from Node itself, and with
 // SHARE_ENV would replace the file's marker: only the main thread owns.
-const preload = process.execArgv.findIndex((a) => a.startsWith("--import=") && resolve(a.slice(9)) === import.meta.filename);
+const preload = process.execArgv.findIndex(
+  (a) => a.startsWith("--import=") && resolve(a.slice(9)) === import.meta.filename,
+);
 if (preload >= 0) process.execArgv.splice(preload, 1);
 const inherited = preload >= 0 && isMainThread ? undefined : process.env.TG_TEST_RUN;
 // Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
@@ -32,10 +34,18 @@ export function tmpDir(prefix: string): string {
 }
 
 /** `alive`: still running after `reap` (it could not signal it, or it did not die). */
-export interface Leftover { pid: number; cmd: string; alive?: true }
+export interface Leftover {
+  pid: number;
+  cmd: string;
+  alive?: true;
+}
 
 const text = (pid: number, file: string) => {
-  try { return readFileSync(`/proc/${pid}/${file}`, "utf8"); } catch { return ""; }
+  try {
+    return readFileSync(`/proc/${pid}/${file}`, "utf8");
+  } catch {
+    return "";
+  }
 };
 
 /** This run's live processes (zombies excepted) other than this one that name `under`. */
@@ -77,7 +87,13 @@ export function reap(under: string = base): Leftover[] {
   const settled = () => scan().length === 0 && (wait(20), scan().length === 0);
   if (settled()) return [];
   const signal = (sig: NodeJS.Signals, list: Leftover[]) => {
-    for (const p of list) { try { process.kill(p.pid, sig); } catch { /* gone, or not ours to signal */ } }
+    for (const p of list) {
+      try {
+        process.kill(p.pid, sig);
+      } catch {
+        /* gone, or not ours to signal */
+      }
+    }
   };
   signal("SIGTERM", last);
   for (let t = 0; t < 1000 && !settled(); t += 20) wait(20);
@@ -96,12 +112,15 @@ export const describeLeftovers = (list: Leftover[]) =>
 /** SIGKILL each child and wait up to 5 s for its exit, so the check at exit does not find it still
  *  dying. */
 export async function killAll(children: Iterable<ChildProcess | undefined>): Promise<void> {
-  await Promise.all([...children].map(async (c) => {
-    if (c?.pid === undefined || c.exitCode !== null || c.signalCode !== null) return;
-    const gone = once(c, "exit").then(() => true);
-    c.kill("SIGKILL");
-    if (!await Promise.race([gone, delay(5000, false, { ref: false })])) throw new Error(`pid ${c.pid} did not exit 5 s after SIGKILL`);
-  }));
+  await Promise.all(
+    [...children].map(async (c) => {
+      if (c?.pid === undefined || c.exitCode !== null || c.signalCode !== null) return;
+      const gone = once(c, "exit").then(() => true);
+      c.kill("SIGKILL");
+      if (!(await Promise.race([gone, delay(5000, false, { ref: false })])))
+        throw new Error(`pid ${c.pid} did not exit 5 s after SIGKILL`);
+    }),
+  );
 }
 
 // At exit, anything of this run still alive fails the test file: the pids and command lines go to
@@ -110,15 +129,22 @@ export async function killAll(children: Iterable<ChildProcess | undefined>): Pro
 // The base stays when something could not be stopped: it may still be using it. stderr is a
 // non-blocking pipe to the test runner, so the report is written synchronously and to the end,
 // unless the pipe takes nothing for 2 s.
-if (inherited === undefined) process.on("exit", () => {
-  const left = reap();
-  if (left.length === 0) return rmSync(base, { recursive: true, force: true });
-  if (!process.exitCode) process.exitCode = 1;
-  let report = `\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`;
-  if (left.some((p) => p.alive)) report += `could not stop all of them; kept ${base}\n`;
-  else rmSync(base, { recursive: true, force: true });
-  const bytes = Buffer.from(report);
-  for (let at = 0, progress = Date.now(); at < bytes.length && Date.now() - progress < 2000;) {
-    try { at += writeSync(2, bytes, at); progress = Date.now(); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e; wait(5); }
-  }
-});
+if (inherited === undefined)
+  process.on("exit", () => {
+    const left = reap();
+    if (left.length === 0) return rmSync(base, { recursive: true, force: true });
+    if (!process.exitCode) process.exitCode = 1;
+    let report = `\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`;
+    if (left.some((p) => p.alive)) report += `could not stop all of them; kept ${base}\n`;
+    else rmSync(base, { recursive: true, force: true });
+    const bytes = Buffer.from(report);
+    for (let at = 0, progress = Date.now(); at < bytes.length && Date.now() - progress < 2000;) {
+      try {
+        at += writeSync(2, bytes, at);
+        progress = Date.now();
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e;
+        wait(5);
+      }
+    }
+  });

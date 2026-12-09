@@ -11,7 +11,10 @@ const never = () => new Promise<never>(() => {});
 test("hello gives up when the write never completes", async () => {
   const pipe: Pipe = { send: never, recv: never, close: async () => {} };
   const t0 = Date.now();
-  await assert.rejects(new ControlLink(pipe).hello(Role.WEB_APP, "test", 200), /write to the control interface never completed/);
+  await assert.rejects(
+    new ControlLink(pipe).hello(Role.WEB_APP, "test", 200),
+    /write to the control interface never completed/,
+  );
   assert.ok(Date.now() - t0 < 1500, "within the timeout, not after it");
 });
 
@@ -58,7 +61,10 @@ test("a request fails as soon as the link is lost", async () => {
   let lose!: (e: Error) => void;
   const link = linkWith(
     () => (sends++ ? never() : Promise.resolve()),
-    () => new Promise((_, no) => { lose = no; }),
+    () =>
+      new Promise((_, no) => {
+        lose = no;
+      }),
   );
   await link.hello(Role.CLI, "test", 200);
   const t0 = Date.now();

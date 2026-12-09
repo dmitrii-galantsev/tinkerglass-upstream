@@ -46,15 +46,24 @@ export interface WebManifest {
 export function webManifest(site: SiteKind): WebManifest {
   const pr = site.pr ? ` #${site.pr}` : "";
   return {
-    name: site.preview ? site.dev ? "tinkerglass development (unstable)" : `tinkerglass preview${pr} (unchecked code)` : "tinkerglass",
-    short_name: site.preview ? site.dev ? "tg dev" : `tg preview${pr}` : "tinkerglass",
+    name: site.preview
+      ? site.dev
+        ? "tinkerglass development (unstable)"
+        : `tinkerglass preview${pr} (unchecked code)`
+      : "tinkerglass",
+    short_name: site.preview ? (site.dev ? "tg dev" : `tg preview${pr}`) : "tinkerglass",
     description: "Install and manage mods on DJI Goggles 3 over USB.",
     start_url: "app/",
     scope: "./",
     display: "standalone",
     background_color: COLORS.bg,
     theme_color: site.preview ? COLORS.warnSoft : COLORS.bg,
-    icons: ICONS.map((i) => ({ src: `icons/${i.file}`, sizes: `${i.size}x${i.size}`, type: "image/png", purpose: i.purpose })),
+    icons: ICONS.map((i) => ({
+      src: `icons/${i.file}`,
+      sizes: `${i.size}x${i.size}`,
+      type: "image/png",
+      purpose: i.purpose,
+    })),
   };
 }
 
@@ -73,16 +82,26 @@ export function iconRgba(size: number, purpose: Icon["purpose"], preview = false
   const [fr, fg, fb] = rgb(preview ? COLORS.warn : COLORS.accent);
   const [mr, mg, mb] = rgb(COLORS.accentInk);
   const k = markScale(size, purpose);
-  const lens = MARK.lens * k, ring = MARK.ring * k, half = MARK.half * k, dot = MARK.dot * k;
-  const c = size / 2, corner = 0.19 * size, inner = c - corner;
+  const lens = MARK.lens * k,
+    ring = MARK.ring * k,
+    half = MARK.half * k,
+    dot = MARK.dot * k;
+  const c = size / 2,
+    corner = 0.19 * size,
+    inner = c - corner;
   const out = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const px = x + 0.5 - c, py = y + 0.5 - c;
-      const qx = Math.abs(px) - inner, qy = Math.abs(py) - inner;
-      const square = purpose === "maskable" ? 1
-        : cover(Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - corner);
-      const df = Math.hypot(px + lens, py), db = Math.hypot(px - lens, py);
+      const px = x + 0.5 - c,
+        py = y + 0.5 - c;
+      const qx = Math.abs(px) - inner,
+        qy = Math.abs(py) - inner;
+      const square =
+        purpose === "maskable"
+          ? 1
+          : cover(Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - corner);
+      const df = Math.hypot(px + lens, py),
+        db = Math.hypot(px - lens, py);
       const front = Math.max(cover(Math.abs(df - ring) - half), cover(df - dot));
       // the back lens is drawn over the front one at its opacity, in the same colour (as in the SVG)
       const mark = front + (1 - front) * MARK.back * cover(Math.abs(db - ring) - half);
@@ -97,6 +116,8 @@ export function iconRgba(size: number, purpose: Icon["purpose"], preview = false
 }
 
 /** pixels per mark unit: the mark's outer edge at 33 % (maskable) or 36 % of the icon's size */
-export const markScale = (size: number, purpose: Icon["purpose"]) => ((purpose === "maskable" ? 0.33 : 0.36) * size) / MARK.edge;
+export const markScale = (size: number, purpose: Icon["purpose"]) =>
+  ((purpose === "maskable" ? 0.33 : 0.36) * size) / MARK.edge;
 
-export const iconPng = (icon: Icon, preview = false) => encodePng(icon.size, icon.size, iconRgba(icon.size, icon.purpose, preview));
+export const iconPng = (icon: Icon, preview = false) =>
+  encodePng(icon.size, icon.size, iconRgba(icon.size, icon.purpose, preview));

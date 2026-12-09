@@ -34,7 +34,9 @@ function gate(ok: boolean, why: string): Gate {
   return {
     test: skipped,
     describe: ((name: string) => node.describe(name, { skip }, () => {})) as unknown as typeof node.describe,
-    before: none, beforeEach: none, afterEach: none,
+    before: none,
+    beforeEach: none,
+    afterEach: none,
     after: node.after,
   };
 }

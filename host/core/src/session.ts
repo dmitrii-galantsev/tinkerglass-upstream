@@ -32,10 +32,13 @@ export interface SessionView {
 }
 
 export function sessionView(s: TgdStatus | null): SessionView {
-  const info = kv(s?.session.info), h = kv(s?.session.health);
+  const info = kv(s?.session.info),
+    h = kv(s?.session.health);
   const ui = info.ui > 0 ? info.ui : null;
-  const report = ui !== null && h.pid === ui && "loaded" in h && "expected" in h
-    ? { loaded: h.loaded, expected: h.expected, frames: h.frames ?? -1, t: h.t ?? 0 } : null;
+  const report =
+    ui !== null && h.pid === ui && "loaded" in h && "expected" in h
+      ? { loaded: h.loaded, expected: h.expected, frames: h.frames ?? -1, t: h.t ?? 0 }
+      : null;
   return { running: !!s?.session.running, ui, started: info.started ?? null, healthy: isHealthy(s), report };
 }
 
@@ -45,16 +48,18 @@ export function sessionView(s: TgdStatus | null): SessionView {
 export function isRunning(s: TgdStatus | null): boolean {
   const v = sessionView(s);
   if (v.healthy) return true;
-  return v.running && !!v.report && v.report.expected >= 0 && v.report.loaded === v.report.expected && v.report.frames > 0;
+  return (
+    v.running && !!v.report && v.report.expected >= 0 && v.report.loaded === v.report.expected && v.report.frames > 0
+  );
 }
 
 /** What a start is waiting for, for progress displays. */
 export type SessionPhase =
-  | "stopping"    // tgd waits for a young UI before stopping it (ui_settle_s), or stops the stock UI
-  | "starting"    // the modded UI is up, no report yet
-  | "running"     // the early report is good, tgd's check is still to come
+  | "stopping" // tgd waits for a young UI before stopping it (ui_settle_s), or stops the stock UI
+  | "starting" // the modded UI is up, no report yet
+  | "running" // the early report is good, tgd's check is still to come
   | "healthy"
-  | "ended";      // the session is gone (crash loop, not healthy, stopped)
+  | "ended"; // the session is gone (crash loop, not healthy, stopped)
 
 export interface SessionProgress {
   phase: SessionPhase;
@@ -73,7 +78,11 @@ const STARTING_RE = /: starting dji_glasses with \d+ module/;
 export function settleLeft(log: string, nowMs: number): number | null {
   const lines = log.split("\n");
   let from = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (STARTING_RE.test(lines[i])) { from = i; break; }
+  for (let i = lines.length - 1; i >= 0; i--)
+    if (STARTING_RE.test(lines[i])) {
+      from = i;
+      break;
+    }
   if (from < 0) return null;
   for (let i = lines.length - 1; i > from; i--) {
     const m = SETTLE_RE.exec(lines[i]);
@@ -94,11 +103,16 @@ export function sessionPhase(s: TgdStatus | null): SessionPhase {
 }
 
 /** One round trip: status, the device clock and (while the UI is not up yet) the log's tail. */
-interface Polled { status: TgdStatus | null; now: number; log: string }
+interface Polled {
+  status: TgdStatus | null;
+  now: number;
+  log: string;
+}
 async function poll(dev: Device, withLog: boolean): Promise<Polled> {
   const r = await dev.sh(`echo TG_NOW=$(date +%s); ${TGD} status 2>&1${withLog ? `; ${TGD} log -n 12 2>&1` : ""}`);
   const now = Number(/TG_NOW=(\d+)/.exec(r.out)?.[1] ?? 0) * 1000;
-  let status: TgdStatus | null = null, log = "";
+  let status: TgdStatus | null = null,
+    log = "";
   for (const line of r.out.split("\n")) {
     if (!line.startsWith("{")) continue;
     const j = JSON.parse(line) as Record<string, unknown>;
@@ -129,8 +143,11 @@ const START_GRACE_MS = 5000;
 /** Poll until tgd's health check passed or the session ended (or the timeout). Polls once a
  *  second; the first look comes right away (a start returns after tgd detached). */
 export async function waitHealthy(dev: Device, o: WatchOpts): Promise<TgdStatus | null> {
-  const t0 = Date.now(), end = t0 + (o.timeoutMs ?? 90_000);
-  let last: TgdStatus | null = null, toldRunning = false, seen = false;
+  const t0 = Date.now(),
+    end = t0 + (o.timeoutMs ?? 90_000);
+  let last: TgdStatus | null = null,
+    toldRunning = false,
+    seen = false;
   for (let first = true; Date.now() < end; first = false) {
     if (!first) await sleep(1000);
     try {
@@ -144,14 +161,18 @@ export async function waitHealthy(dev: Device, o: WatchOpts): Promise<TgdStatus 
       last = s;
       const phase = sessionPhase(s);
       o.progress?.({
-        phase, status: s,
+        phase,
+        status: s,
         uiAgeMs: v.ui && v.ui !== o.notUi && v.started && r.now ? Math.max(0, r.now - v.started) : null,
         settleLeftMs: phase === "stopping" && r.now ? settleLeft(r.log, r.now) : null,
       });
       if (!toldRunning && isRunning(s) && s) {
         toldRunning = true;
         const rep = sessionView(s).report;
-        if (!isHealthy(s)) o.log(`the mods are running (${rep?.loaded}/${rep?.expected} modules loaded, the UI draws); the full check follows at ${device.limits.health_check_s} s`);
+        if (!isHealthy(s))
+          o.log(
+            `the mods are running (${rep?.loaded}/${rep?.expected} modules loaded, the UI draws); the full check follows at ${device.limits.health_check_s} s`,
+          );
         o.running?.(s);
       }
       if (isHealthy(s)) return s;

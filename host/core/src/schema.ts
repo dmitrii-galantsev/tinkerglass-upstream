@@ -6,8 +6,13 @@ type Validator = typeof validateMod;
 
 function validate(validator: Validator, value: unknown, where: string): void {
   if (validator(value)) return;
-  const details = validator.errors?.filter((error) => error.keyword !== "if").map((error) =>
-    `${error.instancePath || "/"} ${error.keyword === "false schema" ? "is not allowed" : error.message ?? error.keyword}`).join("; ");
+  const details = validator.errors
+    ?.filter((error) => error.keyword !== "if")
+    .map(
+      (error) =>
+        `${error.instancePath || "/"} ${error.keyword === "false schema" ? "is not allowed" : (error.message ?? error.keyword)}`,
+    )
+    .join("; ");
   throw new Error(`${where}: ${details || "invalid JSON"}`);
 }
 

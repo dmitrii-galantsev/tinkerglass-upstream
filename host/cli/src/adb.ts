@@ -10,12 +10,20 @@ import { connected, stayedEnforcing } from "../../core/src/selinux.ts";
 
 const ADB = process.env.ADB ?? "adb";
 
-function adb(args: string[], opts: { input?: Uint8Array; binary?: boolean; timeoutMs?: number } = {}): Promise<{ out: Buffer; err: string; code: number }> {
+function adb(
+  args: string[],
+  opts: { input?: Uint8Array; binary?: boolean; timeoutMs?: number } = {},
+): Promise<{ out: Buffer; err: string; code: number }> {
   return new Promise((resolve) => {
-    const p = execFile(ADB, args, { encoding: "buffer", maxBuffer: 64 << 20, timeout: opts.timeoutMs ?? 120_000 }, (e, out, err) => {
-      const code = e ? (typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : -1) : 0;
-      resolve({ out: out as Buffer, err: (err as Buffer).toString(), code });
-    });
+    const p = execFile(
+      ADB,
+      args,
+      { encoding: "buffer", maxBuffer: 64 << 20, timeout: opts.timeoutMs ?? 120_000 },
+      (e, out, err) => {
+        const code = e ? (typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : -1) : 0;
+        resolve({ out: out as Buffer, err: (err as Buffer).toString(), code });
+      },
+    );
     if (opts.input) p.stdin?.end(Buffer.from(opts.input));
   });
 }
@@ -26,7 +34,12 @@ export function adbAvailable(): boolean {
 
 export async function adbDevices(): Promise<{ serial: string; state: string }[]> {
   const r = await adb(["devices"]);
-  return r.out.toString().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 2)
+  return r.out
+    .toString()
+    .split("\n")
+    .slice(1)
+    .map((l) => l.trim().split(/\s+/))
+    .filter((p) => p.length >= 2)
     .map(([serial, state]) => ({ serial, state }));
 }
 
@@ -89,7 +102,8 @@ export async function connectDevice(serial?: string): Promise<AdbDevice> {
   const devs = (await adbDevices()).filter((d) => d.state === "device");
   if (want && !devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
   if (!want && !devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
-  if (!want && devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
+  if (!want && devs.length > 1)
+    throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
   const dev = new AdbDevice(want ?? devs[0].serial);
   await connected(dev);
   if (!dev.permissive) process.stderr.write(`warning: ${stayedEnforcing(dev.firmware)}\n`);

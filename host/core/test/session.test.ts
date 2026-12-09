@@ -1,21 +1,49 @@
 // Session progress and boot start, as the CLI and the web app show them (pure parts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bootStartNote, bootStartPause, bootStartState, bootStartText, lastBoot, stateUnreadable } from "../src/bootstart.ts";
+import {
+  bootStartNote,
+  bootStartPause,
+  bootStartState,
+  bootStartText,
+  lastBoot,
+  stateUnreadable,
+} from "../src/bootstart.ts";
 import { device } from "../src/contract.ts";
 import type { TgdStatus } from "../src/tgd.ts";
 import { isRunning, kv, sessionPhase, sessionView, settleLeft } from "../src/session.ts";
 
-const st = (p: Partial<TgdStatus> & { info?: string | null; health?: string | null; running?: boolean }): TgdStatus => ({
-  ok: true, tgd: "x", installed: true, other_versions: [], boot_start_installed: true, boot_trigger: true,
-  armed: false, disabled: false, attempts: 0, attempts_max: 2, build: { current: "b1", installed: "b1" },
-  last_boot: null, last_crash: null, stock_ui: "stopped", vendor_ro: true, ram: false, tree: null,
+const st = (
+  p: Partial<TgdStatus> & { info?: string | null; health?: string | null; running?: boolean },
+): TgdStatus => ({
+  ok: true,
+  tgd: "x",
+  installed: true,
+  other_versions: [],
+  boot_start_installed: true,
+  boot_trigger: true,
+  armed: false,
+  disabled: false,
+  attempts: 0,
+  attempts_max: 2,
+  build: { current: "b1", installed: "b1" },
+  last_boot: null,
+  last_crash: null,
+  stock_ui: "stopped",
+  vendor_ro: true,
+  ram: false,
+  tree: null,
   ...p,
   session: { running: p.running ?? true, info: p.info ?? null, health: p.health ?? null },
 });
 
 test("kv reads tgd's key=value lines", () => {
-  assert.deepEqual(kv("mode=start tgd=12 ui=34 started=1700000000000 healthy=0"), { tgd: 12, ui: 34, started: 1700000000000, healthy: 0 });
+  assert.deepEqual(kv("mode=start tgd=12 ui=34 started=1700000000000 healthy=0"), {
+    tgd: 12,
+    ui: 34,
+    started: 1700000000000,
+    healthy: 0,
+  });
   assert.deepEqual(kv(null), {});
 });
 
@@ -23,17 +51,38 @@ test("early running: every module loaded, frames drawn, and the report is this U
   const info = "mode=start tgd=1 ui=50 started=1000 healthy=0";
   assert.equal(isRunning(st({ info, health: "pid=50 loaded=3 expected=3 frames=40 t=10" })), true);
   assert.equal(isRunning(st({ info, health: "pid=50 loaded=2 expected=3 frames=40 t=10" })), false, "a module missing");
-  assert.equal(isRunning(st({ info, health: "pid=50 loaded=3 expected=3 frames=0 t=10" })), false, "nothing drawn yet (screens off)");
-  assert.equal(isRunning(st({ info, health: "pid=49 loaded=3 expected=3 frames=40 t=30" })), false, "the crashed UI's report");
-  assert.equal(isRunning(st({ info, health: "pid=50 loaded=3 expected=3 frames=40 t=10", running: false })), false, "session gone");
-  assert.equal(isRunning(st({ info: "mode=start tgd=1 ui=50 started=1000 healthy=1", health: "pid=50 loaded=3 expected=3 frames=0 t=30" })), true, "healthy counts, frames or not");
+  assert.equal(
+    isRunning(st({ info, health: "pid=50 loaded=3 expected=3 frames=0 t=10" })),
+    false,
+    "nothing drawn yet (screens off)",
+  );
+  assert.equal(
+    isRunning(st({ info, health: "pid=49 loaded=3 expected=3 frames=40 t=30" })),
+    false,
+    "the crashed UI's report",
+  );
+  assert.equal(
+    isRunning(st({ info, health: "pid=50 loaded=3 expected=3 frames=40 t=10", running: false })),
+    false,
+    "session gone",
+  );
+  assert.equal(
+    isRunning(
+      st({ info: "mode=start tgd=1 ui=50 started=1000 healthy=1", health: "pid=50 loaded=3 expected=3 frames=0 t=30" }),
+    ),
+    true,
+    "healthy counts, frames or not",
+  );
 });
 
 test("phases of a start", () => {
   assert.equal(sessionPhase(null), "ended");
   assert.equal(sessionPhase(st({})), "stopping");
   assert.equal(sessionPhase(st({ info: "ui=5 started=1 healthy=0" })), "starting");
-  assert.equal(sessionPhase(st({ info: "ui=5 started=1 healthy=0", health: "pid=5 loaded=1 expected=1 frames=3 t=10" })), "running");
+  assert.equal(
+    sessionPhase(st({ info: "ui=5 started=1 healthy=0", health: "pid=5 loaded=1 expected=1 frames=3 t=10" })),
+    "running",
+  );
   assert.equal(sessionPhase(st({ info: "ui=5 started=1 healthy=1" })), "healthy");
   assert.equal(sessionView(st({ info: "ui=5 started=77 healthy=0" })).started, 77);
 });
@@ -48,7 +97,10 @@ test("the settle wait tgd logs, as time left", () => {
   assert.equal(settleLeft(log, t + 60_000), 0);
   assert.equal(settleLeft(log.split("\n")[0], t), null, "no wait logged");
   // a wait from an earlier start doesn't count
-  assert.equal(settleLeft(`${log}\n2026-11-23T10:01:00.000Z I tgd[10] start: starting dji_glasses with 3 module(s)`, t), null);
+  assert.equal(
+    settleLeft(`${log}\n2026-11-23T10:01:00.000Z I tgd[10] start: starting dji_glasses with 3 module(s)`, t),
+    null,
+  );
 });
 
 test("boot start note: one text for tg and the app, numbers from the contract", () => {
@@ -82,7 +134,13 @@ test("last boot, readable", () => {
   assert.equal(lb.tone, "ok");
   assert.equal(lb.at?.toISOString(), "2026-11-23T08:00:00.000Z");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z bypassed: BACK at power-on" }))!.tone, "idle");
-  assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z failed: crash loop, retrying on the next boot" }))!.tone, "bad");
-  assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z paused: earlier starts never became healthy" }))!.tone, "bad");
+  assert.equal(
+    lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z failed: crash loop, retrying on the next boot" }))!.tone,
+    "bad",
+  );
+  assert.equal(
+    lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z paused: earlier starts never became healthy" }))!.tone,
+    "bad",
+  );
   assert.equal(lastBoot(st({})), null);
 });

@@ -3,12 +3,12 @@
 tinkerglass turns a rooted DJI Goggles 3 into a small, safe mod platform. It has four parts that
 share one contract ([`contract/`](../contract)):
 
-| Part | Where it runs | Language | Directory |
-|---|---|---|---|
-| runtime: `tgd`, loader, core services | goggles | C (Android NDK, bionic, API 28) | [`device/`](../device) |
-| mods | goggles (+ optional first-party web panel) | C | [`mods/`](../mods) |
-| host core + `tg` dev CLI | browser and Node | TypeScript | [`host/core`](../host/core), [`host/cli`](../host/cli) |
-| web app | browser (static site) | SvelteKit | [`host/web`](../host/web) |
+| Part                                  | Where it runs                              | Language                        | Directory                                              |
+| ------------------------------------- | ------------------------------------------ | ------------------------------- | ------------------------------------------------------ |
+| runtime: `tgd`, loader, core services | goggles                                    | C (Android NDK, bionic, API 28) | [`device/`](../device)                                 |
+| mods                                  | goggles (+ optional first-party web panel) | C                               | [`mods/`](../mods)                                     |
+| host core + `tg` dev CLI              | browser and Node                           | TypeScript                      | [`host/core`](../host/core), [`host/cli`](../host/cli) |
+| web app                               | browser (static site)                      | SvelteKit                       | [`host/web`](../host/web)                              |
 
 Names: the platform is **tinkerglass**; its dev CLI is `tg`, the device binary `tgd`, the C prefix
 `tg_`/`TG_` (short, one stem everywhere). What users install are **mods**. They are not typed: what a mod does follows from what it
@@ -84,18 +84,18 @@ policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/loc
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`
 started it. Which domain a part runs in depends on who started `tgd`:
 
-| Part | Process | Started by | Domain at boot start | Domain in a host session |
-|---|---|---|---|---|
-| boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
-| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
-| `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell | — | `su` |
-| modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
-| loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |
-| apps: `core.settings` (`tinkerglass_settings`), PC Display (`pcdisplay_bridge`) | their own processes, children of `dji_glasses` | `core.menu` (fork/exec, own session, no `LD_PRELOAD`) | `dji_services` | `dji_services` |
-| hub (`tinkerglass_hub`, core.hub) | its own process, child of `tgd` | `tgd` (with the session, right after the UI; restarted with a backoff; stopped with the session) | `dji_services` | `dji_services` |
-| the hub's IMU helper and stopper | the hub binary again (fork + exec); the helper in its own session | the hub (helper while the IMU has subscribers, stopper after a helper died); `tgd` (stopper at the end of a session that left the IMU marker) | same as the hub | same as the hub |
-| `tinkerglass_hub -Z`, `pcdisplay_bridge -Z` by hand | short-lived | the ADB shell (eyepiece-pc's safety stop) | — | `su` |
-| stock UI | `dji_glasses` | init (`dji.glasses_service=1`) | `dji_services`; `tgd` stops it for a session and starts it again after | same |
+| Part                                                                            | Process                                                           | Started by                                                                                                                                        | Domain at boot start                                                   | Domain in a host session |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------ |
+| boot trigger (the fixed command line)                                           | `sh -c` under DJI's `upgrade_test`                                | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()`                                   | `start_dji_system`                                                     | —                        |
+| `tgd boot` / `tgd start` (launcher, supervisor)                                 | `tgd`                                                             | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`)                        | `dji_services` too       |
+| `tgd status`, `commit`, `arm`, …                                                | short-lived `tgd`                                                 | the ADB shell                                                                                                                                     | —                                                                      | `su`                     |
+| modded UI                                                                       | `dji_glasses` (DJI's binary), child of `tgd`                      | `tgd` (fork, exec with `LD_PRELOAD`)                                                                                                              | `dji_services`                                                         | `dji_services`           |
+| loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`)     | inside that `dji_glasses`                                         | `LD_PRELOAD` (loader first)                                                                                                                       | same as the UI                                                         | same as the UI           |
+| apps: `core.settings` (`tinkerglass_settings`), PC Display (`pcdisplay_bridge`) | their own processes, children of `dji_glasses`                    | `core.menu` (fork/exec, own session, no `LD_PRELOAD`)                                                                                             | `dji_services`                                                         | `dji_services`           |
+| hub (`tinkerglass_hub`, core.hub)                                               | its own process, child of `tgd`                                   | `tgd` (with the session, right after the UI; restarted with a backoff; stopped with the session)                                                  | `dji_services`                                                         | `dji_services`           |
+| the hub's IMU helper and stopper                                                | the hub binary again (fork + exec); the helper in its own session | the hub (helper while the IMU has subscribers, stopper after a helper died); `tgd` (stopper at the end of a session that left the IMU marker)     | same as the hub                                                        | same as the hub          |
+| `tinkerglass_hub -Z`, `pcdisplay_bridge -Z` by hand                             | short-lived                                                       | the ADB shell (eyepiece-pc's safety stop)                                                                                                         | —                                                                      | `su`                     |
+| stock UI                                                                        | `dji_glasses`                                                     | init (`dji.glasses_service=1`)                                                                                                                    | `dji_services`; `tgd` stops it for a session and starts it again after | same                     |
 
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
@@ -120,12 +120,12 @@ binaries, so the hub can re-execute itself for its helper. The ADB shell's `su` 
 
 Options considered for each piece of shared infrastructure:
 
-| Option | Good | Bad |
-|---|---|---|
-| Bake into the loader | one file, always there | the loader (the safety-critical part) becomes firmware-specific: a changed EW symbol or HAL function breaks every session, and a broken hook can't be skipped on its own |
-| Optional mods | flexible | users can deselect what other mods need ("requires overlay"), dependency handling in the UI |
-| Services in a separate process | crash isolation | impossible for these two: the menu patches EW objects inside `dji_glasses`, and only the process that owns a display plane may change its blending |
-| **Core modules + service registry** (chosen) | loader stays generic and tiny; each core module is a separate always-installed `.so` that can fail or be skipped on its own; mods use a versioned C API, not symbols | three small files instead of one |
+| Option                                       | Good                                                                                                                                                                 | Bad                                                                                                                                                                      |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Bake into the loader                         | one file, always there                                                                                                                                               | the loader (the safety-critical part) becomes firmware-specific: a changed EW symbol or HAL function breaks every session, and a broken hook can't be skipped on its own |
+| Optional mods                                | flexible                                                                                                                                                             | users can deselect what other mods need ("requires overlay"), dependency handling in the UI                                                                              |
+| Services in a separate process               | crash isolation                                                                                                                                                      | impossible for these two: the menu patches EW objects inside `dji_glasses`, and only the process that owns a display plane may change its blending                       |
+| **Core modules + service registry** (chosen) | loader stays generic and tiny; each core module is a separate always-installed `.so` that can fail or be skipped on its own; mods use a versioned C API, not symbols | three small files instead of one                                                                                                                                         |
 
 Result:
 
@@ -184,7 +184,7 @@ the screens off (presence sensor) the UI may not render. A boot that never reach
 (crash, hang, or the user power-cycling within 35 s) leaves the boot attempt counter raised; two
 such boots remove the trigger and pause boot start until it is re-armed.
 
-Hosts (`tg` and the app, `host/core/src/session.ts`) *show* the mods as running earlier: as soon
+Hosts (`tg` and the app, `host/core/src/session.ts`) _show_ the mods as running earlier: as soon
 as a loader report belongs to the UI `tgd` started, says every module loaded and the UI drew
 frames. The loader looks every second and writes a report as soon as that is so (also past the
 schedule, for a UI that draws late), besides the contract's 10/20/30 s; nothing in between (`run/`
@@ -329,14 +329,14 @@ interfaces differ), so the browser's access carries over and the page reconnects
 control link by itself. The mode then lasts until the goggles restart. A RAM try has no
 `boot.rc`, so it cannot switch. The interfaces:
 
-| Interface | Function | Use |
-|---|---|---|
-| 0 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
-| 1 | `ffs.tgc1`, control 1 | the PC app, by convention |
-| 2 | DJI's mass storage | SD card |
-| 3–7 | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`) |
-| 8 | ADB | maintenance; up without a DUML enable |
-| 9 | `ffs.tgv`, video | whoever streams |
+| Interface | Function                            | Use                                   |
+| --------- | ----------------------------------- | ------------------------------------- |
+| 0         | `ffs.tgc0`, control 0               | the web app or `tg`, by convention    |
+| 1         | `ffs.tgc1`, control 1               | the PC app, by convention             |
+| 2         | DJI's mass storage                  | SD card                               |
+| 3–7       | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`)                |
+| 8         | ADB                                 | maintenance; up without a DUML enable |
+| 9         | `ffs.tgv`, video                    | whoever streams                       |
 
 Control 0 and control 1 are identical: same protocol, same data. The two exist so a browser and
 a PC app can be connected at the same time; each USB interface is held by one program. Video is
@@ -368,16 +368,16 @@ regenerates both, while `./tg dev proto --ts-only` regenerates only TypeScript u
 CI checks the generated TypeScript against the committed files. It is what a client uses
 for everything a user sees or changes; ADB stays for what needs a root shell.
 
-| Request | What it does |
-|---|---|
-| `status` | the session, the apps, and tgd's own status (`tgd status`, as JSON) |
-| `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
-| `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
-| `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
-| `disk_usage` | `df -k` of the mounted block devices |
-| `reload` | a fresh UI with the mods (`run/reload.req`) |
-| `launch` | an app, as a tap in the menu starts it (below) |
-| `power` | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs). No capability: older goggles answer `CODE_UNKNOWN_REQUEST` |
+| Request                     | What it does                                                                                                                                                                                                                                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                    | the session, the apps, and tgd's own status (`tgd status`, as JSON)                                                                                                                                                                                                                                 |
+| `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI                                                                                                                                                                                            |
+| `read_file` / `write_file`  | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway                                                                                          |
+| `get_schema`                | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does)                                                                                                                                               |
+| `disk_usage`                | `df -k` of the mounted block devices                                                                                                                                                                                                                                                                |
+| `reload`                    | a fresh UI with the mods (`run/reload.req`)                                                                                                                                                                                                                                                         |
+| `launch`                    | an app, as a tap in the menu starts it (below)                                                                                                                                                                                                                                                      |
+| `power`                     | reboot, or switch off as the power button does: the session does it, as for `tgd power` (`run/power.req`; it stops the apps, the hub and the link first, so the answer comes before the link closes; `CODE_NO_UI` when no session runs). No capability: older goggles answer `CODE_UNKNOWN_REQUEST` |
 
 A client may `Subscribe` to events: `status` (the session's run files or tgd's state changed) and
 `config` (a mod's settings changed, from any client or the goggles' menu). An event names what
@@ -431,11 +431,11 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 
 ### UI on the goggles: data for settings, code for apps
 
-| What | How | Why |
-|---|---|---|
-| Settings (toggles, choices, numbers) | **data**: the `config` schema in `mod.json`, rendered by the tinkerglass settings app (one entry in More) | one look and one joystick model for every mod; nothing of the mod runs to show its settings, so a broken or crashing mod can still be configured or turned off; the CLI, the app and agents read the same schema |
-| Anything richer (lists of content, live views, games, setup flows) | **code, in the app's own process**, with a small UI toolkit from the SDK (list, text, value, image, dialog; draws into a buffer on the app's plane; fonts from the PC Display text code) | complex UI needs real code; out of `dji_glasses` it can't freeze or crash the stock UI |
-| Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
+| What                                                               | How                                                                                                                                                                                      | Why                                                                                                                                                                                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Settings (toggles, choices, numbers)                               | **data**: the `config` schema in `mod.json`, rendered by the tinkerglass settings app (one entry in More)                                                                                | one look and one joystick model for every mod; nothing of the mod runs to show its settings, so a broken or crashing mod can still be configured or turned off; the CLI, the app and agents read the same schema |
+| Anything richer (lists of content, live views, games, setup flows) | **code, in the app's own process**, with a small UI toolkit from the SDK (list, text, value, image, dialog; draws into a buffer on the app's plane; fonts from the PC Display text code) | complex UI needs real code; out of `dji_glasses` it can't freeze or crash the stock UI                                                                                                                           |
+| Changes to DJI's own screens                                       | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`)                                                                                                                | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it                                                                                                             |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
 settings app `core.settings` (More → Tinkerglass, the only entry tinkerglass adds there). It is a
@@ -493,18 +493,18 @@ same code ([tgc.c](../device/runtime/common/tgc.c), `tgc_cfg_*`):
   second, one thread for all) and calls the module's optional `tg_mod_changed(what)`. `background`
   redraws on it, `sounds` plays the new choice once; a mod that only uses a value when something
   happens just calls `cfg_get` then.
-An app is in front while it holds the screen (below); BACK always gets it out, holding BACK
-closes it from anywhere.
+  An app is in front while it holds the screen (below); BACK always gets it out, holding BACK
+  closes it from anywhere.
 
 ### Shared hardware: one owner in core (the hub)
 
 Some hardware has room for one user at a time:
 
-| Resource | Why it can't be shared directly | Model in the hub |
-|---|---|---|
-| Head IMU attitude | one on/off switch on the MCU; the stream goes to one bus address (`test:3`); a second user's "stop" breaks the first, a forgotten stop floods the system log | shared stream: the first subscriber starts it, the last one (or its death, when its socket closes) stops it; 100 Hz fan-out (**implemented**) |
-| Screen (video plane + GUI hidden or shown over it) | one plane, one GUI lease | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease) |
-| Buttons | `EVIOCGRAB` is exclusive (and refused to `dji_services` under enforcing; sessions are permissive) | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet) |
+| Resource                                           | Why it can't be shared directly                                                                                                                              | Model in the hub                                                                                                                              |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Head IMU attitude                                  | one on/off switch on the MCU; the stream goes to one bus address (`test:3`); a second user's "stop" breaks the first, a forgotten stop floods the system log | shared stream: the first subscriber starts it, the last one (or its death, when its socket closes) stops it; 100 Hz fan-out (**implemented**) |
+| Screen (video plane + GUI hidden or shown over it) | one plane, one GUI lease                                                                                                                                     | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease)                                               |
+| Buttons                                            | `EVIOCGRAB` is exclusive (and refused to `dji_services` under enforcing; sessions are permissive)                                                            | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet)      |
 
 Decision: this is **core, not extensible**. One process, `hub`, started and restarted by `tgd`
 with each session, outside `dji_glasses` (a crash never takes the UI down). Its providers are
@@ -566,10 +566,10 @@ from the pictures in the web app (setting `picture`). The presets are JPEG files
 assets of the mod (60–170 KB each at 1920×1080, about 0.4 MB together, counted in the
 bundle's size budget), served from the installed files. Options considered:
 
-| Option | Good | Bad |
-|---|---|---|
+| Option                                             | Good                                                                                     | Bad                                                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | drawn on the goggles on demand (the first version) | about 30 KB of code for any number of presets; a file in `data/` only for the chosen one | a JPEG encoder and a generator on the goggles; floating point that had to give the same bytes there and in tests; the first start after a choice waits for the drawing |
-| **JPEG files shipped in the bundle** (chosen) | no generator or encoder to keep exact, a new preset is a file; nothing to wait for | about 0.5 MB of the bundle; every new preset grows every install |
+| **JPEG files shipped in the bundle** (chosen)      | no generator or encoder to keep exact, a new preset is a file; nothing to wait for       | about 0.5 MB of the bundle; every new preset grows every install                                                                                                       |
 
 Live: a new background shows at once, without a UI reload. The mod's watcher thread notices a
 new choice or upload (every 0.5 s), then has
@@ -618,12 +618,12 @@ only) with the mod bundle of the same build in it (`static/bundle/tinkerglass.zi
 `tg web` and CI). Rule: **the app and the bundle are one pair from one deploy**; a page never
 installs a bundle of another deploy, and a new app never meets an old bundle.
 
-| Part | Where | Does |
-|---|---|---|
-| service worker | [offline.ts](../host/web/src/lib/offline.ts) (entry `src/service-worker`) | precaches the whole build into one cache per version (`tinkerglass <base path> <version>`): every prerendered page, SvelteKit's hashed assets and version file, the static files and the bundle; serves those only from that cache |
-| page side | [update.svelte.ts](../host/web/src/lib/update.svelte.ts), `UpdateNotice` | registers the worker (production builds only), shows "new version ready" and switches on the user's click |
-| build | [vite.config.ts](../host/web/vite.config.ts), [site.ts](../host/web/src/lib/site.ts) | the bundle's sha256, compiled into the app and the worker |
-| manifest, icons | [pwa.ts](../host/web/src/lib/pwa.ts), `routes/manifest.webmanifest`, `routes/icons/[file]` | generated at build time; previews get their own name and colour |
+| Part            | Where                                                                                      | Does                                                                                                                                                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| service worker  | [offline.ts](../host/web/src/lib/offline.ts) (entry `src/service-worker`)                  | precaches the whole build into one cache per version (`tinkerglass <base path> <version>`): every prerendered page, SvelteKit's hashed assets and version file, the static files and the bundle; serves those only from that cache |
+| page side       | [update.svelte.ts](../host/web/src/lib/update.svelte.ts), `UpdateNotice`                   | registers the worker (production builds only), shows "new version ready" and switches on the user's click                                                                                                                          |
+| build           | [vite.config.ts](../host/web/vite.config.ts), [site.ts](../host/web/src/lib/site.ts)       | the bundle's sha256, compiled into the app and the worker                                                                                                                                                                          |
+| manifest, icons | [pwa.ts](../host/web/src/lib/pwa.ts), `routes/manifest.webmanifest`, `routes/icons/[file]` | generated at build time; previews get their own name and colour                                                                                                                                                                    |
 
 Why the pair can't come apart:
 

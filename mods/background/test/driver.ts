@@ -13,6 +13,9 @@ export function buildDriver(dir: string): (...cmds: string[][]) => string[][] {
   ccSanitized(bin, join(MOD, "test/driver.c"), ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11"]);
   return (...cmds) => {
     const out = execFileSync(bin, { input: cmds.map((c) => c.join("\t")).join("\n") + "\n" }).toString();
-    return out.split("--\n").slice(0, -1).map((b) => b.split("\n").filter(Boolean));
+    return out
+      .split("--\n")
+      .slice(0, -1)
+      .map((b) => b.split("\n").filter(Boolean));
   };
 }

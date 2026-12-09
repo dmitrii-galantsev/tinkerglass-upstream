@@ -7,7 +7,7 @@ import { validateManifest, type Manifest } from "./mod/manifest.ts";
 export type Label = "exec" | "lib" | "file" | "config";
 
 export interface FileEntry {
-  path: string;      // install-relative, e.g. "mods/pcdisplay/bin/pcdisplay_bridge"
+  path: string; // install-relative, e.g. "mods/pcdisplay/bin/pcdisplay_bridge"
   sha256: string;
   size: number;
   mode: "0755" | "0644";
@@ -55,11 +55,16 @@ export function writeBundle(meta: BundleMeta, files: Map<string, Uint8Array>): U
  *  with the right size and sha256, nothing outside the lists. */
 export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundle> {
   let raw: Record<string, Uint8Array>;
-  try { raw = unzipSync(zip); } catch { throw new Error("not a valid zip file"); }
+  try {
+    raw = unzipSync(zip);
+  } catch {
+    throw new Error("not a valid zip file");
+  }
   const metaBytes = raw["bundle.json"];
   if (!metaBytes) throw new Error("bundle.json missing — not a tinkerglass bundle");
   const meta = JSON.parse(strFromU8(metaBytes)) as BundleMeta;
-  if (meta.schema !== BUNDLE_SCHEMA || meta.name !== "tinkerglass") throw new Error("unsupported bundle format: use the installer and bundle from the same release");
+  if (meta.schema !== BUNDLE_SCHEMA || meta.name !== "tinkerglass")
+    throw new Error("unsupported bundle format: use the installer and bundle from the same release");
   if (typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk) throw new Error("invalid mod SDK version");
   for (const m of meta.mods) validateManifest(m.manifest, `bundle mod ${m.manifest?.id}`);
 
@@ -77,6 +82,7 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
     files.set(f.path, data);
   }
   for (const name of Object.keys(raw))
-    if (name.startsWith("files/") && !name.endsWith("/") && !seen.has(name.slice(6))) throw new Error(`unlisted file ${name}`);
+    if (name.startsWith("files/") && !name.endsWith("/") && !seen.has(name.slice(6)))
+      throw new Error(`unlisted file ${name}`);
   return { meta, files, source };
 }

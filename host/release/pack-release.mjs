@@ -6,9 +6,13 @@ import { join, relative, sep } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 
 const zipPath = process.argv[2];
-if (!zipPath) { console.error("usage: pack-release.mjs <bundle.zip>"); process.exit(2); }
+if (!zipPath) {
+  console.error("usage: pack-release.mjs <bundle.zip>");
+  process.exit(2);
+}
 const entries = unzipSync(readFileSync(zipPath));
-const walk = (d) => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
+const walk = (d) =>
+  readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]));
 const site = "host/web/build";
 for (const f of walk(site)) entries[`site/${relative(site, f).split(sep).join("/")}`] = readFileSync(f);
 for (const f of ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES"]) entries[f] = readFileSync(f);

@@ -54,22 +54,42 @@ test("icons: valid PNGs of the listed sizes; the two-lens mark is white on the a
   for (const icon of ICONS) {
     const png = readPng(iconPng(icon));
     assert.deepEqual([png.w, png.h], [icon.size, icon.size], icon.file);
-    const s = icon.size, c = Math.floor(s / 2);
-    const k = markScale(s, icon.purpose), front = c - Math.round(MARK.lens * k), back = c + Math.round(MARK.lens * k);
+    const s = icon.size,
+      c = Math.floor(s / 2);
+    const k = markScale(s, icon.purpose),
+      front = c - Math.round(MARK.lens * k),
+      back = c + Math.round(MARK.lens * k);
     assert.deepEqual(pixel(png, front, c), [255, 255, 255, 255], `${icon.file}: the dot`);
-    assert.deepEqual(pixel(png, front - Math.round(61 * k), c), [...hex(COLORS.accent), 255], `${icon.file}: between dot and ring`);
-    assert.deepEqual(pixel(png, front - Math.round(MARK.ring * k), c), [255, 255, 255, 255], `${icon.file}: the front ring`);
+    assert.deepEqual(
+      pixel(png, front - Math.round(61 * k), c),
+      [...hex(COLORS.accent), 255],
+      `${icon.file}: between dot and ring`,
+    );
+    assert.deepEqual(
+      pixel(png, front - Math.round(MARK.ring * k), c),
+      [255, 255, 255, 255],
+      `${icon.file}: the front ring`,
+    );
     const faded = hex(COLORS.accent).map((v) => Math.round(v + (255 - v) * MARK.back));
-    assert.deepEqual(pixel(png, back + Math.round(MARK.ring * k), c), [...faded, 255], `${icon.file}: the back ring, faded`);
+    assert.deepEqual(
+      pixel(png, back + Math.round(MARK.ring * k), c),
+      [...faded, 255],
+      `${icon.file}: the back ring, faded`,
+    );
     assert.equal(pixel(png, 0, 0)[3], icon.purpose === "maskable" ? 255 : 0, `${icon.file}: corner`);
     if (icon.purpose === "maskable") {
       // Android may cut a maskable icon to a circle of 40 % of its size: the mark stays inside
       const fill = [...hex(COLORS.accent), 255].join();
       let outside = 0;
-      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++)
-        if (Math.hypot(x + 0.5 - s / 2, y + 0.5 - s / 2) > 0.4 * s && pixel(png, x, y).join() !== fill) outside++;
+      for (let y = 0; y < s; y++)
+        for (let x = 0; x < s; x++)
+          if (Math.hypot(x + 0.5 - s / 2, y + 0.5 - s / 2) > 0.4 * s && pixel(png, x, y).join() !== fill) outside++;
       assert.equal(outside, 0, "pixels of the mark outside the safe zone");
     }
   }
-  assert.deepEqual(pixel(readPng(encodePng(192, 192, iconRgba(192, "any", true))), 20, 96), [...hex(COLORS.warn), 255], "previews: warning colour");
+  assert.deepEqual(
+    pixel(readPng(encodePng(192, 192, iconRgba(192, "any", true))), 20, 96),
+    [...hex(COLORS.warn), 255],
+    "previews: warning colour",
+  );
 });

@@ -7,8 +7,13 @@
 </script>
 
 <span>{lead}</span>
-{#if items.length}<ul class="message-list">{#each items as item}<li>{item}</li>{/each}</ul>{/if}
+{#if items.length}<ul class="message-list">
+    {#each items as item}<li>{item}</li>{/each}
+  </ul>{/if}
 
 <style>
-  .message-list { margin: 4px 0 0; padding-left: 20px; }
+  .message-list {
+    margin: 4px 0 0;
+    padding-left: 20px;
+  }
 </style>

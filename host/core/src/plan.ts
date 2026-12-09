@@ -2,15 +2,23 @@
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
 import { device } from "./contract.ts";
-import { dirName, isCore, isExperimental, modMaturity, modRoot, preloadPath, supportsFirmware } from "./mod/manifest.ts";
+import {
+  dirName,
+  isCore,
+  isExperimental,
+  modMaturity,
+  modRoot,
+  preloadPath,
+  supportsFirmware,
+} from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
 export const CORE_ORDER = ["core.display", "core.menu"];
 
 export interface Selection {
-  mods: string[];         // ids the user chose (core modules are always added)
-  bootStart: boolean;     // arm boot start after a successful install
+  mods: string[]; // ids the user chose (core modules are always added)
+  bootStart: boolean; // arm boot start after a successful install
 }
 
 export interface Resolved {
@@ -30,15 +38,13 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     const m = byId.get(id);
     if (!m) throw new Error(`${why}: no mod "${id}" in this bundle`);
     chosen.add(id);
-    if (m.manifest.schema === 2)
-      for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
+    if (m.manifest.schema === 2) for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
   };
   for (const id of wanted) add(id, "selection");
   for (const id of chosen) {
     const m = byId.get(id)!.manifest;
     if (m.schema === 2) {
-      for (const c of m.conflicts ?? [])
-        if (chosen.has(c)) throw new Error(`${id} conflicts with ${c}; choose one`);
+      for (const c of m.conflicts ?? []) if (chosen.has(c)) throw new Error(`${id} conflicts with ${c}; choose one`);
       continue;
     }
     if (!satisfies(bundle.meta.sdk, m.sdk))
@@ -61,10 +67,17 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     if (modMaturity(m.manifest) === "eol") warnings.push(`${m.manifest.name} is end-of-life and no longer maintained`);
     if (m.manifest.schema === 3) {
       if (firmware === null)
-        warnings.push(`${m.manifest.name}: platform/firmware compatibility cannot be checked without a firmware version`);
+        warnings.push(
+          `${m.manifest.name}: platform/firmware compatibility cannot be checked without a firmware version`,
+        );
       else if (!supportsFirmware(m.manifest, device.platform, firmware))
-        throw new Error(`${m.manifest.name} is not compatible with ${device.platform} firmware ${firmware}; supported: ${
-          Object.entries(m.manifest.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}`);
+        throw new Error(
+          `${m.manifest.name} is not compatible with ${device.platform} firmware ${firmware}; supported: ${Object.entries(
+            m.manifest.platforms,
+          )
+            .map(([platform, range]) => `${platform} ${range}`)
+            .join(", ")}`,
+        );
     } else {
       const fw = m.manifest.firmware;
       if (fw && firmware && !fw.includes(firmware))
@@ -83,12 +96,12 @@ export interface StageFile {
 export interface Plan {
   version: string;
   id: string;
-  dir: string;              // v<version>-<id> on the device
+  dir: string; // v<version>-<id> on the device
   index: string;
   files: StageFile[];
   mods: BundleMod[];
   warnings: string[];
-  bootStart: boolean;       // arm boot start after the install
+  bootStart: boolean; // arm boot start after the install
 }
 
 export function menuText(mods: BundleMod[]): string {
@@ -100,8 +113,13 @@ export function menuText(mods: BundleMod[]): string {
       rows.push({
         prio: e.priority ?? 500,
         line: [
-          `${m.manifest.id}.${i}`, String(e.priority ?? 500), clean(e.label), clean(e.subtitle ?? ""),
-          e.icon ? `${root}/${e.icon}` : "", `${root}/bin/${e.run}`, (e.args ?? []).join(" "),
+          `${m.manifest.id}.${i}`,
+          String(e.priority ?? 500),
+          clean(e.label),
+          clean(e.subtitle ?? ""),
+          e.icon ? `${root}/${e.icon}` : "",
+          `${root}/bin/${e.run}`,
+          (e.args ?? []).join(" "),
           ...(e.kind ? [e.kind, e.state ?? ""] : []),
         ].join("\t"),
       });
@@ -110,7 +128,9 @@ export function menuText(mods: BundleMod[]): string {
   // core.menu holds this many entries, core ones included, and drops the rest (the console's own
   // among them, or one of Apps' rows); the menu service's C entries take what is left
   if (rows.length > device.limits.menu_entries)
-    throw new Error(`${rows.length} menu entries in this selection; the goggles' menu holds ${device.limits.menu_entries}`);
+    throw new Error(
+      `${rows.length} menu entries in this selection; the goggles' menu holds ${device.limits.menu_entries}`,
+    );
   rows.sort((a, b) => a.prio - b.prio);
   return rows.map((r) => r.line + "\n").join("");
 }
@@ -144,8 +164,18 @@ export function settingsText(mods: BundleMod[]): string {
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
     if (h) {
       const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
-      lines.push(["home", id, String(h.order ?? device.home.order), h.glyph ?? "", h.status ?? device.home.status,
-        clean(entry?.label ?? m.manifest.name), h.idle ?? "", h.hint ?? ""].join("\t"));
+      lines.push(
+        [
+          "home",
+          id,
+          String(h.order ?? device.home.order),
+          h.glyph ?? "",
+          h.status ?? device.home.status,
+          clean(entry?.label ?? m.manifest.name),
+          h.idle ?? "",
+          h.hint ?? "",
+        ].join("\t"),
+      );
       if (h.card) lines.push(["card", id].join("\t"));
       if (h.footer) lines.push(["footer", id, h.footer].join("\t"));
       if (h.pills) lines.push(["pills", id, h.pills.join("|")].join("\t"));
@@ -153,10 +183,20 @@ export function settingsText(mods: BundleMod[]): string {
     }
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
-      else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
+      else if (f.type === "enum")
+        lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
       else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
-      else lines.push(["int", id, k, String(f.default), f.label,
-        [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
+      else
+        lines.push(
+          [
+            "int",
+            id,
+            k,
+            String(f.default),
+            f.label,
+            [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|"),
+          ].join("\t"),
+        );
       if (f.live) lines.push(["live", id, k].join("\t"));
     }
   }
@@ -179,13 +219,24 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
 
   const menu = new TextEncoder().encode(menuText(mods));
   const menuEntry: FileEntry = {
-    path: device.files.menu, sha256: await sha256Hex(menu), size: menu.length, mode: "0644", label: "file",
+    path: device.files.menu,
+    sha256: await sha256Hex(menu),
+    size: menu.length,
+    mode: "0644",
+    label: "file",
   };
   files.push({ path: menuEntry.path, data: menu, entry: menuEntry });
   const settings = new TextEncoder().encode(settingsText(mods));
   files.push({
-    path: device.files.settings, data: settings,
-    entry: { path: device.files.settings, sha256: await sha256Hex(settings), size: settings.length, mode: "0644", label: "file" },
+    path: device.files.settings,
+    data: settings,
+    entry: {
+      path: device.files.settings,
+      sha256: await sha256Hex(settings),
+      size: settings.length,
+      mode: "0644",
+      label: "file",
+    },
   });
   files.sort((a, b) => a.path.localeCompare(b.path));
 
@@ -197,30 +248,53 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
     .sort((a, b) => order(a.manifest.id) - order(b.manifest.id) || a.manifest.id.localeCompare(b.manifest.id))
     .map((m) => preloadPath(m.manifest.id));
 
-  const lines = [`tinkerglass-index ${device.index_format}`, `version ${bundle.meta.version}`, `id ${id}`, `sdk ${device.sdk}`];
+  const lines = [
+    `tinkerglass-index ${device.index_format}`,
+    `version ${bundle.meta.version}`,
+    `id ${id}`,
+    `sdk ${device.sdk}`,
+  ];
   for (const f of files) {
     const e = f.entry;
     lines.push(`file ${e.path} ${e.mode} ${e.label} ${e.sha256} ${e.size}`);
   }
   lines.push(`preload ${device.files.loader}`, ...preload.map((p) => `preload ${p}`));
-  for (const m of mods) lines.push(`mod ${m.manifest.id} ${m.manifest.version} ${isCore(m.manifest.id) ? "core" : "mod"}`);
+  for (const m of mods)
+    lines.push(`mod ${m.manifest.id} ${m.manifest.version} ${isCore(m.manifest.id) ? "core" : "mod"}`);
   for (const m of mods) lines.push(`dir ${dirName(m.manifest.id)}`);
   lines.push(`boot_rc ${bootRc}`);
 
   return {
-    version: bundle.meta.version, id, dir: `v${bundle.meta.version}-${id}`,
-    index: lines.join("\n") + "\n", files, mods, warnings, bootStart: sel.bootStart,
+    version: bundle.meta.version,
+    id,
+    dir: `v${bundle.meta.version}-${id}`,
+    index: lines.join("\n") + "\n",
+    files,
+    mods,
+    warnings,
+    bootStart: sel.bootStart,
   };
 }
 
 /** Default selection: every non-experimental mod marked default. */
 export function defaultSelection(bundle: Bundle): string[] {
   return bundle.meta.mods
-    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isExperimental(m.manifest) && modMaturity(m.manifest) !== "eol")
+    .filter(
+      (m) =>
+        !isCore(m.manifest.id) &&
+        m.manifest.default &&
+        !isExperimental(m.manifest) &&
+        modMaturity(m.manifest) !== "eol",
+    )
     .map((m) => m.manifest.id);
 }
 
-export interface ModChange { id: string; name: string; from: string; to: string }
+export interface ModChange {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+}
 export interface Update {
   /** tinkerglass' version on the goggles and in the bundle */
   from: string;
@@ -239,12 +313,22 @@ export interface Update {
  * below its release. Two different pre-release suffixes of the same release (PR builds carry a
  * commit hash) have no order and compare as 0. Returns <0, 0 or >0. */
 export function compareVersions(a: string, b: string): number {
-  const split = (v: string) => { const i = v.indexOf("-"); return i < 0 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)]; };
-  const [an, ap] = split(a), [bn, bp] = split(b);
-  const ax = an.split("."), bx = bn.split(".");
+  const split = (v: string) => {
+    const i = v.indexOf("-");
+    return i < 0 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)];
+  };
+  const [an, ap] = split(a),
+    [bn, bp] = split(b);
+  const ax = an.split("."),
+    bx = bn.split(".");
   for (let i = 0; i < Math.max(ax.length, bx.length); i++) {
-    const x = Number(ax[i] ?? 0), y = Number(bx[i] ?? 0);
-    if (Number.isNaN(x) || Number.isNaN(y)) { const c = (ax[i] ?? "").localeCompare(bx[i] ?? ""); if (c) return c; continue; }
+    const x = Number(ax[i] ?? 0),
+      y = Number(bx[i] ?? 0);
+    if (Number.isNaN(x) || Number.isNaN(y)) {
+      const c = (ax[i] ?? "").localeCompare(bx[i] ?? "");
+      if (c) return c;
+      continue;
+    }
     if (x !== y) return x - y;
   }
   if (ap === bp) return 0;
@@ -264,7 +348,8 @@ export function updateFor(
   bundle: Bundle,
 ): Update | null {
   if (!installed?.version) return null;
-  const from = installed.version, to = bundle.meta.version;
+  const from = installed.version,
+    to = bundle.meta.version;
   const order = compareVersions(to, from);
   if (order < 0) return null;
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m.manifest]));
@@ -276,10 +361,16 @@ export function updateFor(
   for (const m of installed.mods ?? []) {
     const b = byId.get(m.id);
     if (m.kind === "core" || isCore(m.id)) {
-      if (b?.version !== m.version) { core = true; if (b && compareVersions(b.version, m.version) < 0) older = true; }
+      if (b?.version !== m.version) {
+        core = true;
+        if (b && compareVersions(b.version, m.version) < 0) older = true;
+      }
       continue;
     }
-    if (!b) { gone.push(m.id); continue; }
+    if (!b) {
+      gone.push(m.id);
+      continue;
+    }
     selection.push(m.id);
     if (b.version !== m.version) {
       if (compareVersions(b.version, m.version) < 0) older = true;

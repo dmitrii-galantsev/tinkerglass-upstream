@@ -22,5 +22,7 @@ export async function launchApp(dev: Device, name: string, args: string[] = [], 
   }
   // withdrawn only while it is still there: a request core.menu took meanwhile counts
   if ((await dev.sh(`rm ${shq(req)} 2>/dev/null`)).code !== 0) return;
-  throw new Error("the mods are not running (nothing took the launch request): start them first (tg start, or the web app)");
+  throw new Error(
+    "the mods are not running (nothing took the launch request): start them first (tg start, or the web app)",
+  );
 }

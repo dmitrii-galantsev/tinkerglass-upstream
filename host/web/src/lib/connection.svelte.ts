@@ -3,4 +3,8 @@
 // whose ADB connection could not make SELinux permissive, else null.
 import type { FirmwareInfo } from "#core/contract.ts";
 
-export const connection = $state<{ connected: boolean; fw: FirmwareInfo | null; enforcing: string | null }>({ connected: false, fw: null, enforcing: null });
+export const connection = $state<{ connected: boolean; fw: FirmwareInfo | null; enforcing: string | null }>({
+  connected: false,
+  fw: null,
+  enforcing: null,
+});

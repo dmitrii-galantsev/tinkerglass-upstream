@@ -8,14 +8,31 @@
 // from here; the host tests run them against core.link's nanopb code (device/core/link/test).
 import { device as contract } from "./contract.ts";
 import {
-  ClientMessage, Code, PowerAction, Protocol, ServerMessage,
-  type Capability, type Config, type ConfigSet, type Event, type FileData, type Launch, type Launched,
-  type ModSchema, type Request, type Response, type Role, type Setting, type Status, type Topic, type Welcome,
+  ClientMessage,
+  Code,
+  PowerAction,
+  Protocol,
+  ServerMessage,
+  type Capability,
+  type Config,
+  type ConfigSet,
+  type Event,
+  type FileData,
+  type Launch,
+  type Launched,
+  type ModSchema,
+  type Request,
+  type Response,
+  type Role,
+  type Setting,
+  type Status,
+  type Topic,
+  type Welcome,
 } from "./gen/tinkerglass-control.ts";
 
 export * from "./gen/tinkerglass-control.ts";
 
-export const FRAME_MAGIC = 0x54;          // 'T'
+export const FRAME_MAGIC = 0x54; // 'T'
 export const FRAME_VERSION = 1;
 export const FRAME_HEADER = 8;
 export const PAYLOAD_MAX = contract.limits.link_payload_max;
@@ -48,7 +65,8 @@ export function frame(payload: Uint8Array): Uint8Array {
   if (payload.length > PAYLOAD_MAX) throw new Error(`control message of ${payload.length} bytes is too large`);
   const out = new Uint8Array(FRAME_HEADER + payload.length);
   const dv = new DataView(out.buffer);
-  out[0] = FRAME_MAGIC; out[1] = FRAME_VERSION;
+  out[0] = FRAME_MAGIC;
+  out[1] = FRAME_VERSION;
   dv.setUint16(2, 0, true);
   dv.setUint32(4, payload.length, true);
   out.set(payload, FRAME_HEADER);
@@ -60,15 +78,22 @@ export class FrameReader {
   private buf = new Uint8Array(0);
   push(chunk: Uint8Array): Uint8Array[] {
     const joined = new Uint8Array(this.buf.length + chunk.length);
-    joined.set(this.buf); joined.set(chunk, this.buf.length);
+    joined.set(this.buf);
+    joined.set(chunk, this.buf.length);
     this.buf = joined;
     const out: Uint8Array[] = [];
     for (;;) {
-      if (this.buf.length >= 1 && this.buf[0] !== FRAME_MAGIC) { this.buf = new Uint8Array(0); break; }
+      if (this.buf.length >= 1 && this.buf[0] !== FRAME_MAGIC) {
+        this.buf = new Uint8Array(0);
+        break;
+      }
       if (this.buf.length < FRAME_HEADER) break;
       const dv = new DataView(this.buf.buffer, this.buf.byteOffset, this.buf.byteLength);
       const n = dv.getUint32(4, true);
-      if (this.buf[1] !== FRAME_VERSION || dv.getUint16(2, true) !== 0 || n > PAYLOAD_MAX) { this.buf = new Uint8Array(0); break; }
+      if (this.buf[1] !== FRAME_VERSION || dv.getUint16(2, true) !== 0 || n > PAYLOAD_MAX) {
+        this.buf = new Uint8Array(0);
+        break;
+      }
       if (this.buf.length < FRAME_HEADER + n) break;
       out.push(this.buf.slice(FRAME_HEADER, FRAME_HEADER + n));
       this.buf = this.buf.slice(FRAME_HEADER + n);
@@ -88,18 +113,36 @@ export interface Pipe {
 
 export class LinkError extends Error {
   readonly code?: Code;
-  constructor(message: string, code?: Code) { super(message); this.code = code; }
+  constructor(message: string, code?: Code) {
+    super(message);
+    this.code = code;
+  }
 }
 
 const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
   new Promise<T>((ok, fail) => {
     const t = setTimeout(() => fail(new LinkError(what)), ms);
-    p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); fail(e); });
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        ok(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        fail(e);
+      },
+    );
   });
 
 const send = (m: ClientMessage) => frame(ClientMessage.encode(m).finish());
 
-export interface WriteRequest { path: string; offset?: number; data?: Uint8Array; last?: boolean; remove?: boolean }
+export interface WriteRequest {
+  path: string;
+  offset?: number;
+  data?: Uint8Array;
+  last?: boolean;
+  remove?: boolean;
+}
 
 export class ControlLink {
   private reader = new FrameReader();
@@ -114,10 +157,14 @@ export class ControlLink {
   welcome?: Welcome;
 
   readonly pipe: Pipe;
-  constructor(pipe: Pipe) { this.pipe = pipe; }
+  constructor(pipe: Pipe) {
+    this.pipe = pipe;
+  }
 
   /** Is this request known to the server (its Welcome lists the capability)? */
-  can(capability: Capability) { return !!this.welcome?.capabilities.includes(capability); }
+  can(capability: Capability) {
+    return !!this.welcome?.capabilities.includes(capability);
+  }
 
   /** Events of the subscribed topics, and a closing/lost notice; returns the unsubscribe. */
   onEvent(fn: (e: LinkEvent) => void): () => void {
@@ -135,7 +182,10 @@ export class ControlLink {
           const m = (await this.next()).body;
           if (m?.$case === "response") {
             const done = this.pending.get(m.value.id);
-            if (done) { this.pending.delete(m.value.id); done.ok(m.value); }
+            if (done) {
+              this.pending.delete(m.value.id);
+              done.ok(m.value);
+            }
           } else if (m?.$case === "event" && m.value.body) {
             for (const l of this.listeners) l(m.value.body);
           }
@@ -165,7 +215,8 @@ export class ControlLink {
     const exchange = (async () => {
       await this.pipe.send(send({ body: { $case: "hello", value: { role, protocol: Protocol.V1, client } } }));
       step = "reply";
-      for (;;) {                              // skip a reply that was queued for an earlier client
+      for (;;) {
+        // skip a reply that was queued for an earlier client
         const m = (await this.next()).body;
         if (m?.$case === "welcome") return m.value;
       }
@@ -173,9 +224,19 @@ export class ControlLink {
     // say which step stalled: a write that never completes (the PC side: the driver, another
     // program touching the device) is not the same as a goggles side that does not reply
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const cut = new Promise<never>((_, no) => { timer = setTimeout(() => no(new LinkError(step === "write"
-      ? "the USB write to the control interface never completed: the mods are not running, or the USB connection is stuck (replug the goggles)"
-      : "the goggles took the hello but did not answer on the control interface: are the tinkerglass mods running?")), timeoutMs); });
+    const cut = new Promise<never>((_, no) => {
+      timer = setTimeout(
+        () =>
+          no(
+            new LinkError(
+              step === "write"
+                ? "the USB write to the control interface never completed: the mods are not running, or the USB connection is stuck (replug the goggles)"
+                : "the goggles took the hello but did not answer on the control interface: are the tinkerglass mods running?",
+            ),
+          ),
+        timeoutMs,
+      );
+    });
     try {
       this.welcome = await Promise.race([exchange, cut]);
     } finally {
@@ -214,21 +275,33 @@ export class ControlLink {
 
   /** Every setting of a mod (or of every mod with settings), defaults filled in. */
   async getConfig(mod = ""): Promise<Config> {
-    return reply(await this.ok({ $case: "getConfig", value: { mod } }, "reading the settings"), "config") ?? { mods: [] };
+    return (
+      reply(await this.ok({ $case: "getConfig", value: { mod } }, "reading the settings"), "config") ?? { mods: [] }
+    );
   }
 
   /** Change some settings of a mod (checked on the goggles); `apply` reloads the UI when one
    *  that is not live changed. */
   async setConfig(mod: string, values: Record<string, string>, apply: boolean): Promise<ConfigSet> {
     const list = Object.entries(values).map(([key, value]) => ({ key, value }));
-    return reply(await this.ok({ $case: "setConfig", value: { mod, values: list, apply } }, "saving the settings"), "configSet")
-      ?? { values: [], reloadNeeded: false, reloading: false };
+    return (
+      reply(
+        await this.ok({ $case: "setConfig", value: { mod, values: list, apply } }, "saving the settings"),
+        "configSet",
+      ) ?? { values: [], reloadNeeded: false, reloading: false }
+    );
   }
 
   /** One piece of a file (offset < 0: from the end). */
   async readFile(path: string, offset = 0, length = FILE_CHUNK): Promise<FileData> {
-    return reply(await this.ok({ $case: "readFile", value: { path, offset, length } }, `reading ${path}`), "file")
-      ?? { exists: false, size: 0, offset: 0, data: new Uint8Array() };
+    return (
+      reply(await this.ok({ $case: "readFile", value: { path, offset, length } }, `reading ${path}`), "file") ?? {
+        exists: false,
+        size: 0,
+        offset: 0,
+        data: new Uint8Array(),
+      }
+    );
   }
 
   /** A whole file, piece by piece (null: there is none). /proc files report no size: read until
@@ -241,11 +314,14 @@ export class ControlLink {
       if (!d.exists) return null;
       parts.push(d.data);
       off += d.data.length;
-      if (!d.data.length || d.data.length < FILE_CHUNK || off >= d.size && d.size > 0 || off >= max) break;
+      if (!d.data.length || d.data.length < FILE_CHUNK || (off >= d.size && d.size > 0) || off >= max) break;
     }
     const out = new Uint8Array(off);
     let at = 0;
-    for (const p of parts) { out.set(p, at); at += p.length; }
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
     return out;
   }
 
@@ -255,14 +331,20 @@ export class ControlLink {
     do {
       const piece = data.subarray(off, off + FILE_CHUNK);
       const last = off + piece.length >= data.length;
-      await this.ok({ $case: "writeFile", value: { path, offset: off, data: piece, last, remove: false } }, `writing ${path}`);
+      await this.ok(
+        { $case: "writeFile", value: { path, offset: off, data: piece, last, remove: false } },
+        `writing ${path}`,
+      );
       off += piece.length;
       progress?.(off, data.length);
     } while (off < data.length);
   }
 
   async removeFile(path: string) {
-    await this.ok({ $case: "writeFile", value: { path, offset: 0, data: new Uint8Array(), last: false, remove: true } }, `deleting ${path}`);
+    await this.ok(
+      { $case: "writeFile", value: { path, offset: 0, data: new Uint8Array(), last: false, remove: true } },
+      `deleting ${path}`,
+    );
   }
 
   /** `df -k` of the goggles */
@@ -272,7 +354,13 @@ export class ControlLink {
 
   /** What a mod's settings are (types, labels, choices, ranges, defaults), from the installed schema. */
   async getSchema(mod: string): Promise<ModSchema> {
-    return reply(await this.ok({ $case: "getSchema", value: { mod } }, `reading the settings of ${mod}`), "schema") ?? { mod, name: mod, fields: [] };
+    return (
+      reply(await this.ok({ $case: "getSchema", value: { mod } }, `reading the settings of ${mod}`), "schema") ?? {
+        mod,
+        name: mod,
+        fields: [],
+      }
+    );
   }
 
   /** Reload the goggles' UI with the mods (as a changed setting that is not live needs). */
@@ -283,14 +371,18 @@ export class ControlLink {
   /** Reboot the goggles, or switch them off as the power button does. The session does it after
    *  this answer; the link closes on the way. */
   async power(off: boolean) {
-    await this.ok({ $case: "power", value: { action: off ? PowerAction.OFF : PowerAction.REBOOT } }, off ? "the power-off" : "the reboot");
+    await this.ok(
+      { $case: "power", value: { action: off ? PowerAction.OFF : PowerAction.REBOOT } },
+      off ? "the power-off" : "the reboot",
+    );
   }
 
   /** Start an app as a menu tap does; resolves with its pid once it reported ready. */
   async launch(l: Pick<Launch, "entry"> & Partial<Launch>): Promise<Launched & { code: Code }> {
     const value: Launch = { args: [], replace: false, readyTimeoutMs: 0, ...l };
     const r = await this.request({ $case: "launch", value }, value.readyTimeoutMs + 6000);
-    if (r.code !== Code.OK && r.code !== Code.ALREADY_RUNNING) throw new LinkError(r.message || `launch failed (code ${r.code})`, r.code);
+    if (r.code !== Code.OK && r.code !== Code.ALREADY_RUNNING)
+      throw new LinkError(r.message || `launch failed (code ${r.code})`, r.code);
     return { pid: 0, ready: false, ...reply(r, "launch"), code: r.code };
   }
 
@@ -323,9 +415,14 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
   if (!dev.configuration) await dev.selectConfiguration(1);
   const iface = dev.configuration!.interfaces.find((i) => {
     const a = i.alternates[0];
-    return a && a.interfaceClass === USB_CLASS && a.interfaceSubclass === USB_SUBCLASS && a.interfaceProtocol === protocol;
+    return (
+      a && a.interfaceClass === USB_CLASS && a.interfaceSubclass === USB_SUBCLASS && a.interfaceProtocol === protocol
+    );
   });
-  if (!iface) throw new LinkError(`the goggles have no tinkerglass ${what}: they are not in the tinkerglass USB mode (start the mods at power-on)`);
+  if (!iface)
+    throw new LinkError(
+      `the goggles have no tinkerglass ${what}: they are not in the tinkerglass USB mode (start the mods at power-on)`,
+    );
   const alt = iface.alternates[0];
   const epIn = alt.endpoints.find((e) => e.direction === "in" && e.type === "bulk");
   const epOut = alt.endpoints.find((e) => e.direction === "out" && e.type === "bulk");
@@ -334,10 +431,12 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
     await dev.claimInterface(iface.interfaceNumber);
   } catch (e) {
     // ADB (an adb server) never holds it: Chrome and adb claim per interface
-    throw new LinkError(`The goggles' ${what} is in use by another program; stop it, then try again:\n` +
-      "- eyepiece-pc streaming to the goggles\n" +
-      "- another tab or window with this app\n" +
-      "- none of these: replug the goggles");
+    throw new LinkError(
+      `The goggles' ${what} is in use by another program; stop it, then try again:\n` +
+        "- eyepiece-pc streaming to the goggles\n" +
+        "- another tab or window with this app\n" +
+        "- none of these: replug the goggles",
+    );
   }
   const packetSize = epOut.packetSize || 512;
   let closed = false;
@@ -357,14 +456,22 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
     async close() {
       if (closed) return;
       closed = true;
-      try { await dev.releaseInterface(iface.interfaceNumber); } catch { /* already gone */ }
+      try {
+        await dev.releaseInterface(iface.interfaceNumber);
+      } catch {
+        /* already gone */
+      }
     },
   };
 }
 
 /** The control link on control 0 (the web app's) or 1, after Hello. */
 export async function connectControl(dev: USBDevice, which: 0 | 1, role: Role, client: string): Promise<ControlLink> {
-  const pipe = await openInterface(dev, which === 0 ? USB_PROTOCOL.control0 : USB_PROTOCOL.control1, `control ${which} interface`);
+  const pipe = await openInterface(
+    dev,
+    which === 0 ? USB_PROTOCOL.control0 : USB_PROTOCOL.control1,
+    `control ${which} interface`,
+  );
   const link = new ControlLink(pipe);
   try {
     await link.hello(role, client);

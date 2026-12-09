@@ -6,7 +6,15 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkModProtos, CONTROL, SCHEMAS, generatedFiles, generateProtoTs, protoHash, protoStatus } from "../src/genproto.ts";
+import {
+  checkModProtos,
+  CONTROL,
+  SCHEMAS,
+  generatedFiles,
+  generateProtoTs,
+  protoHash,
+  protoStatus,
+} from "../src/genproto.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 
@@ -58,7 +66,9 @@ test("the control schema keeps its existing hash format", () => {
 test("a changed imported schema makes standalone mod protobuf code stale", () => {
   const root = mkdtempSync(join(TMP, "import-"));
   const schema = {
-    proto: "schema.proto", options: "gen/schema.options", out: "gen",
+    proto: "schema.proto",
+    options: "gen/schema.options",
+    out: "gen",
     generated: ["schema.pb.h"],
   };
   mkdirSync(join(root, "gen"), { recursive: true });
@@ -123,26 +133,52 @@ test("standalone mods check their own declared protobuf schema", () => {
 
 test("proto rejects the removed bridge schema option", () => {
   const cli = join(REPO, "host/cli/src/main.ts");
-  const result = spawnSync(process.execPath, [cli, "dev", "proto", "--from=../eyepiece-pc", "--json"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [cli, "dev", "proto", "--from=../eyepiece-pc", "--json"], {
+    encoding: "utf8",
+  });
   assert.equal(result.status, 1, result.stderr);
   assert.match(JSON.parse(result.stdout).error, /unknown proto option --from/);
 });
 
 test("standalone mod protobuf paths cannot escape the checkout", () => {
   const manifest = {
-    schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", sdk: "^1.0.0",
+    schema: 3,
+    id: "alpha",
+    name: "Alpha",
+    version: "1.0.0",
+    summary: "test",
+    sdk: "^1.0.0",
     platforms: { zv902: "1.0.1600" },
-    build: { preload: { src: ["main.c"] }, protos: [{
-      proto: "schema.proto", options: "gen/schema.options", out: "gen", generated: ["schema.pb.c", "schema.pb.h"],
-    }] },
+    build: {
+      preload: { src: ["main.c"] },
+      protos: [
+        {
+          proto: "schema.proto",
+          options: "gen/schema.options",
+          out: "gen",
+          generated: ["schema.pb.c", "schema.pb.h"],
+        },
+      ],
+    },
   };
   assert.doesNotThrow(() => validateManifest(manifest));
-  const withTs = { ...manifest, build: { ...manifest.build, protos: [{ ...manifest.build.protos[0], ts: { out: "../escape", file: "x" } }] } };
-  assert.deepEqual(validateManifest(withTs).build?.protos?.[0], manifest.build.protos[0], "unknown fields such as ts are dropped");
+  const withTs = {
+    ...manifest,
+    build: { ...manifest.build, protos: [{ ...manifest.build.protos[0], ts: { out: "../escape", file: "x" } }] },
+  };
+  assert.deepEqual(
+    validateManifest(withTs).build?.protos?.[0],
+    manifest.build.protos[0],
+    "unknown fields such as ts are dropped",
+  );
   for (const patch of [
-    { proto: "../schema.proto" }, { options: "/tmp/options" }, { out: "gen/.." },
-    { generated: ["../schema.pb.c"] }, { generated: ["schema.pb.c", "schema.pb.c"] },
-    { generated: ["schema.pb.c", "other.pb.h"] }, { options: "gen/schema.pb.c" },
+    { proto: "../schema.proto" },
+    { options: "/tmp/options" },
+    { out: "gen/.." },
+    { generated: ["../schema.pb.c"] },
+    { generated: ["schema.pb.c", "schema.pb.c"] },
+    { generated: ["schema.pb.c", "other.pb.h"] },
+    { options: "gen/schema.pb.c" },
   ]) {
     const invalid = { ...manifest, build: { ...manifest.build, protos: [{ ...manifest.build.protos[0], ...patch }] } };
     assert.throws(() => validateManifest(invalid), /build[./]protos/);

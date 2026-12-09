@@ -53,17 +53,28 @@ export function frame(body: Uint8Array | number[]): Uint8Array {
   return out;
 }
 
-export function makePkt(dst: number, cmdSet: number, cmdId: number, payload: number[], ack: number, seq: number): Uint8Array {
+export function makePkt(
+  dst: number,
+  cmdSet: number,
+  cmdId: number,
+  payload: number[],
+  ack: number,
+  seq: number,
+): Uint8Array {
   return frame([HOST, dst, seq & 0xff, (seq >> 8) & 0xff, ack, cmdSet, cmdId, ...payload]);
 }
 
-export interface DumlPort { iface: number; epOut: number; epIn: number }
+export interface DumlPort {
+  iface: number;
+  epOut: number;
+  epIn: number;
+}
 
 export interface EnablePlan {
   handshake: Uint8Array[];
   initCount: number;
   enable: Uint8Array;
-  candidates: Uint8Array[];      // only sent when scanning is allowed
+  candidates: Uint8Array[]; // only sent when scanning is allowed
   expect: string;
   ports: DumlPort[];
 }
@@ -77,7 +88,9 @@ export function enablePlan(cmdId: number, scanIds: number[]): EnablePlan {
   ];
   const handshake = init.map((b) => frame(b));
   for (let i = 0; i < 24; i++)
-    handshake.push(frame([0x2a, 0xbc, 0x14 + i, 0x27, 0x40, 0x00, 0x4f, 0x01, 0x00, i, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00]));
+    handshake.push(
+      frame([0x2a, 0xbc, 0x14 + i, 0x27, 0x40, 0x00, 0x4f, 0x01, 0x00, i, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00]),
+    );
   return {
     handshake,
     initCount: init.length,
@@ -85,7 +98,10 @@ export function enablePlan(cmdId: number, scanIds: number[]): EnablePlan {
     candidates: scanIds.filter((c) => c !== cmdId).map((c, i) => makePkt(WMS, CMDSET_WMS, c, [0x01], 0x40, 0x2712 + i)),
     expect: "</dji>",
     // iface 4 (endpoints 0x04/0x85) answers DUML on real units; iface 1 is a fallback
-    ports: [{ iface: 4, epOut: 4, epIn: 5 }, { iface: 1, epOut: 1, epIn: 1 }],
+    ports: [
+      { iface: 4, epOut: 4, epIn: 5 },
+      { iface: 1, epOut: 1, epIn: 1 },
+    ],
   };
 }
 
@@ -96,11 +112,21 @@ export function reassemble(blob: Uint8Array): string {
   let out = "";
   let i = 0;
   while (i + 4 <= blob.length) {
-    if (blob[i] !== 0x55) { i++; continue; }
+    if (blob[i] !== 0x55) {
+      i++;
+      continue;
+    }
     const len = blob[i + 1] | ((blob[i + 2] & 0x03) << 8);
-    if (len < 6 || i + len > blob.length) { i++; continue; }
-    if (len < 13) { i += len; continue; }
-    for (let j = i + 11; j < i + len - 2; j++) out += blob[j] >= 0x20 && blob[j] < 0x7f ? String.fromCharCode(blob[j]) : " ";
+    if (len < 6 || i + len > blob.length) {
+      i++;
+      continue;
+    }
+    if (len < 13) {
+      i += len;
+      continue;
+    }
+    for (let j = i + 11; j < i + len - 2; j++)
+      out += blob[j] >= 0x20 && blob[j] < 0x7f ? String.fromCharCode(blob[j]) : " ";
     i += len;
   }
   return out;

@@ -10,4 +10,4 @@ rule:
     - pattern: (void)!$FN($$$);
 constraints:
   FN:
-    regex: '^(tgc_copy_file|tgc_sha256_file|tgc_cfg_set|iface_flush|iface_add|sys_write|trash_put)$'
+    regex: "^(tgc_copy_file|tgc_sha256_file|tgc_cfg_set|iface_flush|iface_add|sys_write|trash_put)$"

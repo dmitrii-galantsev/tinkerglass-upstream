@@ -2,11 +2,38 @@
 // and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  globSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
-import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import {
+  BUNDLE_SCHEMA,
+  sha256Hex,
+  writeBundle,
+  type BundleMeta,
+  type BundleMod,
+  type FileEntry,
+  type Label,
+} from "../../core/src/bundle.ts";
+import {
+  dirName,
+  isCore,
+  isExperimental,
+  modRoot,
+  preloadPath,
+  validateManifest,
+  type BuildUnit,
+  type Manifest,
+} from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -31,30 +58,45 @@ export function checkBootRc(rc: string): void {
   const u = device.usb;
   const want = [
     ...Object.values(u.functions).flatMap((f) => [`functions/ffs.${f} `, `mount functionfs ${f} /dev/usb-ffs/${f} `]),
-    `on property:sys.usb.config=${u.config_mode}`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
+    `on property:sys.usb.config=${u.config_mode}`,
+    `bcdDevice ${u.mode_bcd}`,
+    `${device.paths.current}/${device.files.usbd}`,
   ];
   const missing = want.filter((w) => !rc.includes(w));
-  if (missing.length) throw new Error(`device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
+  if (missing.length)
+    throw new Error(
+      `device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`,
+    );
 }
 
 /** What to do without an NDK, for tg dev build and tg doctor. */
 export function ndkMissing(): string {
-  const where = process.platform === "win32" ? String.raw`%LOCALAPPDATA%\Android\Sdk\ndk\<version>` : process.platform === "darwin" ? "~/Library/Android/sdk/ndk/<version>" : "~/Android/Sdk/ndk/<version>";
-  return "the Android NDK (r25 or newer) is not installed; it is only needed to compile the code that runs on the goggles. " +
+  const where =
+    process.platform === "win32"
+      ? String.raw`%LOCALAPPDATA%\Android\Sdk\ndk\<version>`
+      : process.platform === "darwin"
+        ? "~/Library/Android/sdk/ndk/<version>"
+        : "~/Android/Sdk/ndk/<version>";
+  return (
+    "the Android NDK (r25 or newer) is not installed; it is only needed to compile the code that runs on the goggles. " +
     "Install it with Android Studio (SDK Manager → NDK) or sdkmanager 'ndk;27.1.12297006', or download it from " +
-    "https://developer.android.com/ndk/downloads and unpack it to " + where + " (or set ANDROID_NDK_HOME). " +
-    "Without it: tg web and tg dev push --pr=<n> use the bundle CI built (needs gh).";
+    "https://developer.android.com/ndk/downloads and unpack it to " +
+    where +
+    " (or set ANDROID_NDK_HOME). " +
+    "Without it: tg web and tg dev push --pr=<n> use the bundle CI built (needs gh)."
+  );
 }
 
 export function findNdk(): string | null {
   const cands = [process.env.ANDROID_NDK_HOME, process.env.ANDROID_NDK_LATEST_HOME, process.env.ANDROID_NDK_ROOT];
   for (const c of cands) if (c && existsSync(c)) return c;
   const bases = [join(homedir(), "Android/Sdk/ndk"), join(homedir(), "Library/Android/sdk/ndk")];
-  if (process.env.LOCALAPPDATA) bases.push(join(process.env.LOCALAPPDATA, "Android/Sdk/ndk"));   // Windows
+  if (process.env.LOCALAPPDATA) bases.push(join(process.env.LOCALAPPDATA, "Android/Sdk/ndk")); // Windows
   for (const base of bases) {
     if (!existsSync(base)) continue;
-    const vs = readdirSync(base).filter((v) => /^\d+\./.test(v)).sort((a, b) =>
-      a.localeCompare(b, undefined, { numeric: true }));
+    const vs = readdirSync(base)
+      .filter((v) => /^\d+\./.test(v))
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     for (let i = vs.length - 1; i >= 0; i--) if (Number.parseInt(vs[i], 10) >= 25) return join(base, vs[i]);
   }
   return null;
@@ -66,8 +108,12 @@ function toolchain(ndk: string) {
   const host = { darwin: "darwin-x86_64", win32: "windows-x86_64" }[process.platform as string] ?? "linux-x86_64";
   const bin = join(ndk, "toolchains/llvm/prebuilt", host, "bin");
   const exe = process.platform === "win32" ? ".exe" : "";
-  return { cc: join(bin, `clang${exe}`), target: `--target=aarch64-linux-android${API}`,
-    strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`) };
+  return {
+    cc: join(bin, `clang${exe}`),
+    target: `--target=aarch64-linux-android${API}`,
+    strip: join(bin, `llvm-strip${exe}`),
+    readelf: join(bin, `llvm-readelf${exe}`),
+  };
 }
 
 function run(cmd: string, args: string[]) {
@@ -82,7 +128,9 @@ function run(cmd: string, args: string[]) {
 function expand(base: string, globs: string[]): string[] {
   const out: string[] = [];
   for (const g of globs) {
-    const hits = globSync(g, { cwd: base }).map((p) => join(base, p)).sort();
+    const hits = globSync(g, { cwd: base })
+      .map((p) => join(base, p))
+      .sort();
     if (!hits.length) throw new Error(`no files match ${g} in ${relative(process.cwd(), base)}`);
     out.push(...hits);
   }
@@ -114,9 +162,11 @@ export function modsForBuild<T extends { manifest: Manifest }>(
   mods: T[],
   opts: { only?: string[]; experimental?: boolean } = {},
 ): T[] {
-  return mods.filter(({ manifest }) =>
-    (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
-    (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
+  return mods.filter(
+    ({ manifest }) =>
+      (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
+      (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)),
+  );
 }
 
 /** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
@@ -125,7 +175,8 @@ export function buildVersion(root: string): string {
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const suffix = process.env.TG_VERSION_SUFFIX?.trim();
   if (!suffix) return base;
-  if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix)) throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
+  if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix))
+    throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
   return `${base}-${suffix}`;
 }
 
@@ -153,8 +204,24 @@ export async function build(
 
   const sdk = join(root, "device/sdk");
   const common = join(root, "device/runtime/common");
-  const COMMON = ["-O2", "-g0", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-std=gnu11", "-ffunction-sections",
-    "-fdata-sections", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", `-DTG_BUILD_VERSION="${version}"`, "-I", sdk, "-I", common];
+  const COMMON = [
+    "-O2",
+    "-g0",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-parameter",
+    "-std=gnu11",
+    "-ffunction-sections",
+    "-fdata-sections",
+    "-fstack-protector-strong",
+    "-D_FORTIFY_SOURCE=2",
+    `-DTG_BUILD_VERSION="${version}"`,
+    "-I",
+    sdk,
+    "-I",
+    common,
+  ];
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
@@ -162,10 +229,21 @@ export async function build(
   const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const extra = kind === "lib"
-      ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`]
-      : ["-fPIE", "-pie"];
-    run(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-o", dst, ...srcs, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
+    const extra =
+      kind === "lib"
+        ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`]
+        : ["-fPIE", "-pie"];
+    run(tc.cc, [
+      tc.target,
+      ...COMMON,
+      ...(unit.cflags ?? []),
+      ...extra,
+      ...LD,
+      "-o",
+      dst,
+      ...srcs,
+      ...(unit.libs ?? []).map((l) => `-l${l}`),
+    ]);
     run(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
     const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
     for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
@@ -177,15 +255,21 @@ export async function build(
 
   // runtime
   log("runtime");
-  compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
-  compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
+  compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], {
+    libs: ["dl"],
+  });
+  compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], {
+    libs: ["dl"],
+  });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   const rcRel = device.files.boot_rc;
   checkBootRc(readFileSync(join(root, "device/runtime/boot/boot.rc"), "utf8"));
   copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));
   files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
-  for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
+  for (const f of readdirSync(join(root, "device/lib/ui/font"))
+    .filter((n) => n.endsWith(".tgf") || n === "OFL.txt")
+    .sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;
     mkdirSync(dirname(join(stage, rel)), { recursive: true });
     copyFileSync(join(root, "device/lib/ui/font", f), join(stage, rel));
@@ -203,7 +287,8 @@ export async function build(
       cflags.push("-I", ui);
       libs.push("dl", "m");
     }
-    if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
+    if (unit.use?.includes("nanopb")) {
+      // protobuf runtime (device/lib/nanopb, zlib licence)
       const pb = join(root, "device/lib/nanopb");
       all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
       cflags.push("-I", pb);
@@ -231,7 +316,10 @@ export async function build(
       copyFileSync(a, join(stage, rel));
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
     }
-    modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k)));
+    modFiles.set(
+      m.id,
+      [...files.keys()].filter((k) => !before.has(k)),
+    );
     if (isCore(m.id) && dirName(m.id) !== basename(dir)) warnings.push(`${m.id} lives in ${basename(dir)}`);
   }
 

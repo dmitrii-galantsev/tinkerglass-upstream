@@ -13,20 +13,30 @@ const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 function site(version: string, bundle = zip(`bundle ${version}`)) {
   const files: Record<string, BodyInit> = {
-    "": `<html>start ${version}</html>`, "app/": `<html>app ${version}</html>`, "mods/": "<html>mods</html>",
-    "_app/version.json": JSON.stringify({ version }), "favicon.svg": "<svg/>", "bundle/tinkerglass.zip": bundle,
-    "manifest.webmanifest": "{}", [`_app/immutable/entry/start.${version}.js`]: "start()",
+    "": `<html>start ${version}</html>`,
+    "app/": `<html>app ${version}</html>`,
+    "mods/": "<html>mods</html>",
+    "_app/version.json": JSON.stringify({ version }),
+    "favicon.svg": "<svg/>",
+    "bundle/tinkerglass.zip": bundle,
+    "manifest.webmanifest": "{}",
+    [`_app/immutable/entry/start.${version}.js`]: "start()",
   };
   const build: Build = {
-    version, prerendered: ["", "app/", "mods/", "manifest.webmanifest"], assets: ["favicon.svg", "bundle/tinkerglass.zip"],
-    immutable: [`_app/immutable/entry/start.${version}.js`], bundle: { path: "bundle/tinkerglass.zip", sha256: sha(bundle) },
+    version,
+    prerendered: ["", "app/", "mods/", "manifest.webmanifest"],
+    assets: ["favicon.svg", "bundle/tinkerglass.zip"],
+    immutable: [`_app/immutable/entry/start.${version}.js`],
+    bundle: { path: "bundle/tinkerglass.zip", sha256: sha(bundle) },
   };
   return { files, build };
 }
 
 /** a worker for `build` on a server that currently serves `served` */
 function worker(build: Build, served: Record<string, BodyInit>) {
-  const w = fakeWorker(`${BASE}service-worker.js`, (url) => (url.startsWith(BASE) ? served[url.slice(BASE.length)] ?? null : null));
+  const w = fakeWorker(`${BASE}service-worker.js`, (url) =>
+    url.startsWith(BASE) ? (served[url.slice(BASE.length)] ?? null) : null,
+  );
   serviceWorker(w.scope, build);
   return w;
 }
@@ -36,7 +46,12 @@ test("install caches every page, asset and the bundle, past the HTTP cache", asy
   const w = worker(build, files);
   await w.install();
   const cache = w.caches.stores.get(cacheName(new URL(BASE), "1"))!;
-  assert.deepEqual([...cache.entries.keys()].sort(), Object.keys(files).map((p) => BASE + p).sort());
+  assert.deepEqual(
+    [...cache.entries.keys()].sort(),
+    Object.keys(files)
+      .map((p) => BASE + p)
+      .sort(),
+  );
   for (const r of w.state.requests) assert.equal(r.cache, "reload", r.url);
 });
 
@@ -60,12 +75,12 @@ test("pages, code and bundle come from the cache only, offline too", async () =>
   const served = { ...files };
   const w = worker(build, served);
   await w.install();
-  served["app/"] = "<html>app of the next deploy</html>";   // the server moved on
+  served["app/"] = "<html>app of the next deploy</html>"; // the server moved on
   w.state.online = false;
   assert.equal(await (await w.fetch(`${BASE}app/`, "navigate"))!.text(), "<html>app 4</html>");
   assert.equal(await (await w.fetch(`${BASE}?utm=x`, "navigate"))!.text(), "<html>start 4</html>");
   assert.equal(await (await w.fetch(`${BASE}bundle/tinkerglass.zip`))!.text(), "bundle 4");
-  const r = (await w.fetch(`${BASE}app?x=1`, "navigate"))!;   // as the static host: /app → /app/
+  const r = (await w.fetch(`${BASE}app?x=1`, "navigate"))!; // as the static host: /app → /app/
   assert.equal(r.status, 301);
   assert.equal(r.headers.get("location"), `${BASE}app/?x=1`);
   // not ours: left to the network
@@ -75,15 +90,16 @@ test("pages, code and bundle come from the cache only, offline too", async () =>
 });
 
 test("activation deletes this site's older caches, not other sites' on the origin, and takes control", async () => {
-  const one = site("5"), two = site("6");
+  const one = site("5"),
+    two = site("6");
   const old = worker(one.build, one.files);
   await old.install();
   const w = worker(two.build, two.files);
-  w.caches.stores = old.caches.stores;   // same origin, same CacheStorage
+  w.caches.stores = old.caches.stores; // same origin, same CacheStorage
   const other = cacheName(new URL(`${ORIGIN}/other-project/`), "1");
   await w.caches.open(other);
   await w.install();
-  assert.equal((await w.caches.keys()).length, 3);   // a new build waits next to the running one
+  assert.equal((await w.caches.keys()).length, 3); // a new build waits next to the running one
   await w.activate();
   assert.deepEqual((await w.caches.keys()).sort(), [cacheName(new URL(BASE), "6"), other].sort());
   assert.equal(w.state.claimed, 1);

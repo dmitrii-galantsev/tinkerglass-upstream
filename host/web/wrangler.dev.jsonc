@@ -4,5 +4,5 @@
   "assets": { "directory": "./build" },
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "dev.tinkerglass.org", "custom_domain": true }]
+  "routes": [{ "pattern": "dev.tinkerglass.org", "custom_domain": true }],
 }

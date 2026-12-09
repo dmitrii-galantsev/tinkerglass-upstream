@@ -3,7 +3,18 @@
 import type { Bundle } from "./bundle.ts";
 import { device, devPath, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
-import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
+import {
+  tgd,
+  tgdOk,
+  isHealthy,
+  journal,
+  log as tgdLog,
+  start,
+  status,
+  suspect,
+  switchUsb,
+  type TgdStatus,
+} from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
@@ -85,12 +96,18 @@ async function upload(dev: Device, stage: string, plan: Plan, opts: InstallOpts)
 }
 
 async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
-  const ram = opts.target === "ram", stage = devPath("uploads", crypto.randomUUID());
-  const m = device.tree.data.mode, root = shq(device.paths.data_root), uploads = shq(device.paths.uploads);
+  const ram = opts.target === "ram",
+    stage = devPath("uploads", crypto.randomUUID());
+  const m = device.tree.data.mode,
+    root = shq(device.paths.data_root),
+    uploads = shq(device.paths.uploads);
   opts.log(`upload stage: ${stage}`);
   let allocated = false;
   try {
-    await shOk(dev, `umask 022; [ ! -L ${root} ] && mkdir -p -m ${m} ${root} && [ ! -L ${uploads} ] && mkdir -p -m ${m} ${uploads} && mkdir -m ${m} ${shq(stage)}`);
+    await shOk(
+      dev,
+      `umask 022; [ ! -L ${root} ] && mkdir -p -m ${m} ${root} && [ ! -L ${uploads} ] && mkdir -p -m ${m} ${uploads} && mkdir -m ${m} ${shq(stage)}`,
+    );
     allocated = true;
     await upload(dev, stage, plan, opts);
     opts.step?.("commit");
@@ -113,7 +130,10 @@ async function uploadAndCommit(dev: Device, plan: Plan, opts: InstallOpts) {
  * the goggles answer in the new mode. A session started from the shell dies with adbd as well:
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
-export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+export async function enterUsbMode(
+  dev: Device,
+  o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> },
+): Promise<Device> {
   requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
@@ -125,7 +145,7 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
     return dev;
   }
   log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
-  await o.release?.();   // the connection ends in about 3 s: let go of it first
+  await o.release?.(); // the connection ends in about 3 s: let go of it first
   await sleep(5000);
   let d: Device | null = null;
   for (let i = 0; i < 40 && !d; i++) {
@@ -133,16 +153,27 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
       const c = await o.reconnect();
       const u = await tgd(c, "usb");
       // the start that follows needs permissive: a connection whose switch did not settle is retried
-      if (u.ok && u.active) { requirePermissive(c); d = c; }
-    } catch (e) { log(`waiting for ADB in the new mode: ${(e as Error).message}`); }
+      if (u.ok && u.active) {
+        requirePermissive(c);
+        d = c;
+      }
+    } catch (e) {
+      log(`waiting for ADB in the new mode: ${(e as Error).message}`);
+    }
     if (!d) await sleep(1500);
   }
   if (!d) {
     let why = "";
     try {
       const c = await o.reconnect();
-      why = (await tgdLog(c, 80)).split("\n").filter((l) => /\busb\b/i.test(l)).slice(-4).join(" | ");
-    } catch { /* no ADB either */ }
+      why = (await tgdLog(c, 80))
+        .split("\n")
+        .filter((l) => /\busb\b/i.test(l))
+        .slice(-4)
+        .join(" | ");
+    } catch {
+      /* no ADB either */
+    }
     throw new Error(`the goggles did not switch to the tinkerglass USB mode${why ? `: ${why}` : ""}`);
   }
   log("in the tinkerglass USB mode");
@@ -158,7 +189,10 @@ export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
-export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+export async function maybeEnterUsbMode(
+  dev: Device,
+  o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> },
+): Promise<Device> {
   return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
@@ -170,7 +204,9 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // installed either way and is inert until `tgd arm`
   const bootStart = sel.bootStart && !ram && opts.firmware.bootStart;
   if (sel.bootStart && !ram && !opts.firmware.bootStart)
-    log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
+    log(
+      `this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`,
+    );
   if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
@@ -204,13 +240,17 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   log(`uploading ${plan.files.length} files…`);
   const commit = await uploadAndCommit(dev, plan, opts);
   if (!ram && (typeof commit.install_id !== "string" || !/^[0-9a-f]{32}$/.test(commit.install_id))) {
-    const error = "version committed, but this tgd did not return an install ID; not starting, settling or reverting it";
+    const error =
+      "version committed, but this tgd did not return an install ID; not starting, settling or reverting it";
     log(error);
     return { ok: false, plan, status: await status(dev).catch(() => null), rolledBack: false, error };
   }
   const receipt = `${shq(plan.dir)} ${shq(String(commit.install_id))}`;
   const previous = typeof commit.previous === "string" ? commit.previous : null;
-  await journal(dev, `${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
+  await journal(
+    dev,
+    `${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`,
+  );
 
   // PC apps need the tinkerglass USB mode, which a boot start enters by itself; a host install
   // enters it here: the new files are in place (boot.rc, tg-usbd) and no session runs yet
@@ -218,8 +258,10 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     const u = (await status(dev).catch(() => null))?.usb;
     if (u && u.enabled && !u.active) {
       dev = await enterUsbMode(dev, {
-        log, healthTimeoutMs: opts.healthTimeoutMs,
-        reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,
+        log,
+        healthTimeoutMs: opts.healthTimeoutMs,
+        reconnect: opts.usbSwitch!.reconnect,
+        release: opts.usbSwitch!.release,
       });
       opts.usbSwitch!.reconnected?.(dev);
     }
@@ -227,9 +269,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
 
   opts.step?.("start");
   const oldUi = sessionView(before).ui ?? undefined;
-  let switched = switching && await requestSwitch(dev, log);
+  let switched = switching && (await requestSwitch(dev, log));
   if (!switched) {
-    if (switching) { await retrying(dev, () => tgdOk(dev, "stop"), 4, log); opts.stopped?.(); }
+    if (switching) {
+      await retrying(dev, () => tgdOk(dev, "stop"), 4, log);
+      opts.stopped?.();
+    }
     log("starting…");
     await retrying(dev, () => start(dev), 4, log);
   }
@@ -237,8 +282,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   opts.step?.("health");
   log(`waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
   const after = await waitHealthy(dev, {
-    log, timeoutMs: opts.healthTimeoutMs, progress: opts.session, running: opts.running,
-    notUi: switched ? oldUi : undefined, dir: plan.dir,
+    log,
+    timeoutMs: opts.healthTimeoutMs,
+    progress: opts.session,
+    running: opts.running,
+    notUi: switched ? oldUi : undefined,
+    dir: plan.dir,
   });
 
   opts.step?.("finish");
@@ -247,7 +296,9 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     if (!ram) {
       // arming resets the attempt ladder: say so when it had paused boot start
       if (plan.bootStart && before?.armed && before.attempts >= before.attempts_max)
-        log(`boot start had paused after ${before.attempts} starts that never became healthy; this install arms it again`);
+        log(
+          `boot start had paused after ${before.attempts} starts that never became healthy; this install arms it again`,
+        );
       // start at power-on may have been turned off while the check ran (turning it on waits for it)
       const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
       if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
@@ -261,8 +312,11 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       }
       if (previous && !st.cleanup) {
         const left = await status(dev).catch(() => null);
-        log(left?.other_versions.includes(previous) ? `kept the previous version ${previous}: a program from it still runs (a later install removes it once idle)`
-          : `removed the previous version ${previous}`);
+        log(
+          left?.other_versions.includes(previous)
+            ? `kept the previous version ${previous}: a program from it still runs (a later install removes it once idle)`
+            : `removed the previous version ${previous}`,
+        );
       }
       log(arm ? "boot start armed: the next normal boot starts the platform" : "boot start off");
     }
@@ -273,7 +327,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const who = suspect(after);
   const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}`;
   log(error);
-  let rolledBack = false, rollbackError: string | undefined;
+  let rolledBack = false,
+    rollbackError: string | undefined;
   if (previous && !ram) {
     log(`rolling back to ${previous}…`);
     const rb = await tgd(dev, `revert ${receipt} ${shq(previous)}`);
@@ -285,13 +340,24 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     if (rolledBack) await retrying(dev, () => start(dev), 4, log).catch(() => {});
   }
   return {
-    ok: false, plan, status: await status(dev).catch(() => null), rolledBack,
-    error: rollbackError ? `${error}; ${rollbackError}` : error, rollbackError, suspect: who,
+    ok: false,
+    plan,
+    status: await status(dev).catch(() => null),
+    rolledBack,
+    error: rollbackError ? `${error}; ${rollbackError}` : error,
+    rollbackError,
+    suspect: who,
   };
 }
 
 /** Whether a running session can switch to `plan` in place (see install). */
-async function canSwitch(dev: Device, before: TgdStatus, plan: Plan, ram: boolean, log: (s: string) => void): Promise<boolean> {
+async function canSwitch(
+  dev: Device,
+  before: TgdStatus,
+  plan: Plan,
+  ram: boolean,
+  log: (s: string) => void,
+): Promise<boolean> {
   if (!!before.ram !== ram) return false;
   const tgdFile = plan.files.find((f) => f.path === device.files.tgd);
   const pid = kv(before.session.info).tgd;
@@ -322,10 +388,15 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 const LOCAL_TMP = "/data/local/tmp";
 
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
-export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
+export async function uninstall(
+  dev: Device,
+  purge: boolean,
+  log: (s: string) => void,
+): Promise<{ left: number | null }> {
   requirePermissive(dev);
   const args = `uninstall${purge ? " --purge" : ""}`;
-  const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
+  const removing = () =>
+    log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
   let r: Record<string, unknown>, left: number | null;
   if (await status(dev)) {
     removing();
@@ -338,7 +409,9 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
       log("nothing installed");
       await removeLocalTmp(dev);
       if ((await dev.sh(`[ -d ${shq(device.paths.uploads)} ]`)).code === 0)
-        log("uploads left alone: remove an abandoned upload only by its exact upload stage path in the failed install log, after its host has stopped");
+        log(
+          "uploads left alone: remove an abandoned upload only by its exact upload stage path in the failed install log, after its host has stopped",
+        );
       return { left: null };
     }
     // An earlier uninstall kept a version in use. Its tgd (any of them prunes every idle version)
@@ -349,15 +422,21 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
     const copy = shq(`${LOCAL_TMP}/tinkerglass-tgd.${hex}`);
     try {
-      await shOk(dev, `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
+      await shOk(
+        dev,
+        `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`,
+      );
       r = await tgdOk(dev, args, copy);
     } finally {
-      await removeLocalTmp(dev);   // the copy too
+      await removeLocalTmp(dev); // the copy too
     }
-    left = (await versionDirs(dev)).length;   // older tgds report no `left`
+    left = (await versionDirs(dev)).length; // older tgds report no `left`
   }
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
-  if (left) log(`${left} old version(s) were still in use and stay on /vendor. They no longer run and are never started again; the next install deletes them.`);
+  if (left)
+    log(
+      `${left} old version(s) were still in use and stay on /vendor. They no longer run and are never started again; the next install deletes them.`,
+    );
   return { left };
 }
 
@@ -368,8 +447,14 @@ async function removeLocalTmp(dev: Device): Promise<void> {
 
 /** The version dirs on /vendor and whether each still has an executable tgd. */
 async function versionDirs(dev: Device): Promise<{ name: string; tgd: boolean }[]> {
-  const r = await dev.sh(`for d in ${shq(device.paths.vendor_root)}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
-  return r.out.split("\n").map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l)).filter((m) => !!m).map((m) => ({ name: m[2], tgd: m[1] === "x" }));
+  const r = await dev.sh(
+    `for d in ${shq(device.paths.vendor_root)}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`,
+  );
+  return r.out
+    .split("\n")
+    .map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l))
+    .filter((m) => !!m)
+    .map((m) => ({ name: m[2], tgd: m[1] === "x" }));
 }
 
 export interface ConfigResult {
@@ -387,7 +472,9 @@ export async function getConfig(dev: Device, mod: string): Promise<Record<string
 /** Change some settings of a mod over ADB, through the goggles' one writer (`tgd config set`:
  *  checked against the installed schema, merged with the others, written atomically). */
 export async function setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult> {
-  const args = Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ");
+  const args = Object.entries(values)
+    .map(([k, v]) => shq(`${k}=${v}`))
+    .join(" ");
   const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
   return { config: r.config as Record<string, string>, reload: !!r.reload };
 }
@@ -429,8 +516,11 @@ export async function setBootMode(dev: Device, mode: BootMode) {
   requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-  if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
-  const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
+  if (mode === "on" && s?.ram)
+    throw new Error(
+      "a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on",
+    );
+  const never = s?.disabled !== false; // unknown: lift it anyway (a no-op when it is off)
   if (mode === "off") {
     const r = await tgdOk(dev, "disarm");
     if (never) await tgdOk(dev, "safe off");
@@ -467,6 +557,12 @@ export async function reloadSession(dev: Device, o: SessionOpts): Promise<Sessio
   const { log } = o;
   log("reloading the mods…");
   await shOk(dev, `echo host > ${shq(devPath("run", device.files.reload_req))}`);
-  const after = await waitHealthy(dev, { log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui });
+  const after = await waitHealthy(dev, {
+    log,
+    timeoutMs: o.healthTimeoutMs,
+    progress: o.session,
+    running: o.running,
+    notUi: ui,
+  });
   return { ok: isHealthy(after) && sessionView(after).ui !== ui, status: after };
 }

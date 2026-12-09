@@ -1,16 +1,16 @@
 # Background (`background`)
 
-Chooses the home screen (idle) background of the goggles: More → Tinkerglass → Settings → Background.  Fresh installs show the tinkerglass background.
+Chooses the home screen (idle) background of the goggles: More → Tinkerglass → Settings → Background. Fresh installs show the tinkerglass background.
 DJI's screensaver is left as it is: it changes pictures while the goggles are worn but idle.
 
-| Background | What it is |
-|---|---|
-| tinkerglass (default) | the tinkerglass mark (two lenses, the left one with a dot, in the logo's teal-to-blue) sharp over the Contours map, its lenses backed by dark so no contour line crosses it |
-| Aurora | two folding curtains at different heights: a bright green hem along a wandering lower edge, rays fading to violet above it, a faint pink fringe below; a night sky with faint stars |
-| Stars | a quiet starfield with a dim band of the Milky Way across it and a dark lane of dust in the band |
-| Contours | a topographic map: thin teal contour lines (every fifth one stronger) over gently shaded terrain |
-| My picture | the picture you upload in the app ("Custom" there; DJI's picture while there is none) |
-| DJI picture | the stock picture |
+| Background            | What it is                                                                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| tinkerglass (default) | the tinkerglass mark (two lenses, the left one with a dot, in the logo's teal-to-blue) sharp over the Contours map, its lenses backed by dark so no contour line crosses it         |
+| Aurora                | two folding curtains at different heights: a bright green hem along a wandering lower edge, rays fading to violet above it, a faint pink fringe below; a night sky with faint stars |
+| Stars                 | a quiet starfield with a dim band of the Milky Way across it and a dark lane of dust in the band                                                                                    |
+| Contours              | a topographic map: thin teal contour lines (every fifth one stronger) over gently shaded terrain                                                                                    |
+| My picture            | the picture you upload in the app ("Custom" there; DJI's picture while there is none)                                                                                               |
+| DJI picture           | the stock picture                                                                                                                                                                   |
 
 A new background shows at once: the mod asks the UI to load the picture again (on the UI
 thread, through `core.display`); no restart.

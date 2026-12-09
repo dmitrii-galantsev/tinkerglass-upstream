@@ -16,8 +16,19 @@ const WEB = join(ROOT, "host/web");
 
 /** Download the "bundle" artifact of the successful CI run for a commit. */
 export function ciBundle(sha: string, repo: string[] = []): string {
-  const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
-    "--json", "databaseId,conclusion"]).toString()) as { databaseId: number; conclusion: string }[];
+  const runs = JSON.parse(
+    execFileSync("gh", [
+      "run",
+      "list",
+      ...repo,
+      "--commit",
+      sha,
+      "--workflow",
+      "ci.yml",
+      "--json",
+      "databaseId,conclusion",
+    ]).toString(),
+  ) as { databaseId: number; conclusion: string }[];
   const run = runs.find((r) => r.conclusion === "success");
   if (!run) throw new Error(`no successful CI run for ${sha.slice(0, 8)}`);
   const dir = mkdtempSync(join(tmpdir(), "tg-ci-"));
@@ -29,9 +40,22 @@ export function ciBundle(sha: string, repo: string[] = []): string {
 
 /** Download an artifact of the newest successful CI run of a PR into a temp dir. */
 function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sha: string } {
-  const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
-  const runs = JSON.parse(execFileSync("gh", ["run", "list", ...repo, "--commit", sha, "--workflow", "ci.yml",
-    "--json", "databaseId,conclusion,event"]).toString()) as { databaseId: number; conclusion: string; event: string }[];
+  const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"])
+    .toString()
+    .trim();
+  const runs = JSON.parse(
+    execFileSync("gh", [
+      "run",
+      "list",
+      ...repo,
+      "--commit",
+      sha,
+      "--workflow",
+      "ci.yml",
+      "--json",
+      "databaseId,conclusion,event",
+    ]).toString(),
+  ) as { databaseId: number; conclusion: string; event: string }[];
   // the pull_request run labels its site as a preview ("Try" first, journal says which PR)
   const ok = runs.filter((r) => r.conclusion === "success");
   const run = ok.find((r) => r.event === "pull_request") ?? ok[0];
@@ -42,8 +66,14 @@ function prArtifact(pr: string, name: string, repo: string[]): { dir: string; sh
 }
 
 const TYPES: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
-  ".svg": "image/svg+xml", ".png": "image/png", ".zip": "application/zip", ".wasm": "application/wasm",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".zip": "application/zip",
+  ".wasm": "application/wasm",
   ".webmanifest": "application/manifest+json",
 };
 
@@ -53,16 +83,28 @@ function serveStatic(dir: string, port: number): Promise<number> {
   const server = createServer((req, res) => {
     const url = decodeURIComponent((req.url ?? "/").split("?")[0]);
     let p = normalize(join(root, url));
-    if (!p.startsWith(root)) { res.writeHead(403).end(); return; }
+    if (!p.startsWith(root)) {
+      res.writeHead(403).end();
+      return;
+    }
     if (existsSync(p) && statSync(p).isDirectory()) p = join(p, "index.html");
     if (!existsSync(p) && existsSync(`${p}.html`)) p = `${p}.html`;
-    if (!existsSync(p)) { res.writeHead(404).end("not found"); return; }
-    res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream", "cache-control": "no-store" });
+    if (!existsSync(p)) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    res.writeHead(200, {
+      "content-type": TYPES[extname(p)] ?? "application/octet-stream",
+      "cache-control": "no-store",
+    });
     res.end(readFileSync(p));
   });
   return new Promise((resolve) => {
     server.listen(port, "127.0.0.1");
-    process.on("SIGINT", () => { server.close(); resolve(0); });
+    process.on("SIGINT", () => {
+      server.close();
+      resolve(0);
+    });
   });
 }
 
@@ -77,9 +119,16 @@ register("web", {
       out(`downloading the site CI built for PR #${pr}…`);
       const { dir, sha } = prArtifact(pr, "site", repo);
       const port = 20000 + (Number(pr) % 10000);
-      out(`PR #${pr} (${sha.slice(0, 8)}) at http://localhost:${port}/app/ — its own origin; Ctrl-C to stop`,
-        { ok: true, url: `http://localhost:${port}/app/`, sha });
-      try { return await serveStatic(dir, port); } finally { rmSync(dir, { recursive: true, force: true }); }
+      out(`PR #${pr} (${sha.slice(0, 8)}) at http://localhost:${port}/app/ — its own origin; Ctrl-C to stop`, {
+        ok: true,
+        url: `http://localhost:${port}/app/`,
+        sha,
+      });
+      try {
+        return await serveStatic(dir, port);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
     let zip = typeof a.flags.get("bundle") === "string" ? String(a.flags.get("bundle")) : "";
     if (!zip) {
@@ -98,7 +147,10 @@ register("web", {
 
     const env = { ...process.env };
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));
-    if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }
+    if (typeof a.flags.get("source-pr") === "string") {
+      env.VITE_TG_SOURCE = "preview";
+      env.VITE_TG_PR = String(a.flags.get("source-pr"));
+    }
     // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)
     const vite = [join(ROOT, "node_modules/vite/bin/vite.js")];
     if (a.flags.has("build")) {

@@ -9,16 +9,16 @@ and puts it into the bundle; the app and `./tg` install it.
 Mods are not typed: what a mod does follows from what it contains, and one mod can contain
 several of these.
 
-| Part | In `mod.json` | Runs / ends up |
-|---|---|---|
-| Code inside the stock UI | `build.preload` | a library preloaded into `dji_glasses` (hooks, looks, services) |
-| Programs | `build.bins` | `mods/<id>/bin/<name>`, own processes |
-| Menu entries | `menu` | entries in the Tinkerglass console's Apps that start a program |
-| Settings | `config` | shown on the goggles by the Tinkerglass console; stored in `config/<id>.conf` |
-| Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
-| User data | `data` | upload slots in the app; stored in `data/<id>/` |
-| Files | `assets` | installed next to the code |
-| A web panel | `web.panel` | first-party only |
+| Part                     | In `mod.json`   | Runs / ends up                                                                 |
+| ------------------------ | --------------- | ------------------------------------------------------------------------------ |
+| Code inside the stock UI | `build.preload` | a library preloaded into `dji_glasses` (hooks, looks, services)                |
+| Programs                 | `build.bins`    | `mods/<id>/bin/<name>`, own processes                                          |
+| Menu entries             | `menu`          | entries in the Tinkerglass console's Apps that start a program                 |
+| Settings                 | `config`        | shown on the goggles by the Tinkerglass console; stored in `config/<id>.conf`  |
+| Home                     | `home`          | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
+| User data                | `data`          | upload slots in the app; stored in `data/<id>/`                                |
+| Files                    | `assets`        | installed next to the code                                                     |
+| A web panel              | `web.panel`     | first-party only                                                               |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
 `core.` are first-party and always installed (display, menu, settings, hub); their run and data
@@ -101,42 +101,57 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
-
 ## mod.json
 
 ```json
 {
   "schema": 3,
-  "id": "my_mod",                       // 2–32 chars, [a-z0-9_]; non-official mods: <owner>_<name>
+  "id": "my_mod", // 2–32 chars, [a-z0-9_]; non-official mods: <owner>_<name>
   "name": "My Mod",
   "version": "1.0.0",
   "sdk": "^1.0.0",
   "summary": "One sentence for the install list.",
   "description": "Longer text for the details and the mods page.",
-  "authors": [{ "name": "you", "email": "you@example.org",
-                "github": "https://github.com/example", "website": "https://example.org" }],
+  "authors": [
+    {
+      "name": "you",
+      "email": "you@example.org",
+      "github": "https://github.com/example",
+      "website": "https://example.org"
+    }
+  ],
   "license": "AGPL-3.0-or-later",
-  "links": { "source": "…", "homepage": "…", "issues": "…",
-             "companions": [{ "label": "PC app", "url": "…" }] },
+  "links": { "source": "…", "homepage": "…", "issues": "…", "companions": [{ "label": "PC app", "url": "…" }] },
   "platforms": { "zv902": "1.0.1600" },
-  "requires": { "core.menu": "^1.0.0" }, "conflicts": {},
-  "default": false,                     // preselected at install
+  "requires": { "core.menu": "^1.0.0" },
+  "conflicts": {},
+  "default": false, // preselected at install
   "maturity": "stable",
   "capabilities": ["what it does, in plain words"],
   "build": {
     "preload": { "src": ["*.c"], "libs": [], "cflags": [] },
     "bins": { "my_tool": { "src": ["tool/*.c"], "libs": ["m"], "use": ["ui"] } }
   },
-  "assets": ["assets/*"],               // installed to mods/<id>/assets/
-  "menu": [{ "label": "My Tool", "subtitle": "…", "icon": "assets/icon.rgba",
-             "run": "my_tool", "args": ["-x"], "priority": 300,
-             "kind": "app" }],             // app | toggle (+ "state") | action | hidden
-  "config": { "enabled": { "type": "bool", "label": "On", "default": true },
-              "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
-              "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
-              "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
+  "assets": ["assets/*"], // installed to mods/<id>/assets/
+  "menu": [
+    {
+      "label": "My Tool",
+      "subtitle": "…",
+      "icon": "assets/icon.rgba",
+      "run": "my_tool",
+      "args": ["-x"],
+      "priority": 300,
+      "kind": "app"
+    }
+  ], // app | toggle (+ "state") | action | hidden
+  "config": {
+    "enabled": { "type": "bool", "label": "On", "default": true },
+    "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
+    "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
+    "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] }
+  },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
-  "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" },  // see Home below
+  "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" }, // see Home below
   "web": { "panel": "web/Panel.svelte" } // first-party mods only
 }
 ```
@@ -222,15 +237,15 @@ The status file is `key=value` lines, written whole ([device/sdk/tg_status.h](..
 `tg_status_store` renames a temporary file over it) and only when it changes, since `run/` is on
 flash. core.settings and core.display only read it:
 
-| Key | |
-|---|---|
-| `pid`, `start` | the writer; the file counts only while that process lives (`start`: field 22 of its `/proc/<pid>/stat`, against a reused pid). Without `pid` it counts until it is removed, also in later sessions (`run/` is on flash and nothing clears it). Begin the file with `tg_status_self`'s lines: with `pid` alone, a later process that gets the same pid after a crash or power cut revives it |
-| `tone` | `grey`, `green`, `amber`, `red` or `blue`: the dot, the card, the footer |
-| `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
-| `short` | the footer's word |
-| `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
-| `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
+| Key                     |                                                                                                                                                                                                                                                                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pid`, `start`          | the writer; the file counts only while that process lives (`start`: field 22 of its `/proc/<pid>/stat`, against a reused pid). Without `pid` it counts until it is removed, also in later sessions (`run/` is on flash and nothing clears it). Begin the file with `tg_status_self`'s lines: with `pid` alone, a later process that gets the same pid after a crash or power cut revives it |
+| `tone`                  | `grey`, `green`, `amber`, `red` or `blue`: the dot, the card, the footer                                                                                                                                                                                                                                                                                                                    |
+| `value`, `detail`       | the reading and the line under it (card; row as `value · detail`)                                                                                                                                                                                                                                                                                                                           |
+| `short`                 | the footer's word                                                                                                                                                                                                                                                                                                                                                                           |
+| `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4)                                                                                                                                                                                                                                                                                                      |
+| `pill`                  | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order                                                                                                                                                                                                                                                                                                               |
+| `device`, `viewer`      | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge                                                                                                                                                                                                                                           |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
 lines with "error", "fail", "cannot" or "refus" count as errors, "warn", "weak", "stale" or "retry"

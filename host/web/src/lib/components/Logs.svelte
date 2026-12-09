@@ -11,14 +11,25 @@
   let copied = $state(false);
 
   async function load() {
-    if (source === "pc") { text = app.lines.join("\n"); return; }
+    if (source === "pc") {
+      text = app.lines.join("\n");
+      return;
+    }
     const g = app.g;
-    if (!g) { text = ""; return; }
+    if (!g) {
+      text = "";
+      return;
+    }
     text = source === "bridge" ? await g.tail(devPath("run", "pcdisplay/bridge.log"), 400) : await app.deviceLog(600);
   }
   // the browser's own log needs no connection: it is what shows why there is none
   // a lost connection makes these fail: the overview says why, the log just stays as it is
-  $effect(() => { void source; void app.g; void app.lines; void load().catch(() => {}); });
+  $effect(() => {
+    void source;
+    void app.g;
+    void app.lines;
+    void load().catch(() => {});
+  });
   $effect(() => {
     if (!follow || source === "pc") return;
     const t = setInterval(() => void load().catch(() => {}), 3000);
@@ -26,22 +37,38 @@
   });
 
   const lines = $derived(text.split("\n").filter(Boolean));
-  const comps = $derived([...new Set(lines.map((l) => l.match(/^\S+ [DIWE] ([^[\s]+)\[/)?.[1]).filter(Boolean))] as string[]);
-  const shown = $derived(source === "pc" ? lines : lines.filter((l) =>
-    (comp === "all" || l.includes(` ${comp}[`)) && (level === "all" || / [WE] /.test(l.slice(24, 28)))));
+  const comps = $derived([
+    ...new Set(lines.map((l) => l.match(/^\S+ [DIWE] ([^[\s]+)\[/)?.[1]).filter(Boolean)),
+  ] as string[]);
+  const shown = $derived(
+    source === "pc"
+      ? lines
+      : lines.filter(
+          (l) => (comp === "all" || l.includes(` ${comp}[`)) && (level === "all" || / [WE] /.test(l.slice(24, 28))),
+        ),
+  );
 
   /** Every log, whole and unfiltered (not just what this page shows), as JSON. The bridge's
    *  logs and the state files need a root shell: ADB for this one step. */
   async function report(): Promise<string> {
-    const r = await app.adb((dev) => collectReport(dev, {
-      client: `web ${app.bundle?.meta.version ?? "?"} (${app.bundle?.meta.git ?? "?"})`,
-      firmware: app.fw?.version ?? null, status: app.status, host: app.hostLog,
-    }));
+    const r = await app.adb((dev) =>
+      collectReport(dev, {
+        client: `web ${app.bundle?.meta.version ?? "?"} (${app.bundle?.meta.git ?? "?"})`,
+        firmware: app.fw?.version ?? null,
+        status: app.status,
+        host: app.hostLog,
+      }),
+    );
     return JSON.stringify(r, null, 2);
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(await report()); copied = true; setTimeout(() => (copied = false), 2000); }
-    catch { app.error = "copy failed; use Download instead"; }
+    try {
+      await navigator.clipboard.writeText(await report());
+      copied = true;
+      setTimeout(() => (copied = false), 2000);
+    } catch {
+      app.error = "copy failed; use Download instead";
+    }
   }
   async function download() {
     try {
@@ -50,7 +77,9 @@
       a.download = `tinkerglass-report-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
-    } catch (e) { app.error = `report: ${e instanceof Error ? e.message : e}`; }
+    } catch (e) {
+      app.error = `report: ${e instanceof Error ? e.message : e}`;
+    }
   }
 </script>
 
@@ -71,13 +100,18 @@
         <option value="warn">warnings and errors</option>
       </select>
     {/if}
-    <label class="check small"><input type="checkbox" id="log-follow" bind:checked={follow} disabled={source === "pc"} /> follow</label>
+    <label class="check small">
+      <input type="checkbox" id="log-follow" bind:checked={follow} disabled={source === "pc"} /> follow
+    </label>
     <button onclick={load}>Reload</button>
   </div>
   <pre class="log">{shown.join("\n") || "(empty)"}</pre>
   <div class="row">
     <button onclick={copy}>{copied ? "Copied" : "Copy report"}</button>
     <button onclick={download}>Download report</button>
-    <span class="small muted">The report has the status, the goggles' logs and this computer's log in full (all components and levels, not just what is shown here); it contains no serial numbers.</span>
+    <span class="small muted">
+      The report has the status, the goggles' logs and this computer's log in full (all components and levels, not just
+      what is shown here); it contains no serial numbers.
+    </span>
   </div>
 </div>

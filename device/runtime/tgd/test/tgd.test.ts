@@ -4,7 +4,25 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, closeSync, openSync, readSync, rmSync, statSync, symlinkSync, constants, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  closeSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  constants,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -40,7 +58,7 @@ afterEach(async () => {
     const gone = await Promise.race([exited(c).then(() => true), sleep(5000).then(() => false)]);
     if (!gone) await killAll([c]);
   }
-  const end = Date.now() + 3000;   // a stopping session needs a moment to wind down
+  const end = Date.now() + 3000; // a stopping session needs a moment to wind down
   while (Date.now() < end && dirs.some((dir) => leftovers(dir).length > 0)) await sleep(50);
   const left = dirs.flatMap((dir) => reap(dir));
   if (left.length > 0) assert.fail(`left running by the test:\n  ${describeLeftovers(left)}`);
@@ -59,11 +77,14 @@ const published = (r: Root, dir: unknown) => existsSync(join(r.dir, "vendor/tink
 
 function leaseBase(info = readFileSync("/proc/self/mountinfo", "utf8")): string | null {
   const unesc = (s: string) => s.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
-  const mounts = info.trim().split("\n").map((l) => {
-    const [pre, post] = l.split(" - ");
-    const f = pre.split(" ");
-    return { point: unesc(f[4]), opts: f[5].split(","), fstype: post.split(" ")[0] };
-  });
+  const mounts = info
+    .trim()
+    .split("\n")
+    .map((l) => {
+      const [pre, post] = l.split(" - ");
+      const f = pre.split(" ");
+      return { point: unesc(f[4]), opts: f[5].split(","), fstype: post.split(" ")[0] };
+    });
   for (const base of [tmpdir(), "/dev/shm"]) {
     if (!existsSync(base)) continue;
     const real = realpathSync(base);
@@ -83,10 +104,28 @@ interface Root {
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 
-interface StageFile { path: string; data: string | Buffer; mode?: string; label?: string }
+interface StageFile {
+  path: string;
+  data: string | Buffer;
+  mode?: string;
+  label?: string;
+}
 
 /** Write a stage dir and return its device path. */
-function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; binaries?: Record<string, Buffer>; corrupt?: string; hub?: string; link?: string } = {}) {
+function stage(
+  r: Root,
+  opts: {
+    version?: string;
+    sdk?: string;
+    rc?: boolean;
+    extra?: string[];
+    files?: StageFile[];
+    binaries?: Record<string, Buffer>;
+    corrupt?: string;
+    hub?: string;
+    link?: string;
+  } = {},
+) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -97,8 +136,10 @@ function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; ex
     { path: "boot.rc", data: "service tinkerglass_boot /x\n", label: "file" },
     { path: "menu", data: "", label: "file" },
   ];
-  if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
-  if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
+  if (opts.hub !== undefined)
+    files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
+  if (opts.link !== undefined)
+    files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   for (const f of files) f.data = opts.binaries?.[f.path] ?? f.data;
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
   lines.push(`id ${sha(files.map((f) => f.path + sha(f.data)).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? "1.0.0"}`);
@@ -140,7 +181,10 @@ const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
 async function until(f: () => boolean, ms = 8000) {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (f()) return; await sleep(50); }
+  while (Date.now() < end) {
+    if (f()) return;
+    await sleep(50);
+  }
   throw new Error("timed out");
 }
 
@@ -160,17 +204,31 @@ function killUi(r: Root, why: string) {
   const pid = Number([...read(r, "ui.log").matchAll(/^start pid=(\d+)/gm)].at(-1)?.[1]);
   assert.ok(pid > 0, "the UI started");
   const left = leftovers(r.dir);
-  const argv = (() => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; } })();
-  assert.ok(left.some((p) => p.pid === pid) && argv.includes(join(r.dir, "system/bin/dji_glasses")), `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`);
+  const argv = (() => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+    } catch {
+      return [];
+    }
+  })();
+  assert.ok(
+    left.some((p) => p.pid === pid) && argv.includes(join(r.dir, "system/bin/dji_glasses")),
+    `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`,
+  );
   process.kill(pid, "SIGKILL");
 }
 
-const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
-  if (c.exitCode !== null || c.signalCode !== null) res(c.exitCode); else c.once("exit", (code) => res(code));
-});
+const exited = (c: ChildProcess) =>
+  new Promise<number | null>((res) => {
+    if (c.exitCode !== null || c.signalCode !== null) res(c.exitCode);
+    else c.once("exit", (code) => res(code));
+  });
 
 async function finishUninstall(remove: ChildProcess, met: boolean) {
-  if (met) { await exited(remove); return; }
+  if (met) {
+    await exited(remove);
+    return;
+  }
   if (remove.exitCode === null && remove.signalCode === null) remove.kill("SIGKILL");
   await until(() => remove.exitCode !== null || remove.signalCode !== null, 2000);
 }
@@ -180,7 +238,10 @@ async function withHealthy(r: Root, check: () => void) {
   try {
     await until(() => read(r, "data/tinkerglass/run/session").includes("healthy=1"));
     check();
-  } finally { tgd(r, "stop"); await exited(worker); }
+  } finally {
+    tgd(r, "stop");
+    await exited(worker);
+  }
 }
 
 function installArmed(r: Root) {
@@ -207,34 +268,47 @@ function memWord(r: Root, at: number): number {
 
 describe("commit", () => {
   test("low space deletes a non-target once it is idle, after the running install settled", async () => {
-    const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    const r = makeRoot(),
+      pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
-    const a = tgd(small, "commit", stage(r, pad)), fd = openSync(join(r.dir, "vendor/tinkerglass", String(a.dir), "index"), "r");
+    const a = tgd(small, "commit", stage(r, pad)),
+      fd = openSync(join(r.dir, "vendor/tinkerglass", String(a.dir), "index"), "r");
     try {
       const b = tgd(small, "commit", stage(r, { version: "0.2.0", ...pad }));
-      await withHealthy(r, () => assert.equal(tgd(r, "settle", String(b.dir), String(b.install_id), "disarm").ok, true));
+      await withHealthy(r, () =>
+        assert.equal(tgd(r, "settle", String(b.dir), String(b.install_id), "disarm").ok, true),
+      );
       assert.match(String(tgd(small, "commit", stage(r, { version: "0.3.0", ...pad })).error), /not enough space/);
       assert.ok(published(r, a.dir), "busy: kept");
-    } finally { closeSync(fd); }
+    } finally {
+      closeSync(fd);
+    }
     assert.equal(tgd(small, "commit", stage(r, { version: "0.3.0", ...pad })).ok, true);
     assert.ok(!published(r, a.dir));
   });
 
-  for (const fault of ["receipt", "swap"]) test(`a failed ${fault} does not remove the current armed boot rc`, () => {
-    const r = makeRoot();
-    installArmed(r);
-    const rc = read(r, "vendor/tinkerglass/boot.rc"), cur = tgd(r, "status").dir;
-    const block = join(r.dir, fault === "receipt" ? "data/tinkerglass/state/install_id" : "vendor/tinkerglass/.current.new");
-    rmSync(block, { force: true }); mkdirSync(block);
-    const res = tgd(r, "commit", stage(r, { version: "0.2.0", rc: false }));
-    assert.equal(res.ok, false);
-    assert.equal(tgd(r, "status").dir, cur);
-    assert.equal(read(r, "vendor/tinkerglass/boot.rc"), rc);
-    assert.equal(triggerPresent(r), true);
-  });
+  for (const fault of ["receipt", "swap"])
+    test(`a failed ${fault} does not remove the current armed boot rc`, () => {
+      const r = makeRoot();
+      installArmed(r);
+      const rc = read(r, "vendor/tinkerglass/boot.rc"),
+        cur = tgd(r, "status").dir;
+      const block = join(
+        r.dir,
+        fault === "receipt" ? "data/tinkerglass/state/install_id" : "vendor/tinkerglass/.current.new",
+      );
+      rmSync(block, { force: true });
+      mkdirSync(block);
+      const res = tgd(r, "commit", stage(r, { version: "0.2.0", rc: false }));
+      assert.equal(res.ok, false);
+      assert.equal(tgd(r, "status").dir, cur);
+      assert.equal(read(r, "vendor/tinkerglass/boot.rc"), rc);
+      assert.equal(triggerPresent(r), true);
+    });
 
   test("an identical retry reports its published receipt when the directory sync fails", () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r));
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r));
     const first = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     const retry = tgd(withEnv(r, { TG_TEST_FSYNC_FAIL: "1" }), "commit", stage(r, { version: "0.2.0" }));
     assert.equal(retry.ok, false);
@@ -246,12 +320,16 @@ describe("commit", () => {
   });
 
   test("revert refuses a missing or mismatched target index before stopping the healthy session", async () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r));
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r));
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     const target = join(r.dir, "vendor/tinkerglass", String(a.dir), "index");
     await withHealthy(r, () => {
       const before = read(r, "data/tinkerglass/run/session");
-      for (const corrupt of [() => unlinkSync(target), () => writeFileSync(target, read(r, `vendor/tinkerglass/${b.dir}/index`))]) {
+      for (const corrupt of [
+        () => unlinkSync(target),
+        () => writeFileSync(target, read(r, `vendor/tinkerglass/${b.dir}/index`)),
+      ]) {
         corrupt();
         assert.equal(tgd(r, "revert", String(b.dir), String(b.install_id), String(a.dir)).ok, false);
         assert.equal(tgd(r, "status").dir, b.dir);
@@ -272,7 +350,10 @@ describe("commit", () => {
       for (const version of ["0.3.0", "0.4.0"]) assert.equal(tgd(r, "commit", stage(r, { version })).ok, true);
       assert.ok(existsSync(join(r.dir, "vendor/tinkerglass", String(b.dir))), "preload paths remain published");
       await until(() => read(r, "data/tinkerglass/run/session").includes(`healthy=1 dir=${b.dir}`));
-    } finally { worker.kill(); await exited(worker); }
+    } finally {
+      worker.kill();
+      await exited(worker);
+    }
   });
 
   test("overlay tmp and noexec shm have no executable lease-test base", () => {
@@ -280,19 +361,35 @@ describe("commit", () => {
   });
 
   test("an uninstall whose FIFO rendezvous was missed is reaped", async () => {
-    const r = makeRoot(), tag = join(r.dir, CACHE, "upgrade_info");
+    const r = makeRoot(),
+      tag = join(r.dir, CACHE, "upgrade_info");
     assert.equal(tgd(r, "commit", stage(r)).ok, true);
     mkdirSync(dirname(tag), { recursive: true });
     assert.equal(spawnSync("mkfifo", [tag]).status, 0);
     const remove = spawn(TGD, ["uninstall"], { env: r.env, stdio: "ignore" });
     let timedOut = false;
-    const guard = setTimeout(() => { timedOut = true; remove.kill("SIGKILL"); }, 1500);
-    try { await finishUninstall(remove, false); } finally { clearTimeout(guard); }
+    const guard = setTimeout(() => {
+      timedOut = true;
+      remove.kill("SIGKILL");
+    }, 1500);
+    try {
+      await finishUninstall(remove, false);
+    } finally {
+      clearTimeout(guard);
+    }
     assert.equal(timedOut, false, "cleanup needed the test watchdog");
   });
   test("a failed guarded revert before the swap keeps the current rollback receipt", () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r)), b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
-    const fail = tgd(withEnv(r, { TG_TEST_REMOUNT_FAIL: "1" }), "revert", String(b.dir), String(b.install_id), String(a.dir));
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r)),
+      b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const fail = tgd(
+      withEnv(r, { TG_TEST_REMOUNT_FAIL: "1" }),
+      "revert",
+      String(b.dir),
+      String(b.install_id),
+      String(a.dir),
+    );
     assert.equal(fail.swapped, false);
     assert.equal(tgd(r, "status").dir, b.dir);
     assert.equal(installId(r), b.install_id);
@@ -302,7 +399,9 @@ describe("commit", () => {
   });
 
   test("a failed swap leaves current without a receipt, and no later commit deletes its rollback target", () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r)), b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r)),
+      b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     const block = join(r.dir, "vendor/tinkerglass/.current.new");
     mkdirSync(block);
     assert.match(String(tgd(r, "commit", stage(r, { version: "0.3.0" })).error), /swap current/);
@@ -314,7 +413,8 @@ describe("commit", () => {
   });
 
   test("a commit on top of an unsettled update keeps the last known-good version as its rollback target", () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r)).dir;
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r)).dir;
     tgd(r, "commit", stage(r, { version: "0.2.0" }));
     const c = tgd(r, "commit", stage(r, { version: "0.3.0" }));
     assert.equal(c.previous, a);
@@ -336,10 +436,16 @@ describe("commit", () => {
   });
 
   test("boot does not outwait the BACK window on a contended admission lock", async () => {
-    const r = makeRoot(), ready = join(r.dir, "locked"), release = join(r.dir, "release");
+    const r = makeRoot(),
+      ready = join(r.dir, "locked"),
+      release = join(r.dir, "release");
     installArmed(r);
     for (const f of readdirSync(join(r.dir, CACHE))) unlinkSync(join(r.dir, CACHE, f));
-    const holder = spawn("flock", [join(r.dir, "vendor"), "sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", ready, release], { stdio: "ignore" });
+    const holder = spawn(
+      "flock",
+      [join(r.dir, "vendor"), "sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", ready, release],
+      { stdio: "ignore" },
+    );
     let boot: ChildProcess | undefined;
     try {
       await until(() => existsSync(ready));
@@ -349,13 +455,18 @@ describe("commit", () => {
       assert.equal(read(r, "ui.log"), "");
       assert.equal(triggerPresent(r), false);
     } finally {
-      if (boot?.exitCode === null) { boot.kill(); await exited(boot); }
-      writeFileSync(release, ""); await exited(holder);
+      if (boot?.exitCode === null) {
+        boot.kill();
+        await exited(boot);
+      }
+      writeFileSync(release, "");
+      await exited(holder);
     }
   });
 
   test("settle refuses another version's healthy supervisor before cleanup or arming", async () => {
-    const r = makeRoot(), a = tgd(r, "commit", stage(r));
+    const r = makeRoot(),
+      a = tgd(r, "commit", stage(r));
     const worker = session(r, "start");
     try {
       await until(() => read(r, "data/tinkerglass/run/session").includes("healthy=1"));
@@ -363,19 +474,41 @@ describe("commit", () => {
       assert.equal(tgd(r, "settle", String(b.dir), String(b.install_id), "arm").ok, false);
       assert.equal(tgd(r, "status").armed, false);
       assert.deepEqual(tgd(r, "status").other_versions, [a.dir]);
-    } finally { tgd(r, "stop"); await exited(worker); }
+    } finally {
+      tgd(r, "stop");
+      await exited(worker);
+    }
   });
 
   test("settle does not credit a dead supervisor's report during a session lock probe", async () => {
-    const r = makeRoot(), b = tgd(r, "commit", stage(r)), run = join(r.dir, "data/tinkerglass/run");
-    const dead = spawnSync("true").pid, ready = join(r.dir, "locked"), release = join(r.dir, "release");
+    const r = makeRoot(),
+      b = tgd(r, "commit", stage(r)),
+      run = join(r.dir, "data/tinkerglass/run");
+    const dead = spawnSync("true").pid,
+      ready = join(r.dir, "locked"),
+      release = join(r.dir, "release");
     writeFileSync(join(run, "session"), `mode=start tgd=${dead} ui=${dead} started=1 healthy=1 dir=${b.dir}\n`);
-    const probe = spawn("flock", [join(run, "session.lock"), "sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", ready, release], { stdio: "ignore" });
+    const probe = spawn(
+      "flock",
+      [
+        join(run, "session.lock"),
+        "sh",
+        "-c",
+        ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done',
+        "sh",
+        ready,
+        release,
+      ],
+      { stdio: "ignore" },
+    );
     try {
       await until(() => existsSync(ready));
       assert.equal(tgd(r, "settle", String(b.dir), String(b.install_id), "arm").ok, false);
       assert.equal(tgd(r, "status").armed, false);
-    } finally { writeFileSync(release, ""); await exited(probe); }
+    } finally {
+      writeFileSync(release, "");
+      await exited(probe);
+    }
   });
   test("two same-content commits cannot settle or revert on each other's behalf", async () => {
     const r = makeRoot();
@@ -394,29 +527,47 @@ describe("commit", () => {
         assert.equal(tgd(r, "status").armed, false);
       });
       assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).previous, null);
-    } finally { closeSync(keep); }
+    } finally {
+      closeSync(keep);
+    }
   });
 
   test("a start at admission while uninstall is removing the install leaves no supervisor", async () => {
-    const r = makeRoot(), tag = join(r.dir, CACHE, "upgrade_info");
+    const r = makeRoot(),
+      tag = join(r.dir, CACHE, "upgrade_info");
     assert.equal(tgd(r, "commit", stage(r)).ok, true);
     mkdirSync(dirname(tag), { recursive: true });
     assert.equal(spawnSync("mkfifo", [tag]).status, 0);
     const remove = spawn(TGD, ["uninstall"], { env: r.env, stdio: "ignore" });
-    let writer: number | undefined, start: ChildProcess | undefined, met = false;
+    let writer: number | undefined,
+      start: ChildProcess | undefined,
+      met = false;
     try {
       await until(() => {
-        try { writer = openSync(tag, constants.O_WRONLY | constants.O_NONBLOCK); return true; }
-        catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENXIO") throw e; return false; }
+        try {
+          writer = openSync(tag, constants.O_WRONLY | constants.O_NONBLOCK);
+          return true;
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "ENXIO") throw e;
+          return false;
+        }
       });
       start = session(r, "start");
       met = true;
       const fds = `/proc/${start.pid}/fd`;
-      await until(() => read(r, "ui.log").length > 0 || readdirSync(fds).some(fd => {
-        try { return readlinkSync(join(fds, fd)) === join(r.dir, "vendor"); }
-        catch { return false; }
-      }));
-      closeSync(writer!); writer = undefined;
+      await until(
+        () =>
+          read(r, "ui.log").length > 0 ||
+          readdirSync(fds).some((fd) => {
+            try {
+              return readlinkSync(join(fds, fd)) === join(r.dir, "vendor");
+            } catch {
+              return false;
+            }
+          }),
+      );
+      closeSync(writer!);
+      writer = undefined;
       assert.equal(await exited(remove), 0);
       await until(() => start!.exitCode !== null || read(r, "ui.log").length > 0);
       assert.notEqual(start.exitCode, null, "no session survives removal of its lock");
@@ -424,7 +575,10 @@ describe("commit", () => {
     } finally {
       if (writer !== undefined) closeSync(writer);
       await finishUninstall(remove, met);
-      if (start && start.exitCode === null) { start.kill(); await exited(start); }
+      if (start && start.exitCode === null) {
+        start.kill();
+        await exited(start);
+      }
     }
   });
   test("installs, swaps current, leaves /vendor read-only, creates data dirs", () => {
@@ -480,7 +634,8 @@ describe("commit", () => {
     assert.equal(res.ok, true);
     const before = readlinkSync(join(r.dir, "vendor/tinkerglass/current"));
     const p = spawnSync(TGD, ["commit", stage(r, { version: "0.2.0" })], {
-      env: { ...r.env, TG_TEST_REMOUNT_FAIL: "1" }, encoding: "utf8",
+      env: { ...r.env, TG_TEST_REMOUNT_FAIL: "1" },
+      encoding: "utf8",
     });
     assert.match(p.stdout, /"ok":false/);
     assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), before);
@@ -500,7 +655,11 @@ describe("commit", () => {
     assert.ok(!published(r, v2), "the idle replaced version is deleted");
     tgd(r, "commit", stage(r, { version: "0.3.0" }));
     assert.equal(tgd(r, "finalize").ok, true);
-    assert.deepEqual(vendorEntries(r), ["boot.rc", "current", String(readlinkSync(join(r.dir, "vendor/tinkerglass/current")))]);
+    assert.deepEqual(vendorEntries(r), [
+      "boot.rc",
+      "current",
+      String(readlinkSync(join(r.dir, "vendor/tinkerglass/current"))),
+    ]);
     assert.ok(vendorRo(r));
   });
 
@@ -517,37 +676,46 @@ describe("commit", () => {
     assert.match(String(res.error), /rolled back, but \/vendor is NOT read-only/);
   });
 
-  test("finalize keeps the switched session's executable linked until it stops", async t => {
+  test("finalize keeps the switched session's executable linked until it stops", async (t) => {
     const base = leaseBase();
     if (!base) return t.skip(leasePrerequisite);
-    const r = makeRoot(base), run = "data/tinkerglass/run", binaries = { "bin/tgd": readFileSync(TGD) };
+    const r = makeRoot(base),
+      run = "data/tinkerglass/run",
+      binaries = { "bin/tgd": readFileSync(TGD) };
     const first = tgd(r, "commit", stage(r, { binaries }));
     const exe = join(r.dir, "vendor/tinkerglass", String(first.dir), "bin/tgd");
     const info = () => read(r, `${run}/session`);
     assert.equal(spawnSync(exe, ["start", "--detach"], { env: r.env }).status, 0);
     try {
       await until(() => info().includes("healthy=1"));
-      const before = info(), procExe = `/proc/${/tgd=(\d+)/.exec(before)![1]}/exe`;
+      const before = info(),
+        procExe = `/proc/${/tgd=(\d+)/.exec(before)![1]}/exe`;
       const next = tgd(r, "commit", stage(r, { version: "0.2.0", binaries }));
       assert.equal(next.previous, first.dir);
       assert.equal(tgd(r, "revert", String(first.dir), String(first.install_id), String(next.dir)).ok, false);
       assert.equal(info(), before, "a refused revert leaves the session running");
       writeFileSync(join(r.dir, run, "switch.req"), "switch\n");
-      await until(() => read(r, "ui.log").includes(`${next.dir}/lib/loader.so`) && info() !== before && info().includes("healthy=1"));
+      await until(
+        () =>
+          read(r, "ui.log").includes(`${next.dir}/lib/loader.so`) && info() !== before && info().includes("healthy=1"),
+      );
       assert.equal(tgd(r, "finalize").ok, true);
-      assert.equal(readlinkSync(procExe), exe);   // not "(deleted)" nor renamed, even though current changed
+      assert.equal(readlinkSync(procExe), exe); // not "(deleted)" nor renamed, even though current changed
       assert.deepEqual(tgd(r, "status").other_versions, [first.dir]);
       assert.ok(vendorRo(r));
-    } finally { assert.equal(tgd(r, "stop").ok, true); }
+    } finally {
+      assert.equal(tgd(r, "stop").ok, true);
+    }
     assert.equal(tgd(r, "finalize").ok, true);
     assert.ok(!published(r, first.dir));
     assert.ok(vendorRo(r));
   });
 
-  test("a mapping alone pins a version without making the next install roll back to it", async t => {
+  test("a mapping alone pins a version without making the next install roll back to it", async (t) => {
     const base = leaseBase();
     if (!base) return t.skip(leasePrerequisite);
-    const r = makeRoot(base), so = join(BIN_DIR, "pin.so");
+    const r = makeRoot(base),
+      so = join(BIN_DIR, "pin.so");
     assert.equal(spawnSync("cc", ["-shared", "-fPIC", "-x", "c", "/dev/null", "-o", so]).status, 0);
     const a = tgd(r, "commit", stage(r, { binaries: { "lib/loader.so": readFileSync(so) } })).dir;
     const mapped = join(r.dir, "vendor/tinkerglass", String(a), "lib/loader.so");
@@ -562,14 +730,18 @@ describe("commit", () => {
       assert.deepEqual(tgd(r, "status").other_versions, [a]);
       assert.ok(maps().includes(mapped + "\n"));
       assert.ok(vendorRo(r));
-    } finally { holder.kill(); await exited(holder); }
+    } finally {
+      holder.kill();
+      await exited(holder);
+    }
     assert.equal(tgd(r, "finalize").ok, true);
     assert.ok(!published(r, a));
     assert.ok(vendorRo(r));
   });
 
   test("low space keeps a pending rollback target; a revert frees the space at once", () => {
-    const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    const r = makeRoot(),
+      pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
     const a = tgd(small, "commit", stage(r, { version: "0.1.0", ...pad })).dir;
     const b = tgd(small, "commit", stage(r, { version: "0.2.0", ...pad })).dir;
@@ -586,26 +758,38 @@ describe("commit", () => {
   });
 
   test("commands that change the install wait for each other", async () => {
-    const r = makeRoot(), locked = join(r.dir, "locked"), release = join(r.dir, "release");
+    const r = makeRoot(),
+      locked = join(r.dir, "locked"),
+      release = join(r.dir, "release");
     tgd(r, "commit", stage(r));
-    const holder = spawn("flock", [join(r.dir, "vendor"), "sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", locked, release], { stdio: "ignore" });
+    const holder = spawn(
+      "flock",
+      [join(r.dir, "vendor"), "sh", "-c", ': > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done', "sh", locked, release],
+      { stdio: "ignore" },
+    );
     try {
       await until(() => existsSync(locked));
       const before = remounts(r);
       const fin = spawn(TGD, ["finalize"], { env: r.env, stdio: ["ignore", "pipe", "ignore"] });
       let outp = "";
-      fin.stdout!.on("data", (b: Buffer) => { outp += b; });
+      fin.stdout!.on("data", (b: Buffer) => {
+        outp += b;
+      });
       await sleep(500);
       assert.equal(fin.exitCode, null, "finalize waits for the lock");
       assert.equal(remounts(r), before, "and has not touched /vendor");
       writeFileSync(release, "");
       assert.equal(await exited(fin), 0);
       assert.match(outp, /"ok":true/);
-    } finally { writeFileSync(release, ""); await exited(holder); }
+    } finally {
+      writeFileSync(release, "");
+      await exited(holder);
+    }
   });
 
   test("a vendor root that is a symlink: nothing behind it is touched", () => {
-    const r = makeRoot(), outside = join(r.dir, "outside");
+    const r = makeRoot(),
+      outside = join(r.dir, "outside");
     mkdirSync(join(outside, "v9.9.9-dead"), { recursive: true });
     writeFileSync(join(outside, "boot.rc"), "x");
     symlinkSync(outside, join(r.dir, "vendor/tinkerglass"));
@@ -628,7 +812,10 @@ describe("commit", () => {
       assert.equal(tgd(r, "finalize").ok, false);
       assert.equal(tgd(r, "commit", stage(r, { version: "0.3.0" })).ok, false);
       assert.equal(tgd(r, "revert", String(b), id, String(a)).ok, false);
-      assert.ok(existsSync(join(r.dir, "vendor/tinkerglass", String(a))) && existsSync(join(r.dir, "vendor/tinkerglass", String(b))));
+      assert.ok(
+        existsSync(join(r.dir, "vendor/tinkerglass", String(a))) &&
+          existsSync(join(r.dir, "vendor/tinkerglass", String(b))),
+      );
     }
   });
 
@@ -650,7 +837,9 @@ describe("commit", () => {
     assert.match(String(stale.error), /a later install replaced it/);
     assert.equal(tgd(r, "status").armed, false, "boot start untouched");
     const stuck = join(r.dir, "vendor/tinkerglass/.build-v9.9.9-x");
-    mkdirSync(stuck); writeFileSync(join(stuck, "f"), "x"); chmodSync(stuck, 0o555);
+    mkdirSync(stuck);
+    writeFileSync(join(stuck, "f"), "x");
+    chmodSync(stuck, 0o555);
     await withHealthy(r, () => {
       const res = tgd(r, "settle", String(b), installId(r), "arm");
       chmodSync(stuck, 0o755);
@@ -678,21 +867,42 @@ describe("commit", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r, { version: "0.1.0" }));
     const vroot = join(r.dir, "vendor/tinkerglass");
-    const names = [`.retired-${"e".repeat(32)}-0-v9.9.9-x`, ".retired-odd", ".tmp-v8.8.8-x", ".build-v7.7.7-x", ".build-busy", "notes"];
-    for (const n of names) { mkdirSync(join(vroot, n)); writeFileSync(join(vroot, n, "f"), "x"); }
+    const names = [
+      `.retired-${"e".repeat(32)}-0-v9.9.9-x`,
+      ".retired-odd",
+      ".tmp-v8.8.8-x",
+      ".build-v7.7.7-x",
+      ".build-busy",
+      "notes",
+    ];
+    for (const n of names) {
+      mkdirSync(join(vroot, n));
+      writeFileSync(join(vroot, n, "f"), "x");
+    }
     const fd = openSync(join(vroot, ".build-busy/f"), "r");
-    try { assert.equal(tgd(r, "finalize").ok, true); } finally { closeSync(fd); }
-    assert.deepEqual(vendorEntries(r).filter((e) => names.includes(e)), [".build-busy", "notes"]);
+    try {
+      assert.equal(tgd(r, "finalize").ok, true);
+    } finally {
+      closeSync(fd);
+    }
+    assert.deepEqual(
+      vendorEntries(r).filter((e) => names.includes(e)),
+      [".build-busy", "notes"],
+    );
     assert.equal(tgd(r, "finalize").ok, true);
-    assert.deepEqual(vendorEntries(r).filter((e) => names.includes(e)), ["notes"]);
+    assert.deepEqual(
+      vendorEntries(r).filter((e) => names.includes(e)),
+      ["notes"],
+    );
   });
 
   test("low space with nothing current: idle orphaned versions are deleted", () => {
-    const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    const r = makeRoot(),
+      pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
     tgd(small, "commit", stage(r, { version: "0.1.0", ...pad }));
     const b = tgd(small, "commit", stage(r, { version: "0.2.0", ...pad })).dir;
-    unlinkSync(join(r.dir, "vendor/tinkerglass/current"));   // as an older uninstall left a busy version
+    unlinkSync(join(r.dir, "vendor/tinkerglass/current")); // as an older uninstall left a busy version
     const c = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
     assert.equal(c.ok, true, JSON.stringify(c));
     assert.ok(!published(r, b));
@@ -709,7 +919,8 @@ describe("commit", () => {
   });
 
   test("a full RAM try refuses a new version but takes one it already holds", () => {
-    const r = withEnv(makeRoot(), { TG_TEST_RAM_BYTES: "600000" }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    const r = withEnv(makeRoot(), { TG_TEST_RAM_BYTES: "600000" }),
+      pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const a = tgd(r, "commit", stage(r, { version: "0.1.0", ...pad }), "--ram").dir;
     assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0", ...pad }), "--ram").ok, true);
     const full = tgd(r, "commit", stage(r, { version: "0.3.0", ...pad }), "--ram");
@@ -725,7 +936,10 @@ describe("commit", () => {
     const cfg = join(r.dir, "data/tinkerglass/config");
     rmSync(cfg, { recursive: true });
     writeFileSync(cfg, "not a directory");
-    const p = spawnSync(join(r.dir, "vendor/tinkerglass", String(v), "bin/tgd"), ["uninstall", "--purge"], { env: r.env, encoding: "utf8" });
+    const p = spawnSync(join(r.dir, "vendor/tinkerglass", String(v), "bin/tgd"), ["uninstall", "--purge"], {
+      env: r.env,
+      encoding: "utf8",
+    });
     assert.match(p.stdout, /"ok":true/, p.stdout + p.stderr);
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass")));
   });
@@ -753,7 +967,8 @@ describe("commit", () => {
     const r = makeRoot();
     installArmed(r);
     const marker = join(r.dir, "data/tinkerglass/state/armed");
-    unlinkSync(marker); mkdirSync(marker);
+    unlinkSync(marker);
+    mkdirSync(marker);
     const res = tgd(r, "commit", stage(r, { version: "0.2.0", rc: false }));
     assert.equal(res.ok, false);
     assert.match(String(res.error), /armed marker/);
@@ -771,7 +986,10 @@ describe("commit", () => {
       await until(() => worker.exitCode !== null || !!read(r, "ui.log"));
       assert.equal(read(r, "ui.log"), "");
       assert.equal(triggerPresent(r), false);
-    } finally { if (worker.exitCode === null) worker.kill(); await exited(worker); }
+    } finally {
+      if (worker.exitCode === null) worker.kill();
+      await exited(worker);
+    }
   });
 
   test("tgd never touches /vendor/etc/init", () => {
@@ -880,9 +1098,16 @@ describe("commit", () => {
     assert.equal(read(r, "data/tinkerglass/data/demo/pic"), "p");
     assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /^earlier\n[\s\S]*data tree moved/);
     assert.match(read(r, "data/tinkerglass/state/build"), /test-build/);
-    assert.equal(read(r, "data/tinkerglass/state/disabled"), "1\n", "the kill switch moves too, next to the new install receipt");
+    assert.equal(
+      read(r, "data/tinkerglass/state/disabled"),
+      "1\n",
+      "the kill switch moves too, next to the new install receipt",
+    );
     assert.ok(!existsSync(old), "old tree removed");
-    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")), "the second receipt slot of earlier builds goes");
+    assert.ok(
+      !existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")),
+      "the second receipt slot of earlier builds goes",
+    );
   });
 
   test("a commit removes the second receipt slot an earlier build left", () => {
@@ -907,11 +1132,14 @@ describe("commit", () => {
   test("uninstall keeps a busy version, inert, until a later uninstall finds it idle", () => {
     const r = makeRoot();
     installArmed(r);
-    const v = tgd(r, "status").dir, fd = openSync(join(r.dir, "vendor/tinkerglass", String(v), "index"), "r");
+    const v = tgd(r, "status").dir,
+      fd = openSync(join(r.dir, "vendor/tinkerglass", String(v), "index"), "r");
     try {
       assert.equal(tgd(r, "uninstall").left, 1);
       assert.deepEqual(vendorEntries(r), [v], "no current, no boot rc");
-    } finally { closeSync(fd); }
+    } finally {
+      closeSync(fd);
+    }
     assert.equal(tgd(r, "uninstall").left, 0);
     assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
   });
@@ -920,8 +1148,15 @@ describe("commit", () => {
 // ---- boot and sessions ---------------------------------------------------------
 
 describe("config", () => {
-  const SETTINGS = ["tinkerglass-settings\t1", "mod\tdemo\tDemo", "enum\tdemo\tcolour\tteal\tColour\tteal|amber", "live\tdemo\tcolour",
-    "int\tdemo\tlevel\t5\tLevel\t0|9|1", "bool\tdemo\ton\t1\tOn"].join("\n") + "\n";
+  const SETTINGS =
+    [
+      "tinkerglass-settings\t1",
+      "mod\tdemo\tDemo",
+      "enum\tdemo\tcolour\tteal\tColour\tteal|amber",
+      "live\tdemo\tcolour",
+      "int\tdemo\tlevel\t5\tLevel\t0|9|1",
+      "bool\tdemo\ton\t1\tOn",
+    ].join("\n") + "\n";
   const withSettings = (r: Root) => {
     const files: StageFile[] = [
       { path: "bin/tgd", data: "tgd-binary", mode: "0755", label: "exec" },
@@ -948,7 +1183,11 @@ describe("config", () => {
     assert.deepEqual(res.config, { colour: "amber", level: "9", on: "0" }, "clamped, bool words understood");
     assert.equal(readFileSync(conf, "utf8"), "kept=yes\ncolour=amber\nlevel=9\non=0\n");
     writeFileSync(conf, "colour=purple\nlevel=x\n");
-    assert.deepEqual(tgd(r, "config", "get", "demo").config, { colour: "teal", level: "5", on: "1" }, "bad stored values read as the defaults");
+    assert.deepEqual(
+      tgd(r, "config", "get", "demo").config,
+      { colour: "teal", level: "5", on: "1" },
+      "bad stored values read as the defaults",
+    );
     res = tgd(r, "config", "set", "demo", "ghost=1");
     assert.equal(res.ok, false);
     assert.match(String(res.error), /no setting "ghost"/);
@@ -970,7 +1209,7 @@ describe("boot", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     assert.equal(tgd(r, "arm").ok, true);
-    rmSync(join(r.dir, "data/tinkerglass/state/armed"));   // state lost, trigger still there
+    rmSync(join(r.dir, "data/tinkerglass/state/armed")); // state lost, trigger still there
     assert.equal(triggerPresent(r), true);
     await exited(session(r, "boot"));
     assert.equal(triggerFiles(r).tag, "");
@@ -981,7 +1220,7 @@ describe("boot", () => {
   test("the next boot's trigger is back right away, not after the bypass window", async () => {
     const r = makeRoot();
     installArmed(r);
-    rmSync(join(r.dir, CACHE, "UP_INFO_BLK_UP_TEST_SAVED_CMD"));   // the stock reader consumed it
+    rmSync(join(r.dir, CACHE, "UP_INFO_BLK_UP_TEST_SAVED_CMD")); // the stock reader consumed it
     writeFileSync(join(r.dir, CACHE, "upgrade_info"), "");
     r.env.TG_TEST_BYPASS_MS = "3000";
     const t0 = Date.now();
@@ -998,7 +1237,8 @@ describe("boot", () => {
   test("a saved command of DJI's is never overwritten or removed", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    const tag = "upgrade_tag:client_saved_cmd_size\nvalue:0x1e\n", block = "upgrade_test -t loop --count 3\n";
+    const tag = "upgrade_tag:client_saved_cmd_size\nvalue:0x1e\n",
+      block = "upgrade_test -t loop --count 3\n";
     mkdirSync(join(r.dir, CACHE), { recursive: true });
     writeFileSync(join(r.dir, CACHE, "upgrade_info"), tag);
     writeFileSync(join(r.dir, CACHE, "UP_INFO_BLK_UP_TEST_SAVED_CMD"), block);
@@ -1011,7 +1251,7 @@ describe("boot", () => {
     // armed earlier, DJI's command appears later: the boot yields, nothing is planted over it
     writeFileSync(join(r.dir, "data/tinkerglass/state/armed"), "armed\n");
     writeFileSync(join(r.dir, "data/tinkerglass/state/attempts"), "0\n");
-    writeFileSync(join(r.dir, "ui.mode"), "crash");          // the session ends by itself
+    writeFileSync(join(r.dir, "ui.mode"), "crash"); // the session ends by itself
     await exited(session(r, "boot"));
     assert.deepEqual(triggerFiles(r), { tag, block });
     assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /not ours is pending/);
@@ -1020,9 +1260,13 @@ describe("boot", () => {
   test("our trigger from an older version is replaced, not taken for DJI's", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    const old = "/system/bin/setprop ctl.loadrc /vendor/tinkerglass/boot.rc; /system/bin/sleep 2; /system/bin/setprop dji.tinkerglass.boot 1; : upgrade_test";
+    const old =
+      "/system/bin/setprop ctl.loadrc /vendor/tinkerglass/boot.rc; /system/bin/sleep 2; /system/bin/setprop dji.tinkerglass.boot 1; : upgrade_test";
     mkdirSync(join(r.dir, CACHE), { recursive: true });
-    writeFileSync(join(r.dir, CACHE, "upgrade_info"), `upgrade_tag:client_saved_cmd_size\nvalue:0x${old.length.toString(16)}\n`);
+    writeFileSync(
+      join(r.dir, CACHE, "upgrade_info"),
+      `upgrade_tag:client_saved_cmd_size\nvalue:0x${old.length.toString(16)}\n`,
+    );
     writeFileSync(join(r.dir, CACHE, "UP_INFO_BLK_UP_TEST_SAVED_CMD"), old);
     assert.equal(tgd(r, "arm").ok, true);
     assert.ok(!triggerFiles(r).block.includes("sleep"), "the current payload replaced it");
@@ -1033,7 +1277,10 @@ describe("boot", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     mkdirSync(join(r.dir, CACHE), { recursive: true });
-    writeFileSync(join(r.dir, CACHE, "upgrade_info"), "upgrade_tag:someone_else\nvalue:1\nupgrade_tag:client_saved_cmd_size");
+    writeFileSync(
+      join(r.dir, CACHE, "upgrade_info"),
+      "upgrade_tag:someone_else\nvalue:1\nupgrade_tag:client_saved_cmd_size",
+    );
     assert.equal(tgd(r, "arm").ok, true);
     const t = triggerFiles(r).tag;
     assert.equal(t.match(/upgrade_tag:client_saved_cmd_size/g)?.length, 1);
@@ -1143,7 +1390,7 @@ describe("boot", () => {
   test("the USB switch runs detached and holds no session lock", async () => {
     const r = makeRoot();
     installArmed(r);
-    writeFileSync(join(r.dir, "data/tinkerglass/state/usb_mode"), "on\n");   // anything but off; session() writes off
+    writeFileSync(join(r.dir, "data/tinkerglass/state/usb_mode"), "on\n"); // anything but off; session() writes off
     const c = session(r, "boot");
     // no init answers the boot.rc ping on the host: the switch waits ~3.5 s, then gives up
     await until(() => read(r, "props/dji.tinkerglass.ping") !== "");
@@ -1153,8 +1400,11 @@ describe("boot", () => {
     assert.equal(lock.status, 0, "the session's lock is free while the switch runs");
     // the switch outlives the session by design and is the only process left
     const left = leftovers(r.dir);
-    assert.deepEqual(left.map((p) => p.cmd), [`${TGD} boot`]);
-    process.kill(left[0].pid, "SIGKILL");   // rather than wait for it to give up
+    assert.deepEqual(
+      left.map((p) => p.cmd),
+      [`${TGD} boot`],
+    );
+    process.kill(left[0].pid, "SIGKILL"); // rather than wait for it to give up
   });
 
   test("a shutdown (SIGTERM) before the boot is healthy stays counted", async () => {
@@ -1187,7 +1437,10 @@ describe("boot", () => {
   });
 
   test("a failed switch (no address with the signature, no /dev/mem): no session, stock UI, a failed start", async () => {
-    for (const [mem, why] of [[true, /no known selinux_state address matched/], [false, /cannot open \/dev\/mem/]] as const) {
+    for (const [mem, why] of [
+      [true, /no known selinux_state address matched/],
+      [false, /cannot open \/dev\/mem/],
+    ] as const) {
       const r = makeRoot();
       installArmed(r);
       if (mem) fakeMem(r.dir, { [MEM_A]: 0x01000101, [MEM_B]: 0 });
@@ -1212,7 +1465,7 @@ describe("boot", () => {
     r.env.TG_TEST_KEY_HELD = "158";
     await exited(session(r, "boot"));
     delete r.env.TG_TEST_KEY_HELD;
-    writeFileSync(join(r.dir, "sys/devices/platform/soc/soc:bootmode/bootmode"), "1\n");   // a charger boot
+    writeFileSync(join(r.dir, "sys/devices/platform/soc/soc:bootmode/bootmode"), "1\n"); // a charger boot
     await exited(session(r, "boot"));
     writeFileSync(join(r.dir, "sys/devices/platform/soc/soc:bootmode/bootmode"), "0\n");
     const c = session(r, "start");
@@ -1254,10 +1507,17 @@ describe("boot", () => {
     assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "2");
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused until/);
     assert.equal(triggerPresent(r), false, "the ladder removes the trigger");
-    const uiStarts = read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length;
+    const uiStarts = read(r, "ui.log")
+      .split("\n")
+      .filter((l) => l.startsWith("start")).length;
     await exited(session(r, "boot"));
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused/);
-    assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, uiStarts);
+    assert.equal(
+      read(r, "ui.log")
+        .split("\n")
+        .filter((l) => l.startsWith("start")).length,
+      uiStarts,
+    );
     rmSync(join(r.dir, "data/tinkerglass/state/attempts"));
     await exited(session(r, "boot"));
     assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused/);
@@ -1270,7 +1530,7 @@ describe("boot", () => {
     r.env.TG_TEST_HEALTH_MS = "60000";
     const c = session(r, "boot");
     await until(() => read(r, "ui.log").includes("start"));
-    c.kill("SIGKILL");   // like losing power: no cleanup at all
+    c.kill("SIGKILL"); // like losing power: no cleanup at all
     await exited(c);
     killUi(r, "the UI outlives its killed tgd");
     assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
@@ -1282,7 +1542,9 @@ describe("boot", () => {
     writeFileSync(join(r.dir, "ui.mode"), "crash-in-init");
     const code = await exited(session(r, "boot"));
     assert.equal(code, 1);
-    const starts = read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length;
+    const starts = read(r, "ui.log")
+      .split("\n")
+      .filter((l) => l.startsWith("start")).length;
     assert.equal(starts, 3);
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
     const crash = read(r, "data/tinkerglass/state/last_crash");
@@ -1295,7 +1557,7 @@ describe("boot", () => {
     const r = makeRoot();
     installArmed(r);
     r.env.TG_TEST_HEALTH_MS = "300";
-    writeFileSync(join(r.dir, "ui.mode"), "late-crash");   // healthy, then dies, three times
+    writeFileSync(join(r.dir, "ui.mode"), "late-crash"); // healthy, then dies, three times
     const c = session(r, "boot");
     assert.equal(await exited(c), 1);
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
@@ -1319,13 +1581,13 @@ describe("start", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     r.env.TG_TEST_SETTLE_MS = "1500";
-    r.env.TG_TEST_STOCK_AGE_MS = "300";        // the stock UI was just (re)started
+    r.env.TG_TEST_STOCK_AGE_MS = "300"; // the stock UI was just (re)started
     const c = session(r, "start");
     await until(() => read(r, "ui.log").includes("start"));
     const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
     assert.match(log(), /the stock UI started 300 ms ago; waiting 1200 ms before stopping it/);
     const t0 = Date.now();
-    assert.equal(tgd(r, "stop").ok, true);       // right after the start
+    assert.equal(tgd(r, "stop").ok, true); // right after the start
     await exited(c);
     assert.match(log(), /the modded UI started \d+ ms ago; waiting \d+ ms before stopping it/);
     assert.ok(Date.now() - t0 >= 500, "the stop waited for the UI to settle");
@@ -1334,7 +1596,7 @@ describe("start", () => {
   test("a stop while the stock UI settles leaves it alone: no modded UI in between", async () => {
     const r = makeRoot();
     installArmed(r);
-    r.env.TG_TEST_SETTLE_MS = "20000";          // longer than a stop used to wait
+    r.env.TG_TEST_SETTLE_MS = "20000"; // longer than a stop used to wait
     r.env.TG_TEST_STOCK_AGE_MS = "300";
     const logPath = join(r.dir, "data/tinkerglass/log/tinkerglass.log");
     const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
@@ -1368,7 +1630,10 @@ describe("start", () => {
     assert.deepEqual(b, { soc: 97, charging: true, temp_c10: 251 });
   });
 
-  for (const [what, line] of [["reboot", /rebooting the goggles/], ["off", /powering the goggles off/]] as const) {
+  for (const [what, line] of [
+    ["reboot", /rebooting the goggles/],
+    ["off", /powering the goggles off/],
+  ] as const) {
     test(`power ${what} asks the running session, which stops its part and asks`, async () => {
       const r = makeRoot();
       tgd(r, "commit", stage(r));
@@ -1396,7 +1661,10 @@ describe("start", () => {
     await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("ignoring invalid power request"));
     assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, true);
     assert.ok(!existsSync(req), "the invalid request is removed");
-    assert.doesNotMatch(read(r, "data/tinkerglass/log/tinkerglass.log"), /powering the goggles off|rebooting the goggles/);
+    assert.doesNotMatch(
+      read(r, "data/tinkerglass/log/tinkerglass.log"),
+      /powering the goggles off|rebooting the goggles/,
+    );
     assert.equal(tgd(r, "stop").ok, true);
     await exited(c);
   });
@@ -1423,7 +1691,9 @@ describe("start", () => {
     mkdirSync(dirname(bin), { recursive: true });
     // a binary of its own: a copy of `sleep` is no good where coreutils is one multi-call
     // binary that picks the tool from argv[0] (Ubuntu 26.04)
-    const cc = spawnSync("cc", ["-x", "c", "-o", bin, "-"], { input: "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n" });
+    const cc = spawnSync("cc", ["-x", "c", "-o", bin, "-"], {
+      input: "#include <unistd.h>\nint main(void) { for (;;) pause(); }\n",
+    });
     assert.equal(cc.status, 0, String(cc.stderr));
     const app = spawn(bin, [], { detached: true, stdio: "ignore" });
     const appExit = exited(app);
@@ -1435,7 +1705,10 @@ describe("start", () => {
     const log = read(r, "data/tinkerglass/log/tinkerglass.log");
     assert.match(log, /stopping fake_app \(pid \d+\), started from the menu/);
     assert.doesNotMatch(log, /ignored SIGTERM/);
-    assert.ok(log.indexOf("stopping fake_app") < log.indexOf("starting the stock UI"), "the app stops before the stock UI is back");
+    assert.ok(
+      log.indexOf("stopping fake_app") < log.indexOf("starting the stock UI"),
+      "the app stops before the stock UI is back",
+    );
   });
 
   test("only one session at a time", async () => {
@@ -1455,7 +1728,11 @@ describe("start", () => {
     tgd(r, "commit", stage(r));
     const res = tgd(r, "start", "--detach");
     assert.equal(res.detached, true);
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(
+      () =>
+        (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ??
+        false,
+    );
     assert.equal(tgd(r, "stop").ok, true);
   });
 
@@ -1465,10 +1742,19 @@ describe("start", () => {
     assert.equal(tgd(r, "start", "--detach").ok, true);
     await until(() => read(r, "ui.log").includes("start"));
     writeFileSync(join(r.dir, "data/tinkerglass/run/reload.req"), "settings\n");
-    await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
+    await until(
+      () =>
+        read(r, "ui.log")
+          .split("\n")
+          .filter((l) => l.startsWith("start")).length === 2,
+    );
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/run/reload.req")), "request consumed");
     assert.equal(read(r, "data/tinkerglass/state/last_crash"), "", "not a crash");
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(
+      () =>
+        (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ??
+        false,
+    );
     assert.equal(tgd(r, "stop").ok, true);
   });
 
@@ -1477,23 +1763,40 @@ describe("start", () => {
     tgd(r, "commit", stage(r));
     const run = join(r.dir, "data/tinkerglass/run");
     mkdirSync(join(run, "menu"), { recursive: true });
-    const stale = Array.from({ length: 20 }, (_, i) => `launch.after-settings-1-${i}`);   // more than one batch
-    for (const f of stale) writeFileSync(join(run, f), "stale.0\n");   // from a session without its reload
+    const stale = Array.from({ length: 20 }, (_, i) => `launch.after-settings-1-${i}`); // more than one batch
+    for (const f of stale) writeFileSync(join(run, f), "stale.0\n"); // from a session without its reload
     assert.equal(tgd(r, "start", "--detach").ok, true);
     await until(() => read(r, "ui.log").includes("start"));
-    assert.deepEqual(stale.filter((f) => existsSync(join(run, f))), [], "dropped at the start, all of them");
-    const requests = () => readdirSync(join(run, "menu")).filter((f) => f.startsWith("launch-")).sort();
+    assert.deepEqual(
+      stale.filter((f) => existsSync(join(run, f))),
+      [],
+      "dropped at the start, all of them",
+    );
+    const requests = () =>
+      readdirSync(join(run, "menu"))
+        .filter((f) => f.startsWith("launch-"))
+        .sort();
     writeFileSync(join(r.dir, "ui.mode"), "held");
     writeFileSync(join(run, "launch.after-settings-2-1"), "pcdisplay.0\nstream.0\n../x\n");
-    writeFileSync(join(run, "menu/launch-host-1-1"), "host.0\n");   // another writer's, not taken yet
+    writeFileSync(join(run, "menu/launch-host-1-1"), "host.0\n"); // another writer's, not taken yet
     writeFileSync(join(run, "reload.req"), "settings\n");
-    await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
+    await until(
+      () =>
+        read(r, "ui.log")
+          .split("\n")
+          .filter((l) => l.startsWith("start")).length === 2,
+    );
     assert.ok(!existsSync(join(run, "launch.after-settings-2-1")), "taken with the reload");
     assert.deepEqual(requests(), ["launch-host-1-1"], "nothing while the new UI has drawn nothing");
     writeFileSync(join(r.dir, "ui.draw"), "");
     await until(() => requests().length === 3);
-    assert.deepEqual(requests().map((f) => readFileSync(join(run, "menu", f), "utf8")).sort(),
-      ["host.0\n", "pcdisplay.0\n", "stream.0\n"], "each its own request; the other writer's untouched");
+    assert.deepEqual(
+      requests()
+        .map((f) => readFileSync(join(run, "menu", f), "utf8"))
+        .sort(),
+      ["host.0\n", "pcdisplay.0\n", "stream.0\n"],
+      "each its own request; the other writer's untouched",
+    );
     assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /ignoring an invalid app to start/);
     assert.equal(tgd(r, "stop").ok, true);
   });
@@ -1507,15 +1810,36 @@ describe("start", () => {
     await until(() => read(r, "ui.log").includes("start"));
     assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).ok, true);
     // what a console the switch stops publishes on its way out, before tgd's cleanup
-    writeFileSync(join(r.dir, "ui.onstop"), `printf 'pcdisplay.0\\n' > "$RUN/launch.after-settings-3-1"; echo settings > "$RUN/reload.req"\n`);
+    writeFileSync(
+      join(r.dir, "ui.onstop"),
+      `printf 'pcdisplay.0\\n' > "$RUN/launch.after-settings-3-1"; echo settings > "$RUN/reload.req"\n`,
+    );
     writeFileSync(join(run, "switch.req"), "");
     await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("switching to"));
-    await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
+    await until(
+      () =>
+        read(r, "ui.log")
+          .split("\n")
+          .filter((l) => l.startsWith("start")).length === 2,
+    );
     assert.ok(!existsSync(join(r.dir, "ui.onstop")), "the old UI published on its way out");
-    assert.deepEqual([existsSync(join(run, "launch.after-settings-3-1")), existsSync(join(run, "reload.req"))], [false, false]);
+    assert.deepEqual(
+      [existsSync(join(run, "launch.after-settings-3-1")), existsSync(join(run, "reload.req"))],
+      [false, false],
+    );
     await sleep(1500);
-    assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 2, "no reload after the switch");
-    assert.deepEqual(readdirSync(join(run, "menu")).filter((f) => f.startsWith("launch-")), [], "no app for the new UI");
+    assert.equal(
+      read(r, "ui.log")
+        .split("\n")
+        .filter((l) => l.startsWith("start")).length,
+      2,
+      "no reload after the switch",
+    );
+    assert.deepEqual(
+      readdirSync(join(run, "menu")).filter((f) => f.startsWith("launch-")),
+      [],
+      "no app for the new UI",
+    );
     assert.equal(tgd(r, "stop").ok, true);
   });
 
@@ -1525,7 +1849,11 @@ describe("start", () => {
     const crash = join(r.dir, "data/tinkerglass/state/last_crash");
     writeFileSync(crash, "2026-01-01T00:00:00Z killed by signal 11; suspect=demo\n");
     const c = session(r, "start");
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(
+      () =>
+        (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ??
+        false,
+    );
     assert.equal(existsSync(crash), false, "last_crash removed once healthy");
     assert.equal((tgd(r, "status") as unknown as { last_crash: string | null }).last_crash, null);
     assert.equal(tgd(r, "stop").ok, true);
@@ -1590,7 +1918,8 @@ describe("ram", () => {
   });
 
   test("a real install short of space during a RAM try is refused; the try keeps running", () => {
-    const r = withEnv(makeRoot(), { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 300_000) }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    const r = withEnv(makeRoot(), { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 300_000) }),
+      pad = { binaries: { menu: Buffer.alloc(200_000) } };
     assert.equal(tgd(r, "commit", stage(r, { version: "0.1.0", ...pad })).ok, true);
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
     const before = remounts(r);
@@ -1635,7 +1964,7 @@ describe("ram", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r), "--ram");
     const before = remounts(r);
-    rmSync(join(r.dir, "vendor/tinkerglass"), { recursive: true });   // like a reboot without the mount point
+    rmSync(join(r.dir, "vendor/tinkerglass"), { recursive: true }); // like a reboot without the mount point
     rmSync(join(r.dir, "mounts/vendor/tinkerglass.under"), { recursive: true });
     mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
     assert.equal(tgd(r, "uninstall").ok, true);
@@ -1699,7 +2028,14 @@ describe("hub", () => {
   const hubLog = (r: Root) => read(r, "hub.log").split("\n").filter(Boolean);
   const hubStarts = (r: Root) => hubLog(r).filter((l) => l.startsWith("start"));
   const pidOf = (line: string) => Number(line.match(/pid=(\d+)/)![1]);
-  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const tgLog = (r: Root) => read(r, "data/tinkerglass/log/tinkerglass.log");
 
   test("starts with the session, after the UI, and stops with it", async () => {
@@ -1729,7 +2065,13 @@ describe("hub", () => {
       process.kill(pidOf(hubStarts(r)[0]), "SIGKILL");
       await until(() => hubStarts(r).length === 2);
       assert.match(tgLog(r), /hub killed by signal 9 after \d+ ms; restarting in 100 ms/);
-      assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 1, "one UI start");
+      assert.equal(
+        read(r, "ui.log")
+          .split("\n")
+          .filter((l) => l.startsWith("start")).length,
+        1,
+        "one UI start",
+      );
       assert.equal(read(r, "data/tinkerglass/state/last_crash"), "");
     } finally {
       tgd(r, "stop");
@@ -1799,7 +2141,11 @@ describe("hub", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     const c = session(r, "start");
-    await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
+    await until(
+      () =>
+        (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ??
+        false,
+    );
     tgd(r, "stop");
     await exited(c);
     assert.doesNotMatch(tgLog(r), /hub/);

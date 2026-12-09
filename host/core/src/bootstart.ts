@@ -32,15 +32,19 @@ export function bootStartNote(again = "here") {
 /** The note as text lines (the CLI). */
 export function bootStartText(again: string): string {
   const n = bootStartNote(again);
-  return [n.what, `${n.oneBoot.title}: ${n.oneBoot.items.join("; ")}.`, `${n.untilOn.title}: ${n.untilOn.items.join("; ")}.`].join("\n");
+  return [
+    n.what,
+    `${n.oneBoot.title}: ${n.oneBoot.items.join("; ")}.`,
+    `${n.untilOn.title}: ${n.untilOn.items.join("; ")}.`,
+  ].join("\n");
 }
 
 export type BootStartState =
-  | "unavailable"   // this firmware has no known boot trigger
+  | "unavailable" // this firmware has no known boot trigger
   | "off"
   | "on"
-  | "paused"        // armed, but tgd turned it off until it is armed again
-  | "unknown";      // tgd could not read its state (the ADB shell where SELinux stays enforcing)
+  | "paused" // armed, but tgd turned it off until it is armed again
+  | "unknown"; // tgd could not read its state (the ADB shell where SELinux stays enforcing)
 
 /** Why tgd could not read its boot state, or null. tgd's directory check says "cannot stat …"
  *  only when a directory exists but may not be looked at (missing is "… missing"): then armed,
@@ -54,7 +58,8 @@ export function bootStartPause(s: TgdStatus | null): string | null {
   if (!s?.armed) return null;
   if (s.attempts >= s.attempts_max)
     return `${count(s.attempts)} starts in a row didn't run ${device.limits.health_check_s} s without trouble`;
-  if (s.build.installed && s.build.current !== s.build.installed) return "the goggles' firmware changed since the install";
+  if (s.build.installed && s.build.current !== s.build.installed)
+    return "the goggles' firmware changed since the install";
   if (s.boot_trigger === false) return "the boot hook is missing (DJI cleared the cache)";
   return null;
 }
@@ -67,11 +72,14 @@ export function bootStartState(s: TgdStatus | null, firmwareHasTrigger: boolean)
 }
 
 /** status.last_boot ("<ISO time> <what>") as { at, text, tone } for display. */
-export function lastBoot(s: TgdStatus | null): { at: Date | null; text: string; tone: "ok" | "warn" | "bad" | "idle" } | null {
+export function lastBoot(
+  s: TgdStatus | null,
+): { at: Date | null; text: string; tone: "ok" | "warn" | "bad" | "idle" } | null {
   const raw = s?.last_boot?.trim();
   if (!raw) return null;
   const m = /^(\d{4}-\d\d-\d\dT\S+)\s+(.*)$/.exec(raw);
-  const at = m ? new Date(m[1]) : null, what = m ? m[2] : raw;
+  const at = m ? new Date(m[1]) : null,
+    what = m ? m[2] : raw;
   const map: [RegExp, string, "ok" | "warn" | "bad" | "idle"][] = [
     [/^ok\b/, "started fine", "ok"],
     [/^bypassed/, "skipped: BACK at power-on", "idle"],
@@ -81,6 +89,7 @@ export function lastBoot(s: TgdStatus | null): { at: Date | null; text: string; 
     [/^failed: boot start paused/, "failed, boot start paused", "bad"],
     [/^failed/, what, "bad"],
   ];
-  for (const [re, text, tone] of map) if (re.test(what)) return { at: at && !Number.isNaN(at.getTime()) ? at : null, text, tone };
+  for (const [re, text, tone] of map)
+    if (re.test(what)) return { at: at && !Number.isNaN(at.getTime()) ? at : null, text, tone };
   return { at, text: what, tone: "idle" };
 }

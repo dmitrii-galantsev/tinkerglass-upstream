@@ -46,14 +46,14 @@ are never modified, and one click puts the goggles back the way they were.
 
 ## Included mods
 
-| Mod | Description |
-|---|---|
-| [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
-| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
-| [OSD fonts](mods/osd_fonts) | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
-| [Button sounds](mods/sounds) | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact *(experimental)*. |
-| [template](mods/template) | Minimal starter template for authoring new mods. |
-| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, UI-hide lease, and health monitoring. |
+| Mod                                                             | Description                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [PC Display](mods/pcdisplay)                                    | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)).                                                                                                                         |
+| [Background](mods/background)                                   | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image.                                                                                                                                                                |
+| [OSD fonts](mods/osd_fonts)                                     | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
+| [Button sounds](mods/sounds)                                    | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact _(experimental)_.                                                                                                                                   |
+| [template](mods/template)                                       | Minimal starter template for authoring new mods.                                                                                                                                                                                                                                         |
+| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: _More_ menu integration, UI-hide lease, and health monitoring.                                                                                                                                                                                                         |
 
 ## Quick start
 
@@ -61,7 +61,7 @@ are never modified, and one click puts the goggles back the way they were.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `./tg web` locally).
 3. Click **Connect**, then **Install** (or **Try** for a RAM-only session that resets on reboot).
 
-On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
+On Windows, the goggles' _BULK Interface (Interface 4)_ needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 iPhone and iPad can't connect: iOS has no WebUSB.
 
 ## Community and support

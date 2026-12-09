@@ -5,12 +5,43 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
+import {
+  copyFileSync,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+  type ReadStream,
+  type WriteStream,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
-import { ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, PowerAction, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import {
+  ClientMessage,
+  Code,
+  ControlLink,
+  FILE_CHUNK,
+  FRAME_HEADER,
+  LinkError,
+  PowerAction,
+  Role,
+  ServerMessage,
+  Topic,
+  frame,
+  settings,
+  type LinkEvent,
+  type Pipe,
+} from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 
@@ -30,7 +61,10 @@ const procs: ChildProcess[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(f: () => boolean, ms = 5000, what = "condition") {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (f()) return; await sleep(20); }
+  while (Date.now() < end) {
+    if (f()) return;
+    await sleep(20);
+  }
   throw new Error(`timed out waiting for ${what}`);
 }
 
@@ -46,7 +80,13 @@ after(async () => {
   rmSync(BIN, { recursive: true, force: true });
 });
 
-interface Root { dir: string; version: string; run: string; env: NodeJS.ProcessEnv; menu?: NodeJS.Timeout }
+interface Root {
+  dir: string;
+  version: string;
+  run: string;
+  env: NodeJS.ProcessEnv;
+  menu?: NodeJS.Timeout;
+}
 
 const MENU = [
   // <id> <priority> <label> <subtitle> <icon> <run> <args>
@@ -132,16 +172,29 @@ function fifoPipe(r: Root, n: 0 | 1): Pipe & { raw(b: Uint8Array): void } {
   const rd: ReadStream = createReadStream(join(dir, "ep2"));
   const chunks: Buffer[] = [];
   let wake: (() => void) | null = null;
-  rd.on("data", (c) => { chunks.push(c as Buffer); wake?.(); });
+  rd.on("data", (c) => {
+    chunks.push(c as Buffer);
+    wake?.();
+  });
   return {
-    raw: (b) => { w.write(b); },
-    send: async (b) => { await new Promise<void>((ok, fail) => w.write(b, (e) => (e ? fail(e) : ok()))); },
+    raw: (b) => {
+      w.write(b);
+    },
+    send: async (b) => {
+      await new Promise<void>((ok, fail) => w.write(b, (e) => (e ? fail(e) : ok())));
+    },
     recv: async () => {
-      while (!chunks.length) await new Promise<void>((ok) => { wake = ok; });
+      while (!chunks.length)
+        await new Promise<void>((ok) => {
+          wake = ok;
+        });
       wake = null;
       return new Uint8Array(chunks.shift()!);
     },
-    close: async () => { w.end(); rd.destroy(); },
+    close: async () => {
+      w.end();
+      rd.destroy();
+    },
   };
 }
 
@@ -163,7 +216,10 @@ describe("core.link", { timeout: 60_000 }, () => {
       assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7] });
       await l.close();
     }
-    assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
+    assert.match(
+      readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"),
+      /control 1: hello from "test 1.0" \(role 2, protocol 1\)/,
+    );
   });
 
   test("status: version, session, the installed apps and which of them run", async () => {
@@ -179,7 +235,10 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(s.version, "test");
     assert.equal(s.session, "boot");
     assert.equal(s.healthy, true);
-    assert.deepEqual(s.apps.map((a) => a.entry), ["demo.app", "quick.app", "core.settings.app"]);
+    assert.deepEqual(
+      s.apps.map((a) => a.entry),
+      ["demo.app", "quick.app", "core.settings.app"],
+    );
     assert.deepEqual(s.apps[0], { entry: "demo.app", label: "Demo", pid: app.pid, ready: true });
     assert.equal(s.apps[1].pid, 0);
     app.kill("SIGKILL");
@@ -193,7 +252,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     try {
       const l = await connect(r);
       await l.hello(Role.PC_APP, "test", 4000);
-      const t0 = performance.now();            // monotonic: the wall clock may be adjusted meanwhile
+      const t0 = performance.now(); // monotonic: the wall clock may be adjusted meanwhile
       const res = await l.launch({ entry: "demo", args: ["-1", "-x"], replace: true, readyTimeoutMs: 5000 });
       assert.equal(res.code, Code.OK);
       assert.equal(res.ready, true);
@@ -210,7 +269,9 @@ describe("core.link", { timeout: 60_000 }, () => {
       assert.equal(replaced.code, Code.OK);
       assert.notEqual(replaced.pid, res.pid, "a new process, not the old one's ready marker");
       await l.close();
-    } finally { cleanup(r); }
+    } finally {
+      cleanup(r);
+    }
   });
 
   test("launch errors: unknown entry, bad argument, no menu, exits at start, never ready", async () => {
@@ -218,22 +279,31 @@ describe("core.link", { timeout: 60_000 }, () => {
     startLink(r);
     const l = await connect(r);
     await l.hello(Role.PC_APP, "test", 4000);
-    const code = async (p: Promise<unknown>) => { try { await p; return -1; } catch (e) { return (e as LinkError).code; } };
+    const code = async (p: Promise<unknown>) => {
+      try {
+        await p;
+        return -1;
+      } catch (e) {
+        return (e as LinkError).code;
+      }
+    };
     assert.equal(await code(l.launch({ entry: "nope" })), Code.NOT_INSTALLED);
     assert.equal(await code(l.launch({ entry: "demo", args: ["a b"] })), Code.INVALID);
     assert.equal(await code(l.launch({ entry: "" })), Code.INVALID);
     assert.equal(await code(l.launch({ entry: "demo", readyTimeoutMs: 1000 })), Code.NO_UI, "nobody takes the request");
     assert.deepEqual(readdirSync(join(r.run, "menu")), [], "an untaken request is withdrawn, nothing else left");
-    playMenu(r);                                   // demo never writes ready
+    playMenu(r); // demo never writes ready
     try {
       assert.equal(await code(l.launch({ entry: "quick", readyTimeoutMs: 2000 })), Code.FAILED);
       assert.equal(await code(l.launch({ entry: "demo", replace: true, readyTimeoutMs: 400 })), Code.TIMEOUT);
-      const started = await l.launch({ entry: "quick" });   // no wait: answered once it started
+      const started = await l.launch({ entry: "quick" }); // no wait: answered once it started
       assert.equal(started.code, Code.OK);
     } catch (e) {
       // `true` may be gone before the link sees it: then it is FAILED, which is right too
       assert.equal((e as LinkError).code, Code.FAILED);
-    } finally { cleanup(r); }
+    } finally {
+      cleanup(r);
+    }
     await l.close();
   });
 
@@ -241,9 +311,9 @@ describe("core.link", { timeout: 60_000 }, () => {
     const r = makeRoot();
     startLink(r);
     const l = await connect(r);
-    l.fifo.raw(Uint8Array.from([0x58, 1, 0, 0, 0, 0, 0, 0]));         // not 'T'
+    l.fifo.raw(Uint8Array.from([0x58, 1, 0, 0, 0, 0, 0, 0])); // not 'T'
     await sleep(100);
-    l.fifo.raw(frame(Uint8Array.from([0x12, 0x05, 0x08, 0x07, 0xf2, 0x01, 0x00])));   // Request{id 7, field 30: unknown}
+    l.fifo.raw(frame(Uint8Array.from([0x12, 0x05, 0x08, 0x07, 0xf2, 0x01, 0x00]))); // Request{id 7, field 30: unknown}
     // the unknown request is answered; read it raw
     const got = await l.fifo.recv();
     assert.equal(got[0], 0x54);
@@ -265,30 +335,50 @@ describe("core.link", { timeout: 60_000 }, () => {
     writeFileSync(conf, "colour=amber\nlegacy=1\n");
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
-    const config = async (mod?: string) => Object.fromEntries((await l.getConfig(mod)).mods.map((m) => [m.mod, settings(m.values)]));
+    const config = async (mod?: string) =>
+      Object.fromEntries((await l.getConfig(mod)).mods.map((m) => [m.mod, settings(m.values)]));
     assert.deepEqual(await config("demo"), { demo: { colour: "amber", volume: "100", fast: "0", name: "goggles" } });
     assert.deepEqual(Object.keys(await config()), ["demo", "quick"], "every mod with settings");
     // live keys: no reload; a bad choice and an out-of-range number are corrected
     let set = await l.setConfig("demo", { colour: "purple", volume: "500" }, true);
-    assert.deepEqual({ ...set, values: settings(set.values) }, { values: { colour: "teal", volume: "200" }, reloadNeeded: false, reloading: false });
+    assert.deepEqual(
+      { ...set, values: settings(set.values) },
+      { values: { colour: "teal", volume: "200" }, reloadNeeded: false, reloading: false },
+    );
     assert.equal(readFileSync(conf, "utf8"), "colour=teal\nlegacy=1\nvolume=200\n", "merged, the unknown line kept");
     // a key that is not live: a reload, requested with apply
     set = await l.setConfig("demo", { fast: "true" }, true);
-    assert.deepEqual({ ...set, values: settings(set.values) }, { values: { fast: "1" }, reloadNeeded: true, reloading: true });
+    assert.deepEqual(
+      { ...set, values: settings(set.values) },
+      { values: { fast: "1" }, reloadNeeded: true, reloading: true },
+    );
     assert.ok(existsSync(join(r.run, "reload.req")), "tgd's reload request");
     unlinkSync(join(r.run, "reload.req"));
     set = await l.setConfig("demo", { fast: "1" }, true);
     assert.equal(set.reloadNeeded, false, "the same value again changes nothing");
-    await assert.rejects(l.setConfig("demo", { nope: "1" }, false), (e: LinkError) => e.code === Code.NOT_FOUND && /no setting "nope"/.test(e.message));
+    await assert.rejects(
+      l.setConfig("demo", { nope: "1" }, false),
+      (e: LinkError) => e.code === Code.NOT_FOUND && /no setting "nope"/.test(e.message),
+    );
     await assert.rejects(l.getConfig("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
     await l.reload();
     assert.ok(existsSync(join(r.run, "reload.req")));
     const schema = await l.getSchema("demo");
     assert.equal(schema.name, "Demo");
-    assert.deepEqual(schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
-      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false]]);
+    assert.deepEqual(
+      schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
+      [
+        ["colour", "enum", "teal", true],
+        ["volume", "int", "100", true],
+        ["fast", "bool", "0", false],
+        ["name", "string", "goggles", false],
+      ],
+    );
     assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
-    assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
+    assert.deepEqual(
+      [schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit],
+      [10, 200, 10, "%"],
+    );
     await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
     await l.close();
   });
@@ -298,7 +388,16 @@ describe("core.link", { timeout: 60_000 }, () => {
     startLink(r);
     const l = await connect(r);
     const req = join(r.run, "power.req");
-    l.fifo.raw(frame(ClientMessage.encode({ body: { $case: "request", value: { id: 9, body: { $case: "power", value: { action: PowerAction.UNSPECIFIED } } } } }).finish()));
+    l.fifo.raw(
+      frame(
+        ClientMessage.encode({
+          body: {
+            $case: "request",
+            value: { id: 9, body: { $case: "power", value: { action: PowerAction.UNSPECIFIED } } },
+          },
+        }).finish(),
+      ),
+    );
     const bad = ServerMessage.decode((await l.fifo.recv()).subarray(FRAME_HEADER)).body;
     assert.ok(bad?.$case === "response" && bad.value.id === 9 && bad.value.code === Code.INVALID, "no action");
     assert.ok(!existsSync(req));
@@ -310,7 +409,14 @@ describe("core.link", { timeout: 60_000 }, () => {
     const lock = join(r.run, "session.lock");
     const holder = spawn("sh", ["-c", 'exec 9>"$1" && flock -x 9 && exec sleep 30', "sh", lock], { stdio: "ignore" });
     procs.push(holder);
-    const held = () => { try { execFileSync("flock", ["-xn", lock, "true"]); return false; } catch { return true; } };
+    const held = () => {
+      try {
+        execFileSync("flock", ["-xn", lock, "true"]);
+        return false;
+      } catch {
+        return true;
+      }
+    };
     await until(held, 2000, "the session lock");
     await l.power(false);
     assert.equal(readFileSync(req, "utf8"), "reboot\n");
@@ -338,10 +444,16 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.equal(readFileSync(join(r.dir, "data/tinkerglass/data/demo/empty")).length, 0);
     await l.removeFile(path);
     assert.ok(!existsSync(real));
-    await assert.rejects(l.writeFile("/vendor/tinkerglass/x", new Uint8Array([1])), (e: LinkError) => e.code === Code.DENIED);
+    await assert.rejects(
+      l.writeFile("/vendor/tinkerglass/x", new Uint8Array([1])),
+      (e: LinkError) => e.code === Code.DENIED,
+    );
     await assert.rejects(l.writeFile("/system/etc/x", new Uint8Array([1])), (e: LinkError) => e.code === Code.DENIED);
     await assert.rejects(l.readFile("relative/path"), (e: LinkError) => e.code === Code.INVALID);
-    await assert.rejects(l.writeFile("/data/../vendor/x", new Uint8Array([1])), (e: LinkError) => e.code === Code.INVALID);
+    await assert.rejects(
+      l.writeFile("/data/../vendor/x", new Uint8Array([1])),
+      (e: LinkError) => e.code === Code.INVALID,
+    );
     for (const sneaky of ["//system/etc/x", "/data//x", "//vendor/tinkerglass/x", "/data/x/"])
       await assert.rejects(l.writeFile(sneaky, new Uint8Array([1])), (e: LinkError) => e.code === Code.INVALID, sneaky);
     assert.ok(!existsSync(join(r.dir, "system/etc/x")) && !existsSync(join(r.dir, "vendor/tinkerglass/x")));
@@ -352,7 +464,7 @@ describe("core.link", { timeout: 60_000 }, () => {
   test("the web app's view: tgd's status, the log's last lines across its rotation, memory", async () => {
     const r = makeRoot();
     const tgd = join(r.dir, "fake-tgd");
-    writeFileSync(tgd, "#!/bin/sh\necho 'tgd: noise'\necho '{\"ok\":true,\"installed\":true,\"version\":\"9.9\"}'\n");
+    writeFileSync(tgd, '#!/bin/sh\necho \'tgd: noise\'\necho \'{"ok":true,"installed":true,"version":"9.9"}\'\n');
     execFileSync("chmod", ["755", tgd]);
     const p = spawn(LINK, [r.version], { env: { ...r.env, TG_LINK_TGD: tgd }, stdio: "ignore" });
     procs.push(p);
@@ -362,7 +474,8 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.hello(Role.WEB_APP, "test", 4000);
     const g = new LinkGoggles(l);
     assert.equal((await g.status())?.version, "9.9", "tgd's JSON line, the noise before it skipped");
-    const lines = (n: number, from: number) => Array.from({ length: n }, (_, i) => `line ${from + i} ${"x".repeat(80)}`).join("\n") + "\n";
+    const lines = (n: number, from: number) =>
+      Array.from({ length: n }, (_, i) => `line ${from + i} ${"x".repeat(80)}`).join("\n") + "\n";
     writeFileSync(`${log}.1`, lines(300, 0));
     writeFileSync(log, lines(200, 300));
     const tail = (await g.log(250)).split("\n");

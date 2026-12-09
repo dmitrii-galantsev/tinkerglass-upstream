@@ -10,10 +10,13 @@ test("container detection checks the engine version for podman", { skip: process
   const path = process.env.PATH;
   try {
     const podman = join(dir, "podman");
-    writeFileSync(podman, `#!/bin/sh
+    writeFileSync(
+      podman,
+      `#!/bin/sh
 [ "$1" = version ] && [ "$2" = --format ] && [ "$3" = '{{.Server.Version}}' ] || exit 1
 echo 5.8.8
-`);
+`,
+    );
     chmodSync(podman, 0o755);
     process.env.PATH = dir;
     assert.equal(containerRuntime(), "podman");

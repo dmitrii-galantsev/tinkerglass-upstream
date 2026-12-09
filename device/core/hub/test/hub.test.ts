@@ -24,15 +24,34 @@ const procs: ChildProcess[] = [];
 before(() => {
   buildHostHub(REPO, HUB);
   buildHostTgd(REPO, TGD);
-  execFileSync("cc", ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", join(REPO, "device/sdk"),
-    "-o", CLIENT, join(REPO, "device/core/hub/test/client.c"), "-lm"], { stdio: "inherit" });
+  execFileSync(
+    "cc",
+    [
+      "-O1",
+      "-g",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-std=gnu11",
+      "-I",
+      join(REPO, "device/sdk"),
+      "-o",
+      CLIENT,
+      join(REPO, "device/core/hub/test/client.c"),
+      "-lm",
+    ],
+    { stdio: "inherit" },
+  );
 });
 after(async () => {
   await killAll(procs);
   rmSync(BIN, { recursive: true, force: true });
 });
 
-interface Root { dir: string; env: NodeJS.ProcessEnv }
+interface Root {
+  dir: string;
+  env: NodeJS.ProcessEnv;
+}
 
 function makeRoot(env: NodeJS.ProcessEnv = {}): Root {
   const dir = tmpDir("hub-");
@@ -47,19 +66,24 @@ function makeRoot(env: NodeJS.ProcessEnv = {}): Root {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(f: () => boolean, ms = 6000, what = "condition") {
   const end = Date.now() + ms;
-  while (Date.now() < end) { if (f()) return; await sleep(25); }
+  while (Date.now() < end) {
+    if (f()) return;
+    await sleep(25);
+  }
   throw new Error(`timed out waiting for ${what}`);
 }
 const read = (r: Root, p: string) => (existsSync(join(r.dir, p)) ? readFileSync(join(r.dir, p), "utf8") : "");
-const mcu = (r: Root) => read(r, "mcu").trim();                       // "on" | "off" | ""
+const mcu = (r: Root) => read(r, "mcu").trim(); // "on" | "off" | ""
 const mcuLog = (r: Root) => read(r, "mcu.log").split("\n").filter(Boolean);
 const starts = (r: Root) => mcuLog(r).filter((l) => l.startsWith("start")).length;
 const stops = (r: Root) => mcuLog(r).filter((l) => l.startsWith("stop")).length;
 const marker = (r: Root) => existsSync(join(r.dir, "data/tinkerglass/run/hub/imu_on"));
 const log = (r: Root) => read(r, "data/tinkerglass/log/tinkerglass.log");
-const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
-  if (c.exitCode !== null || c.signalCode !== null) res(c.exitCode); else c.on("exit", (code) => res(code));
-});
+const exited = (c: ChildProcess) =>
+  new Promise<number | null>((res) => {
+    if (c.exitCode !== null || c.signalCode !== null) res(c.exitCode);
+    else c.on("exit", (code) => res(code));
+  });
 
 async function startHub(r: Root): Promise<ChildProcess> {
   const h = spawn(HUB, [], { env: r.env, stdio: "ignore" });
@@ -68,12 +92,17 @@ async function startHub(r: Root): Promise<ChildProcess> {
   return h;
 }
 
-interface Client { p: ChildProcess; out: () => string }
+interface Client {
+  p: ChildProcess;
+  out: () => string;
+}
 function client(r: Root, ...args: string[]): Client {
   const p = spawn(CLIENT, args, { env: r.env, stdio: ["ignore", "pipe", "inherit"] });
   procs.push(p);
   let out = "";
-  p.stdout!.on("data", (d) => { out += d; });
+  p.stdout!.on("data", (d) => {
+    out += d;
+  });
   return { p, out: () => out };
 }
 async function run(r: Root, ...args: string[]): Promise<string> {
@@ -114,13 +143,14 @@ describe("hub: IMU provider", () => {
   test("fan-out: several clients share one stream; refcounted start and stop; a dead client counts as gone", async () => {
     const r = makeRoot();
     const h = await startHub(r);
-    const a = client(r, "a", "hold"), b = client(r, "b", "hold");
+    const a = client(r, "a", "hold"),
+      b = client(r, "b", "hold");
     await until(() => held(a) >= 50 && held(b) >= 50, 6000, "both clients streaming");
     const c = await run(r, "c", "sub", "50");
     assert.match(c, /samples 50 first=\d+ last=\d+ gaps=0/);
     assert.equal(starts(r), 1, "one MCU start for three subscribers");
     assert.equal(mcu(r), "on");
-    a.p.kill("SIGKILL");                                        // dies without unsubscribing
+    a.p.kill("SIGKILL"); // dies without unsubscribing
     await exited(a.p);
     const before = held(b);
     await until(() => held(b) >= before + 50, 3000, "b keeps receiving");
@@ -137,7 +167,7 @@ describe("hub: IMU provider", () => {
     const r = makeRoot();
     const h = await startHub(r);
     const fast = client(r, "fast", "hold");
-    const slow = client(r, "slow", "slow", "1500", "100");    // reads nothing for 1.5 s, then past its backlog
+    const slow = client(r, "slow", "slow", "1500", "100"); // reads nothing for 1.5 s, then past its backlog
     await sleep(200);
     const t0 = Date.now();
     const other = await run(r, "other", "sub", "100");
@@ -180,7 +210,7 @@ describe("hub: IMU provider", () => {
     assert.equal(l[0].split(" ")[0], "start");
     assert.equal(l[1].split(" ")[0], "stop", "stop before the new start");
     assert.notEqual(l[1].split(" ")[1], l[0].split(" ")[1], "sent by the stopper, not the dead helper");
-    await until(() => mcu(r) === "on", 3000, "MCU on after the restart");   // the state file follows the start line
+    await until(() => mcu(r) === "on", 3000, "MCU on after the restart"); // the state file follows the start line
     await until(() => /event -6/.test(a.out()), 3000, "TG_HUB_E_FAILED event");
     const n = held(a);
     await until(() => held(a) >= n + 50, 4000, "streaming again");
@@ -196,7 +226,7 @@ describe("hub: IMU provider", () => {
     const a = client(r, "a", "hold");
     await until(() => held(a) >= 50, 6000, "streaming");
     const helper = Number(mcuLog(r)[0].split(" ")[1]);
-    process.kill(helper, "SIGSTOP");                            // it can't react to its parent's death
+    process.kill(helper, "SIGSTOP"); // it can't react to its parent's death
     h.kill("SIGKILL");
     await exited(h);
     process.kill(helper, "SIGKILL");
@@ -336,8 +366,14 @@ describe("hub under tgd", () => {
       writeFileSync(join(st, "files", path), data);
       lines.push(`file ${path} ${mode} ${label} ${sha(data)} ${data.length}`);
     }
-    lines.push("preload lib/loader.so", "preload core/display.so", "mod core.display 1.0.0 core", "mod core.hub 1.0.0 core",
-      "dir display", "dir hub");
+    lines.push(
+      "preload lib/loader.so",
+      "preload core/display.so",
+      "mod core.display 1.0.0 core",
+      "mod core.hub 1.0.0 core",
+      "dir display",
+      "dir hub",
+    );
     writeFileSync(join(st, "index"), lines.join("\n") + "\n");
     const env = { ...fakeEnv(dir), TG_RUN_ROOT: join(dir, "data/tinkerglass/run") };
     const c = spawnSync(TGD, ["commit", "/data/tinkerglass/stage"], { env, encoding: "utf8" });
@@ -353,11 +389,14 @@ describe("hub under tgd", () => {
     const a = client(r, "a", "hold");
     await until(() => held(a) >= 50, 6000, "streaming");
     const hubPid = Number(read(r, "data/tinkerglass/run/hub/hub.lock").trim());
-    process.kill(hubPid, "SIGKILL");                            // a hub crash
+    process.kill(hubPid, "SIGKILL"); // a hub crash
     await until(() => mcu(r) === "off", 3000, "the helper stopped the MCU");
     assert.equal(await exited(a.p), 1);
-    await until(() => /hub killed by signal 9/.test(log(r)) && /hub started/.test(log(r).split("hub killed")[1] ?? ""),
-      6000, "restart");
+    await until(
+      () => /hub killed by signal 9/.test(log(r)) && /hub started/.test(log(r).split("hub killed")[1] ?? ""),
+      6000,
+      "restart",
+    );
     await until(() => existsSync(join(r.dir, "data/tinkerglass/run/hub/hub.sock")), 6000, "socket again");
     const b = client(r, "b", "hold");
     await until(() => held(b) >= 50, 6000, "streaming from the new hub");

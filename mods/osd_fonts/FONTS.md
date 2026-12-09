@@ -6,12 +6,12 @@ order, and cut into separate text and symbol layers), the `.ofa` atlases of the 
 text by `gen_ofa.py` (rasterised or rescaled to the cap heights of the four stock OSD faces and
 stored as 8-bit coverage). The mod's own code is AGPL-3.0-or-later; the art keeps its licence.
 
-| Files | Source | Licence |
-|---|---|---|
-| `text-inav.dpf`, `icons-inav.dpf` | INAV's digital OSD set, `resources/osd/digital/default/36x54` in [inav-configurator][inav] | GPL-3.0, `LICENSE-GPL3.txt` |
-| `goggles-inav.ofa` | INAV's digital OSD set, `resources/osd/digital/default/24x36` in [inav-configurator][inav] | GPL-3.0, `LICENSE-GPL3.txt` |
-| `text-{betaflight,clarity,default,bold,digital,large,vision}.dpf`, `icons-betaflight.dpf` | `resources/osd/1/*.mcm` in [betaflight-configurator][bf] | GPL-3.0, `LICENSE-GPL3.txt` |
-| `text-atkinson.dpf`, `goggles-atkinson.ofa` | Atkinson Hyperlegible 1.006, Copyright 2020 Braille Institute of America, Inc. | SIL OFL 1.1, `OFL.txt` |
+| Files                                                                                     | Source                                                                                     | Licence                     |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------- |
+| `text-inav.dpf`, `icons-inav.dpf`                                                         | INAV's digital OSD set, `resources/osd/digital/default/36x54` in [inav-configurator][inav] | GPL-3.0, `LICENSE-GPL3.txt` |
+| `goggles-inav.ofa`                                                                        | INAV's digital OSD set, `resources/osd/digital/default/24x36` in [inav-configurator][inav] | GPL-3.0, `LICENSE-GPL3.txt` |
+| `text-{betaflight,clarity,default,bold,digital,large,vision}.dpf`, `icons-betaflight.dpf` | `resources/osd/1/*.mcm` in [betaflight-configurator][bf]                                   | GPL-3.0, `LICENSE-GPL3.txt` |
+| `text-atkinson.dpf`, `goggles-atkinson.ofa`                                               | Atkinson Hyperlegible 1.006, Copyright 2020 Braille Institute of America, Inc.             | SIL OFL 1.1, `OFL.txt`      |
 
 Neither configurator names an author for its individual fonts; the licence is the repository's.
 

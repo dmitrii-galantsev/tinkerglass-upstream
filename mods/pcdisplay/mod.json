@@ -10,7 +10,9 @@
   "license": "AGPL-3.0-or-later",
   "links": {
     "source": "https://github.com/tinkerglass-org/tinkerglass/tree/main/mods/pcdisplay",
-    "companions": [{ "label": "eyepiece-pc (PC app)", "url": "https://github.com/tinkerglass-org/eyepiece-pc/releases" }]
+    "companions": [
+      { "label": "eyepiece-pc (PC app)", "url": "https://github.com/tinkerglass-org/eyepiece-pc/releases" }
+    ]
   },
   "platforms": { "zv902": "1.0.1600" },
   "requires": { "core.display": "^1.0.0", "core.hub": "^1.0.0" },
@@ -18,16 +20,26 @@
   "default": true,
   "capabilities": ["video plane", "hides the UI while streaming", "grabs the buttons", "head tracking"],
   "build": {
-    "protos": [{
-      "proto": "eyepiece-rpc.proto",
-      "options": "bridge/nanopb.options",
-      "out": "bridge/gen",
-      "generated": ["eyepiece-rpc.pb.h", "eyepiece-rpc.pb.c"]
-    }],
+    "protos": [
+      {
+        "proto": "eyepiece-rpc.proto",
+        "options": "bridge/nanopb.options",
+        "out": "bridge/gen",
+        "generated": ["eyepiece-rpc.pb.h", "eyepiece-rpc.pb.c"]
+      }
+    ],
     "bins": {
       "pcdisplay_bridge": {
-        "src": ["bridge/pcdisplay_bridge.c", "bridge/wire.c", "bridge/hwdec.c", "bridge/dispout.c",
-                "bridge/yuv2bgra.c", "bridge/usb_bulk.c", "bridge/headtrack.c", "bridge/gen/eyepiece-rpc.pb.c"],
+        "src": [
+          "bridge/pcdisplay_bridge.c",
+          "bridge/wire.c",
+          "bridge/hwdec.c",
+          "bridge/dispout.c",
+          "bridge/yuv2bgra.c",
+          "bridge/usb_bulk.c",
+          "bridge/headtrack.c",
+          "bridge/gen/eyepiece-rpc.pb.c"
+        ],
         "include": ["bridge/gen"],
         "use": ["nanopb"],
         "libs": ["dl", "m"]
@@ -36,8 +48,14 @@
   },
   "assets": ["assets/icon.rgba"],
   "menu": [
-    { "label": "PC Display", "subtitle": "Use the goggles as a PC monitor", "icon": "assets/icon.rgba",
-      "run": "pcdisplay_bridge", "args": ["-b"], "priority": 200 }
+    {
+      "label": "PC Display",
+      "subtitle": "Use the goggles as a PC monitor",
+      "icon": "assets/icon.rgba",
+      "run": "pcdisplay_bridge",
+      "args": ["-b"],
+      "priority": 200
+    }
   ],
   "home": { "order": 30, "glyph": "display", "idle": "Idle", "hint": "connect over USB" },
   "web": { "panel": "web/Panel.svelte" }

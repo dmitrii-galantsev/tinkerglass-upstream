@@ -17,5 +17,5 @@
   "workers_dev": false,
   "preview_urls": false,
   // required by `wrangler preview`
-  "previews": {}
+  "previews": {},
 }

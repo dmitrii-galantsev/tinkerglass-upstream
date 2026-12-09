@@ -28,9 +28,11 @@ async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
     connection = await d.connect();
   } catch (e) {
     if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-      throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-        "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n" +
-        "- another tab or window with this app");
+      throw new Error(
+        "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+          "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n" +
+          "- another tab or window with this app",
+      );
     throw e;
   }
   const transport = await AdbDaemonTransport.authenticate({
@@ -62,7 +64,12 @@ export class WebAdbDevice implements Device {
     if (!d && pick) d = await manager().requestDevice({ filters });
     if (!d) throw new Error("no goggles in ADB mode");
     const dev = new WebAdbDevice(await open(d), d.serial, d.raw);
-    try { await connected(dev); } catch (e) { await dev.close(); throw e; }
+    try {
+      await connected(dev);
+    } catch (e) {
+      await dev.close();
+      throw e;
+    }
     return dev;
   }
 
@@ -75,7 +82,12 @@ export class WebAdbDevice implements Device {
     try {
       await sync.write({
         filename: path,
-        file: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(data); c.close(); } }),
+        file: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(data);
+            c.close();
+          },
+        }),
         permission: mode,
       });
     } finally {
@@ -95,7 +107,10 @@ export class WebAdbDevice implements Device {
       }
       const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
       let o = 0;
-      for (const p of parts) { out.set(p, o); o += p.length; }
+      for (const p of parts) {
+        out.set(p, o);
+        o += p.length;
+      }
       return out;
     } finally {
       await sync.dispose();
@@ -108,14 +123,20 @@ export class WebAdbDevice implements Device {
    *  One at a time: a second caller (the health poll, a refresh) waits for the running one
    *  instead of closing the transport it is setting up. */
   reconnect(): Promise<void> {
-    return this.reconnecting ??= this.reopen().finally(() => { this.reconnecting = undefined; });
+    return (this.reconnecting ??= this.reopen().finally(() => {
+      this.reconnecting = undefined;
+    }));
   }
 
   private async reopen(): Promise<void> {
     // a new connection's SELinux mode is not known until connected() finished
     this.permissive = false;
     this.firmware = undefined;
-    try { await this.adb.close(); } catch { /* already gone */ }
+    try {
+      await this.adb.close();
+    } catch {
+      /* already gone */
+    }
     let last: unknown = new Error("the goggles did not come back over USB");
     for (let i = 0; i < 10; i++) {
       const d = await grantedAdbDevice();
@@ -123,10 +144,20 @@ export class WebAdbDevice implements Device {
         try {
           this.adb = await open(d);
           this.usb = d.raw;
-        } catch (e) { last = e; await sleep(1000); continue; /* still settling */ }
+        } catch (e) {
+          last = e;
+          await sleep(1000);
+          continue; /* still settling */
+        }
         // a half-set-up connection would pass later status reads and never be set up again:
         // close it and set up a new one (adbd may still be settling)
-        try { await connected(this); return; } catch (e) { last = e; await this.close(); }
+        try {
+          await connected(this);
+          return;
+        } catch (e) {
+          last = e;
+          await this.close();
+        }
       }
       await sleep(1000);
     }
@@ -134,6 +165,10 @@ export class WebAdbDevice implements Device {
   }
 
   async close(): Promise<void> {
-    try { await this.adb.close(); } catch { /* ignore */ }
+    try {
+      await this.adb.close();
+    } catch {
+      /* ignore */
+    }
   }
 }

@@ -28,11 +28,19 @@ export interface LegacyInstall {
 }
 
 const LEFTOVERS = [
-  "/data/.natartos_bootcount", "/data/.natartos_status", "/data/.natartos_disabled",
-  "/data/local/tmp/natartos*", "/data/local/tmp/fb_*", "/data/local/tmp/screencap.*",
-  "/data/local/tmp/open_log.txt", "/data/local/tmp/debug_script_*", "/data/local/tmp/dm_noverity",
+  "/data/.natartos_bootcount",
+  "/data/.natartos_status",
+  "/data/.natartos_disabled",
+  "/data/local/tmp/natartos*",
+  "/data/local/tmp/fb_*",
+  "/data/local/tmp/screencap.*",
+  "/data/local/tmp/open_log.txt",
+  "/data/local/tmp/debug_script_*",
+  "/data/local/tmp/dm_noverity",
   // natartos-era PC streaming (eyepiece_bridge, pushed by eyepiece-pc): binary, lock, log, DHCP files
-  "/data/local/tmp/eyepiece", "/data/local/tmp/eyepiece.lock", "/data/local/tmp/eyepiece.log*",
+  "/data/local/tmp/eyepiece",
+  "/data/local/tmp/eyepiece.lock",
+  "/data/local/tmp/eyepiece.log*",
 ].join(" ");
 
 const ROOT = device.paths.legacy_natartos;
@@ -43,13 +51,16 @@ const EACH_INJECT = (action: string) =>
 export async function detectLegacy(dev: Device): Promise<LegacyInstall> {
   const r = await dev.sh(
     `[ -d ${shq(ROOT)} ] && echo dir; ` +
-    `grep -o '"natartos_version"[^,]*' ${shq(`${ROOT}/manifest.json`)} 2>/dev/null; ` +
-    EACH_INJECT("echo running") + "; " +
-    `for f in ${LEFTOVERS}; do [ -e "$f" ] && echo leftover && break; done; true`,
+      `grep -o '"natartos_version"[^,]*' ${shq(`${ROOT}/manifest.json`)} 2>/dev/null; ` +
+      EACH_INJECT("echo running") +
+      "; " +
+      `for f in ${LEFTOVERS}; do [ -e "$f" ] && echo leftover && break; done; true`,
   );
   const v = r.out.match(/"natartos_version"\s*:\s*"([^"]*)"/);
   return {
-    present: /\bdir\b/.test(r.out), running: /\brunning\b/.test(r.out), version: v ? v[1] : null,
+    present: /\bdir\b/.test(r.out),
+    running: /\brunning\b/.test(r.out),
+    version: v ? v[1] : null,
     leftovers: /\bleftover\b/.test(r.out),
   };
 }
@@ -58,9 +69,11 @@ export async function removeLegacy(dev: Device, log: (s: string) => void): Promi
   const before = await detectLegacy(dev);
   if (before.running) {
     log("stopping natartos…");
-    await dev.sh(`${EACH_INJECT("kill -9 $p")}; ` +
-      "kill $(pidof doom_goggles fb_receiver eyepiece_bridge 2>/dev/null) 2>/dev/null; " +
-      "stop dji_glasses; sleep 1; start dji_glasses; true");
+    await dev.sh(
+      `${EACH_INJECT("kill -9 $p")}; ` +
+        "kill $(pidof doom_goggles fb_receiver eyepiece_bridge 2>/dev/null) 2>/dev/null; " +
+        "stop dji_glasses; sleep 1; start dji_glasses; true",
+    );
   }
   if (before.present) await removeVendorDir(dev, before, log);
   if (before.leftovers) {
@@ -78,7 +91,8 @@ async function removeVendorDir(dev: Device, before: LegacyInstall, log: (s: stri
     await dev.sh("mount -o remount,ro /vendor");
   }
   const ro = await dev.sh("grep ' /vendor ' /proc/mounts");
-  if (!/\sro[,\s]/.test(ro.out)) throw new Error("/vendor is NOT read-only after removing natartos; power-cycle the goggles");
+  if (!/\sro[,\s]/.test(ro.out))
+    throw new Error("/vendor is NOT read-only after removing natartos; power-cycle the goggles");
   if ((await detectLegacy(dev)).present) throw new Error(`${ROOT} is still there`);
   log("natartos removed; /vendor is read-only");
 }

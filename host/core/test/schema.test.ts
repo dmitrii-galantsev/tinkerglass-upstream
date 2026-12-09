@@ -17,8 +17,14 @@ import { validateModSchema, validateReleaseSchema } from "../src/schema.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const manifest = {
-  schema: 3, id: "example", name: "Example", version: "1.0.0", summary: "Example",
-  sdk: "^1.0.0", platforms: { zv902: "*" }, build: { preload: { src: ["main.c"] } },
+  schema: 3,
+  id: "example",
+  name: "Example",
+  version: "1.0.0",
+  summary: "Example",
+  sdk: "^1.0.0",
+  platforms: { zv902: "*" },
+  build: { preload: { src: ["main.c"] } },
 };
 
 test("standalone validators match the schemas and contain no dynamic evaluation", () => {
@@ -47,14 +53,27 @@ test("schema rejects malformed manifest fields while preserving semantic checks"
   const invalidUrl = { ...manifest, authors: [{ name: "A", website: "https://example.org:invalid" }] };
   assert.equal(validateMod(invalidUrl), true);
   assert.throws(() => validateManifest(invalidUrl), /author website/);
-  const badDefault = { ...manifest, config: { choice: { type: "enum", label: "Choice", default: "c", options: ["a", "b"] } } };
+  const badDefault = {
+    ...manifest,
+    config: { choice: { type: "enum", label: "Choice", default: "c", options: ["a", "b"] } },
+  };
   assert.equal(validateMod(badDefault), true);
   assert.throws(() => validateManifest(badDefault), /default not in options/);
-  const longLabel = { ...manifest, config: { enabled: { type: "bool", label: "\u{1f600}".repeat(31), default: true } } };
+  const longLabel = {
+    ...manifest,
+    config: { enabled: { type: "bool", label: "\u{1f600}".repeat(31), default: true } },
+  };
   assert.equal(validateMod(longLabel), true);
   assert.throws(() => validateManifest(longLabel), /bad label/);
-  const legacy = { schema: 2, id: "legacy", name: "Legacy", version: "old", summary: "s",
-    build: { preload: { src: [] } }, conflicts: ["old-name"] };
+  const legacy = {
+    schema: 2,
+    id: "legacy",
+    name: "Legacy",
+    version: "old",
+    summary: "s",
+    build: { preload: { src: [] } },
+    conflicts: ["old-name"],
+  };
   assert.throws(() => validateManifest(legacy), /\/conflicts\/0/);
 });
 
@@ -66,15 +85,26 @@ test("build discovery and bundle reader reject schema-invalid manifests", async 
     writeFileSync(join(dir, "mods/example/mod.json"), JSON.stringify(invalid));
     assert.throws(() => discoverMods(dir), /mods\/example\/mod\.json.*\/build\/preload\/src/);
     for (const json of [false, true]) {
-      const args = [join(root, "host/cli/src/main.ts"), "dev", "proto-mod",
-        `--dir=${join(dir, "mods/example")}`, ...(json ? ["--json"] : [])];
+      const args = [
+        join(root, "host/cli/src/main.ts"),
+        "dev",
+        "proto-mod",
+        `--dir=${join(dir, "mods/example")}`,
+        ...(json ? ["--json"] : []),
+      ];
       const cli = spawnSync(process.execPath, args, { encoding: "utf8" });
       assert.equal(cli.status, 1, cli.stderr);
       const message = json ? JSON.parse(cli.stdout).error : cli.stdout;
       assert.match(message, /example.*\/build\/preload\/src.*must be array/);
     }
-    const bundle = { schema: BUNDLE_SCHEMA, name: "tinkerglass", sdk: device.sdk, version: "1",
-      runtime: { files: [] }, mods: [{ manifest: invalid, files: [] }] };
+    const bundle = {
+      schema: BUNDLE_SCHEMA,
+      name: "tinkerglass",
+      sdk: device.sdk,
+      version: "1",
+      runtime: { files: [] },
+      mods: [{ manifest: invalid, files: [] }],
+    };
     const zip = zipSync({ "bundle.json": strToU8(JSON.stringify(bundle)) });
     await assert.rejects(readBundle(zip, "local"), /bundle mod example.*\/build\/preload\/src/);
   } finally {
@@ -85,12 +115,21 @@ test("build discovery and bundle reader reject schema-invalid manifests", async 
 async function releaseFixture() {
   const data = strToU8("library");
   const panelData = strToU8("panel");
-  const file = { path: "mods/example/example.so", size: data.length, sha256: await sha256Hex(data),
-    mode: "0644" as const, label: "lib" as const };
+  const file = {
+    path: "mods/example/example.so",
+    size: data.length,
+    sha256: await sha256Hex(data),
+    mode: "0644" as const,
+    label: "lib" as const,
+  };
   const panelFile = { path: "index.html", size: panelData.length, sha256: await sha256Hex(panelData) };
-  const meta: ModReleaseMeta = { schema: 1, sdk: device.sdk,
+  const meta: ModReleaseMeta = {
+    schema: 1,
+    sdk: device.sdk,
     manifest: validateManifest({ ...manifest, web: { panel: "web/Panel.svelte" } }),
-    files: [file], panel: { entry: "index.html", files: [panelFile] } };
+    files: [file],
+    panel: { entry: "index.html", files: [panelFile] },
+  };
   return { meta, files: new Map([[file.path, data]]), panel: new Map([[panelFile.path, panelData]]) };
 }
 
@@ -102,12 +141,17 @@ test("release schema and semantic archive checks both apply", async () => {
   assert.doesNotThrow(() => validateReleaseSchema(meta));
   assert.equal(result.meta.manifest.id, "example");
   assert.equal(result.panel.size, 1);
-  for (const invalid of [{ ...meta, schema: 2 }, { ...meta, schema: undefined }]) {
+  for (const invalid of [
+    { ...meta, schema: 2 },
+    { ...meta, schema: undefined },
+  ]) {
     const zip = zipSync({ "release.json": strToU8(JSON.stringify(invalid)) });
     await assert.rejects(readModRelease(zip), /release\.json:.*schema/);
   }
-  const invalidManifest = { ...meta, manifest: { ...manifest, web: { panel: "web/Panel.svelte" },
-    build: { preload: { src: 1 } } } };
+  const invalidManifest = {
+    ...meta,
+    manifest: { ...manifest, web: { panel: "web/Panel.svelte" }, build: { preload: { src: 1 } } },
+  };
   assert.equal(validateRelease(invalidManifest), false);
   const malformed = zipSync({ "release.json": strToU8(JSON.stringify(invalidManifest)) });
   await assert.rejects(readModRelease(malformed), /release\.json.*\/manifest\/build\/preload\/src/);

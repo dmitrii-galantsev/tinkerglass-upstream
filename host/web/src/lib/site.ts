@@ -14,7 +14,8 @@ export const PREVIEW_TITLE: string | undefined = import.meta.env.VITE_TG_PR_TITL
 /** this site's source repository (CI sets it) */
 export const SOURCE_URL: string | undefined = import.meta.env.VITE_TG_REPO || undefined;
 /** the pull request a preview was built from */
-export const PREVIEW_URL: string | undefined = PREVIEW_PR && SOURCE_URL ? `${SOURCE_URL}/pull/${PREVIEW_PR}` : undefined;
+export const PREVIEW_URL: string | undefined =
+  PREVIEW_PR && SOURCE_URL ? `${SOURCE_URL}/pull/${PREVIEW_PR}` : undefined;
 
 /** the mod bundle, relative to the base path (copied into static/ by `tg web` and CI) */
 export const BUNDLE_PATH = "bundle/tinkerglass.zip";

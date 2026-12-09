@@ -42,8 +42,16 @@ export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error:
 
 export async function tgd(dev: Device, args: string, bin = TGD): Promise<TgdResult> {
   const r = await dev.sh(`${bin} ${args} 2>&1`);
-  const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
-  if (!line) return { ok: false, error: `tgd ${args.split(" ")[0]}: no answer (${r.out.trim().slice(-200) || `exit ${r.code}`})` };
+  const line = r.out
+    .trim()
+    .split("\n")
+    .filter((l) => l.startsWith("{"))
+    .pop();
+  if (!line)
+    return {
+      ok: false,
+      error: `tgd ${args.split(" ")[0]}: no answer (${r.out.trim().slice(-200) || `exit ${r.code}`})`,
+    };
   try {
     return JSON.parse(line) as TgdResult;
   } catch {
@@ -62,7 +70,11 @@ export async function status(dev: Device): Promise<TgdStatus | null> {
   // one round trip: whether tgd is there, and its status
   const r = await dev.sh(`if [ -x ${shq(TGD)} ]; then ${TGD} status 2>&1; else echo ${NO_TGD}; fi`);
   if (r.out.includes(NO_TGD)) return null;
-  const line = r.out.trim().split("\n").filter((l) => l.startsWith("{")).pop();
+  const line = r.out
+    .trim()
+    .split("\n")
+    .filter((l) => l.startsWith("{"))
+    .pop();
   if (!line) throw new Error(`tgd status: no answer (${r.out.trim().slice(-200) || `exit ${r.code}`})`);
   const j = JSON.parse(line) as TgdResult;
   if (!j.ok) throw new Error(j.error);

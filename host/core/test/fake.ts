@@ -20,7 +20,9 @@ export class FakeGoggles implements Device {
   declare firmware?: Device["firmware"];
   declare permissive?: Device["permissive"];
   readonly root: string;
-  constructor(root: string) { this.root = root; }
+  constructor(root: string) {
+    this.root = root;
+  }
 
   /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
   map(cmd: string): string {
@@ -47,7 +49,9 @@ export class FakeGoggles implements Device {
     // the running tgd is the host build: report what the goggles would, the installed tgd
     if (/^sha256sum \/proc\/\d+\/exe/.test(cmd)) {
       const f = `${this.root}/vendor/tinkerglass/current/bin/tgd`;
-      return existsSync(f) ? { out: `${createHash("sha256").update(readFileSync(f)).digest("hex")}  /proc/x/exe\n`, code: 0 } : { out: "", code: 1 };
+      return existsSync(f)
+        ? { out: `${createHash("sha256").update(readFileSync(f)).digest("hex")}  /proc/x/exe\n`, code: 0 }
+        : { out: "", code: 1 };
     }
     // /vendor remounts (natartos removal) are simulated; tgd has its own (TG_HOST)
     if (/^mount -o remount,r[ow] \/vendor$/.test(cmd)) return { out: "", code: 0 };

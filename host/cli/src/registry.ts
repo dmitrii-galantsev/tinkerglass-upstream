@@ -35,7 +35,8 @@ export const DEV = "dev ";
 export function alias(old: string, name: string) {
   const c = commands[name];
   commands[old] = {
-    ...c, hidden: true,
+    ...c,
+    hidden: true,
     run: (a, out) => {
       if (!a.json) process.stderr.write(`(tg ${old} is now tg ${name})\n`);
       return c.run(a, out);

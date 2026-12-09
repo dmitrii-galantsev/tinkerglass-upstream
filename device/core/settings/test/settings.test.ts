@@ -2,7 +2,20 @@
 // from $TG_UI_KEYS; device paths live under a temporary $TG_ROOT.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -21,12 +34,40 @@ const BIN = join(TMP, "tinkerglass_settings");
 
 before(() => {
   const common = [
-    "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
-    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-DTG_HOST",
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Wno-unused-parameter",
+    "-Wno-format-truncation",
+    "-std=gnu11",
+    "-I",
+    join(REPO, "device/sdk"),
+    "-I",
+    join(REPO, "device/runtime/common"),
+    "-I",
+    join(REPO, "device/lib/ui"),
   ];
-  for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
-    execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
-      join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+  for (const [bin, src] of [
+    [BIN, "settings.c"],
+    [join(TMP, "refresh"), "test/refresh_driver.c"],
+    [join(TMP, "render"), "test/render_driver.c"],
+  ]) {
+    execFileSync(
+      "cc",
+      [
+        ...common,
+        "-o",
+        bin,
+        join(REPO, "device/core/settings", src),
+        join(REPO, "device/lib/ui/ui.c"),
+        join(REPO, "device/lib/ui/draw.c"),
+        join(REPO, "device/runtime/common/tgc.c"),
+        "-lm",
+        "-lpthread",
+      ],
+      { stdio: "inherit" },
+    );
   }
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -34,20 +75,48 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/background/mod.json"), "utf8")));
 // a mod with a normal setting (needs a reload) and a live one: background 3.x's two choices
 const background = validateManifest({
-  schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
+  schema: 2,
+  id: "background",
+  name: "Background",
+  version: "3",
+  summary: "s",
+  build: { preload: { src: ["b.c"] } },
   config: {
-    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Aurora", "Stars", "Contours", "My picture", "DJI picture"] },
-    screensaver: { type: "enum", label: "Screensaver", default: "DJI pictures", options: ["DJI pictures", "Background", "My picture"], live: true },
+    picture: {
+      type: "enum",
+      label: "Background",
+      default: "tinkerglass",
+      options: ["tinkerglass", "Aurora", "Stars", "Contours", "My picture", "DJI picture"],
+    },
+    screensaver: {
+      type: "enum",
+      label: "Screensaver",
+      default: "DJI pictures",
+      options: ["DJI pictures", "Background", "My picture"],
+      live: true,
+    },
   },
 });
 // a mod whose setting is live (it notices changes itself)
 const tones = validateManifest({
-  schema: 2, id: "tones", name: "Tones", version: "1", summary: "s", build: { preload: { src: ["t.c"] } },
+  schema: 2,
+  id: "tones",
+  name: "Tones",
+  version: "1",
+  summary: "s",
+  build: { preload: { src: ["t.c"] } },
   config: { tone: { type: "enum", label: "Tone", default: "Soft", options: ["Soft", "Bright", "Off"], live: true } },
 });
 const level = validateManifest({
-  schema: 2, id: "level", name: "Level", version: "1", summary: "s", build: { preload: { src: ["l.c"] } },
-  config: { volume: { type: "int", label: "Volume", default: 100, min: 10, max: 200, step: 10, unit: "%", live: true } },
+  schema: 2,
+  id: "level",
+  name: "Level",
+  version: "1",
+  summary: "s",
+  build: { preload: { src: ["l.c"] } },
+  config: {
+    volume: { type: "int", label: "Volume", default: 100, min: 10, max: 200, step: 10, unit: "%", live: true },
+  },
 });
 const bundle = (...ms: Manifest[]) => ms.map((manifest) => ({ manifest, files: [] }) as BundleMod);
 
@@ -66,9 +135,16 @@ const remember = (r: string) => join(r, "data/tinkerglass/run/settings.remember"
 function run(r: string, keys: string, dump?: string, keepFocus = false, text?: string) {
   if (!keepFocus) rmSync(remember(r), { force: true });
   const p = spawnSync(BIN, [], {
-    env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
-      ...(dump ? { TG_UI_DUMP: dump } : {}), ...(text ? { TG_UI_TEXT: text } : {}) },
-    encoding: "utf8", timeout: 20000,
+    env: {
+      ...process.env,
+      TG_ROOT: r,
+      TG_UI_KEYS: keys,
+      TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+      ...(dump ? { TG_UI_DUMP: dump } : {}),
+      ...(text ? { TG_UI_TEXT: text } : {}),
+    },
+    encoding: "utf8",
+    timeout: 20000,
   });
   assert.equal(p.status, 0, p.stderr);
 }
@@ -76,29 +152,44 @@ function run(r: string, keys: string, dump?: string, keepFocus = false, text?: s
 const conf = (r: string, id = "background") => readFileSync(join(r, `data/tinkerglass/config/${id}.conf`), "utf8");
 const reload = (r: string) => existsSync(join(r, "data/tinkerglass/run/reload.req"));
 // The console opens on the rail at Home; Down picks a category, OK enters it.
-const RAIL = "DOWN,DOWN,OK";        // Home -> Mod settings
+const RAIL = "DOWN,DOWN,OK"; // Home -> Mod settings
 const SYSTEM = "DOWN,DOWN,DOWN,DOWN,OK"; // Home -> System
 
 test("schema lines come from mod.json config (strings too, for the readers; the screen skips them)", () => {
   const named = validateManifest({
-    schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },
+    schema: 2,
+    id: "named",
+    name: "Named",
+    version: "1",
+    summary: "s",
+    build: { preload: { src: ["n.c"] } },
     config: { name: { type: "string", label: "Your name", default: "goggles" } },
   });
-  assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
-  assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
+  assert.equal(
+    settingsText(bundle(named)),
+    "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n",
+  );
+  assert.equal(
+    settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "live\tbackground\tpicture\n");
-  assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
+      "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
+      "live\tbackground\tpicture\n",
+  );
+  assert.equal(
+    settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
-    "live\tbackground\tscreensaver\n");
+      "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
+      "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
+      "live\tbackground\tscreensaver\n",
+  );
 });
 
 test("the Settings list shows each mod's current values, not how many settings it has", () => {
   const rows = of(last(root(), RAIL), K.SUBMENU);
-  assert.deepEqual(rows.map((i) => [i.label, i.value]), [["Background", ""]]);
+  assert.deepEqual(
+    rows.map((i) => [i.label, i.value]),
+    [["Background", ""]],
+  );
   assert.match(rows[0].detail, /^Background /);
 });
 
@@ -107,7 +198,11 @@ test("Left/Right stage choices, Back applies in one press, other lines kept, rel
   const dir = mkdtempSync(join(TMP, "frames-"));
   // Background: picture=Aurora, screensaver=Background, Back applies and leaves
   run(r, `${RAIL},OK,RIGHT,DOWN,RIGHT,BACK,BACK`, join(dir, "f-%02d.ppm"));
-  assert.equal(conf(r), "enabled=1\nlegacy=x\nscreensaver=Background\npicture=Aurora\n", "the live one at once, the other on Back");
+  assert.equal(
+    conf(r),
+    "enabled=1\nlegacy=x\nscreensaver=Background\npicture=Aurora\n",
+    "the live one at once, the other on Back",
+  );
   assert.ok(reload(r));
   assert.ok(readdirSync(dir).length >= 6, "a frame per screen");
 });
@@ -149,9 +244,14 @@ test("the note goes when its time is up, without a key; page, selection and valu
   assert.equal(conf(r), "picture=Aurora\n");
   assert.ok(notePixels(join(dir, "f-09.ppm")) > 1000, "the note after Apply");
   assert.equal(notePixels(join(dir, "f-10.ppm")), 0, "gone after the timeout");
-  const before = readFileSync(join(dir, "f-09.ppm")), after = readFileSync(join(dir, "f-10.ppm"));
-  const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
-  assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
+  const before = readFileSync(join(dir, "f-09.ppm")),
+    after = readFileSync(join(dir, "f-10.ppm"));
+  const off = before.length - 1920 * 1080 * 3,
+    row = 1920 * 3;
+  assert.ok(
+    before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)),
+    "the same page below the title line",
+  );
 });
 
 test("an Apply that cannot be saved shows Not applied in red", () => {
@@ -175,10 +275,15 @@ test("a long title ends before the note and inside the pane", () => {
   const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
   const noted = pixels(join(dir, "f-09.ppm"));
   let pill = 1554;
-  for (let x = 900; x < 1554; x++) if (noted(x, 168).join() === "95,212,196") { pill = x; break; }
+  for (let x = 900; x < 1554; x++)
+    if (noted(x, 168).join() === "95,212,196") {
+      pill = x;
+      break;
+    }
   assert.ok(pill < 1500, "the note is there");
   for (let y = 128; y < 206; y++)
-    for (let x = pill - 20; x < pill; x++) assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
+    for (let x = pill - 20; x < pill; x++)
+      assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
   const plain = pixels(join(dir, "f-10.ppm"));
   for (let y = 128; y < 206; y++)
     for (let x = 1554; x < 1920; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the pane`);
@@ -192,8 +297,21 @@ test("leaving without a change writes nothing and requests no reload", () => {
 });
 
 const many = validateManifest({
-  schema: 2, id: "many", name: "Many", version: "1", summary: "s", build: { preload: { src: ["m.c"] } },
-  config: { pick: { type: "enum", label: "Pick", default: "one", options: ["one", "two", "three", "four", "five", "six", "seven", "eight"], live: true } },
+  schema: 2,
+  id: "many",
+  name: "Many",
+  version: "1",
+  summary: "s",
+  build: { preload: { src: ["m.c"] } },
+  config: {
+    pick: {
+      type: "enum",
+      label: "Pick",
+      default: "one",
+      options: ["one", "two", "three", "four", "five", "six", "seven", "eight"],
+      live: true,
+    },
+  },
 });
 
 test("a long choice list stops at its ends and Back cancels", () => {
@@ -218,8 +336,10 @@ test("the popup goes to core.display, which also answers screenshots", () => {
 });
 
 test("a live setting is marked in the schema and saved without a reload", () => {
-  assert.equal(settingsText(bundle(tones)),
-    "tinkerglass-settings\t1\nmod\ttones\tTones\nenum\ttones\ttone\tSoft\tTone\tSoft|Bright|Off\nlive\ttones\ttone\n");
+  assert.equal(
+    settingsText(bundle(tones)),
+    "tinkerglass-settings\t1\nmod\ttones\tTones\nenum\ttones\ttone\tSoft\tTone\tSoft|Bright|Off\nlive\ttones\ttone\n",
+  );
   const r = root(undefined, bundle(background, tones));
   // Background is first in the list; Down reaches Tones, Right steps the tone twice
   run(r, `${RAIL},DOWN,OK,RIGHT,RIGHT,BACK,BACK`);
@@ -243,8 +363,10 @@ test("a live and a normal change together still reload on leaving", () => {
 });
 
 test("a number is a slider: unit in the schema, left/right change it in place, stops at the ends", () => {
-  assert.equal(settingsText(bundle(level)),
-    "tinkerglass-settings\t1\nmod\tlevel\tLevel\nint\tlevel\tvolume\t100\tVolume\t10|200|10|%\nlive\tlevel\tvolume\n");
+  assert.equal(
+    settingsText(bundle(level)),
+    "tinkerglass-settings\t1\nmod\tlevel\tLevel\nint\tlevel\tvolume\t100\tVolume\t10|200|10|%\nlive\tlevel\tvolume\n",
+  );
   const r = root(undefined, bundle(level));
   run(r, `${RAIL},OK,RIGHT,RIGHT,RIGHT,BACK,BACK`);
   assert.equal(conf(r, "level"), "volume=130\n");
@@ -262,7 +384,12 @@ test("Back applies an unsaved change in one press", () => {
 });
 
 const duo = validateManifest({
-  schema: 2, id: "duo", name: "Duo", version: "1", summary: "s", build: { preload: { src: ["d.c"] } },
+  schema: 2,
+  id: "duo",
+  name: "Duo",
+  version: "1",
+  summary: "s",
+  build: { preload: { src: ["d.c"] } },
   config: { side: { type: "enum", label: "Side", default: "Left", options: ["Left", "Right"], live: true } },
 });
 
@@ -277,12 +404,15 @@ test("two options are a choice: left/right steps it, OK also steps forward", () 
 
 test("System: every action says what it does, and every row is red", () => {
   const r = root();
-  assert.deepEqual(last(r, SYSTEM).items.map((i) => i.label),
-    ["Reboot goggles", "Stop Tinkerglass until reboot", "Turn off Tinkerglass permanently"]);
+  assert.deepEqual(
+    last(r, SYSTEM).items.map((i) => i.label),
+    ["Reboot goggles", "Stop Tinkerglass until reboot", "Turn off Tinkerglass permanently"],
+  );
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
   // row 0 has the focus; rows 1 and 2 are the ones that were not red
-  for (const y of [327, 433]) assert.ok(count(lastFrame(dir, "f-"), 700, y, 1500, y + 96, [0xff, 0x6b, 0x6b]) > 50, `row at ${y}`);
+  for (const y of [327, 433])
+    assert.ok(count(lastFrame(dir, "f-"), 700, y, 1500, y + 96, [0xff, 0x6b, 0x6b]) > 50, `row at ${y}`);
 });
 
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
@@ -297,20 +427,24 @@ test("Stop asks first: Back keeps the mods running, OK stops them", () => {
 
 test("Turn off reports what it could not do: the console stays to retry a failed stop", () => {
   const tg = (r: string, p: string) => join(r, "data/tinkerglass", p);
-  const OFF = `${SYSTEM},DOWN,DOWN,OK,LEFT,OK`;   // the danger dialog's focus starts on Cancel
+  const OFF = `${SYSTEM},DOWN,DOWN,OK,LEFT,OK`; // the danger dialog's focus starts on Cancel
   const r = root();
   mkdirSync(tg(r, "state"));
-  mkdirSync(tg(r, "run/stop.req"));   // a directory where the request goes: the write fails
+  mkdirSync(tg(r, "run/stop.req")); // a directory where the request goes: the write fails
   const s = screens(r, `${OFF},BACK,BACK`);
   assert.ok(existsSync(tg(r, "state/disabled")), "off at power-on");
   assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Off at power-on, not stopped"]);
-  assert.deepEqual([s.at(-1)!.title, s.at(-1)!.content], ["System", false], "still open: the first Back went to the rail");
+  assert.deepEqual(
+    [s.at(-1)!.title, s.at(-1)!.content],
+    ["System", false],
+    "still open: the first Back went to the rail",
+  );
   rmSync(tg(r, "run/stop.req"), { recursive: true });
   const again = screens(r, `${OFF},BACK,BACK`);
   assert.ok(existsSync(tg(r, "run/stop.req")), "the retry stops the mods");
   assert.ok(again.at(-1)!.content, "and closes the console: the Backs after it are never read");
 
-  const r2 = root();                   // no state directory: the marker cannot be written
+  const r2 = root(); // no state directory: the marker cannot be written
   run(r2, `${OFF},BACK,BACK`);
   assert.ok(existsSync(tg(r2, "run/stop.req")) && !existsSync(tg(r2, "state/disabled")));
   assert.match(readFileSync(tg(r2, "log/tinkerglass.log"), "utf8"), /cannot write .*state\/disabled/);
@@ -319,22 +453,70 @@ test("Turn off reports what it could not do: the console stays to retry a failed
 // mods as their mod.json would declare them: a program with a switch and a status card, PC Display, and a
 // mod that has neither menu entries nor settings, on Home only by its declaration
 const streamMod = validateManifest({
-  schema: 2, id: "stream", name: "Stream", version: "1", summary: "s", build: { bins: { stream_bridge: { src: ["b.c"] } } },
-  menu: [{ label: "Stream", subtitle: "Share the view", run: "stream_bridge", args: ["toggle"], priority: 250, kind: "toggle", state: "stream/bridge.pid" },
-    { label: "Stop Stream", run: "stream_bridge", args: ["stop"], priority: 251, kind: "hidden" }],
+  schema: 2,
+  id: "stream",
+  name: "Stream",
+  version: "1",
+  summary: "s",
+  build: { bins: { stream_bridge: { src: ["b.c"] } } },
+  menu: [
+    {
+      label: "Stream",
+      subtitle: "Share the view",
+      run: "stream_bridge",
+      args: ["toggle"],
+      priority: 250,
+      kind: "toggle",
+      state: "stream/bridge.pid",
+    },
+    { label: "Stop Stream", run: "stream_bridge", args: ["stop"], priority: 251, kind: "hidden" },
+  ],
   config: { mbit: { type: "int", label: "Bitrate", default: 4, min: 2, max: 20, step: 1, unit: "Mbit/s", live: true } },
-  home: { order: 20, glyph: "cast", idle: "Off", hint: "Switch it on in Apps", card: true, footer: "Stream",
-    pills: ["cast"], logs: [{ label: "Bridge", file: "bridge.log" }] },
+  home: {
+    order: 20,
+    glyph: "cast",
+    idle: "Off",
+    hint: "Switch it on in Apps",
+    card: true,
+    footer: "Stream",
+    pills: ["cast"],
+    logs: [{ label: "Bridge", file: "bridge.log" }],
+  },
 });
 const pcMod = validateManifest({
-  schema: 2, id: "pcdisplay", name: "PC Display", version: "1", summary: "s", build: { bins: { pcdisplay_bridge: { src: ["p.c"] } } },
-  menu: [{ label: "PC Display", subtitle: "The goggles as a PC screen", run: "pcdisplay_bridge", args: ["-b"], priority: 200 }],
+  schema: 2,
+  id: "pcdisplay",
+  name: "PC Display",
+  version: "1",
+  summary: "s",
+  build: { bins: { pcdisplay_bridge: { src: ["p.c"] } } },
+  menu: [
+    {
+      label: "PC Display",
+      subtitle: "The goggles as a PC screen",
+      run: "pcdisplay_bridge",
+      args: ["-b"],
+      priority: 200,
+    },
+  ],
   home: { order: 30, glyph: "display", idle: "Idle", hint: "connect over USB" },
 });
 const radar = validateManifest({
-  schema: 2, id: "radar", name: "Radar", version: "1", summary: "s", build: { bins: { radar: { src: ["r.c"] } } },
-  home: { order: 5, glyph: "devices", idle: "Asleep", hint: "no drones seen", card: true, footer: "Radar",
-    logs: [{ label: "Radar", file: "radar.log" }] },
+  schema: 2,
+  id: "radar",
+  name: "Radar",
+  version: "1",
+  summary: "s",
+  build: { bins: { radar: { src: ["r.c"] } } },
+  home: {
+    order: 5,
+    glyph: "devices",
+    idle: "Asleep",
+    hint: "no drones seen",
+    card: true,
+    footer: "Radar",
+    logs: [{ label: "Radar", file: "radar.log" }],
+  },
 });
 const MODS = [streamMod, pcMod, background];
 
@@ -347,19 +529,51 @@ function withMenu(...mods: Manifest[]) {
 }
 const menuDir = (r: string) => join(r, "data/tinkerglass/run/menu");
 /** core.menu's requests (device/sdk/tg_request.h), their lines in name order */
-const launched = (r: string) => readdirSync(menuDir(r)).filter((f) => f.startsWith("launch-")).sort()
-  .map((f) => readFileSync(join(menuDir(r), f), "utf8")).join("");
+const launched = (r: string) =>
+  readdirSync(menuDir(r))
+    .filter((f) => f.startsWith("launch-"))
+    .sort()
+    .map((f) => readFileSync(join(menuDir(r), f), "utf8"))
+    .join("");
 const runDir = (r: string, id: string) => {
   const d = join(r, "data/tinkerglass/run", id);
   mkdirSync(d, { recursive: true });
   return d;
 };
-const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
+const status = (r: string, id: string, ...lines: string[]) =>
+  writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
-const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
-interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; level: number; sel: boolean }
-interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
+const K = {
+  SUBMENU: 0,
+  TOGGLE: 1,
+  HEADER: 5,
+  HERO: 7,
+  LIVE: 8,
+  ROW: 9,
+  ALERT: 10,
+  NOTE: 11,
+  FILTER: 12,
+  BAR: 13,
+  LOG: 14,
+} as const;
+interface Item {
+  kind: number;
+  label: string;
+  value: string;
+  detail: string;
+  tag: string;
+  dot: string;
+  level: number;
+  sel: boolean;
+}
+interface Screen {
+  title: string;
+  note: string;
+  content: boolean;
+  live: { label: string; value: string; dot: string }[];
+  items: Item[];
+}
 function screens(r: string, keys: string, remember = false): Screen[] {
   const file = join(mkdtempSync(join(TMP, "text-")), "screens.txt");
   run(r, keys, undefined, remember, file);
@@ -369,7 +583,18 @@ function screens(r: string, keys: string, remember = false): Screen[] {
     if (f[0] === "screen") out.push({ title: f[1], note: f[2], content: f[3] === "1", live: [], items: [] });
     else if (f[0] === "live") out.at(-1)!.live.push({ label: f[1], value: f[2], dot: f[3] });
     else if (f[0] === "item")
-      out.at(-1)!.items.push({ kind: +f[1], label: f[2], value: f[3], detail: f[4], tag: f[5], dot: f[6], level: +f[8], sel: f[9] === "*" });
+      out
+        .at(-1)!
+        .items.push({
+          kind: +f[1],
+          label: f[2],
+          value: f[3],
+          detail: f[4],
+          tag: f[5],
+          dot: f[6],
+          level: +f[8],
+          sel: f[9] === "*",
+        });
   }
   return out;
 }
@@ -379,10 +604,16 @@ const DOT = { GREY: "ff6b7b7e", GREEN: "ff3ec46d", AMBER: "ffffb020", RED: "ffe5
 const APPS = "DOWN,OK";
 
 test("home lines come from mod.json home: cards, footer, pills, logs", () => {
-  assert.equal(settingsText(bundle(radar)),
+  assert.equal(
+    settingsText(bundle(radar)),
     "tinkerglass-settings\t1\nmod\tradar\tRadar\nhome\tradar\t5\tdevices\tstatus\tRadar\tAsleep\tno drones seen\n" +
-    "card\tradar\nfooter\tradar\tRadar\nlog\tradar\tRadar\tradar.log\n");
-  assert.match(settingsText(bundle(streamMod)), /^home\tstream\t20\tcast\tstatus\tStream\tOff\tSwitch it on in Apps$/m, "the label is the first visible entry's");
+      "card\tradar\nfooter\tradar\tRadar\nlog\tradar\tRadar\tradar.log\n",
+  );
+  assert.match(
+    settingsText(bundle(streamMod)),
+    /^home\tstream\t20\tcast\tstatus\tStream\tOff\tSwitch it on in Apps$/m,
+    "the label is the first visible entry's",
+  );
   assert.match(settingsText(bundle(streamMod)), /^pills\tstream\tcast$/m);
   const bad = (home: object) => () => validateManifest({ ...radar, home });
   assert.throws(bad({ glyph: "rocket" }), /glyph "rocket" is not one of/);
@@ -394,32 +625,72 @@ test("home lines come from mod.json home: cards, footer, pills, logs", () => {
 test("Home shows only what the mods declare, read-only: cards, status rows in order, the LIVE footer", () => {
   const r = withMenu();
   const s = last(r, "BACK");
-  assert.deepEqual(of(s, K.HERO).map((i) => [i.label, i.value, i.detail]), [["Stream", "Off", "Switch it on in Apps"]]);
-  assert.deepEqual(of(s, K.LIVE).map((i) => [i.label, i.value, i.dot]), [
-    ["Stream", "Off  ·  Switch it on in Apps", DOT.GREY], ["PC Display", "Idle  ·  connect over USB", DOT.GREY]],
-    "Background declares no home: no row");
-  assert.deepEqual(s.live.map((l) => [l.label, l.value, l.dot]), [["Stream", "Off", DOT.GREY]]);
-  assert.ok(s.items.every((i) => !i.sel), "nothing on Home takes the keys");
+  assert.deepEqual(
+    of(s, K.HERO).map((i) => [i.label, i.value, i.detail]),
+    [["Stream", "Off", "Switch it on in Apps"]],
+  );
+  assert.deepEqual(
+    of(s, K.LIVE).map((i) => [i.label, i.value, i.dot]),
+    [
+      ["Stream", "Off  ·  Switch it on in Apps", DOT.GREY],
+      ["PC Display", "Idle  ·  connect over USB", DOT.GREY],
+    ],
+    "Background declares no home: no row",
+  );
+  assert.deepEqual(
+    s.live.map((l) => [l.label, l.value, l.dot]),
+    [["Stream", "Off", DOT.GREY]],
+  );
+  assert.ok(
+    s.items.every((i) => !i.sel),
+    "nothing on Home takes the keys",
+  );
   run(r, "RIGHT,OK,RIGHT,LEFT,BACK,BACK");
   assert.equal(launched(r), "", "no key on Home starts anything");
 });
 
 test("a live status fills the card, the row, the footer and the devices; a dead writer is idle again", () => {
   const r = withMenu();
-  status(r, "stream", `pid=${process.pid}`, "tone=green", "value=2 watching", "detail=50 fps", "short=2 watching", "tag=LAN",
-    "glyph=cast", "device=192.168.1.20\tphone", "viewer=192.168.1.20\t50 fps", "viewer=192.168.1.30\t50 fps");
+  status(
+    r,
+    "stream",
+    `pid=${process.pid}`,
+    "tone=green",
+    "value=2 watching",
+    "detail=50 fps",
+    "short=2 watching",
+    "tag=LAN",
+    "glyph=cast",
+    "device=192.168.1.20\tphone",
+    "viewer=192.168.1.20\t50 fps",
+    "viewer=192.168.1.30\t50 fps",
+  );
   const s = last(r, "BACK");
   const [card] = of(s, K.HERO);
   assert.deepEqual([card.value, card.detail, card.tag, card.dot], ["2 watching", "50 fps", "LAN", DOT.GREEN]);
   assert.equal(of(s, K.LIVE)[0].value, "2 watching  ·  50 fps");
-  assert.deepEqual(s.live.map((l) => [l.value, l.dot]), [["2 watching", DOT.GREEN]]);
-  assert.ok(of(s, K.HEADER).some((h) => h.label === "DEVICES & VIEWERS  ·  1 device  ·  2 watching"), "one address, merged");
-  assert.deepEqual(of(s, K.ROW).map((i) => [i.label, i.value, i.tag, i.dot]),
-    [["192.168.1.20", "phone", "50 fps", DOT.GREEN], ["192.168.1.30", "a PC or phone", "50 fps", DOT.GREEN]]);
+  assert.deepEqual(
+    s.live.map((l) => [l.value, l.dot]),
+    [["2 watching", DOT.GREEN]],
+  );
+  assert.ok(
+    of(s, K.HEADER).some((h) => h.label === "DEVICES & VIEWERS  ·  1 device  ·  2 watching"),
+    "one address, merged",
+  );
+  assert.deepEqual(
+    of(s, K.ROW).map((i) => [i.label, i.value, i.tag, i.dot]),
+    [
+      ["192.168.1.20", "phone", "50 fps", DOT.GREEN],
+      ["192.168.1.30", "a PC or phone", "50 fps", DOT.GREEN],
+    ],
+  );
   status(r, "stream", "pid=999999999", "tone=green", "value=2 watching");
   const gone = last(r, "BACK");
   assert.deepEqual([of(gone, K.HERO)[0].value, of(gone, K.HERO)[0].dot], ["Off", DOT.GREY]);
-  assert.ok(!of(gone, K.HEADER).some((h) => h.label.startsWith("DEVICES")), "no devices section while nothing is connected");
+  assert.ok(
+    !of(gone, K.HEADER).some((h) => h.label.startsWith("DEVICES")),
+    "no devices section while nothing is connected",
+  );
 });
 
 test("a mod gets a row, a card, a footer line, devices and a Logs source only by declaring them", () => {
@@ -432,25 +703,47 @@ test("a mod gets a row, a card, a footer line, devices and a Logs source only by
   const s = last(r, "BACK");
   assert.deepEqual([of(s, K.HERO)[0].value, of(s, K.HERO)[0].dot], ["3 drones", DOT.BLUE]);
   assert.deepEqual(s.live[0], { label: "Radar", value: "3 seen", dot: DOT.BLUE });
-  assert.deepEqual(of(s, K.ROW).map((i) => [i.label, i.value]), [["10.0.0.7", "mavic"]]);
-  assert.deepEqual(of(s, K.ALERT).map((i) => i.label), ["cannot reach the receiver"], "its log feeds RECENT ERRORS");
+  assert.deepEqual(
+    of(s, K.ROW).map((i) => [i.label, i.value]),
+    [["10.0.0.7", "mavic"]],
+  );
+  assert.deepEqual(
+    of(s, K.ALERT).map((i) => i.label),
+    ["cannot reach the receiver"],
+    "its log feeds RECENT ERRORS",
+  );
   const logs = last(r, "DOWN,DOWN,DOWN,OK,OK,DOWN,OK,RIGHT,OK,UP,OK");
-  assert.deepEqual(of(logs, K.FILTER).map((i) => i.label), ["Radar", "All levels"], "the source list holds All logs, Radar, Bridge");
-  assert.deepEqual(of(logs, K.LOG).map((i) => [i.label, i.value]), [["sweep done", ""], ["cannot reach the receiver", ""]],
-    "newest first, its number prefix dropped");
+  assert.deepEqual(
+    of(logs, K.FILTER).map((i) => i.label),
+    ["Radar", "All levels"],
+    "the source list holds All logs, Radar, Bridge",
+  );
+  assert.deepEqual(
+    of(logs, K.LOG).map((i) => [i.label, i.value]),
+    [
+      ["sweep done", ""],
+      ["cannot reach the receiver", ""],
+    ],
+    "newest first, its number prefix dropped",
+  );
 });
 
 test("a FIFO where a mod's status, log or toggle state goes blocks nothing: it is not read", () => {
   const r = withMenu(radar, ...MODS);
-  for (const f of [join(runDir(r, "radar"), "status"), join(runDir(r, "radar"), "radar.log"), join(runDir(r, "stream"), "bridge.pid")])
+  for (const f of [
+    join(runDir(r, "radar"), "status"),
+    join(runDir(r, "radar"), "radar.log"),
+    join(runDir(r, "stream"), "bridge.pid"),
+  ])
     execFileSync("mkfifo", [f]);
-  const s = last(r, `${APPS},BACK,BACK`);   // the console would hang on the first open
+  const s = last(r, `${APPS},BACK,BACK`); // the console would hang on the first open
   assert.equal(of(s, K.TOGGLE)[0].value, "0");
   assert.equal(of(last(r, "BACK"), K.LIVE)[0].value, "Asleep  ·  no drones seen");
 });
 
 test("Home keeps four status rows and counts the rest", () => {
-  const extra = (id: string, order: number) => validateManifest({ ...radar, id, name: id, home: { order, glyph: "fault" } });
+  const extra = (id: string, order: number) =>
+    validateManifest({ ...radar, id, name: id, home: { order, glyph: "fault" } });
   const s = last(withMenu(radar, streamMod, pcMod, extra("aa", 40), extra("bb", 50)), "BACK");
   assert.equal(of(s, K.LIVE).length, 4);
   assert.equal(of(s, K.NOTE)[0].label, "1 more mod");
@@ -465,10 +758,18 @@ test("Apps: a toggle is a switch that asks core.menu to run it; an app opens and
   }
   const r = withMenu();
   const apps = last(r, `${APPS},BACK,BACK`);
-  assert.deepEqual(apps.items.filter((i) => i.kind !== K.HEADER).map((i) => i.label), ["PC Display", "Stream"], "a hidden entry is not listed");
+  assert.deepEqual(
+    apps.items.filter((i) => i.kind !== K.HEADER).map((i) => i.label),
+    ["PC Display", "Stream"],
+    "a hidden entry is not listed",
+  );
   assert.equal(of(apps, K.TOGGLE)[0].value, "0");
   writeFileSync(join(runDir(r, "stream"), "bridge.pid"), `${process.pid}\n`);
-  assert.equal(of(last(r, `${APPS},BACK,BACK`), K.TOGGLE)[0].value, "1", "on while the program in its state file lives");
+  assert.equal(
+    of(last(r, `${APPS},BACK,BACK`), K.TOGGLE)[0].value,
+    "1",
+    "on while the program in its state file lives",
+  );
   run(r, `${APPS},OK`);
   assert.equal(launched(r), "pcdisplay.0\n");
 });
@@ -476,25 +777,46 @@ test("Apps: a toggle is a switch that asks core.menu to run it; an app opens and
 test("Apps lists as many entries as core.menu holds: none is left without a launch path", () => {
   const n = device.limits.menu_entries;
   const many = validateManifest({
-    schema: 2, id: "many", name: "Many", version: "1", summary: "s", build: { bins: { app: { src: ["a.c"] } } },
+    schema: 2,
+    id: "many",
+    name: "Many",
+    version: "1",
+    summary: "s",
+    build: { bins: { app: { src: ["a.c"] } } },
     menu: Array.from({ length: n }, (_, i) => ({ label: `App ${i}`, run: "app" })),
   });
   const r = withMenu(many);
   assert.equal(of(last(r, `${APPS},BACK,BACK`), K.SUBMENU).length, n);
-  run(r, `${APPS},${Array(n - 1).fill("DOWN").join(",")},OK`);
+  run(
+    r,
+    `${APPS},${Array(n - 1)
+      .fill("DOWN")
+      .join(",")},OK`,
+  );
   assert.equal(launched(r), `many.${n - 1}\n`);
 });
 
 test("requests never replace each other: two actions, two requests", () => {
   const tools = validateManifest({
-    schema: 2, id: "tools", name: "Tools", version: "1", summary: "s", build: { bins: { tool: { src: ["t.c"] } } },
-    menu: [{ label: "Sync", run: "tool", kind: "action" }, { label: "Clean", run: "tool", kind: "action" }],
+    schema: 2,
+    id: "tools",
+    name: "Tools",
+    version: "1",
+    summary: "s",
+    build: { bins: { tool: { src: ["t.c"] } } },
+    menu: [
+      { label: "Sync", run: "tool", kind: "action" },
+      { label: "Clean", run: "tool", kind: "action" },
+    ],
   });
   const r = withMenu(tools);
   const s = screens(r, `${APPS},OK,DOWN,OK,BACK,BACK`);
   assert.equal(launched(r), "tools.0\ntools.1\n");
   assert.deepEqual(s.map((x) => x.note).filter(Boolean), []);
-  assert.ok(readdirSync(menuDir(r)).every((f) => f.startsWith("launch-settings-")), "nothing half-written left");
+  assert.ok(
+    readdirSync(menuDir(r)).every((f) => f.startsWith("launch-settings-")),
+    "nothing half-written left",
+  );
 });
 
 test("an app whose request cannot be written keeps the console open, to try again", () => {
@@ -502,7 +824,11 @@ test("an app whose request cannot be written keeps the console open, to try agai
   rmSync(menuDir(r), { recursive: true });
   const s = screens(r, `${APPS},OK,BACK,BACK`);
   assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Not started"]);
-  assert.deepEqual([s.at(-1)!.title, s.at(-1)!.content], ["Apps", false], "still open: the first Back went to the rail");
+  assert.deepEqual(
+    [s.at(-1)!.title, s.at(-1)!.content],
+    ["Apps", false],
+    "still open: the first Back went to the rail",
+  );
   mkdirSync(menuDir(r));
   run(r, `${APPS},OK`);
   assert.equal(launched(r), "pcdisplay.0\n", "OK again starts it");
@@ -513,7 +839,7 @@ const APPLIED_APPS = "DOWN,DOWN,OK,DOWN,OK,RIGHT,BACK,BACK,UP,OK";
 
 test("after a change that needs a reload, what Apps starts goes to the next UI, with the reload", () => {
   const r = withMenu();
-  const s = screens(r, `${APPLIED_APPS},DOWN,OK,UP,OK`);   // Stream's switch, then PC Display
+  const s = screens(r, `${APPLIED_APPS},DOWN,OK,UP,OK`); // Stream's switch, then PC Display
   assert.equal(conf(r), "picture=Aurora\n");
   assert.equal(of(s.at(-1)!, K.TOGGLE)[0].detail, "After applying", "the switch says when");
   const runRoot = join(r, "data/tinkerglass/run");
@@ -531,33 +857,51 @@ test("a running toggle switched off with a reload pending is switched off at onc
   assert.deepEqual([of(s.at(-1)!, K.TOGGLE)[0].value, of(s.at(-1)!, K.TOGGLE)[0].detail], ["0", "Stopping…"]);
   const runRoot = join(r, "data/tinkerglass/run");
   assert.ok(existsSync(join(runRoot, "reload.req")));
-  assert.deepEqual(readdirSync(runRoot).filter((f) => f.includes("launch.after-")), [], "nothing for the next UI to switch on again");
+  assert.deepEqual(
+    readdirSync(runRoot).filter((f) => f.includes("launch.after-")),
+    [],
+    "nothing for the next UI to switch on again",
+  );
   assert.equal(launched(r), "stream.0\n", "its program, now, to stop it");
 });
 
 test("a reload that cannot be prepared keeps the console open and hands nothing on", () => {
   const r = withMenu();
   const runRoot = join(r, "data/tinkerglass/run");
-  mkdirSync(join(runRoot, ".reload.req"));   // a directory where the request is prepared: the write fails
+  mkdirSync(join(runRoot, ".reload.req")); // a directory where the request is prepared: the write fails
   const s = screens(r, `${APPLIED_APPS},OK,BACK,BACK`);
-  assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Applied", "Not applied", "Not applied"], "for the app, then for Back on the rail");
+  assert.deepEqual(
+    s.map((x) => x.note).filter(Boolean),
+    ["Applied", "Not applied", "Not applied"],
+    "for the app, then for Back on the rail",
+  );
   assert.ok(!existsSync(join(runRoot, "reload.req")));
-  assert.deepEqual(readdirSync(runRoot).filter((f) => f.includes("launch.after-")), [], "nothing for the next UI either");
+  assert.deepEqual(
+    readdirSync(runRoot).filter((f) => f.includes("launch.after-")),
+    [],
+    "nothing for the next UI either",
+  );
 });
 
 test("a reload that cannot be requested at closing withdraws the apps handed on with it", () => {
   const r = withMenu();
   const runRoot = join(r, "data/tinkerglass/run");
-  mkdirSync(join(runRoot, "reload.req", "x"), { recursive: true });   // a non-empty directory: the rename fails
+  mkdirSync(join(runRoot, "reload.req", "x"), { recursive: true }); // a non-empty directory: the rename fails
   run(r, `${APPLIED_APPS},DOWN,OK`);
-  assert.deepEqual(readdirSync(runRoot).filter((f) => f.includes("launch.after-") || f === ".reload.req"), [],
-    "no request left for a later, unrelated reload");
+  assert.deepEqual(
+    readdirSync(runRoot).filter((f) => f.includes("launch.after-") || f === ".reload.req"),
+    [],
+    "no request left for a later, unrelated reload",
+  );
 });
 
 test("keys: the rail and the content stop at their ends; Right or OK enters, Left or Back leaves, Back on the rail closes", () => {
   const r = withMenu();
-  assert.deepEqual(screens(r, "UP,DOWN,DOWN,DOWN,DOWN,DOWN,BACK").map((s) => s.title),
-    ["Home", "Home", "Apps", "Settings", "Logs", "System", "System"], "no wrap at either end");
+  assert.deepEqual(
+    screens(r, "UP,DOWN,DOWN,DOWN,DOWN,DOWN,BACK").map((s) => s.title),
+    ["Home", "Home", "Apps", "Settings", "Logs", "System", "System"],
+    "no wrap at either end",
+  );
   assert.equal(last(r, `${APPS},LEFT,DOWN,BACK`).title, "Settings", "Left returns to the rail");
   assert.equal(last(r, `${APPS},BACK,DOWN,BACK`).title, "Settings", "Back in the content returns to the rail");
   const s = last(r, `${APPS},UP,UP`);
@@ -569,14 +913,37 @@ test("keys: the rail and the content stop at their ends; Right or OK enters, Lef
 
 test("a page with nothing to select is not entered: Home without errors, an empty Apps", () => {
   const r = withMenu();
-  assert.deepEqual(screens(r, "OK,RIGHT,DOWN").map((s) => [s.title, s.content]),
-    [["Home", false], ["Home", false], ["Home", false], ["Apps", false]], "OK and Right do nothing on Home");
+  assert.deepEqual(
+    screens(r, "OK,RIGHT,DOWN").map((s) => [s.title, s.content]),
+    [
+      ["Home", false],
+      ["Home", false],
+      ["Home", false],
+      ["Apps", false],
+    ],
+    "OK and Right do nothing on Home",
+  );
   const none = withMenu(background);
-  assert.deepEqual(screens(none, "DOWN,OK").map((s) => [s.title, s.content]), [["Home", false], ["Apps", false], ["Apps", false]], "an empty Apps stays on the rail");
+  assert.deepEqual(
+    screens(none, "DOWN,OK").map((s) => [s.title, s.content]),
+    [
+      ["Home", false],
+      ["Apps", false],
+      ["Apps", false],
+    ],
+    "an empty Apps stays on the rail",
+  );
   const log = join(r, "data/tinkerglass/log/tinkerglass.log");
   writeFileSync(log, "2026-12-06T05:30:02.000Z E menu[9] broke\n");
-  assert.deepEqual(screens(r, "OK,BACK").map((s) => [s.title, s.content]),
-    [["Home", false], ["Home", true], ["Home", false]], "with an error to open Home is entered");
+  assert.deepEqual(
+    screens(r, "OK,BACK").map((s) => [s.title, s.content]),
+    [
+      ["Home", false],
+      ["Home", true],
+      ["Home", false],
+    ],
+    "with an error to open Home is entered",
+  );
 });
 
 test("a live setting is saved as it changes, before the page is left", () => {
@@ -596,7 +963,9 @@ function count(ppm: string, x0: number, y0: number, x1: number, y1: number, rgb:
   return n;
 }
 const lastFrame = (dir: string, prefix: string) => {
-  const names = readdirSync(dir).filter((f) => f.startsWith(prefix)).sort();
+  const names = readdirSync(dir)
+    .filter((f) => f.startsWith(prefix))
+    .sort();
   return join(dir, names[names.length - 1]);
 };
 
@@ -605,10 +974,12 @@ test("the rail's mark is the SVG's: two lenses, the front one with a dot, a teal
   run(root(), "", join(dir, "f-%02d.ppm"));
   const at = pixels(lastFrame(dir, "f-"));
   assert.deepEqual(at(405, 132), [0x5f, 0xd4, 0xc4], "the dot sits in the front lens's centre");
-  const [, topG] = at(394, 122), [, , lowB] = at(416, 143);
+  const [, topG] = at(394, 122),
+    [, , lowB] = at(416, 143);
   assert.ok(topG >= 0xc8, "the ring starts teal at its top left");
   assert.ok(lowB >= 0xe0, "and ends blue at its bottom right");
-  const [, backG] = at(437, 132), [, frontG] = at(391, 132);
+  const [, backG] = at(437, 132),
+    [, frontG] = at(391, 132);
   assert.ok(backG > 0x40 && backG < frontG - 40, "the back ring is the same colour at 45 %");
 });
 
@@ -634,12 +1005,21 @@ test("Logs: warnings and errors by default, each level in its own colour", () =>
   const r = withMenu();
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), APP_LOG);
   const s = last(r, LOGS);
-  assert.deepEqual(of(s, K.FILTER).map((i) => i.label), ["All logs", "Warnings + errors", "All mods"]);
-  assert.deepEqual(of(s, K.LOG).filter((i) => i.value.startsWith("05:30")).map((i) => i.label), ["menu: third line", "stream: second line"]);
+  assert.deepEqual(
+    of(s, K.FILTER).map((i) => i.label),
+    ["All logs", "Warnings + errors", "All mods"],
+  );
+  assert.deepEqual(
+    of(s, K.LOG)
+      .filter((i) => i.value.startsWith("05:30"))
+      .map((i) => i.label),
+    ["menu: third line", "stream: second line"],
+  );
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${LOGS},BACK,BACK`, join(dir, "logs-%02d.ppm"));
   const frame = lastFrame(dir, "logs-");
-  const RED = [0xff, 0x6b, 0x6b], AMBER = [0xff, 0xb0, 0x20];
+  const RED = [0xff, 0x6b, 0x6b],
+    AMBER = [0xff, 0xb0, 0x20];
   assert.ok(count(frame, 700, 300, 1560, 900, RED) > 50, "the error's badge is red");
   assert.ok(count(frame, 700, 300, 1560, 900, AMBER) > 50, "the warning's badge is amber");
 });
@@ -649,18 +1029,43 @@ test("Logs filters: level steps, the mod filter lists the components, sources sw
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), APP_LOG);
   writeFileSync(join(runDir(r, "stream"), "bridge.log"), "1700000000 listening on 47800\n");
   const all = last(r, `${LOGS},RIGHT,OK,UP,OK`);
-  assert.deepEqual(of(all, K.FILTER).map((i) => i.label), ["All logs", "All levels", "All mods"]);
-  assert.deepEqual(of(all, K.LOG).filter((i) => i.value.startsWith("05:30")).map((i) => [i.label, i.value]),
-    [["menu: third line", "05:30:02"], ["stream: second line", "05:30:01"], ["stream: first line", "05:30:00"]], "newest first");
-  assert.deepEqual(of(last(r, `${LOGS},RIGHT,OK,DOWN,OK`), K.LOG).map((i) => i.label), ["menu: third line"], "Errors only");
+  assert.deepEqual(
+    of(all, K.FILTER).map((i) => i.label),
+    ["All logs", "All levels", "All mods"],
+  );
+  assert.deepEqual(
+    of(all, K.LOG)
+      .filter((i) => i.value.startsWith("05:30"))
+      .map((i) => [i.label, i.value]),
+    [
+      ["menu: third line", "05:30:02"],
+      ["stream: second line", "05:30:01"],
+      ["stream: first line", "05:30:00"],
+    ],
+    "newest first",
+  );
+  assert.deepEqual(
+    of(last(r, `${LOGS},RIGHT,OK,DOWN,OK`), K.LOG).map((i) => i.label),
+    ["menu: third line"],
+    "Errors only",
+  );
   // the mod dropdown lists the components seen, stream first; its lines lose the prefix
   const mod = last(r, `${LOGS},RIGHT,RIGHT,OK,DOWN,OK`);
   assert.equal(of(mod, K.FILTER)[2].label, "stream");
-  assert.deepEqual(of(mod, K.LOG).map((i) => i.label), ["second line"]);
+  assert.deepEqual(
+    of(mod, K.LOG).map((i) => i.label),
+    ["second line"],
+  );
   // the source dropdown: All logs, then each mod's own log, its number prefix dropped, no mod filter
   const own = last(r, `${LOGS},OK,DOWN,OK,RIGHT,OK,UP,OK`);
-  assert.deepEqual(of(own, K.FILTER).map((i) => i.label), ["Bridge", "All levels"]);
-  assert.deepEqual(of(own, K.LOG).map((i) => i.label), ["listening on 47800"]);
+  assert.deepEqual(
+    of(own, K.FILTER).map((i) => i.label),
+    ["Bridge", "All levels"],
+  );
+  assert.deepEqual(
+    of(own, K.LOG).map((i) => i.label),
+    ["listening on 47800"],
+  );
   const away = last(r, `${LOGS},RIGHT,LEFT,LEFT,DOWN`);
   assert.deepEqual([away.title, away.content], ["System", false], "Left on the first filter returns to the rail");
 });
@@ -687,17 +1092,29 @@ test("Logs keys: Left and Right walk the filters, Down enters the lines, Up retu
 test("Logs: OK on a line shows it in full, wrapped; OK or Back closes it and the console stays in Logs", () => {
   const r = withMenu();
   const message = "alpha beta gamma delta ".repeat(20) + "x".repeat(300);
-  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),
-    APP_LOG + `2026-12-06T05:30:09.000Z E menu[9] ${message}\n`);
+  writeFileSync(
+    join(r, "data/tinkerglass/log/tinkerglass.log"),
+    APP_LOG + `2026-12-06T05:30:09.000Z E menu[9] ${message}\n`,
+  );
   const file = join(mkdtempSync(join(TMP, "text-")), "detail.txt");
   run(r, `${LOGS},DOWN,OK,OK`, undefined, false, file);
   const rows = readFileSync(file, "utf8").split("\n");
   assert.ok(rows.includes("detail\tError  ·  2026-12-06 05:30:09  ·  menu"));
   const wrapped = rows.filter((l) => l.startsWith("wrap\t")).map((l) => l.slice(5));
   assert.ok(wrapped.length > 5, "a long line takes several rows");
-  assert.ok(wrapped.every((l) => l.length > 0 && l.length < 80), "each row fits the box");
-  assert.equal(wrapped.join("").replaceAll(" ", ""), message.replaceAll(" ", ""), "nothing is lost, an unbroken run is cut");
-  assert.ok(wrapped.slice(0, 6).every((l) => /^(alpha|beta|gamma|delta)( .*)? (alpha|beta|gamma|delta)$/.test(l)), "it breaks at spaces");
+  assert.ok(
+    wrapped.every((l) => l.length > 0 && l.length < 80),
+    "each row fits the box",
+  );
+  assert.equal(
+    wrapped.join("").replaceAll(" ", ""),
+    message.replaceAll(" ", ""),
+    "nothing is lost, an unbroken run is cut",
+  );
+  assert.ok(
+    wrapped.slice(0, 6).every((l) => /^(alpha|beta|gamma|delta)( .*)? (alpha|beta|gamma|delta)$/.test(l)),
+    "it breaks at spaces",
+  );
   const after = last(r, `${LOGS},DOWN,OK,OK,DOWN`);
   assert.equal(after.items.find((i) => i.sel)?.label, "menu: third line", "the next line, so the first was only shown");
   assert.ok(last(r, `${LOGS},DOWN,OK,BACK`).content, "Back closes the line, not Logs");
@@ -709,17 +1126,26 @@ test("Logs: OK on a line shows it in full, wrapped; OK or Back closes it and the
 
 test("recent errors: the two newest across sources; OK opens Logs at that error", () => {
   const r = withMenu();
-  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),
-    "2026-12-06T05:30:02.000Z E menu[9] first error\n" +
-    "2026-12-06T05:30:05.000Z E settings[9] newest error\n");
+  writeFileSync(
+    join(r, "data/tinkerglass/log/tinkerglass.log"),
+    "2026-12-06T05:30:02.000Z E menu[9] first error\n" + "2026-12-06T05:30:05.000Z E settings[9] newest error\n",
+  );
   writeFileSync(join(runDir(r, "stream"), "bridge.log"), "2026-12-06T05:30:04.000Z E stream[9] middle error\n");
   const home = last(r, "BACK");
-  assert.deepEqual(of(home, K.ALERT).map((i) => [i.label, i.value]),
-    [["settings  ·  newest error", "05:30:05"], ["stream  ·  middle error", "05:30:04"]]);
+  assert.deepEqual(
+    of(home, K.ALERT).map((i) => [i.label, i.value]),
+    [
+      ["settings  ·  newest error", "05:30:05"],
+      ["stream  ·  middle error", "05:30:04"],
+    ],
+  );
   const jump = last(r, "RIGHT,OK");
   assert.equal(jump.title, "Logs");
   assert.equal(of(jump, K.FILTER)[1].label, "Warnings + errors", "the jump keeps the level");
-  assert.deepEqual(of(jump, K.LOG).map((i) => i.label), ["settings: newest error", "menu: first error"]);
+  assert.deepEqual(
+    of(jump, K.LOG).map((i) => i.label),
+    ["settings: newest error", "menu: first error"],
+  );
   assert.equal(jump.items.find((i) => i.sel)?.label, "settings: newest error");
   const second = last(r, "RIGHT,DOWN,OK");
   assert.equal(of(second, K.FILTER)[0].label, "Bridge", "the mod's error opens its source");
@@ -728,25 +1154,42 @@ test("recent errors: the two newest across sources; OK opens Logs at that error"
 
 test("a mod log's undated error keeps a Home row next to dated ones", () => {
   const r = withMenu(radar, ...MODS);
-  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"),
-    "2026-12-06T05:30:02.000Z E menu[9] first error\n2026-12-06T05:30:05.000Z E settings[9] newest error\n");
+  writeFileSync(
+    join(r, "data/tinkerglass/log/tinkerglass.log"),
+    "2026-12-06T05:30:02.000Z E menu[9] first error\n2026-12-06T05:30:05.000Z E settings[9] newest error\n",
+  );
   writeFileSync(join(runDir(r, "radar"), "radar.log"), "1700000000 cannot reach the receiver\n");
   const home = last(r, "BACK");
-  assert.deepEqual(of(home, K.ALERT).map((i) => [i.label, i.value]),
-    [["settings  ·  newest error", "05:30:05"], ["cannot reach the receiver", "Radar"]], "its source instead of a time");
+  assert.deepEqual(
+    of(home, K.ALERT).map((i) => [i.label, i.value]),
+    [
+      ["settings  ·  newest error", "05:30:05"],
+      ["cannot reach the receiver", "Radar"],
+    ],
+    "its source instead of a time",
+  );
   const jump = last(r, "RIGHT,DOWN,OK");
   assert.equal(jump.items.find((i) => i.sel)?.label, "cannot reach the receiver");
   rmSync(join(r, "data/tinkerglass/log/tinkerglass.log"));
   writeFileSync(join(runDir(r, "stream"), "bridge.log"), "1700000000 bridge failed\n");
-  assert.deepEqual(of(last(r, "BACK"), K.ALERT).map((i) => i.label), ["cannot reach the receiver", "bridge failed"],
-    "without dated errors, undated ones fill the rows");
+  assert.deepEqual(
+    of(last(r, "BACK"), K.ALERT).map((i) => i.label),
+    ["cannot reach the receiver", "bridge failed"],
+    "without dated errors, undated ones fill the rows",
+  );
 });
 
 test("OK on a Home error opens Logs at it, even behind more than a screen of newer lines", () => {
   const r = withMenu();
-  const later = Array.from({ length: 70 }, (_, i) => `2026-12-06T05:00:${String(i % 60).padStart(2, "0")}.000Z E menu[9] later ${i}\n`);
+  const later = Array.from(
+    { length: 70 },
+    (_, i) => `2026-12-06T05:00:${String(i % 60).padStart(2, "0")}.000Z E menu[9] later ${i}\n`,
+  );
   // the clock went back after the first error: it is the newest by time, 70 lines up the file
-  writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), "2026-12-06T06:00:00.000Z E menu[9] target\n" + later.join(""));
+  writeFileSync(
+    join(r, "data/tinkerglass/log/tinkerglass.log"),
+    "2026-12-06T06:00:00.000Z E menu[9] target\n" + later.join(""),
+  );
   const home = last(r, "BACK");
   assert.equal(of(home, K.ALERT)[0].label, "menu  ·  target");
   const jump = last(r, "RIGHT,OK");
@@ -801,7 +1244,10 @@ test("a refresh draws only when the screen changes: an info line on Home is not 
     env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
   });
   const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
-  const drawn = () => readFileSync(text, "utf8").split("\n").filter((l) => l.startsWith("screen\t")).length;
+  const drawn = () =>
+    readFileSync(text, "utf8")
+      .split("\n")
+      .filter((l) => l.startsWith("screen\t")).length;
   async function step(cmd: string, append?: string) {
     if (append) appendFileSync(log, append);
     p.stdin.write(`${cmd}\n`);
@@ -810,14 +1256,26 @@ test("a refresh draws only when the screen changes: an info line on Home is not 
   }
   try {
     assert.equal(await step("poll"), 1, "idle: the first frame only");
-    assert.equal(await step("poll", "2026-12-07T00:00:01.000Z I menu[3] info\n"), 1, "an info line does not show on Home");
-    assert.equal(await step("poll", "2026-12-07T00:00:02.000Z E menu[3] broke\n"), 2, "an error shows in RECENT ERRORS");
+    assert.equal(
+      await step("poll", "2026-12-07T00:00:01.000Z I menu[3] info\n"),
+      1,
+      "an info line does not show on Home",
+    );
+    assert.equal(
+      await step("poll", "2026-12-07T00:00:02.000Z E menu[3] broke\n"),
+      2,
+      "an error shows in RECENT ERRORS",
+    );
     assert.equal(await step("poll"), 2);
     assert.equal(await step("down"), 3, "a key draws");
     assert.equal(await step("down"), 4);
     assert.equal(await step("down"), 5, "on Logs");
     assert.equal(await step("poll"), 5);
-    assert.equal(await step("poll", "2026-12-07T00:00:03.000Z I menu[3] another\n"), 5, "Logs starts at warnings + errors");
+    assert.equal(
+      await step("poll", "2026-12-07T00:00:03.000Z I menu[3] another\n"),
+      5,
+      "Logs starts at warnings + errors",
+    );
     assert.equal(await step("poll", "2026-12-07T00:00:04.000Z W menu[3] careful\n"), 6, "Logs shows the warning");
   } finally {
     const exited = new Promise((done) => p.once("exit", done));
@@ -836,30 +1294,50 @@ test("the last category and its row come back on the next open", () => {
   writeFileSync(remember(r), "2 1 0 0 99999 0 0\n");
   const legacy = screens(r, "OK,LEFT,BACK", true);
   assert.ok(!legacy[0].content, "an old saved content focus cannot capture the keys");
-  assert.equal(legacy[1].items.find((i) => i.sel)?.label, "Background", "an out-of-range cursor clamps to the last row");
+  assert.equal(
+    legacy[1].items.find((i) => i.sel)?.label,
+    "Background",
+    "an out-of-range cursor clamps to the last row",
+  );
 });
 
 test("only pages with staged fields have an Apply bar", () => {
   assert.equal(of(last(root(undefined, bundle(tones)), `${RAIL},OK`), K.BAR).length, 0);
-  assert.deepEqual(of(last(root(), `${RAIL},OK,RIGHT`), K.BAR).map((i) => [i.label, i.value]), [["Apply changes", "1"]]);
+  assert.deepEqual(
+    of(last(root(), `${RAIL},OK,RIGHT`), K.BAR).map((i) => [i.label, i.value]),
+    [["Apply changes", "1"]],
+  );
 });
 
 test("a crowded tail keeps the latest errors, across midnight and source boundaries", () => {
   const r = withMenu();
   const old = "2026-12-06T23:59:59.900Z E old[1] yesterday\n";
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), old.repeat(20));
-  writeFileSync(join(runDir(r, "stream"), "bridge.log"), "ok\n".repeat(15000) +
-    "2026-12-07T00:00:00.100Z E bridge[2] first today\n2026-12-07T00:00:00.900Z E bridge[2] second today\n");
+  writeFileSync(
+    join(runDir(r, "stream"), "bridge.log"),
+    "ok\n".repeat(15000) +
+      "2026-12-07T00:00:00.100Z E bridge[2] first today\n2026-12-07T00:00:00.900Z E bridge[2] second today\n",
+  );
   const home = last(r, "OK");
-  assert.deepEqual(of(home, K.ALERT).map((i) => i.label), ["bridge  ·  second today", "bridge  ·  first today"]);
+  assert.deepEqual(
+    of(home, K.ALERT).map((i) => i.label),
+    ["bridge  ·  second today", "bridge  ·  first today"],
+  );
   const logs = last(r, "OK,DOWN,OK");
-  assert.equal(logs.items.find((i) => i.sel)?.label, "bridge: first today", "the second error opens its own row, not just its source");
+  assert.equal(
+    logs.items.find((i) => i.sel)?.label,
+    "bridge: first today",
+    "the second error opens its own row, not just its source",
+  );
 });
 
 test("a slider can cross zero and saturate at either 32-bit bound", () => {
-  const wide = validateManifest({ ...level, config: {
-    volume: { ...level.config!.volume, default: 2147483640, min: -2147483648, max: 2147483647, step: 2147483647 },
-  } });
+  const wide = validateManifest({
+    ...level,
+    config: {
+      volume: { ...level.config!.volume, default: 2147483640, min: -2147483648, max: 2147483647, step: 2147483647 },
+    },
+  });
   const r = root(undefined, bundle(wide));
   run(r, `${RAIL},OK,RIGHT,EXIT`);
   assert.equal(conf(r, "level"), "volume=2147483647\n");

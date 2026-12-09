@@ -17,9 +17,13 @@ export const SCALES = device.limits.screencap_scales;
 
 /** Take one screenshot. `opaque` (default) sets alpha to 255: the UI is
  *  composited over the video, and transparent parts are dark in practice. */
-export async function screenshot(dev: Device, opts: { scale?: number; opaque?: boolean; timeoutMs?: number } = {}): Promise<Shot> {
+export async function screenshot(
+  dev: Device,
+  opts: { scale?: number; opaque?: boolean; timeoutMs?: number } = {},
+): Promise<Shot> {
   const want = SCALES.includes(opts.scale ?? 1) ? (opts.scale ?? 1) : 1;
-  const req = devPath("run", device.files.screencap_req), cap = devPath("run", device.files.screencap);
+  const req = devPath("run", device.files.screencap_req),
+    cap = devPath("run", device.files.screencap);
   const err = `${cap}.err`;
   await dev.sh(`rm -f ${shq(cap)} ${shq(err)}; echo ${want} > ${shq(req)}`);
   const end = Date.now() + (opts.timeoutMs ?? 5000);

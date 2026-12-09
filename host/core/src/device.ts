@@ -56,7 +56,11 @@ export async function retrying<T>(dev: Device, fn: () => Promise<T>, tries = 6, 
       last = e;
       log?.(`connection lost (${e instanceof Error ? e.message : e}), reconnecting…`);
       await sleep(1500);
-      try { await dev.reconnect?.(); } catch { /* next round */ }
+      try {
+        await dev.reconnect?.();
+      } catch {
+        /* next round */
+      }
     }
   }
   throw last;

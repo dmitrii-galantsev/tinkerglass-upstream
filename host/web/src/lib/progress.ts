@@ -45,8 +45,17 @@ export interface Timeline {
 
 export function timeline(steps: StepKey[], now: number, o: Partial<Timeline> = {}): Timeline {
   return {
-    steps, startedAt: now, step: null, stepAt: now, upload: { done: 0, total: 0, firstAt: null, firstDone: 0 },
-    totalHint: null, priorRate: null, session: null, sessionAt: now, stoppedAt: null, ...o,
+    steps,
+    startedAt: now,
+    step: null,
+    stepAt: now,
+    upload: { done: 0, total: 0, firstAt: null, firstDone: 0 },
+    totalHint: null,
+    priorRate: null,
+    session: null,
+    sessionAt: now,
+    stoppedAt: null,
+    ...o,
   };
 }
 
@@ -72,25 +81,34 @@ const shown = (s: Step | null): StepKey | null => (s === "finish" ? "health" : s
 export function uploadRate(t: Timeline, now: number): number | null {
   const u = t.upload;
   if (u.firstAt === null) return null;
-  const dt = (now - u.firstAt) / 1000, bytes = u.done - u.firstDone;
+  const dt = (now - u.firstAt) / 1000,
+    bytes = u.done - u.firstDone;
   return dt >= 0.5 && bytes > 0 ? bytes / dt : null;
 }
 
 /** 840 KB, 3.2 MB */
-export const bytes = (b: number) => b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`;
+export const bytes = (b: number) =>
+  b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`;
 
 export function estimate(t: Timeline, now: number): Estimate {
-  const sess = t.session, sinceSess = (now - t.sessionAt) / 1000;
+  const sess = t.session,
+    sinceSess = (now - t.sessionAt) / 1000;
   // the core's "health" step begins right after tgd detached; until the modded UI is up, tgd
   // is still starting it (settle wait, stopping the stock UI): that is shown as "start". A
   // restart reports no steps: the session's phase alone moves it on.
-  const cur = t.step === "start" || t.step === "health"
-    ? (sess && sess.phase !== "stopping" ? "health" : "start") : shown(t.step);
+  const cur =
+    t.step === "start" || t.step === "health"
+      ? sess && sess.phase !== "stopping"
+        ? "health"
+        : "start"
+      : shown(t.step);
   const idx = cur ? t.steps.indexOf(cur) : -1;
-  const states = Object.fromEntries(STEPS.map(({ key }) => {
-    const i = t.steps.indexOf(key);
-    return [key, i < 0 || i < idx ? "done" : i === idx ? "now" : "todo"];
-  })) as Record<StepKey, StepState>;
+  const states = Object.fromEntries(
+    STEPS.map(({ key }) => {
+      const i = t.steps.indexOf(key);
+      return [key, i < 0 || i < idx ? "done" : i === idx ? "now" : "todo"];
+    }),
+  ) as Record<StepKey, StepState>;
   const inStep = (now - t.stepAt) / 1000;
   const rate = uploadRate(t, now) ?? null;
   const useRate = rate ?? t.priorRate;
@@ -108,14 +126,19 @@ export function estimate(t: Timeline, now: number): Estimate {
     return Math.max(0, HEALTH_S - sess.uiAgeMs / 1000 - sinceSess) + POLL_S;
   };
 
-  let remaining: number | null = 0, detail: string | null = null;
-  const add = (s: number | null) => { remaining = remaining === null || s === null ? null : remaining + s; };
+  let remaining: number | null = 0,
+    detail: string | null = null;
+  const add = (s: number | null) => {
+    remaining = remaining === null || s === null ? null : remaining + s;
+  };
   for (const key of t.steps) {
     const st = states[key];
     if (st === "done") continue;
     const now_ = st === "now";
     switch (key) {
-      case "check": case "prepare": case "commit":
+      case "check":
+      case "prepare":
+      case "commit":
         add(now_ ? Math.max(0.5, TYPICAL[key] - inStep) : TYPICAL[key]);
         break;
       case "upload": {
@@ -132,24 +155,33 @@ export function estimate(t: Timeline, now: number): Estimate {
         // tgd's start: the stock UI's settle wait (logged, or due after a stop), then the swap
         const left = settle();
         add(left + (now_ ? Math.max(0.5, TYPICAL.start - inStep) : TYPICAL.start));
-        if (now_ && left > 1) detail = `the goggles' menu restarted a moment ago and gets ${Math.ceil(left)} s to settle`;
+        if (now_ && left > 1)
+          detail = `the goggles' menu restarted a moment ago and gets ${Math.ceil(left)} s to settle`;
         break;
       }
       case "health": {
-        if (t.step === "finish") { add(Math.max(0.5, TYPICAL.finish - inStep)); detail = "finishing up"; break; }
+        if (t.step === "finish") {
+          add(Math.max(0.5, TYPICAL.finish - inStep));
+          detail = "finishing up";
+          break;
+        }
         const h = toHealthy();
         add((h ?? HEALTH_S + POLL_S) + TYPICAL.finish);
-        if (now_) detail = runningEarly && h !== null ? `the mods are running · final check in ${Math.ceil(h)} s`
-          : "the goggles' menu is starting with the mods";
+        if (now_)
+          detail =
+            runningEarly && h !== null
+              ? `the mods are running · final check in ${Math.ceil(h)} s`
+              : "the goggles' menu is starting with the mods";
         break;
       }
     }
   }
   const elapsed = (now - t.startedAt) / 1000;
   const doneSteps = t.steps.filter((k) => states[k] === "done").length;
-  const fraction = remaining === null
-    ? doneSteps / t.steps.length
-    : Math.min(0.99, elapsed / Math.max(0.001, elapsed + (remaining as number)));
+  const fraction =
+    remaining === null
+      ? doneSteps / t.steps.length
+      : Math.min(0.99, elapsed / Math.max(0.001, elapsed + (remaining as number)));
   return { states, current: cur, fraction, remainingS: remaining, detail, rate, runningEarly };
 }
 
@@ -158,6 +190,7 @@ export function formatRemaining(s: number | null): string | null {
   if (s === null) return null;
   const r = Math.max(1, Math.round(s));
   if (r < 60) return `${r} s`;
-  const m = Math.floor(r / 60), sec = Math.round((r % 60) / 5) * 5;
+  const m = Math.floor(r / 60),
+    sec = Math.round((r % 60) / 5) * 5;
   return sec ? `${m} min ${sec} s` : `${m} min`;
 }

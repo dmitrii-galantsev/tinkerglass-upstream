@@ -15,7 +15,15 @@
   let path = $state("/data/tinkerglass/state/last_crash");
   /** the power action waiting for its confirmation */
   let confirm = $state<"reboot" | "off" | null>(null);
-  let scan = $state((() => { try { return localStorage.getItem("tg.scan") === "1"; } catch { return false; } })());
+  let scan = $state(
+    (() => {
+      try {
+        return localStorage.getItem("tg.scan") === "1";
+      } catch {
+        return false;
+      }
+    })(),
+  );
 
   async function openTerminal() {
     if (!app.dev || (term && !ended) || !termEl) return;
@@ -31,7 +39,10 @@
     fit.fit();
     term = t;
     const sp = app.dev.adb.subprocess.shellProtocol;
-    if (!sp) { t.writeln("this device has no shell protocol (v2)"); return; }
+    if (!sp) {
+      t.writeln("this device has no shell protocol (v2)");
+      return;
+    }
     // not a plain login shell: DJI's rc asks production units for a debug password (contract.ts)
     const pty = await sp.pty({ command: INTERACTIVE_SHELL, terminalType: "xterm-256color" });
     const w = pty.input.getWriter();
@@ -46,10 +57,15 @@
         t.write(value);
       }
     })().catch(() => {});
-    void pty.exited.then((code) => `exit ${code}`, (e) => (e instanceof Error ? e.message : String(e))).then((why) => {
-      t.writeln(`\r\n[shell ended: ${why}]`);
-      if (term === t) ended = true;
-    });
+    void pty.exited
+      .then(
+        (code) => `exit ${code}`,
+        (e) => (e instanceof Error ? e.message : String(e)),
+      )
+      .then((why) => {
+        t.writeln(`\r\n[shell ended: ${why}]`);
+        if (term === t) ended = true;
+      });
   }
   onDestroy(() => term?.dispose());
 
@@ -61,9 +77,18 @@
       a.href = URL.createObjectURL(new Blob([data as BlobPart]));
       a.download = path.split("/").pop() || "file";
       a.click();
-    } catch (e) { app.error = `pull ${path}: ${e instanceof Error ? e.message : e}`; }
+    } catch (e) {
+      app.error = `pull ${path}: ${e instanceof Error ? e.message : e}`;
+    }
   }
-  function setScan(on: boolean) { scan = on; try { localStorage.setItem("tg.scan", on ? "1" : "0"); } catch { /* ignore */ } }
+  function setScan(on: boolean) {
+    scan = on;
+    try {
+      localStorage.setItem("tg.scan", on ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }
 </script>
 
 <div class="card dev">
@@ -71,8 +96,11 @@
     <h3><Icon name="terminal" size={18} /> Developer</h3>
     <span class="small muted mono">tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · RAM try" : ""}</span>
   </div>
-  <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
-    <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>
+  <p class="small muted">
+    Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
+    <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches
+    goggles that booted stock).
+  </p>
 
   <label class="check small">
     <input type="checkbox" id="dev-scan" checked={scan} onchange={(e) => setScan(e.currentTarget.checked)} />
@@ -87,21 +115,36 @@
           <span class="small muted">As with the power button: the mods stop on the way.</span>
         </div>
         <div class="row">
-          <button onclick={() => (confirm = "reboot")} disabled={!!app.busy}><Icon name="reboot" size={18} /> Reboot</button>
-          <button onclick={() => (confirm = "off")} disabled={!!app.busy}><Icon name="power" size={18} /> Power off</button>
+          <button onclick={() => (confirm = "reboot")} disabled={!!app.busy}>
+            <Icon name="reboot" size={18} /> Reboot
+          </button>
+          <button onclick={() => (confirm = "off")} disabled={!!app.busy}>
+            <Icon name="power" size={18} /> Power off
+          </button>
         </div>
       </div>
       {#if confirm}
         <div class="note warn">
           <Icon name={confirm === "off" ? "power" : "reboot"} />
           <strong>{confirm === "off" ? "Switch the goggles off?" : "Reboot the goggles?"}</strong>
-          <span>{confirm === "off"
-            ? "They switch off as with the power button. The connection drops; the power button turns them on again, with the mods as they are."
-            : "They restart with the mods as they are now (about a minute). The connection drops in the meantime; this page picks them up again by itself."}</span>
+          <span>
+            {confirm === "off"
+              ? "They switch off as with the power button. The connection drops; the power button turns them on again, with the mods as they are."
+              : "They restart with the mods as they are now (about a minute). The connection drops in the meantime; this page picks them up again by itself."}
+          </span>
           <div class="row">
-            <button class="primary" disabled={!!app.busy}
-              onclick={() => { const c = confirm; confirm = null; if (c === "off") app.powerOff(); else app.reboot(); }}>
-              {confirm === "off" ? "Switch off now" : "Reboot now"}</button>
+            <button
+              class="primary"
+              disabled={!!app.busy}
+              onclick={() => {
+                const c = confirm;
+                confirm = null;
+                if (c === "off") app.powerOff();
+                else app.reboot();
+              }}
+            >
+              {confirm === "off" ? "Switch off now" : "Reboot now"}
+            </button>
             <button class="ghost" onclick={() => (confirm = null)}>Cancel</button>
           </div>
         </div>
@@ -120,33 +163,52 @@
       <div class="note bad root-warn" role="alert">
         <Icon name="alert" />
         <strong>A root shell can brick the goggles for good.</strong>
-        <span>Every command runs as root, with nothing in between to check it or undo it. A wrong
-          command can damage the goggles permanently, with no known way to repair them, not even by DJI's
-          own update. In particular:</span>
+        <span>
+          Every command runs as root, with nothing in between to check it or undo it. A wrong command can damage the
+          goggles permanently, with no known way to repair them, not even by DJI's own update. In particular:
+        </span>
         <ul>
-          <li><strong>Never write to <code>/system</code></strong> (no remount, no new files): its integrity check
-            reboots the goggles on any change, again and again.</li>
-          <li>Don't <code>dd</code> to partitions in <code>/dev/block</code>, don't remount <code>/vendor</code>
-            (only tinkerglass' installer changes it), don't format or delete things in <code>/data</code> or <code>/cache</code>.</li>
-          <li>Don't run DJI's test scripts (<code>test_fan*.sh</code>, <code>*production_check*</code>,
-            <code>*temperature*.sh</code>): they drive the fan and sensors outside their limits.</li>
-          <li>Be careful with <code>setprop</code>, <code>kill</code> and anything in <code>/sys</code> or <code>/proc</code>:
-            they change the running system.</li>
+          <li>
+            <strong>Never write to <code>/system</code></strong> (no remount, no new files): its integrity check reboots the
+            goggles on any change, again and again.
+          </li>
+          <li>
+            Don't <code>dd</code> to partitions in <code>/dev/block</code>, don't remount <code>/vendor</code>
+            (only tinkerglass' installer changes it), don't format or delete things in <code>/data</code> or
+            <code>/cache</code>.
+          </li>
+          <li>
+            Don't run DJI's test scripts (<code>test_fan*.sh</code>, <code>*production_check*</code>,
+            <code>*temperature*.sh</code>): they drive the fan and sensors outside their limits.
+          </li>
+          <li>
+            Be careful with <code>setprop</code>, <code>kill</code> and anything in <code>/sys</code> or
+            <code>/proc</code>: they change the running system.
+          </li>
         </ul>
-        <span>Use it only if you know exactly what each command does. Reading (<code>ls</code>, <code>cat</code>,
-          <code>ps</code>) is safe.</span>
+        <span>
+          Use it only if you know exactly what each command does. Reading (<code>ls</code>, <code>cat</code>,
+          <code>ps</code>) is safe.
+        </span>
         <div><button class="danger" onclick={() => (rootOk = true)}>I understand the risk</button></div>
       </div>
     {:else}
       <p class="small muted">Runs as root in the ADB shell's SELinux domain. <code>exit</code> ends it.</p>
       <div class="term" bind:this={termEl}></div>
-      {#if !term || ended}<div><button class="danger" onclick={openTerminal}><Icon name="terminal" size={18} /> {ended ? "Open a new root terminal" : "Open root terminal"}</button></div>{/if}
+      {#if !term || ended}<div>
+          <button class="danger" onclick={openTerminal}>
+            <Icon name="terminal" size={18} />
+            {ended ? "Open a new root terminal" : "Open root terminal"}
+          </button>
+        </div>{/if}
     {/if}
   </details>
 
   <details>
     <summary>Download a file</summary>
-    <div class="row"><input type="text" id="dev-path" bind:value={path} size="44" /><button onclick={pull}>Download</button></div>
+    <div class="row">
+      <input type="text" id="dev-path" bind:value={path} size="44" /><button onclick={pull}>Download</button>
+    </div>
   </details>
 
   <details>
@@ -156,13 +218,41 @@
 </div>
 
 <style>
-  .dev h3 { display: inline-flex; gap: 8px; align-items: center; }
-  .power .tight { gap: 2px; }
-  .power { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .term { min-height: 320px; margin-top: 8px; }
-  .term:empty { min-height: 0; }
-  .root-warn { margin-top: 8px; }
-  .root-warn ul { margin: 4px 0; padding-left: 20px; display: grid; gap: 4px; }
+  .dev h3 {
+    display: inline-flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .power .tight {
+    gap: 2px;
+  }
+  .power {
+    display: grid;
+    gap: 8px;
+    padding: 10px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .term {
+    min-height: 320px;
+    margin-top: 8px;
+  }
+  .term:empty {
+    min-height: 0;
+  }
+  .root-warn {
+    margin-top: 8px;
+  }
+  .root-warn ul {
+    margin: 4px 0;
+    padding-left: 20px;
+    display: grid;
+    gap: 4px;
+  }
   /* width 100 %: an input's own width would otherwise widen the card past a phone screen */
-  #dev-path { flex: 1 1 16em; width: 100%; min-width: 0; }
+  #dev-path {
+    flex: 1 1 16em;
+    width: 100%;
+    min-width: 0;
+  }
 </style>

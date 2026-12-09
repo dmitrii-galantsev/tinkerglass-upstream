@@ -53,9 +53,17 @@
       if (!bytes?.length) throw new Error("no such layer on the goggles");
       const sheet = readSheets(bytes)[0];
       if (!live) return;
-      drawRow(canvas!, sheet, [...SAMPLE].map((ch) => ch.charCodeAt(0)));
-    })().catch((e) => { if (live) previewError = errText(e); });
-    return () => { live = false; };
+      drawRow(
+        canvas!,
+        sheet,
+        [...SAMPLE].map((ch) => ch.charCodeAt(0)),
+      );
+    })().catch((e) => {
+      if (live) previewError = errText(e);
+    });
+    return () => {
+      live = false;
+    };
   });
 
   // the goggles' readouts: the chosen atlas, read back from the goggles and drawn with the 32 px face
@@ -76,26 +84,38 @@
       const bytes = await g.readFile(name === "uploaded" ? dataPath(ID, OFA) : `${ASSETS}/goggles-${name}.ofa`);
       if (!bytes?.length) throw new Error(name === "uploaded" ? "nothing uploaded yet" : "not on the goggles");
       if (live) drawSample(gcanvas!, bytes, 2, GSAMPLE);
-    })().catch((e) => { if (live) { gcanvas!.width = gcanvas!.height = 0; gpreviewNote = `no preview: ${errText(e)}`; } });
-    return () => { live = false; };
+    })().catch((e) => {
+      if (live) {
+        gcanvas!.width = gcanvas!.height = 0;
+        gpreviewNote = `no preview: ${errText(e)}`;
+      }
+    });
+    return () => {
+      live = false;
+    };
   });
 
   $effect(() => {
     const g = app.g;
     void app.configTick;
     if (!g) return;
-    g.getConfig(ID).then((c) => {
-      font = c.font ?? String(manifest.config?.font?.default ?? "auto");
-      icon = c.icons ?? String(manifest.config?.icons?.default ?? "auto");
-      gfont = c.goggles_font ?? String(manifest.config?.goggles_font?.default ?? "dji");
-    }, () => {});
+    g.getConfig(ID).then(
+      (c) => {
+        font = c.font ?? String(manifest.config?.font?.default ?? "auto");
+        icon = c.icons ?? String(manifest.config?.icons?.default ?? "auto");
+        gfont = c.goggles_font ?? String(manifest.config?.goggles_font?.default ?? "dji");
+      },
+      () => {},
+    );
   });
 
   async function set(key: "font" | "icons" | "goggles_font", value: string) {
     if (!app.g) return;
     await app.setConfig(ID, { [key]: value });
     if (app.error) return;
-    if (key === "font") font = value; else if (key === "icons") icon = value; else gfont = value;
+    if (key === "font") font = value;
+    else if (key === "icons") icon = value;
+    else gfont = value;
   }
 
   /** The overlay's typeface: a font file becomes a text layer; the change is live. */
@@ -118,13 +138,17 @@
     } else {
       atlas = buildOfa(fontToFaces(await loadFontFace(file)));
     }
-    if (atlas.length > maxKb * 1024) throw new Error(`the atlas is ${(atlas.length / 1024).toFixed(0)} KB, more than ${maxKb} KB`);
+    if (atlas.length > maxKb * 1024)
+      throw new Error(`the atlas is ${(atlas.length / 1024).toFixed(0)} KB, more than ${maxKb} KB`);
     await app.setData(ID, OFA, atlas);
     if (app.error) return;
     if (gfont !== "uploaded") await set("goggles_font", "uploaded");
     else if (app.status?.session.running) await app.restart();
     if (app.error) return;
-    note = { part: "goggles", text: `${file.name}: ${ofaGlyphs(atlas)![0]} glyphs, ${(atlas.length / 1024).toFixed(0)} KB on the goggles.` };
+    note = {
+      part: "goggles",
+      text: `${file.name}: ${ofaGlyphs(atlas)![0]} glyphs, ${(atlas.length / 1024).toFixed(0)} KB on the goggles.`,
+    };
   }
 
   async function picked(el: HTMLInputElement, part: "overlay" | "goggles") {
@@ -151,26 +175,36 @@
     {#if previewError}<span class="small muted">no preview: {previewError}</span>{/if}
   </div>
   <div class="field">
-    <label class="small">Typeface
+    <label class="small">
+      Typeface
       <select value={font} onchange={(e) => set("font", e.currentTarget.value)} disabled={!!app.busy}>
         {#each fonts as o (o)}<option value={o}>{o}</option>{/each}
-      </select></label>
+      </select>
+    </label>
     <span class="small muted">{manifest.config?.font?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Symbols
+    <label class="small">
+      Symbols
       <select value={icon} onchange={(e) => set("icons", e.currentTarget.value)} disabled={!!app.busy}>
         {#each icons as o (o)}<option value={o}>{o}</option>{/each}
-      </select></label>
+      </select>
+    </label>
     <span class="small muted">{manifest.config?.icons?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Your own typeface (.ttf, .otf)
-      <input type="file" accept=".ttf,.otf,font/ttf,font/otf" onchange={(e) => picked(e.currentTarget, "overlay")} disabled={!!working || !!app.busy} /></label>
+    <label class="small">
+      Your own typeface (.ttf, .otf)
+      <input
+        type="file"
+        accept=".ttf,.otf,font/ttf,font/otf"
+        onchange={(e) => picked(e.currentTarget, "overlay")}
+        disabled={!!working || !!app.busy}
+      />
+    </label>
     <span class="small muted">
-      Converted here into the goggles' own atlas format and chosen as <code>uploaded</code>; the
-      symbols keep coming from the setting above. A wide font is shrunk until the widest glyph fits
-      its cell.
+      Converted here into the goggles' own atlas format and chosen as <code>uploaded</code>; the symbols keep coming
+      from the setting above. A wide font is shrunk until the widest glyph fits its cell.
     </span>
     {#if working === "overlay"}<span class="small">Converting…</span>{/if}
     {#if note.part === "overlay"}<span class="small muted">{note.text}</span>{/if}
@@ -183,19 +217,28 @@
     {#if gpreviewNote}<span class="small muted">{gpreviewNote}</span>{/if}
   </div>
   <div class="field">
-    <label class="small">Typeface
+    <label class="small">
+      Typeface
       <select value={gfont} onchange={(e) => set("goggles_font", e.currentTarget.value)} disabled={!!app.busy}>
         {#each gfonts as o (o)}<option value={o}>{o}</option>{/each}
-      </select></label>
+      </select>
+    </label>
     <span class="small muted">{manifest.config?.goggles_font?.help}</span>
   </div>
   <div class="field">
-    <label class="small">Your own typeface (.ttf, .otf or .ofa)
-      <input type="file" accept=".ttf,.otf,.ofa,font/ttf,font/otf,application/octet-stream" onchange={(e) => picked(e.currentTarget, "goggles")} disabled={!!working || !!app.busy} /></label>
+    <label class="small">
+      Your own typeface (.ttf, .otf or .ofa)
+      <input
+        type="file"
+        accept=".ttf,.otf,.ofa,font/ttf,font/otf,application/octet-stream"
+        onchange={(e) => picked(e.currentTarget, "goggles")}
+        disabled={!!working || !!app.busy}
+      />
+    </label>
     <span class="small muted">
       A font file is converted here into an atlas for the four OSD sizes and chosen as
-      <code>uploaded</code>; the goggles' UI reloads to pick it up. Only the letters change: the
-      spacing stays DJI's, and so do the OSD's icons.
+      <code>uploaded</code>; the goggles' UI reloads to pick it up. Only the letters change: the spacing stays DJI's,
+      and so do the OSD's icons.
     </span>
     {#if working === "goggles"}<span class="small">Converting…</span>{/if}
     {#if note.part === "goggles"}<span class="small muted">{note.text}</span>{/if}
@@ -203,9 +246,26 @@
 </div>
 
 <style>
-  .preview { max-width: 100%; border-radius: var(--r-sm); border: 1px solid var(--line); }
-  .fields { gap: 14px; }
-  .field { display: grid; gap: 4px; max-width: 460px; }
-  h4 { margin: 4px 0 0; font-size: 0.95em; }
-  label.small { display: grid; gap: 5px; font-weight: 560; }
+  .preview {
+    max-width: 100%;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+  }
+  .fields {
+    gap: 14px;
+  }
+  .field {
+    display: grid;
+    gap: 4px;
+    max-width: 460px;
+  }
+  h4 {
+    margin: 4px 0 0;
+    font-size: 0.95em;
+  }
+  label.small {
+    display: grid;
+    gap: 5px;
+    font-weight: 560;
+  }
 </style>

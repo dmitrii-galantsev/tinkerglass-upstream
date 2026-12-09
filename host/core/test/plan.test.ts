@@ -28,37 +28,78 @@ async function fixture() {
     files.set(path, enc(data));
     return { path, sha256: await sha256Hex(enc(data)), size: enc(data).length, mode, label } satisfies FileEntry;
   };
-  const core = (id: string): Manifest => validateManifest({
-    schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } },
-  });
+  const core = (id: string): Manifest =>
+    validateManifest({
+      schema: 2,
+      id,
+      name: id,
+      version: "1.0.0",
+      summary: "core",
+      build: { preload: { src: ["x.c"] } },
+    });
   const meta: BundleMeta = {
-    schema: 2, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
+    schema: 2,
+    name: "tinkerglass",
+    version: "0.1.0",
+    sdk: "1.0.0",
     runtime: {
-      files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
-        await entry("boot.rc", "boot rc", "file")],
+      files: [
+        await entry("bin/tgd", "tgd", "exec", "0755"),
+        await entry("lib/loader.so", "loader", "lib"),
+        await entry("boot.rc", "boot rc", "file"),
+      ],
     },
     mods: [
       { manifest: core("core.menu"), files: [await entry("core/menu.so", "menu", "lib")] },
       { manifest: core("core.display"), files: [await entry("core/display.so", "display", "lib")] },
       {
         manifest: validateManifest({
-          schema: 2, id: "pcdisplay", name: "PC Display", version: "0.4.0", summary: "s", default: true,
-          requires: ["core.display"], build: { bins: { bridge: { src: ["b.c"] } } }, assets: ["assets/icon.rgba"],
-          menu: [{ label: "PC Display", subtitle: "monitor", icon: "assets/icon.rgba", run: "bridge", args: ["-b"], priority: 200 }],
+          schema: 2,
+          id: "pcdisplay",
+          name: "PC Display",
+          version: "0.4.0",
+          summary: "s",
+          default: true,
+          requires: ["core.display"],
+          build: { bins: { bridge: { src: ["b.c"] } } },
+          assets: ["assets/icon.rgba"],
+          menu: [
+            {
+              label: "PC Display",
+              subtitle: "monitor",
+              icon: "assets/icon.rgba",
+              run: "bridge",
+              args: ["-b"],
+              priority: 200,
+            },
+          ],
         }),
-        files: [await entry("mods/pcdisplay/bin/bridge", "bridge", "exec", "0755"),
-          await entry("mods/pcdisplay/assets/icon.rgba", "icon", "file")],
+        files: [
+          await entry("mods/pcdisplay/bin/bridge", "bridge", "exec", "0755"),
+          await entry("mods/pcdisplay/assets/icon.rgba", "icon", "file"),
+        ],
       },
       {
         manifest: validateManifest({
-          schema: 2, id: "background", name: "Background", version: "2.1.0", summary: "s", default: true,
-          build: { preload: { src: ["bg.c"] } }, config: { enabled: { type: "bool", label: "on", default: true } },
+          schema: 2,
+          id: "background",
+          name: "Background",
+          version: "2.1.0",
+          summary: "s",
+          default: true,
+          build: { preload: { src: ["bg.c"] } },
+          config: { enabled: { type: "bool", label: "on", default: true } },
         }),
         files: [await entry("mods/background/background.so", "bg", "lib")],
       },
       {
         manifest: validateManifest({
-          schema: 2, id: "template", name: "T", version: "1", summary: "s", experimental: true,
+          schema: 2,
+          id: "template",
+          name: "T",
+          version: "1",
+          summary: "s",
+          experimental: true,
           build: { preload: { src: ["t.c"] } },
         }),
         files: [await entry("mods/template/template.so", "t", "lib")],
@@ -95,47 +136,95 @@ test("selection adds core modules and requirements; defaults skip experimental m
 test("menu file: one line per entry with install-relative paths", async () => {
   const b = await fixture();
   const line = menuText(b.meta.mods).trim();
-  assert.equal(line, "pcdisplay.0\t200\tPC Display\tmonitor\tmods/pcdisplay/assets/icon.rgba\tmods/pcdisplay/bin/bridge\t-b");
+  assert.equal(
+    line,
+    "pcdisplay.0\t200\tPC Display\tmonitor\tmods/pcdisplay/assets/icon.rgba\tmods/pcdisplay/bin/bridge\t-b",
+  );
 });
 
 test("menu file: a kind and its state follow the args; validation refuses bad ones", () => {
-  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
-  const m = validateManifest({ ...base, menu: [
-    { label: "Tool", run: "b", args: ["toggle"], priority: 1, kind: "toggle", state: "tool/b.pid" },
-    { label: "Stop", run: "b", args: ["stop"], priority: 2, kind: "hidden" },
-    { label: "Plain", run: "b", priority: 3 },
-  ] });
-  assert.deepEqual(menuText([{ manifest: m, files: [] }]).split("\n").filter(Boolean).map((l) => l.split("\t").slice(6)), [
-    ["toggle", "toggle", "tool/b.pid"], ["stop", "hidden", ""], [""],
-  ]);
+  const base = {
+    schema: 2,
+    id: "tool",
+    name: "Tool",
+    version: "1",
+    summary: "s",
+    build: { bins: { b: { src: ["b.c"] } } },
+  };
+  const m = validateManifest({
+    ...base,
+    menu: [
+      { label: "Tool", run: "b", args: ["toggle"], priority: 1, kind: "toggle", state: "tool/b.pid" },
+      { label: "Stop", run: "b", args: ["stop"], priority: 2, kind: "hidden" },
+      { label: "Plain", run: "b", priority: 3 },
+    ],
+  });
+  assert.deepEqual(
+    menuText([{ manifest: m, files: [] }])
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split("\t").slice(6)),
+    [["toggle", "toggle", "tool/b.pid"], ["stop", "hidden", ""], [""]],
+  );
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle" }] }), /needs state/);
-  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "app", state: "a/b" }] }), /only a toggle/);
-  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle", state: "../etc" }] }), /\/menu\/0\/state/);
+  assert.throws(
+    () => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "app", state: "a/b" }] }),
+    /only a toggle/,
+  );
+  assert.throws(
+    () => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle", state: "../etc" }] }),
+    /\/menu\/0\/state/,
+  );
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "menu" }] }), /\/menu\/0\/kind/);
 });
 
 test("home and config text the settings file carries: no tab, line break, | or NUL", () => {
-  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
+  const base = {
+    schema: 2,
+    id: "tool",
+    name: "Tool",
+    version: "1",
+    summary: "s",
+    build: { bins: { b: { src: ["b.c"] } } },
+  };
   for (const bad of ["a\tb", "a\nb", "a|b", "a\0b"]) {
     assert.throws(() => validateManifest({ ...base, home: { hint: bad } }), /\/home\/hint/);
-    assert.throws(() => validateManifest({ ...base, config: { k: { type: "bool", label: bad, default: true } } }), /\/config\/k\/label/);
+    assert.throws(
+      () => validateManifest({ ...base, config: { k: { type: "bool", label: bad, default: true } } }),
+      /\/config\/k\/label/,
+    );
   }
   validateManifest({ ...base, home: { hint: "Switch it on" } });
 });
 
 test("menu file: no more entries than core.menu holds, the core ones counted", () => {
   const base = { schema: 2, version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
-  const mod = (id: string, n: number) => ({ files: [], manifest: validateManifest({ ...base, id, name: id,
-    menu: Array.from({ length: n }, (_, i) => ({ label: `E${i}`, run: "b" })) }) });
+  const mod = (id: string, n: number) => ({
+    files: [],
+    manifest: validateManifest({
+      ...base,
+      id,
+      name: id,
+      menu: Array.from({ length: n }, (_, i) => ({ label: `E${i}`, run: "b" })),
+    }),
+  });
   const limit = device.limits.menu_entries;
-  assert.equal(menuText([mod("core.settings", 1), mod("many", limit - 1)]).split("\n").filter(Boolean).length, limit);
+  assert.equal(
+    menuText([mod("core.settings", 1), mod("many", limit - 1)])
+      .split("\n")
+      .filter(Boolean).length,
+    limit,
+  );
   assert.throws(() => menuText([mod("core.settings", 1), mod("many", limit)]), /menu holds/);
 });
 
 test("plan: loader first, core in fixed order, the boot rc in every version", async () => {
   const b = await fixture();
   const p = await makePlan(b, { mods: ["pcdisplay", "background"], bootStart: false }, "01.00.1600");
-  const preload = p.index.split("\n").filter((l) => l.startsWith("preload ")).map((l) => l.slice(8));
+  const preload = p.index
+    .split("\n")
+    .filter((l) => l.startsWith("preload "))
+    .map((l) => l.slice(8));
   assert.deepEqual(preload, ["lib/loader.so", "core/display.so", "core/menu.so", "mods/background/background.so"]);
   assert.match(p.index, /^boot_rc boot\.rc$/m);
   assert.ok(p.files.some((f) => f.path === "boot.rc"));
@@ -154,16 +243,27 @@ test("tgd accepts the index the planner writes (TS ↔ C contract)", async () =>
     writeFileSync(join(stage, "files", f.path), f.data);
   }
   writeFileSync(join(stage, "index"), p.index);
-  mkdirSync(join(root, "vendor/etc"), { recursive: true });   // stock, like on the goggles
-  const r = spawnSync(TGD, ["commit", "/data/tinkerglass/stage"], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
+  mkdirSync(join(root, "vendor/etc"), { recursive: true }); // stock, like on the goggles
+  const r = spawnSync(TGD, ["commit", "/data/tinkerglass/stage"], {
+    env: { ...process.env, TG_ROOT: root },
+    encoding: "utf8",
+  });
   assert.match(r.stdout, /"ok":true/, r.stdout + r.stderr);
   assert.equal(readlinkSync(join(root, "vendor/tinkerglass/current")), p.dir);
 });
 
 test("config text round trip", () => {
   const m = validateManifest({
-    schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } },
-    config: { on: { type: "bool", label: "On", default: true }, mode: { type: "enum", label: "M", default: "a", options: ["a", "b"] } },
+    schema: 2,
+    id: "xy",
+    name: "x",
+    version: "1",
+    summary: "s",
+    build: { preload: { src: ["a.c"] } },
+    config: {
+      on: { type: "bool", label: "On", default: true },
+      mode: { type: "enum", label: "M", default: "a", options: ["a", "b"] },
+    },
   });
   const t = configText(m, { mode: "b" });
   assert.equal(t, "on=1\nmode=b\n");
@@ -173,8 +273,16 @@ test("config text round trip", () => {
 
 test("live settings: validated, and only a change of a non-live key needs a reload", () => {
   const m = validateManifest({
-    schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } },
-    config: { on: { type: "bool", label: "On", default: true }, tone: { type: "enum", label: "T", default: "a", options: ["a", "b"], live: true } },
+    schema: 2,
+    id: "xy",
+    name: "x",
+    version: "1",
+    summary: "s",
+    build: { preload: { src: ["a.c"] } },
+    config: {
+      on: { type: "bool", label: "On", default: true },
+      tone: { type: "enum", label: "T", default: "a", options: ["a", "b"], live: true },
+    },
   });
   assert.equal(needsReload(m, ["tone"]), false);
   assert.equal(needsReload(m, ["tone", "on"]), true);
@@ -186,23 +294,47 @@ test("live settings: validated, and only a change of a non-live key needs a relo
 
 test("update: offered for a new tinkerglass version, a changed mod or core, a mod the bundle dropped", async () => {
   const b = await fixture();
-  const core = [{ id: "core.menu", version: "1.0.0", kind: "core" as const }, { id: "core.display", version: "1.0.0", kind: "core" as const }];
-  const st = (version: string, mods: { id: string; version: string }[], c = core) =>
-    ({ version, mods: [...c, ...mods.map((m) => ({ ...m, kind: "mod" as const }))] });
+  const core = [
+    { id: "core.menu", version: "1.0.0", kind: "core" as const },
+    { id: "core.display", version: "1.0.0", kind: "core" as const },
+  ];
+  const st = (version: string, mods: { id: string; version: string }[], c = core) => ({
+    version,
+    mods: [...c, ...mods.map((m) => ({ ...m, kind: "mod" as const }))],
+  });
   // the same build: nothing to do
   assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.4.0" }]), b), null);
   assert.equal(updateFor(null, b), null);
   // only a mod changed (tinkerglass' version is the same)
-  const u = updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }, { id: "background", version: "2.1.0" }]), b)!;
+  const u = updateFor(
+    st("0.1.0", [
+      { id: "pcdisplay", version: "0.3.0" },
+      { id: "background", version: "2.1.0" },
+    ]),
+    b,
+  )!;
   assert.deepEqual(u.changed, [{ id: "pcdisplay", name: "PC Display", from: "0.3.0", to: "0.4.0" }]);
   assert.deepEqual(u.selection, ["pcdisplay", "background"]);
   assert.equal(u.core, false);
   // only the core changed
   assert.equal(updateFor(st("0.1.0", [], [{ ...core[0], version: "0.9.0" }, core[1]]), b)?.core, true);
   // a new version, e.g. a PR build over a release
-  assert.deepEqual(updateFor(st("0.1.0-pr-3-abcdef1", []), b), { from: "0.1.0-pr-3-abcdef1", to: "0.1.0", changed: [], core: false, gone: [], selection: [] });
+  assert.deepEqual(updateFor(st("0.1.0-pr-3-abcdef1", []), b), {
+    from: "0.1.0-pr-3-abcdef1",
+    to: "0.1.0",
+    changed: [],
+    core: false,
+    gone: [],
+    selection: [],
+  });
   // a mod this bundle no longer has: the update leaves it out instead of failing
-  const g = updateFor(st("0.1.0", [{ id: "old", version: "1" }, { id: "pcdisplay", version: "0.4.0" }]), b)!;
+  const g = updateFor(
+    st("0.1.0", [
+      { id: "old", version: "1" },
+      { id: "pcdisplay", version: "0.4.0" },
+    ]),
+    b,
+  )!;
   assert.deepEqual(g.gone, ["old"]);
   assert.deepEqual(g.selection, ["pcdisplay"]);
   // the goggles run something newer than this bundle: no downgrade offered
@@ -214,7 +346,10 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   // while the component versions decide whether it would be a downgrade
   const p = structuredClone(b) as typeof b;
   p.meta.version = "0.1.0-pr-3-aaaaaaa";
-  assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), p)?.to, "0.1.0-pr-3-aaaaaaa");
+  assert.equal(
+    updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), p)?.to,
+    "0.1.0-pr-3-aaaaaaa",
+  );
   assert.equal(updateFor(st("0.1.0-pr-3-0000000", [{ id: "pcdisplay", version: "0.3.0" }]), p)?.changed.length, 1);
   assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.5.0" }]), p), null);
   assert.equal(updateFor(st("0.1.0-pr-3-aaaaaaa", [{ id: "pcdisplay", version: "0.4.0" }]), p), null);

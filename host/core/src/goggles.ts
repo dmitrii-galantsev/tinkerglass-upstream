@@ -49,7 +49,9 @@ function lastLines(text: string, lines: number): string {
 export class LinkGoggles implements Goggles {
   readonly via = "link";
   readonly link: ControlLink;
-  constructor(link: ControlLink) { this.link = link; }
+  constructor(link: ControlLink) {
+    this.link = link;
+  }
 
   async status(): Promise<TgdStatus | null> {
     const s = await this.link.status();
@@ -69,9 +71,15 @@ export class LinkGoggles implements Goggles {
     return { config: { ...(await this.getConfig(mod)), ...settings(r.values) }, reload: r.reloadNeeded };
   }
 
-  readFile(path: string) { return this.link.readWhole(path); }
-  writeFile(path: string, data: Uint8Array) { return this.link.writeFile(path, data); }
-  removeFile(path: string) { return this.link.removeFile(path); }
+  readFile(path: string) {
+    return this.link.readWhole(path);
+  }
+  writeFile(path: string, data: Uint8Array) {
+    return this.link.writeFile(path, data);
+  }
+  removeFile(path: string) {
+    return this.link.removeFile(path);
+  }
 
   /** reads backwards from the end, piece by piece, until there are enough lines */
   async tail(path: string, lines: number): Promise<string> {
@@ -87,7 +95,10 @@ export class LinkGoggles implements Goggles {
     }
     const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
-    for (const p of parts) { all.set(p, at); at += p.length; }
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
     return lastLines(new TextDecoder().decode(all), lines);
   }
 
@@ -110,11 +121,19 @@ export class LinkGoggles implements Goggles {
 export class AdbGoggles implements Goggles {
   readonly via = "adb";
   readonly dev: Device;
-  constructor(dev: Device) { this.dev = dev; }
+  constructor(dev: Device) {
+    this.dev = dev;
+  }
 
-  status() { return tgdStatus(this.dev); }
-  getConfig(mod: string) { return getConfig(this.dev, mod); }
-  setConfig(mod: string, values: Record<string, string>) { return setConfig(this.dev, mod, values); }
+  status() {
+    return tgdStatus(this.dev);
+  }
+  getConfig(mod: string) {
+    return getConfig(this.dev, mod);
+  }
+  setConfig(mod: string, values: Record<string, string>) {
+    return setConfig(this.dev, mod, values);
+  }
 
   async readFile(path: string): Promise<Uint8Array | null> {
     if ((await this.dev.sh(`[ -e ${shq(path)} ]`)).code !== 0) return null;
@@ -122,7 +141,8 @@ export class AdbGoggles implements Goggles {
   }
 
   async writeFile(path: string, data: Uint8Array) {
-    if (/^\/(system|vendor)(\/|$)/.test(path)) throw new Error(`${path}: /system and /vendor change only through an install`);
+    if (/^\/(system|vendor)(\/|$)/.test(path))
+      throw new Error(`${path}: /system and /vendor change only through an install`);
     await this.dev.sh(`mkdir -p ${shq(path.replace(/\/[^/]*$/, "") || "/")}`);
     await this.dev.push(`${path}.part`, data, 0o644);
     const r = await this.dev.sh(`mv -f ${shq(`${path}.part`)} ${shq(path)}`);
@@ -137,8 +157,12 @@ export class AdbGoggles implements Goggles {
     return lastLines((await this.dev.sh(`tail -n ${lines} ${shq(path)} 2>/dev/null`)).out, lines);
   }
 
-  log(lines: number) { return tgdLog(this.dev, lines); }
-  systemInfo() { return readSystemInfo(this.dev); }
+  log(lines: number) {
+    return tgdLog(this.dev, lines);
+  }
+  systemInfo() {
+    return readSystemInfo(this.dev);
+  }
 }
 
 /** A mod's data file on the goggles (data/<mod>/<file>). */

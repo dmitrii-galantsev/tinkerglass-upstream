@@ -12,21 +12,49 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("badge-");
 const BIN = join(TMP, "badge");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-DTG_HOST", "-I", resolve(HERE, ".."),
-    "-I", resolve(HERE, "../../../sdk"), "-o", BIN, resolve(HERE, "badge_driver.c")]);
+  execFileSync("cc", [
+    "-O1",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-std=gnu11",
+    "-DTG_HOST",
+    "-I",
+    resolve(HERE, ".."),
+    "-I",
+    resolve(HERE, "../../../sdk"),
+    "-o",
+    BIN,
+    resolve(HERE, "badge_driver.c"),
+  ]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const run = (lines: string[]) =>
-  execFileSync(BIN, { input: lines.join("\n") + "\n" }).toString().trim().split("\n");
+  execFileSync(BIN, { input: lines.join("\n") + "\n" })
+    .toString()
+    .trim()
+    .split("\n");
 
 const stat = (pid: number, comm: string, state: string, start: number) =>
   `${pid} (${comm}) ${state} ${Array.from({ length: 18 }, (_, i) => i + 1).join(" ")} ${start} 0 0`;
 
-const SIGNAL = "signal", ROUTER = "router", FAULT = "fault", CAST = "cast", PERSON = "person", DOT = "dot";
-const GREY = 0, GREEN = 1, AMBER = 2, RED = 3, BLUE = 4;
+const SIGNAL = "signal",
+  ROUTER = "router",
+  FAULT = "fault",
+  CAST = "cast",
+  PERSON = "person",
+  DOT = "dot";
+const GREY = 0,
+  GREEN = 1,
+  AMBER = 2,
+  RED = 3,
+  BLUE = 4;
 // premultiplied fills, as the card holds them
-const FILL = { [GREEN]: "ff3ec46d", [AMBER]: "ffffb020", [RED]: "ffe5484d", [BLUE]: "ff3b8cf6" } as Record<number, string>;
+const FILL = { [GREEN]: "ff3ec46d", [AMBER]: "ffffb020", [RED]: "ffe5484d", [BLUE]: "ff3b8cf6" } as Record<
+  number,
+  string
+>;
 const GREY_FILL = "a00e1213";
 const INK = "ff0a1012";
 
@@ -36,7 +64,11 @@ const cast = (status = "-") => `mod cast ${status}`;
 const JOINED = "pid=0|tone=green|pill=signal green - 4|pill=person grey -";
 
 function slots(lines: string[]) {
-  const f = run([...lines, "slots"]).at(-1)!.split(" ").slice(1).map((s) => s.split(":"));
+  const f = run([...lines, "slots"])
+    .at(-1)!
+    .split(" ")
+    .slice(1)
+    .map((s) => s.split(":"));
   return { x: f.map((p) => +p[0]), glyph: f.map((p) => p[1]), tone: f.map((p) => +p[2]), count: f.map((p) => +p[3]) };
 }
 const px = (lines: string[], probes: [number, number][]) =>
@@ -48,7 +80,14 @@ test("idle mods: their declared pills, muted, right-aligned in Home order", () =
   assert.deepEqual(s.tone, [GREY, GREY, GREY]);
   assert.deepEqual(s.count, [-1, -1, -1]);
   assert.deepEqual(s.x, [76, 140, 204]);
-  const [fill, edge, glyph] = px([net(), cast()], [[s.x[0] + 4, 20], [s.x[0] + 30, 0], [s.x[0] + 19, 29]]);
+  const [fill, edge, glyph] = px(
+    [net(), cast()],
+    [
+      [s.x[0] + 4, 20],
+      [s.x[0] + 30, 0],
+      [s.x[0] + 19, 29],
+    ],
+  );
   assert.equal(fill, GREY_FILL);
   assert.notEqual(edge, GREY_FILL);
   assert.notEqual(glyph, GREY_FILL, "the dim zero-strength bars are visible");
@@ -58,7 +97,13 @@ test("idle mods: their declared pills, muted, right-aligned in Home order", () =
 test("a live status sets each pill's glyph, tone, count and bars", () => {
   const s = slots([net(JOINED), cast()]);
   assert.deepEqual(s.tone, [GREEN, GREY, GREY]);
-  const [fill, bar4] = px([net(JOINED), cast()], [[s.x[0] + 4, 20], [s.x[0] + 36, 28]]);
+  const [fill, bar4] = px(
+    [net(JOINED), cast()],
+    [
+      [s.x[0] + 4, 20],
+      [s.x[0] + 36, 28],
+    ],
+  );
   assert.equal(fill, FILL[GREEN]);
   assert.equal(bar4, INK, "four bars");
   const weak = net("tone=amber|pill=signal amber - 2|pill=person grey -");
@@ -74,7 +119,16 @@ test("the hotspot has two antennas; its devices pill counts", () => {
   const s = slots([ap]);
   assert.deepEqual(s.glyph, [ROUTER, PERSON]);
   assert.deepEqual(s.count, [-1, 2]);
-  assert.deepEqual(px([ap], [[s.x[0] + 19, 16], [s.x[0] + 36, 16]]), [INK, INK]);
+  assert.deepEqual(
+    px(
+      [ap],
+      [
+        [s.x[0] + 19, 16],
+        [s.x[0] + 36, 16],
+      ],
+    ),
+    [INK, INK],
+  );
   assert.equal(s.x[1], 260 - (56 + 2 + 14), "a count widens the pill");
 });
 
@@ -89,7 +143,10 @@ test("Screen Cast: blue while on, green with the count while watched", () => {
 test("pills that do not fit are left out from the left", () => {
   const busy = "mod person|person pill=person green 12|pill=person green 12";
   const s = slots([busy, busy]);
-  assert.deepEqual(s.x.map((x) => x >= 0), [false, false, true, true]);
+  assert.deepEqual(
+    s.x.map((x) => x >= 0),
+    [false, false, true, true],
+  );
   assert.equal(s.x[3], 260 - 86);
 });
 
@@ -97,7 +154,10 @@ test("active shows only coloured pills; off shows none", () => {
   assert.deepEqual(slots(["show active", net(JOINED), cast()]).x, [204]);
   assert.deepEqual(slots(["show active", net(), cast()]).x, []);
   assert.deepEqual(slots(["show off", net(JOINED)]).x, []);
-  const outside = px(["show active", net(JOINED)], Array.from({ length: 200 }, (_, x) => [x, 20] as [number, number]));
+  const outside = px(
+    ["show active", net(JOINED)],
+    Array.from({ length: 200 }, (_, x) => [x, 20] as [number, number]),
+  );
   assert.ok(outside.every((l) => l === "00000000"));
 });
 
@@ -105,12 +165,32 @@ test("active: idle mods' grey pills take no slot from a coloured one", () => {
   const s = slots(["show active", net(), net(), cast("pill=cast green 1")]);
   assert.deepEqual([s.glyph, s.tone, s.x], [[CAST], [GREEN], [260 - 72]]);
   assert.equal(run(["show active", net(), net(), cast("pill=cast green 1"), "shown 0 0"]).at(-1), "shown=1");
-  assert.equal(slots(["show all", net(), net(), cast("pill=cast green 1")]).glyph.length, 4, "all keeps the grey ones, up to the limit");
+  assert.equal(
+    slots(["show all", net(), net(), cast("pill=cast green 1")]).glyph.length,
+    4,
+    "all keeps the grey ones, up to the limit",
+  );
 });
 
 test("shown when there is a pill to show, no app lease and the UI not busy", () => {
-  const r = run([net(), "shown 0 0", "show active", "shown 0 0", net(JOINED), "shown 0 0", "shown 1 0", "shown 0 1", "show off", "shown 0 0", "show bogus", "shown 0 0"]);
-  assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=0", "shown=1", "shown=0", "shown=0", "shown=0", "shown=1"]);
+  const r = run([
+    net(),
+    "shown 0 0",
+    "show active",
+    "shown 0 0",
+    net(JOINED),
+    "shown 0 0",
+    "shown 1 0",
+    "shown 0 1",
+    "show off",
+    "shown 0 0",
+    "show bogus",
+    "shown 0 0",
+  ]);
+  assert.deepEqual(
+    r.filter((l) => l.startsWith("shown")),
+    ["shown=1", "shown=0", "shown=1", "shown=0", "shown=0", "shown=0", "shown=1"],
+  );
 });
 
 test("a status counts while its writer lives: pid and start time, not a zombie or a reused pid", () => {
@@ -124,7 +204,9 @@ test("a status counts while its writer lives: pid and start time, not a zombie o
 });
 
 test("tg_status_self pins the writer: alive as written, not with another start time", () => {
-  const [, len, pid, alive, later] = run(["self"]).at(-1)!.match(/^self=(\d):(\d+):(\d):(\d)$/)!;
+  const [, len, pid, alive, later] = run(["self"])
+    .at(-1)!
+    .match(/^self=(\d):(\d+):(\d):(\d)$/)!;
   assert.equal(len, "1", "returns the length like snprintf");
   assert.ok(+pid > 1);
   assert.equal(alive, "1");
@@ -132,14 +214,21 @@ test("tg_status_self pins the writer: alive as written, not with another start t
 });
 
 test("a pill declaration can omit the Home glyph; every declaring mod is read, in Home order", () => {
-  const mod = (id: string, order: number) => `mod\t${id}\t${id};home\t${id}\t${order}\t\t${id}.status\tLabel\t\t;pills\t${id}\twifi`;
+  const mod = (id: string, order: number) =>
+    `mod\t${id}\t${id};home\t${id}\t${order}\t\t${id}.status\tLabel\t\t;pills\t${id}\twifi`;
   const schema = ["aa", "bb", "cc", "dd", "ee"].map((id, i) => mod(id, 5 - i)).join(";");
-  assert.deepEqual(run([`schema ${schema}`]),
-    ["ee:ee.status:wifi", "dd:dd.status:wifi", "cc:cc.status:wifi", "bb:bb.status:wifi", "aa:aa.status:wifi"]);
+  assert.deepEqual(run([`schema ${schema}`]), [
+    "ee:ee.status:wifi",
+    "dd:dd.status:wifi",
+    "cc:cc.status:wifi",
+    "bb:bb.status:wifi",
+    "aa:aa.status:wifi",
+  ]);
 });
 
 test("show active finds a coloured pill behind four idle mods", () => {
-  const mod = (id: string, order: number) => `mod\t${id}\t${id};home\t${id}\t${order}\t\t${id}.status\tLabel\t\t;pills\t${id}\twifi`;
+  const mod = (id: string, order: number) =>
+    `mod\t${id}\t${id};home\t${id}\t${order}\t\t${id}.status\tLabel\t\t;pills\t${id}\twifi`;
   const schema = ["aa", "bb", "cc", "dd", "ee"].map((id, i) => mod(id, i + 1)).join(";");
   writeFileSync(join(TMP, "ee.status"), "pill=cast green -\n");
   const s = slots(["show active", `declared ${TMP} ${schema}`]);
@@ -147,10 +236,25 @@ test("show active finds a coloured pill behind four idle mods", () => {
 });
 
 test("only changes to drawn pills dirty the badge", () => {
-  const visible = "mod display pill=display blue - 1", idle = "mod wifi -";
-  const changed = run(["show active", visible, "sync", idle, "mod display pill=display blue - 4", "sync",
-    "show off", visible, "sync", "mod router pill=router green 2", "sync"]);
-  assert.deepEqual(changed.filter((s) => s.startsWith("changed")), ["changed=1", "changed=0", "changed=1", "changed=0"]);
+  const visible = "mod display pill=display blue - 1",
+    idle = "mod wifi -";
+  const changed = run([
+    "show active",
+    visible,
+    "sync",
+    idle,
+    "mod display pill=display blue - 4",
+    "sync",
+    "show off",
+    visible,
+    "sync",
+    "mod router pill=router green 2",
+    "sync",
+  ]);
+  assert.deepEqual(
+    changed.filter((s) => s.startsWith("changed")),
+    ["changed=1", "changed=0", "changed=1", "changed=0"],
+  );
 });
 
 test("a partial status does not invent a count or treat an invalid pid as a live writer", () => {

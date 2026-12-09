@@ -19,9 +19,16 @@ export interface Build {
   bundle: { path: string; sha256: string } | null;
 }
 
-interface Extendable { waitUntil(p: Promise<unknown>): void }
-interface FetchEventLike extends Extendable { request: Request; respondWith(r: Response | Promise<Response>): void }
-interface MessageEventLike { data: unknown }
+interface Extendable {
+  waitUntil(p: Promise<unknown>): void;
+}
+interface FetchEventLike extends Extendable {
+  request: Request;
+  respondWith(r: Response | Promise<Response>): void;
+}
+interface MessageEventLike {
+  data: unknown;
+}
 
 /** The parts of ServiceWorkerGlobalScope this file uses. */
 export interface WorkerScope {
@@ -48,11 +55,13 @@ export const precachePaths = (b: Build) => [...new Set([...b.prerendered, VERSIO
 export const cacheName = (base: URL, version: string) => `tinkerglass ${base.pathname} ${version}`;
 
 export async function sha256Hex(crypto: Crypto, data: ArrayBuffer): Promise<string> {
-  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 export function serviceWorker(scope: WorkerScope, build: Build) {
-  const base = new URL("./", scope.location.href);   // the worker lives at <base>/service-worker.js
+  const base = new URL("./", scope.location.href); // the worker lives at <base>/service-worker.js
   const name = cacheName(base, build.version);
   const prefix = cacheName(base, "");
   const urls = precachePaths(build).map((p) => new URL(p, base).href);
@@ -62,16 +71,26 @@ export function serviceWorker(scope: WorkerScope, build: Build) {
   async function fill() {
     const cache = await scope.caches.open(name);
     try {
-      await Promise.all(urls.map(async (url) => {
-        // past the HTTP cache: the files of this build, not an older copy the browser kept
-        let res = await scope.fetch(new Request(url, { cache: "reload" }));
-        if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-        if (url === bundleUrl && (await sha256Hex(scope.crypto, await res.clone().arrayBuffer())) !== build.bundle!.sha256)
-          throw new Error(`${url} is not the bundle this version was built with (a deploy in progress?)`);
-        // a redirected response can't answer a navigation: keep a plain copy
-        if (res.redirected) res = new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers });
-        await cache.put(url, res);
-      }));
+      await Promise.all(
+        urls.map(async (url) => {
+          // past the HTTP cache: the files of this build, not an older copy the browser kept
+          let res = await scope.fetch(new Request(url, { cache: "reload" }));
+          if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+          if (
+            url === bundleUrl &&
+            (await sha256Hex(scope.crypto, await res.clone().arrayBuffer())) !== build.bundle!.sha256
+          )
+            throw new Error(`${url} is not the bundle this version was built with (a deploy in progress?)`);
+          // a redirected response can't answer a navigation: keep a plain copy
+          if (res.redirected)
+            res = new Response(await res.blob(), {
+              status: res.status,
+              statusText: res.statusText,
+              headers: res.headers,
+            });
+          await cache.put(url, res);
+        }),
+      );
     } catch (e) {
       // the install fails and the old version stays; the browser tries again on a later visit
       await scope.caches.delete(name);
@@ -81,15 +100,20 @@ export function serviceWorker(scope: WorkerScope, build: Build) {
 
   async function answer(url: string, req: Request): Promise<Response> {
     const hit = await (await scope.caches.open(name)).match(url);
-    return hit ?? scope.fetch(req);   // only if the browser evicted the cache; the app checks the bundle's hash itself
+    return hit ?? scope.fetch(req); // only if the browser evicted the cache; the app checks the bundle's hash itself
   }
 
   scope.addEventListener("install", (e) => e.waitUntil(fill()));
 
-  scope.addEventListener("activate", (e) => e.waitUntil((async () => {
-    for (const key of await scope.caches.keys()) if (key.startsWith(prefix) && key !== name) await scope.caches.delete(key);
-    await scope.clients.claim();   // first visit: this page works offline without a reload
-  })()));
+  scope.addEventListener("activate", (e) =>
+    e.waitUntil(
+      (async () => {
+        for (const key of await scope.caches.keys())
+          if (key.startsWith(prefix) && key !== name) await scope.caches.delete(key);
+        await scope.clients.claim(); // first visit: this page works offline without a reload
+      })(),
+    ),
+  );
 
   scope.addEventListener("message", (e) => {
     if (e.data === SKIP_WAITING) void scope.skipWaiting();
@@ -104,7 +128,8 @@ export function serviceWorker(scope: WorkerScope, build: Build) {
     url.hash = "";
     if (precached.has(url.href)) e.respondWith(answer(url.href, req));
     // /app → /app/, as the static host would redirect (pages are folders: trailingSlash "always")
-    else if (req.mode === "navigate" && precached.has(`${url.href}/`)) e.respondWith(Response.redirect(`${url.href}/${search}`, 301));
+    else if (req.mode === "navigate" && precached.has(`${url.href}/`))
+      e.respondWith(Response.redirect(`${url.href}/${search}`, 301));
     // anything else (other origins, files outside the build) goes to the network untouched
   });
 }

@@ -86,8 +86,16 @@
   },
   "tree": {
     "$comment": "Mode and label of every directory tinkerglass creates. tgd creates and repairs them (commit and every session start), with umask 022, so the result is the same whatever created a directory first. The host creates only the stage (with the data mode) before tgd exists on the goggles.",
-    "vendor": { "mode": "0755", "label": "file", "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root" },
-    "data": { "mode": "0771", "label": "data", "$comment": "data_dirs, stage and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)" },
+    "vendor": {
+      "mode": "0755",
+      "label": "file",
+      "$comment": "vendor_root, every directory inside a version, the RAM tmpfs root"
+    },
+    "data": {
+      "mode": "0771",
+      "label": "data",
+      "$comment": "data_dirs, stage and the per-mod dirs. system_data_file, not vendor_data_file: under enforcing dji_services may only use files in vendor_data_file dirs (no getattr, read, create on the dirs), while dji_domain has full dir and file rights on core_data_file_type (the label of DJI's /data/dji)"
+    },
     "data_dirs": ["data_root", "config", "data", "state", "log", "run"],
     "mod_dirs": ["run", "data"]
   },
@@ -102,19 +110,12 @@
     "payload_marker": "upgrade_test",
     "bootmode_normal": "0",
     "aging_modes": ["aging_test", "aging_test_local", "aging_test_full_cam", "link"],
-    "build_properties": [
-      "ro.dji.build.version",
-      "ro.build.display.id"
-    ]
+    "build_properties": ["ro.dji.build.version", "ro.build.display.id"]
   },
   "limits": {
     "log_bytes": 262144,
     "log_line": 512,
-    "health_reports_s": [
-      10,
-      20,
-      30
-    ],
+    "health_reports_s": [10, 20, 30],
     "health_check_s": 35,
     "ui_settle_s": 15,
     "boot_attempts_max": 2,

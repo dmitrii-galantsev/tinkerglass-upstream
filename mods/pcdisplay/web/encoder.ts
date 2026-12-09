@@ -24,8 +24,8 @@ export type Accel = "hardware" | "software";
 export interface Want {
   codec: CodecPref;
   accel: AccelPref;
-  fps: number;        // frames a second the stream should carry
-  bitrate: number;    // bit/s
+  fps: number; // frames a second the stream should carry
+  bitrate: number; // bit/s
   width: number;
   height: number;
 }
@@ -34,7 +34,7 @@ export interface Candidate {
   codec: Codec;
   accel: Accel;
   config: VideoEncoderConfig;
-  framerate: number;              // the rate-control hint in `config` (≤ want.fps)
+  framerate: number; // the rate-control hint in `config` (≤ want.fps)
   bitrateMode: "constant" | "variable";
 }
 
@@ -58,8 +58,13 @@ const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, "0");
 export function avcLevel(width: number, height: number, fps: number): number {
   const mbs = Math.ceil(width / 16) * Math.ceil(height / 16);
   // [level, MaxMBPS, MaxFS] from H.264 table A-1
-  const table: [number, number, number][] = [[40, 245760, 8192], [42, 522240, 8704], [50, 589824, 22080],
-    [51, 983040, 36864], [52, 2073600, 36864]];
+  const table: [number, number, number][] = [
+    [40, 245760, 8192],
+    [42, 522240, 8704],
+    [50, 589824, 22080],
+    [51, 983040, 36864],
+    [52, 2073600, 36864],
+  ];
   for (const [lvl, mbps, fs] of table) if (mbs <= fs && mbs * fps <= mbps) return lvl;
   return 52;
 }
@@ -68,8 +73,13 @@ export function avcLevel(width: number, height: number, fps: number): number {
 export function hevcLevel(width: number, height: number, fps: number): number {
   const samples = width * height;
   // [level ×30, MaxLumaSr, MaxLumaPs] from H.265 table A-8 (Main tier)
-  const table: [number, number, number][] = [[120, 66846720, 2228224], [123, 133693440, 2228224],
-    [150, 267386880, 8912896], [153, 534773760, 8912896], [156, 1069547520, 8912896]];
+  const table: [number, number, number][] = [
+    [120, 66846720, 2228224],
+    [123, 133693440, 2228224],
+    [150, 267386880, 8912896],
+    [153, 534773760, 8912896],
+    [156, 1069547520, 8912896],
+  ];
   for (const [lvl, sr, ps] of table) if (samples <= ps && samples * fps <= sr) return lvl;
   return 156;
 }
@@ -77,10 +87,12 @@ export function hevcLevel(width: number, height: number, fps: number): number {
 /** Codec strings for one codec, best first: the level the stream needs, then common fallbacks. */
 export function codecStrings(codec: Codec, width: number, height: number, fps: number): string[] {
   const out: string[] = [];
-  const add = (s: string) => { if (!out.includes(s)) out.push(s); };
+  const add = (s: string) => {
+    if (!out.includes(s)) out.push(s);
+  };
   if (codec === "hevc") {
     const need = hevcLevel(width, height, fps);
-    for (const l of [need, 153, 123]) add(`hvc1.1.6.L${l}.B0`);   // Main
+    for (const l of [need, 153, 123]) add(`hvc1.1.6.L${l}.B0`); // Main
     return out;
   }
   const need = avcLevel(width, height, fps);
@@ -102,7 +114,12 @@ export function configs(w: Want, codec: Codec, accel: Accel): Candidate[] {
     for (const bitrateMode of ["constant", "variable"] as const)
       for (const s of codecStrings(codec, w.width, w.height, w.fps)) {
         const config = {
-          codec: s, width: w.width, height: w.height, bitrate: w.bitrate, framerate, bitrateMode,
+          codec: s,
+          width: w.width,
+          height: w.height,
+          bitrate: w.bitrate,
+          framerate,
+          bitrateMode,
           latencyMode: "realtime",
           hardwareAcceleration: accel === "hardware" ? "prefer-hardware" : "prefer-software",
           ...(codec === "hevc" ? { hevc: { format: "annexb" } } : { avc: { format: "annexb" } }),
@@ -116,7 +133,11 @@ export function configs(w: Want, codec: Codec, accel: Accel): Candidate[] {
 export async function firstConfirmed(w: Want, codec: Codec, accel: Accel, probe: Probe): Promise<Candidate | null> {
   for (const c of configs(w, codec, accel)) {
     let ok = false;
-    try { ok = await probe(c.config); } catch { /* an unknown codec string throws in some browsers */ }
+    try {
+      ok = await probe(c.config);
+    } catch {
+      /* an unknown codec string throws in some browsers */
+    }
     if (ok) return c;
   }
   return null;
@@ -131,10 +152,12 @@ export interface Selection {
 
 /** One confirmed configuration per codec/encoder pair the choice allows, in order. */
 export async function select(w: Want, probe: Probe): Promise<Selection> {
-  const candidates: Candidate[] = [], refused: [Codec, Accel][] = [];
+  const candidates: Candidate[] = [],
+    refused: [Codec, Accel][] = [];
   for (const [codec, accel] of order(w)) {
     const c = await firstConfirmed(w, codec, accel, probe);
-    if (c) candidates.push(c); else refused.push([codec, accel]);
+    if (c) candidates.push(c);
+    else refused.push([codec, accel]);
   }
   return { candidates, refused };
 }
@@ -148,15 +171,17 @@ export function refusal(w: Want, refused: [Codec, Accel][]): string {
   const size = `${w.width}x${w.height}`;
   if (w.codec === "auto" && w.accel === "auto")
     return `this browser did not confirm any encoder for ${size} (tried ${what}); use eyepiece-pc`;
-  return `this browser did not confirm ${what} encoding for ${size} (also tried lower frame-rate hints ` +
-    `and both rate-control modes); choose Auto or another codec/encoder, or use eyepiece-pc`;
+  return (
+    `this browser did not confirm ${what} encoding for ${size} (also tried lower frame-rate hints ` +
+    `and both rate-control modes); choose Auto or another codec/encoder, or use eyepiece-pc`
+  );
 }
 
 /** One line for the panel: what will be (or is) used. */
 export function describe(c: Candidate, w: Pick<Want, "fps" | "codec" | "accel">): string {
-  const parts = [`${pairName(c.codec, c.accel)}`, c.config.codec,
-    c.bitrateMode === "constant" ? "CBR" : "VBR"];
-  if (c.framerate < w.fps) parts.push(`rate hint ${c.framerate} fps (the browser's limit for it; frames still go at the capture rate)`);
+  const parts = [`${pairName(c.codec, c.accel)}`, c.config.codec, c.bitrateMode === "constant" ? "CBR" : "VBR"];
+  if (c.framerate < w.fps)
+    parts.push(`rate hint ${c.framerate} fps (the browser's limit for it; frames still go at the capture rate)`);
   const auto = [w.codec === "auto" ? "codec" : "", w.accel === "auto" ? "encoder" : ""].filter(Boolean).join(" and ");
   return parts.join(", ") + (auto ? ` (Auto picked the ${auto})` : "");
 }

@@ -40,12 +40,14 @@ class Updates {
     let reg: ServiceWorkerRegistration;
     try {
       reg = await sw.register(new URL("service-worker.js", scope), { scope: scope.pathname, type: "module" });
-    } catch { return; }   // no service worker (private mode, unsupported): the site works online as before
+    } catch {
+      return;
+    } // no service worker (private mode, unsupported): the site works online as before
 
     let controlled = !!sw.controller;
     sw.addEventListener("controllerchange", () => {
       if (this.switching) location.reload();
-      else if (controlled) this.stale = true;   // another tab switched; the first install only takes control
+      else if (controlled) this.stale = true; // another tab switched; the first install only takes control
       controlled = true;
     });
     const track = (w: ServiceWorker | null) => {
@@ -72,10 +74,13 @@ class Updates {
   /** Switch to the waiting version (or reload a stale page). The caller makes sure this page
    *  is idle (app.busy); other tabs are asked through the Web Lock. */
   async reload() {
-    if (!(await othersIdle())) { this.blocked = true; return; }
+    if (!(await othersIdle())) {
+      this.blocked = true;
+      return;
+    }
     this.blocked = false;
     if (this.waiting && !this.stale) {
-      this.switching = true;   // the new worker takes over, then controllerchange reloads
+      this.switching = true; // the new worker takes over, then controllerchange reloads
       this.waiting.postMessage(SKIP_WAITING);
     } else location.reload();
   }

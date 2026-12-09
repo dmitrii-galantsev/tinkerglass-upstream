@@ -34,15 +34,24 @@ test("meminfo: total and available, with a fallback for kernels without MemAvail
 test("df: rows, a device name on its own line, other block sizes", () => {
   const d = parseDf(DF);
   assert.equal(d.length, 9);
-  assert.deepEqual(d.find((x) => x.mount === "/blackbox"), { device: "/dev/block/by-name/blackbox", mount: "/blackbox", totalKb: 3998000, usedKb: 1200000, freeKb: 2798000 });
-  assert.equal(parseDf("Filesystem 512-blocks Used Available Use% Mounted on\n/dev/block/x 2000 1000 1000 50% /data\n")[0].totalKb, 1000);
+  assert.deepEqual(
+    d.find((x) => x.mount === "/blackbox"),
+    { device: "/dev/block/by-name/blackbox", mount: "/blackbox", totalKb: 3998000, usedKb: 1200000, freeKb: 2798000 },
+  );
+  assert.equal(
+    parseDf("Filesystem 512-blocks Used Available Use% Mounted on\n/dev/block/x 2000 1000 1000 50% /data\n")[0].totalKb,
+    1000,
+  );
   assert.deepEqual(parseDf("df: /proc/x: Permission denied\n"), []);
 });
 
 test("only real storage, bind mounts once, known partitions first", () => {
   const i = parseSystemInfo(`${MEMINFO}@@df\n${DF}`);
   assert.equal(i.memory!.totalKb, 3912664);
-  assert.deepEqual(i.disks.map((d) => d.mount), ["/data", "/cache", "/vendor", "/system", "/blackbox", "/storage/emulated"]);
+  assert.deepEqual(
+    i.disks.map((d) => d.mount),
+    ["/data", "/cache", "/vendor", "/system", "/blackbox", "/storage/emulated"],
+  );
 });
 
 test("no df output: memory only; nothing parses: empty", () => {
@@ -55,7 +64,13 @@ test("the SD card: vold's mount, or none", () => {
 /dev/block/vold/sdcard0   15564032      8192  15555840   1% /mnt/media_rw/sdcard0
 `;
   const i = parseSystemInfo(`${MEMINFO}@@df\n${withSd}`);
-  assert.deepEqual(sdCard(i.disks), { device: "/dev/block/vold/sdcard0", mount: "/mnt/media_rw/sdcard0", totalKb: 15564032, usedKb: 8192, freeKb: 15555840 });
+  assert.deepEqual(sdCard(i.disks), {
+    device: "/dev/block/vold/sdcard0",
+    mount: "/mnt/media_rw/sdcard0",
+    totalKb: 15564032,
+    usedKb: 8192,
+    freeKb: 15555840,
+  });
   assert.equal(sdCard(parseSystemInfo(`${MEMINFO}@@df\n${DF}`).disks), null, "no card: the internal media is not one");
 });
 

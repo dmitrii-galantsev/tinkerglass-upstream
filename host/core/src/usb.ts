@@ -26,7 +26,9 @@ export interface EnableOpts {
 export class UsbClaimError extends Error {
   readonly reason?: string;
   constructor(reason?: string) {
-    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles`);
+    super(
+      `could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles`,
+    );
     this.name = "UsbClaimError";
     this.reason = reason;
   }
@@ -46,19 +48,29 @@ export function adbInterfacePresent(d: USBDevice): boolean {
  * tinkerglass mode: 0x05/0x85). Then the port's endpoint numbers wherever they are. */
 export function resolvePipes(d: USBDevice, ports: DumlPort[]): Pipe[] {
   const pipes: Pipe[] = [];
-  const add = (p: Pipe) => { if (!pipes.some((q) => q.iface === p.iface)) pipes.push(p); };
-  const bulk = (alt: USBAlternateInterface, dir: USBDirection) => alt.endpoints.find((e) => e.direction === dir && e.type === "bulk")?.endpointNumber;
+  const add = (p: Pipe) => {
+    if (!pipes.some((q) => q.iface === p.iface)) pipes.push(p);
+  };
+  const bulk = (alt: USBAlternateInterface, dir: USBDirection) =>
+    alt.endpoints.find((e) => e.direction === dir && e.type === "bulk")?.endpointNumber;
   for (const p of ports) {
     const intf = d.configuration?.interfaces.find((i) => i.interfaceNumber === p.iface);
     const alt = intf?.alternates[0];
-    const o = alt && bulk(alt, "out"), i = alt && bulk(alt, "in");
-    if (alt?.interfaceClass === 0xff && o !== undefined && i !== undefined) { add({ iface: p.iface, epOut: o, epIn: i }); continue; }
+    const o = alt && bulk(alt, "out"),
+      i = alt && bulk(alt, "in");
+    if (alt?.interfaceClass === 0xff && o !== undefined && i !== undefined) {
+      add({ iface: p.iface, epOut: o, epIn: i });
+      continue;
+    }
     let found: Pipe | undefined;
     outer: for (const x of d.configuration?.interfaces ?? [])
       for (const a of x.alternates) {
         const outs = a.endpoints.filter((e) => e.direction === "out").map((e) => e.endpointNumber);
         const ins = a.endpoints.filter((e) => e.direction === "in").map((e) => e.endpointNumber);
-        if (outs.includes(p.epOut) && ins.includes(p.epIn)) { found = { iface: x.interfaceNumber, epOut: p.epOut, epIn: p.epIn }; break outer; }
+        if (outs.includes(p.epOut) && ins.includes(p.epIn)) {
+          found = { iface: x.interfaceNumber, epOut: p.epOut, epIn: p.epIn };
+          break outer;
+        }
       }
     add(found ?? { iface: p.iface, epOut: p.epOut, epIn: p.epIn });
   }
@@ -76,13 +88,22 @@ async function handshake(d: USBDevice, pipe: Pipe, packets: Uint8Array[], initCo
         const r = await d.transferIn(pipe.epIn, 1024);
         if (r.data?.byteLength) {
           chunks.push(new Uint8Array(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength)));
-          if (seen()) { done = true; reading = false; }
+          if (seen()) {
+            done = true;
+            reading = false;
+          }
         }
-      } catch { break; }
+      } catch {
+        break;
+      }
     }
   })();
   for (let i = 0; i < packets.length && !done; i++) {
-    try { await d.transferOut(pipe.epOut, packets[i] as BufferSource); } catch { break; }
+    try {
+      await d.transferOut(pipe.epOut, packets[i] as BufferSource);
+    } catch {
+      break;
+    }
     await sleep(i < initCount ? 50 : 60);
   }
   for (let i = 0; i < 20 && !done; i++) await sleep(50);
@@ -94,19 +115,34 @@ async function handshake(d: USBDevice, pipe: Pipe, packets: Uint8Array[], initCo
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
   let o = 0;
-  for (const p of parts) { out.set(p, o); o += p.length; }
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
   return out;
 }
 
 /** Send packets until the device disconnects (= switched to ADB). */
-async function sendUntilGone(usb: USB, d: USBDevice, pipe: Pipe, pkts: Uint8Array[], waitMs: number): Promise<number | null> {
+async function sendUntilGone(
+  usb: USB,
+  d: USBDevice,
+  pipe: Pipe,
+  pkts: Uint8Array[],
+  waitMs: number,
+): Promise<number | null> {
   let gone = false;
-  const onDisc = (e: USBConnectionEvent) => { if (e.device === d) gone = true; };
+  const onDisc = (e: USBConnectionEvent) => {
+    if (e.device === d) gone = true;
+  };
   usb.addEventListener("disconnect", onDisc);
   try {
     await sleep(200);
     for (const pkt of pkts) {
-      try { await d.transferOut(pipe.epOut, pkt as BufferSource); } catch { return pkt[10]; }
+      try {
+        await d.transferOut(pipe.epOut, pkt as BufferSource);
+      } catch {
+        return pkt[10];
+      }
       const end = Date.now() + (pkts.length === 1 ? waitMs : 200);
       while (!gone && Date.now() < end) await sleep(100);
       if (gone) return pkt[10];
@@ -124,7 +160,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   await d.open();
   if (d.configuration === null) await d.selectConfiguration(1);
   if (adbInterfacePresent(d)) {
-    try { await d.close(); } catch { /* ignore */ }
+    try {
+      await d.close();
+    } catch {
+      /* ignore */
+    }
     log("ADB is already enabled");
     return { alreadyEnabled: true, firmware: firmwareInfo(null), deviceName: d.productName };
   }
@@ -135,7 +175,9 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   let claimed = 0;
   let claimErr: string | undefined;
   for (const pipe of resolvePipes(d, probe.ports)) {
-    try { await d.claimInterface(pipe.iface); } catch (e) {
+    try {
+      await d.claimInterface(pipe.iface);
+    } catch (e) {
       claimErr ??= e instanceof Error ? e.message : String(e);
       continue;
     }
@@ -143,18 +185,33 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     log("handshake…");
     const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
     fwVersion ??= hs.firmware;
-    if (hs.ok) { live = pipe; break; }
-    try { await d.releaseInterface(pipe.iface); } catch { /* ignore */ }
+    if (hs.ok) {
+      live = pipe;
+      break;
+    }
+    try {
+      await d.releaseInterface(pipe.iface);
+    } catch {
+      /* ignore */
+    }
   }
   if (!live) {
-    try { await d.close(); } catch { /* ignore */ }
+    try {
+      await d.close();
+    } catch {
+      /* ignore */
+    }
     if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
   }
   const fw = firmwareInfo(fwVersion ?? null);
   log(`firmware ${fw.version ?? "unknown"} (${fw.status})`);
   if (!(await opts.confirmFirmware(fw))) {
-    try { await d.close(); } catch { /* ignore */ }
+    try {
+      await d.close();
+    } catch {
+      /* ignore */
+    }
     throw new Error("stopped before enabling ADB");
   }
 
@@ -165,7 +222,11 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
     log("no switch; scanning other cmd_ids (Developer mode)…");
     cmdId = await sendUntilGone(usb, d, live, plan.candidates, 0);
   }
-  try { await d.close(); } catch { /* re-enumerating */ }
+  try {
+    await d.close();
+  } catch {
+    /* re-enumerating */
+  }
   if (cmdId === null) throw new Error("the goggles did not switch to ADB");
   log(`ADB enabled (cmd_id 0x${cmdId.toString(16)}); the goggles reconnect in about 5 s`);
   return { alreadyEnabled: false, firmware: fw, deviceName: d.productName, cmdId };

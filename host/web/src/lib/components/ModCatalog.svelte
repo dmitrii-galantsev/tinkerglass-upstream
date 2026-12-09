@@ -5,8 +5,10 @@
   const catalog = $derived.by(() => {
     try {
       return {
-        mods: Object.entries(found).map(([path, value]) => validateManifest(value, path))
-          .filter((m) => !isExperimental(m)).sort((a, b) => a.name.localeCompare(b.name)),
+        mods: Object.entries(found)
+          .map(([path, value]) => validateManifest(value, path))
+          .filter((m) => !isExperimental(m))
+          .sort((a, b) => a.name.localeCompare(b.name)),
         error: null,
       };
     } catch (error) {
@@ -25,7 +27,9 @@
         <p>{m.summary}</p>
         {#if m.description}<p class="small muted">{m.description}</p>{/if}
         {#if m.capabilities?.length}<p class="small">Does: {m.capabilities.join(" · ")}</p>{/if}
-        <p class="small muted">Version {m.version}{m.schema === 2 && m.firmware ? ` · tested on firmware ${m.firmware.join(", ")}` : ""}</p>
+        <p class="small muted">
+          Version {m.version}{m.schema === 2 && m.firmware ? ` · tested on firmware ${m.firmware.join(", ")}` : ""}
+        </p>
         <div class="row small links">
           {#if m.links?.source}<a href={m.links.source}>Source</a>{/if}
           {#each m.links?.companions ?? [] as c (c.url)}<a href={c.url}>{c.label}</a>{/each}
@@ -36,6 +40,17 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
-  @media (pointer: coarse), (max-width: 600px) { .links a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; } }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 16px;
+  }
+  @media (pointer: coarse), (max-width: 600px) {
+    .links a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
 </style>

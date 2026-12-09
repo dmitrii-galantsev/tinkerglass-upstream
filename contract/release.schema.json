@@ -7,7 +7,10 @@
   "required": ["schema", "sdk", "manifest", "files"],
   "properties": {
     "$schema": { "type": "string" },
-    "schema": { "const": 1, "description": "Release metadata schema version, independent of the embedded manifest schema." },
+    "schema": {
+      "const": 1,
+      "description": "Release metadata schema version, independent of the embedded manifest schema."
+    },
     "sdk": {
       "description": "SDK version used to build the release. The reader currently requires an exact match with its SDK version.",
       "type": "string",
@@ -15,10 +18,7 @@
     },
     "manifest": {
       "description": "The release's schema 3 mod manifest.",
-      "allOf": [
-        { "$ref": "mod.schema.json" },
-        { "properties": { "schema": { "const": 3 } } }
-      ]
+      "allOf": [{ "$ref": "mod.schema.json" }, { "properties": { "schema": { "const": 3 } } }]
     },
     "files": {
       "description": "Device files stored in the archive under files/<path>. Runtime checks paths, modes and labels against the manifest.",

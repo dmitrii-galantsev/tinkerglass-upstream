@@ -18,11 +18,14 @@ const { after, before, test } = hostC;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("background-");
 let run: ReturnType<typeof buildDriver>;
-before(() => { run = buildDriver(TMP); });
+before(() => {
+  run = buildDriver(TMP);
+});
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 const manifest = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.json"), "utf8")));
-const W = 1920, H = 1080;
+const W = 1920,
+  H = 1080;
 const ASSETS = resolve(HERE, "../assets");
 
 const presets = () => run(["presets"])[0].map((l) => l.split("\t") as [string, string]);
@@ -46,18 +49,23 @@ test("the presets are mod.json's choices, tinkerglass first and the default; min
 });
 
 test("the settings app gets the picture choice", () => {
-  assert.equal(settingsText([{ manifest, files: [] } as BundleMod]), [
-    "tinkerglass-settings\t1",
-    "mod\tbackground\tBackground",
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture",
-    "live\tbackground\tpicture",
-  ].join("\n") + "\n");
+  assert.equal(
+    settingsText([{ manifest, files: [] } as BundleMod]),
+    [
+      "tinkerglass-settings\t1",
+      "mod\tbackground\tBackground",
+      "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture",
+      "live\tbackground\tpicture",
+    ].join("\n") + "\n",
+  );
 });
 
 test("the mod ships its pictures as assets and compiles no generator", () => {
   assert.deepEqual(manifest.build!.preload!.src, ["background.c"]);
   assert.deepEqual(manifest.assets, ["assets/*.jpg"]);
-  const files = presets().map(([, slug]) => `${slug}.jpg`).sort();
+  const files = presets()
+    .map(([, slug]) => `${slug}.jpg`)
+    .sort();
   assert.deepEqual(readdirSync(ASSETS).sort(), files, "one picture per preset, nothing else");
 });
 
@@ -66,7 +74,11 @@ test("every preset is a 1920x1080 baseline JPEG built like DJI's own pictures, a
     const { jpeg, decoded: j } = load(slug);
     assert.deepEqual([j.width, j.height], [W, H], name);
     assert.deepEqual(j.markers, ["SOI", "APP0", "DQT", "DQT", "SOF0", "DHT", "DHT", "DHT", "DHT", "SOS", "EOI"], name);
-    assert.deepEqual(j.components, [{ id: 1, sampling: 0x11, table: 0 }, { id: 2, sampling: 0x11, table: 1 }, { id: 3, sampling: 0x11, table: 1 }]);
+    assert.deepEqual(j.components, [
+      { id: 1, sampling: 0x11, table: 0 },
+      { id: 2, sampling: 0x11, table: 1 },
+      { id: 3, sampling: 0x11, table: 1 },
+    ]);
     assert.deepEqual(j.tables, { "00": 12, "10": 162, "01": 12, "11": 162 }, `${name}: the standard Huffman tables`);
     assert.ok(jpeg.length > 20_000 && jpeg.length < 200_000, `${name}: ${jpeg.length} bytes`);
   }
@@ -75,7 +87,12 @@ test("every preset is a 1920x1080 baseline JPEG built like DJI's own pictures, a
 test("dark and calm: white menu text stays readable on every preset", () => {
   // where DJI's home screen draws text straight on the picture (1920x1080): the menu column
   // on the left, the status at the top right, the status bar along the bottom, notifications
-  const REGIONS = { menu: [60, 160, 360, 940], status: [1500, 150, 1880, 260], bar: [1250, 940, 1900, 1050], note: [1300, 700, 1800, 900] };
+  const REGIONS = {
+    menu: [60, 160, 360, 940],
+    status: [1500, 150, 1880, 260],
+    bar: [1250, 940, 1900, 1050],
+    note: [1300, 700, 1800, 900],
+  };
   for (const [name, slug] of presets()) {
     const raw = load(slug).decoded.rgb;
     let sum = 0;
@@ -85,7 +102,8 @@ test("dark and calm: white menu text stays readable on every preset", () => {
       const v: number[] = [];
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) v.push(luma(raw, (y * W + x) * 3));
       v.sort((a, b) => a - b);
-      const mean = v.reduce((a, b) => a + b, 0) / v.length, p99 = v[Math.floor(v.length * 0.99)];
+      const mean = v.reduce((a, b) => a + b, 0) / v.length,
+        p99 = v[Math.floor(v.length * 0.99)];
       assert.ok(mean < 55, `${name} behind the ${where}: mean luma ${mean.toFixed(1)}`);
       assert.ok(p99 < 80, `${name} behind the ${where}: 99th percentile ${p99.toFixed(0)}`);
     }
@@ -93,7 +111,8 @@ test("dark and calm: white menu text stays readable on every preset", () => {
 });
 
 test("choice: a preset, my picture or DJI's; unknown values fall back to the defaults", () => {
-  const decide = (picture: string, enabled: string, mine: boolean) => run(["decide", picture, enabled, mine ? "1" : "0"])[0][0];
+  const decide = (picture: string, enabled: string, mine: boolean) =>
+    run(["decide", picture, enabled, mine ? "1" : "0"])[0][0];
   for (const [name, slug] of presets()) assert.equal(decide(name, "-", false), slug);
   assert.equal(decide("-", "-", false), "tinkerglass", "nothing set: the tinkerglass default");
   assert.equal(decide("Nebula", "-", true), "tinkerglass", "unknown values");
@@ -114,6 +133,9 @@ test("choice: settings from mod 2.x keep showing what they showed", () => {
 test("a preset's file is assets/<slug>.jpg below the mod's installed files", () => {
   for (const [name, slug] of presets()) {
     assert.equal(slug, name.toLowerCase(), "the web panel finds the picture by the lower case name");
-    assert.equal(run(["path", name, "/vendor/x/mods/background"])[0][0], `/vendor/x/mods/background/assets/${slug}.jpg`);
+    assert.equal(
+      run(["path", name, "/vendor/x/mods/background"])[0][0],
+      `/vendor/x/mods/background/assets/${slug}.jpg`,
+    );
   }
 });

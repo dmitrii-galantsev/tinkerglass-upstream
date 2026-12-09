@@ -7,13 +7,32 @@ import { dirname, join } from "node:path";
 import { gen } from "../../../../host/cli/src/gen.ts";
 
 export function buildHostTgd(repo: string, out: string): void {
-  gen(repo, false);   // the contract header, as ./tg dev build writes it
-  execFileSync("cc", [
-    "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
-    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-o", out, ...["boot", "tgd", "cores", "index", "install", "plat", "selinux", "session", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
-    join(repo, "device/runtime/common/tgc.c"),
-  ], { stdio: "inherit" });
+  gen(repo, false); // the contract header, as ./tg dev build writes it
+  execFileSync(
+    "cc",
+    [
+      "-DTG_HOST",
+      '-DTG_BUILD_VERSION="test"',
+      "-O1",
+      "-g",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-format-truncation",
+      "-std=gnu11",
+      "-I",
+      join(repo, "device/sdk"),
+      "-I",
+      join(repo, "device/runtime/common"),
+      "-o",
+      out,
+      ...["boot", "tgd", "cores", "index", "install", "plat", "selinux", "session", "tree", "usb"].map((f) =>
+        join(repo, `device/runtime/tgd/${f}.c`),
+      ),
+      join(repo, "device/runtime/common/tgc.c"),
+    ],
+    { stdio: "inherit" },
+  );
 }
 
 /** The hub (core.hub) for the host: paths under $TG_ROOT, a fake MCU instead of DJI's bus
@@ -21,26 +40,70 @@ export function buildHostTgd(repo: string, out: string): void {
 export function buildHostHub(repo: string, out: string): void {
   gen(repo, false);
   const hub = join(repo, "device/core/hub");
-  execFileSync("cc", [
-    "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
-    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-o", out, ...["hub", "imu", "mcu_fake"].map((f) => join(hub, `${f}.c`)), join(repo, "device/runtime/common/tgc.c"),
-    "-lm", "-lpthread",
-  ], { stdio: "inherit" });
+  execFileSync(
+    "cc",
+    [
+      "-DTG_HOST",
+      '-DTG_BUILD_VERSION="test"',
+      "-O1",
+      "-g",
+      "-Wall",
+      "-Wextra",
+      "-Wno-unused-parameter",
+      "-Wno-format-truncation",
+      "-std=gnu11",
+      "-I",
+      join(repo, "device/sdk"),
+      "-I",
+      join(repo, "device/runtime/common"),
+      "-o",
+      out,
+      ...["hub", "imu", "mcu_fake"].map((f) => join(hub, `${f}.c`)),
+      join(repo, "device/runtime/common/tgc.c"),
+      "-lm",
+      "-lpthread",
+    ],
+    { stdio: "inherit" },
+  );
 }
 
 /** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
  *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. */
 export function buildHostLink(repo: string, out: string): void {
   gen(repo, false);
-  const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
-  execFileSync("cc", [
-    "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-I", join(link, "gen"), "-I", pb,
-    "-o", out, join(link, "link.c"), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
-    ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
-  ], { stdio: "inherit" });
+  const link = join(repo, "device/core/link"),
+    pb = join(repo, "device/lib/nanopb");
+  execFileSync(
+    "cc",
+    [
+      "-DTG_HOST",
+      '-DTG_BUILD_VERSION="test"',
+      "-O1",
+      "-g",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-Wno-unused-parameter",
+      "-Wno-format-truncation",
+      "-std=gnu11",
+      "-I",
+      join(repo, "device/sdk"),
+      "-I",
+      join(repo, "device/runtime/common"),
+      "-I",
+      join(link, "gen"),
+      "-I",
+      pb,
+      "-o",
+      out,
+      join(link, "link.c"),
+      join(link, "gen/tinkerglass-control.pb.c"),
+      join(repo, "device/runtime/common/tgc.c"),
+      ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)),
+      "-lpthread",
+    ],
+    { stdio: "inherit" },
+  );
 }
 
 // The fake daemons below loop while their root exists, so a test that removes its root (or whose
@@ -94,7 +157,8 @@ while [ -d "$R" ]; do sleep 0.05; done
 
 // /dev/mem as a sparse file: physical address = file offset. The matrix's addresses
 // (contract/firmware.json) are 0x17b6648 and 0x17e6888.
-export const MEM_A = 0x17b6648, MEM_B = 0x17e6888;
+export const MEM_A = 0x17b6648,
+  MEM_B = 0x17e6888;
 export function fakeMem(dir: string, words: Record<number, number>) {
   mkdirSync(join(dir, "dev"), { recursive: true });
   const fd = openSync(join(dir, "dev/mem"), "w");
@@ -110,8 +174,8 @@ export function fakeMem(dir: string, words: Record<number, number>) {
 /** /vendor, a fake /system/bin/dji_glasses, the build properties and an enforcing kernel whose
  *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
 export function makeFakeRoot(dir: string): void {
-  mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
-  mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
+  mkdirSync(join(dir, "vendor/etc"), { recursive: true }); // stock; tgd never creates it
+  mkdirSync(join(dir, "data"), { recursive: true }); // the data partition
   mkdirSync(join(dir, "system/bin"), { recursive: true });
   writeFileSync(join(dir, "system/bin/dji_glasses"), FAKE_UI);
   chmodSync(join(dir, "system/bin/dji_glasses"), 0o755);
@@ -128,5 +192,13 @@ export function makeFakeRoot(dir: string): void {
 
 /** Short timers so sessions become healthy within ~1 s. */
 export function fakeEnv(dir: string): NodeJS.ProcessEnv {
-  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
+  return {
+    ...process.env,
+    TG_ROOT: dir,
+    TG_TEST_HEALTH_MS: "1200",
+    TG_TEST_SETTLE_MS: "0",
+    TG_TEST_BYPASS_MS: "200",
+    TG_TEST_RESPAWN_MS: "50",
+    TG_TEST_HUB_RESTART_MS: "100",
+  };
 }

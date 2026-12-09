@@ -4,8 +4,12 @@ import type { WorkerScope } from "../src/lib/offline.ts";
 
 class FakeCache {
   entries = new Map<string, Response>();
-  async put(req: RequestInfo | URL, res: Response) { this.entries.set(String(req instanceof Request ? req.url : req), res); }
-  async match(req: RequestInfo | URL) { return this.entries.get(String(req instanceof Request ? req.url : req))?.clone(); }
+  async put(req: RequestInfo | URL, res: Response) {
+    this.entries.set(String(req instanceof Request ? req.url : req), res);
+  }
+  async match(req: RequestInfo | URL) {
+    return this.entries.get(String(req instanceof Request ? req.url : req))?.clone();
+  }
 }
 
 class FakeCaches {
@@ -14,9 +18,15 @@ class FakeCaches {
     if (!this.stores.has(name)) this.stores.set(name, new FakeCache());
     return this.stores.get(name)!;
   }
-  async keys() { return [...this.stores.keys()]; }
-  async delete(name: string) { return this.stores.delete(name); }
-  async has(name: string) { return this.stores.has(name); }
+  async keys() {
+    return [...this.stores.keys()];
+  }
+  async delete(name: string) {
+    return this.stores.delete(name);
+  }
+  async has(name: string) {
+    return this.stores.has(name);
+  }
 }
 
 type Listener = (e: never) => void;
@@ -36,22 +46,38 @@ export function fakeWorker(scriptUrl: string, files: (url: string) => BodyInit |
       const body = files(req.url);
       return body === null ? new Response("not found", { status: 404 }) : new Response(body);
     },
-    async skipWaiting() { state.skipped++; },
-    clients: { async claim() { state.claimed++; } },
-    addEventListener(type: string, fn: Listener) { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
+    async skipWaiting() {
+      state.skipped++;
+    },
+    clients: {
+      async claim() {
+        state.claimed++;
+      },
+    },
+    addEventListener(type: string, fn: Listener) {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+    },
   } satisfies WorkerScope;
 
   async function dispatch(type: string, init: object = {}): Promise<Response | undefined> {
     const waits: Promise<unknown>[] = [];
     let response: Response | Promise<Response> | undefined;
-    const e = { ...init, waitUntil: (p: Promise<unknown>) => waits.push(p), respondWith: (r: Response | Promise<Response>) => { response = r; } };
+    const e = {
+      ...init,
+      waitUntil: (p: Promise<unknown>) => waits.push(p),
+      respondWith: (r: Response | Promise<Response>) => {
+        response = r;
+      },
+    };
     for (const fn of listeners.get(type) ?? []) (fn as (e: unknown) => void)(e);
     await Promise.all(waits);
     return response && (await response);
   }
 
   return {
-    scope, caches, state,
+    scope,
+    caches,
+    state,
     install: () => dispatch("install"),
     activate: () => dispatch("activate"),
     message: (data: unknown) => dispatch("message", { data }),
