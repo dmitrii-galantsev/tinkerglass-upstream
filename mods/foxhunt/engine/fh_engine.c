@@ -227,7 +227,8 @@ static void cal_finish(fh_engine *e) {
     e->cr.resid = e->cal.resid_front_db; e->cr.split = e->cal.split_db; e->cr.discr = e->cal.discr_db;
     e->cr.cover = 100.f * full / 72;
     e->cr.fb = e->cr.n_front && e->cr.n_back ? (float)(e->cr.front_db / e->cr.n_front - e->cr.back_db / e->cr.n_back) : 0;
-    e->cr.verdict = fh_calfile_verdict(e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover);
+    { const int v = fh_calfile_verdict(e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover);   /* 0 fail, 1 usable, 2 pass */
+      e->cr.verdict = v == 2 ? 1 : v == 1 ? 2 : -1; }                                                  /* the HUD's: 1 pass, 2 usable, -1 failed, 0 turning */
     txt(e, "calibration: %d looks, resid %.2f split %.2f discr %.2f fb %.2f dB, cover %.0f%%, verdict %d", e->cal.n,
         e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover, e->cr.verdict);
     mark(e, FH_MARK_CAL_END);
@@ -538,7 +539,7 @@ void fh_engine_cmd(fh_engine *e, int cmd, int arg) {
         break;
     case FH_CMD_CAL_START:
         memset(&e->cr, 0, sizeof e->cr);
-        e->cr.active = 1; e->cr.verdict = -1;
+        e->cr.active = 1; e->cr.verdict = 0;
         e->state = FH_ST_CAL;
         mark(e, FH_MARK_CAL_START);
         break;
