@@ -218,6 +218,16 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.1.0-pr-3-0000000", [{ id: "pcdisplay", version: "0.3.0" }]), p)?.changed.length, 1);
   assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.5.0" }]), p), null);
   assert.equal(updateFor(st("0.1.0-pr-3-aaaaaaa", [{ id: "pcdisplay", version: "0.4.0" }]), p), null);
+  // the stack site: its build (version plus commit) decides, so a stack build over the same release
+  // and any other differing build is offered, and the same build is not
+  const stack = structuredClone(b) as typeof b;
+  stack.meta.version = "0.1.0-stack-abcdef1";
+  const mods = [{ id: "pcdisplay", version: "0.4.0" }];
+  assert.equal(updateFor(st("0.1.0", mods), stack), null);
+  assert.equal(updateFor(st("0.1.0", mods), stack, { anyBuild: true })?.to, "0.1.0-stack-abcdef1");
+  assert.equal(updateFor(st("0.2.0", [{ id: "pcdisplay", version: "0.5.0" }]), stack, { anyBuild: true })?.from, "0.2.0");
+  assert.equal(updateFor(st("0.1.0-stack-abcdef1", mods), stack, { anyBuild: true }), null);
+  assert.equal(updateFor(null, stack, { anyBuild: true }), null);
 });
 
 test("compareVersions: numeric parts, a pre-release below its release", () => {

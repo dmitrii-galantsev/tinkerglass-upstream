@@ -119,7 +119,7 @@ class App {
   get suspect() { return suspect(this.status); }
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
-    return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
+    return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle, { anyBuild: IS_STACK }) : null;
   }
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
