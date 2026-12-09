@@ -46,6 +46,16 @@ ssize_t __wrap_write(int fd, const void *p, size_t n) {
     return __real_write(fd, p, n);
 }
 
+static int side_syncs;
+extern int __real_fdatasync(int);
+int __wrap_fdatasync(int fd) {
+    char link[64], path[512];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    const ssize_t n = readlink(link, path, sizeof path - 1);
+    if (n > 7 && !memcmp(path + n - 7, ".TG.TXT", 7)) __atomic_add_fetch(&side_syncs, 1, __ATOMIC_RELAXED);
+    return __real_fdatasync(fd);
+}
+
 static long long waited_to, dropped_to;
 extern int __real_sync_file_range(int, off_t, off_t, unsigned);
 int __wrap_sync_file_range(int fd, off_t at, off_t n, unsigned flags) {
@@ -547,6 +557,7 @@ static void own_take(int avc) {
     if (!recording()) return;
     usleep(240000);
     CHECK(recording(), "stopped waiting for a DJI clip");
+    CHECK(__atomic_load_n(&side_syncs, __ATOMIC_RELAXED) >= 1, "the sidecar is not on the card while the take runs");
     CHECK(fieldrec_seconds() < 0, "timer before a field");
     field_t f;
     for (int i = 0; i < 65 && recording(); i++) {
