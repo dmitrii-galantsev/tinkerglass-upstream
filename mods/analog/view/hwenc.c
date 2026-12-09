@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #define _GNU_SOURCE
+#include "convert.h"
 #include "fieldrec.h"
 #include "omx.h"
 #include "tg_contract.h"
@@ -9,29 +10,28 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
-enum { IN_BUFS = 8, OUT_BUFS = 6, PENDING = 64, FRAGMENT = 60, JOBS = 16 };
+/* A fragment begins at a key picture (the converter's check, and where a stopped conversion resumes); the goggles'
+ * encoder made one about every second */
+enum { IN_BUFS = 8, OUT_BUFS = 6, PENDING = 64, FRAGMENT = 600, JOBS = 16 };
 
 typedef struct { uint64_t at; uint32_t size; uint8_t key; } sample_t;
 typedef struct { uint8_t *b; size_t n, cap; } buf_t;
 
 static struct {
-    int sock, out, wake[2];
-    uint8_t *ring;
-    unsigned slots;
+    int out, wake[2];
     pthread_mutex_t mu;
     omx_buffer_t *free_in[IN_BUFS], *done_out[OUT_BUFS * 4];
     int n_free_in, n_done_out, state, error;
-    uint64_t pending[PENDING], first;
+    uint64_t pending[PENDING];
     unsigned head, tail;
     int width, height, pal;
     uint8_t sps[128], pps[64];
@@ -40,8 +40,8 @@ static struct {
     sample_t samples[FRAGMENT];
     buf_t media;
     unsigned n, fragments, pictures;
-    uint64_t last_field, last_us;
-} E = { .mu = PTHREAD_MUTEX_INITIALIZER, .state = -1 };
+    uint64_t last_field;
+} E = { .mu = PTHREAD_MUTEX_INITIALIZER, .state = -1, .wake = { -1, -1 } };
 
 static uint64_t now_ms(void) {
     struct timespec t;
@@ -142,8 +142,7 @@ static int mp4_init(void) {
     return r;
 }
 
-/* The card is written by a thread of its own: a sync of the card held the encoder's loop for tens of ms at a time,
- * the writer's ring filled meanwhile and fields were lost */
+/* The card is written by a thread of its own: a sync of the card held the encoder's loop for tens of ms at a time */
 typedef struct { buf_t head, media; int init; } job_t;
 static struct {
     pthread_mutex_t mu;
@@ -178,6 +177,8 @@ static void *card(void *unused) {
 }
 
 static int card_start(void) {
+    W.in = W.out = 0;
+    W.done = W.error = 0;
     W.started = pthread_create(&W.thread, NULL, card, NULL) == 0;
     return W.started ? 0 : -1;
 }
@@ -255,12 +256,10 @@ static void parameters(const uint8_t *config, size_t n) {
 
 static int picture_out(int sync, const uint8_t *data, size_t n) {
     if (E.head == E.tail) return -1;
-    const uint64_t t_us = E.pending[E.tail++ % PENDING];
-    if (E.pictures && (t_us < E.last_us || t_us - E.last_us > 60000000)) return -1;
-    E.last_us = t_us;
-    uint64_t at = ((t_us - E.first) * timescale() + 500000ull * field_units()) / (1000000ull * field_units());
-    if (E.pictures && at <= E.last_field) at = E.last_field + 1;
-    if ((E.n == FRAGMENT || (E.n && (!E.fragments || sync))) && fragment(at) < 0) return -1;
+    const uint64_t at = E.pending[E.tail++ % PENDING];
+    if (E.pictures && at <= E.last_field) return -1;
+    if (E.n && sync && fragment(at) < 0) return -1;
+    if (E.n == FRAGMENT || (!E.n && !sync)) return -1;
     sample_t *s = &E.samples[E.n];
     *s = (sample_t){ .at = at };
     const uint8_t *nal;
@@ -449,13 +448,15 @@ static int enc_drain(int *eos) {
     }
 }
 
-static void enc_close(void) {
-    if (!C) return;
+static int enc_close(void) {
+    if (!C) return 0;
     if (C->SendCommand(C, OMX_COMMAND_STATE_SET, OMX_STATE_IDLE, NULL) != 0 || wait_state(OMX_STATE_IDLE) < 0 ||
-        C->SendCommand(C, OMX_COMMAND_STATE_SET, OMX_STATE_LOADED, NULL) != 0) _exit(3);
+        C->SendCommand(C, OMX_COMMAND_STATE_SET, OMX_STATE_LOADED, NULL) != 0) return -1;
     for (int i = 0; i < IN_BUFS; i++) C->FreeBuffer(C, 0, in_bufs[i]);
     for (int i = 0; i < OUT_BUFS; i++) C->FreeBuffer(C, 1, out_bufs[i]);
-    if (wait_state(OMX_STATE_LOADED) < 0 || release_handle(C) != 0) _exit(3);
+    const int r = wait_state(OMX_STATE_LOADED) < 0 || release_handle(C) != 0 ? -1 : 0;
+    C = NULL;
+    return r;
 }
 #else
 static uint8_t fake_in[IN_BUFS][FLD_W * 2 * FIELD_H * 3 / 2];
@@ -501,96 +502,76 @@ static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
     return 0;
 }
 static int enc_drain(int *eos) { *eos = fake_eos; return 0; }
-static void enc_close(void) {}
+static int enc_close(void) { return 0; }
 #endif
 
-static int give_back(uint32_t slot) { return write(E.sock, &slot, sizeof slot) == sizeof slot ? 0 : -1; }
-
-static int submit(const uint8_t *s) {
-    omx_buffer_t *b = enc_take_input();
-    if (!b) return 1;
-    const fld_field_t *f = (const fld_field_t *)s;
-    if (E.head - E.tail == PENDING) return -1;
-    if (!E.head) E.first = f->t_us;
-    E.pending[E.head++ % PENDING] = f->t_us;
-    return enc_submit(b, s, (int64_t)f->t_us) < 0 ? -1 : 0;
+int hwenc_libs(void) {
+    if (E.wake[0] < 0 && pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0) return -1;
+    return enc_libs();
 }
 
-/* The take's file: HWENC_GO with the descriptor, or the end of the socket before any take */
-static int take_file(void) {
-    uint32_t go = 0;
-    char buf[CMSG_SPACE(sizeof(int))];
-    struct iovec v = { &go, sizeof go };
-    struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = buf, .msg_controllen = sizeof buf };
-    ssize_t n;
-    while ((n = recvmsg(E.sock, &m, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {}
-    struct cmsghdr *c = n == sizeof go && go == HWENC_GO ? CMSG_FIRSTHDR(&m) : NULL;
-    if (!c || c->cmsg_type != SCM_RIGHTS) return -1;
-    int fd;
-    memcpy(&fd, CMSG_DATA(c), sizeof fd);
-    return fd;
-}
-
-/* A process that waits for its take: started while H.264 is the selected recording, it has DJI's libraries loaded
- * and (warm 2) the encoder open for the picture's standard before the press (fieldrec.c, standby) */
-int hwenc_main(int argc, char **argv) {
-    if (argc != 8) return 2;
-    const int ring = atoi(argv[2]);
-    E.sock = atoi(argv[3]);
-    E.slots = (unsigned)atoi(argv[4]);
-    const unsigned kbps = (unsigned)atoi(argv[5]);
-    const int lines = atoi(argv[6]), warm = atoi(argv[7]);
-    if ((lines != 240 && lines != 288) || pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0 || !E.slots) return 1;
-    E.ring = mmap(NULL, (size_t)E.slots * FLD_SLOT_BYTES, PROT_READ, MAP_SHARED, ring, 0);
-    if (E.ring == MAP_FAILED) return 1;
-    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -20) < 0) perror("encoder: priority");
+int hwenc_open(int out, unsigned lines, unsigned kbps) {
+    if (lines != 240 && lines != 288) return -1;
+    free(E.media.b);
+    const int wake[2] = { E.wake[0], E.wake[1] };
+    memset(&E.free_in, 0, sizeof E - offsetof(typeof(E), free_in));
+    E.wake[0] = wake[0];
+    E.wake[1] = wake[1];
+    E.state = -1;
+    E.out = out;
     E.width = FLD_W;
-    E.height = 2 * lines;
+    E.height = 2 * (int)lines;
     E.pal = lines == 288;
-    const uint64_t t0 = now_ms();
-    if (enc_libs() < 0 || (warm >= 2 && enc_open(kbps) < 0)) { fprintf(stderr, "encoder: could not start\n"); return 1; }
-    const int opened = warm >= 2;
-    fprintf(stderr, "encoder: waiting, ready in %llu ms (%s)\n", (unsigned long long)(now_ms() - t0), opened ? "open" : "libraries");
-    E.out = take_file();
-    if (E.out < 0) {
-        if (opened) enc_close();
-        return 0;
-    }
-    const uint64_t t1 = now_ms();
-    if (!opened && enc_open(kbps) < 0) { fprintf(stderr, "encoder: could not start\n"); return 1; }
-    if (card_start() < 0) return 1;
-    fprintf(stderr, "encoder: take started, open in %llu ms\n", (unsigned long long)(now_ms() - t1));
-    uint32_t queue[64];
-    unsigned queued = 0;
-    int ended = 0, eos = 0, eos_sent = 0;
-    uint64_t until = 0;
-    while (!eos) {
-        struct pollfd p[2] = { { E.wake[0], POLLIN, 0 }, { E.sock, ended || queued == 64 ? 0 : POLLIN, 0 } };
-        if (poll(p, 2, ended ? 100 : 1000) < 0 && errno != EINTR) return 1;
-        if (p[0].revents & POLLIN) { char b[64]; if (read(E.wake[0], b, sizeof b) < 0) {} }
-        for (ssize_t n = 1; (p[1].revents & (POLLIN | POLLHUP)) && n > 0 && queued < 64;) {
-            n = recv(E.sock, queue + queued, sizeof *queue, MSG_DONTWAIT);
-            if (n == sizeof *queue) queued++;
-            if (n == 0) ended = 1;
-        }
-        while (queued) {
-            if (queue[0] >= E.slots) return 1;
-            const uint8_t *s = E.ring + (size_t)queue[0] * FLD_SLOT_BYTES;
-            if ((int)((const fld_field_t *)s)->lines * 2 != E.height) { fprintf(stderr, "encoder: the video standard changed\n"); ended = 1; queued = 0; break; }
-            const int r = submit(s);
-            if (r > 0) break;
-            if (r < 0 || give_back(queue[0]) < 0) return 1;
-            memmove(queue, queue + 1, --queued * sizeof *queue);
-        }
-        if (enc_drain(&eos) < 0) return 1;
-        if (ended && !queued && !eos) {
-            omx_buffer_t *b = eos_sent ? NULL : enc_take_input();
-            if (b) { if (enc_submit(b, NULL, 0) < 0) return 1; eos_sent = 1; until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS; }
-            if (eos_sent && now_ms() > until) { fprintf(stderr, "encoder: no end of stream\n"); break; }
-        }
-    }
-    if (fragment(E.last_field + 1) < 0 || card_end() < 0) { perror("encoder: finish MP4"); return 1; }
-    enc_close();
-    fprintf(stderr, "encoder: %u pictures\n", E.pictures);
-    return !eos || E.head != E.tail || E.pictures != E.head;
+#ifdef FIELD_REC_TEST
+    fake_n = 0;
+    fake_eos = 0;
+#endif
+    if (enc_open(kbps) < 0) { fprintf(stderr, "encoder: could not start\n"); return -1; }
+    return card_start();
 }
+
+static void settle(void) {
+#ifndef FIELD_REC_TEST
+    struct pollfd p = { E.wake[0], POLLIN, 0 };
+    if (poll(&p, 1, 20) > 0) { char b[64]; if (read(E.wake[0], b, sizeof b) < 0) {} }
+#endif
+}
+
+/* One field as the picture at `index` (in fields from the take's first) */
+int hwenc_picture(const uint8_t *slot, uint64_t index) {
+    const fld_field_t *f = (const fld_field_t *)slot;
+    if ((int)f->lines * 2 != E.height || E.head - E.tail == PENDING) return -1;
+    const uint64_t until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS;
+    omx_buffer_t *b;
+    int eos = 0;
+    while (!(b = enc_take_input())) {
+        if (enc_drain(&eos) < 0 || now_ms() > until) return -1;
+        settle();
+    }
+    E.pending[E.head++ % PENDING] = index;
+    if (enc_submit(b, slot, (int64_t)index) < 0) return -1;
+    return enc_drain(&eos);
+}
+
+/* The end of stream, what is in flight out, the last fragment, the encoder closed: a stopped take ends here too */
+int hwenc_end(void) {
+    int eos = 0, ok = 1;
+    const uint64_t until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS;
+    omx_buffer_t *b;
+    while (!(b = enc_take_input()) && ok) {
+        ok = enc_drain(&eos) == 0 && now_ms() <= until;
+        settle();
+    }
+    ok = ok && enc_submit(b, NULL, 0) == 0;
+    while (ok && !eos) {
+        ok = enc_drain(&eos) == 0 && now_ms() <= until;
+        if (!eos) settle();
+    }
+    if (!eos) fprintf(stderr, "encoder: no end of stream\n");
+    ok = fragment(E.last_field + 1) == 0 && ok;
+    ok = card_end() == 0 && ok;
+    ok = enc_close() == 0 && ok;
+    return ok && eos && E.head == E.tail && E.pictures == E.head ? 0 : -1;
+}
+
+unsigned hwenc_pictures(void) { return E.pictures; }

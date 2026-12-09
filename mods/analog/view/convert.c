@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#define _GNU_SOURCE
+#include "convert.h"
+#include "fieldrec.h"
+#include "tg_contract.h"
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { TAKES = 256, SIDECAR_MAX = 4096, BOX_MAX = 1 << 20, TRUN_MAX = 1024, READ_BEHIND = 4 << 20 };
+#define HEADER ((off_t)sizeof(fld_file_t))
+
+static struct { int ctl, stop, paced; uint64_t pace_t0, pace_n, said; } K = { .ctl = -1, .paced = 1 };
+
+typedef struct { char stem[32], fields[64]; off_t size; } take_t;
+typedef struct { uint64_t first, last, frames, repeats; uint32_t seq; unsigned fields; } timeline_t;
+
+static uint64_t micros(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
+}
+
+static void say(const char *fmt, ...) {
+    if (K.ctl < 0) return;
+    char line[192];
+    va_list a;
+    va_start(a, fmt);
+    const int n = vsnprintf(line, sizeof line - 1, fmt, a);
+    va_end(a);
+    if (n <= 0) return;
+    const size_t k = (size_t)n < sizeof line - 2 ? (size_t)n : sizeof line - 2;
+    line[k] = '\n';
+    if (send(K.ctl, line, k + 1, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {}
+}
+
+static void control(void) {
+    if (K.ctl < 0) return;
+    char b[16];
+    for (;;) {
+        const ssize_t n = recv(K.ctl, b, sizeof b, MSG_DONTWAIT);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        if (n <= 0) { K.stop = 1; return; }
+        for (ssize_t i = 0; i < n; i++) {
+            K.stop |= b[i] == CONVERT_STOP;
+            if (b[i] == CONVERT_PACE || b[i] == CONVERT_FAST) { K.paced = b[i] == CONVERT_PACE; K.pace_n = 0; }
+        }
+    }
+}
+
+/* Paced while a picture is viewed: DJI's live-view encoder shares the engine, and at 60 pictures a second ours left
+ * live view at 29.8-30 fps (rec-holes round 5) */
+static void pace(void) {
+    if (!K.paced) return;
+    const uint64_t now = micros();
+    if (!K.pace_n) K.pace_t0 = now;
+    const uint64_t due = K.pace_t0 + K.pace_n++ * 1000000ull / TG_LIMIT_ANALOG_CONVERT_FPS_VIEWING;
+    if (due > now) usleep((useconds_t)(due - now));
+}
+
+static void stamp(char *dst, size_t n) {
+    const time_t t = time(NULL);
+    struct tm tm;
+    if (!gmtime_r(&t, &tm) || !strftime(dst, n, "%Y-%m-%dT%H:%M:%SZ", &tm)) dst[0] = 0;
+}
+
+static const char *line_of(const char *text, const char *key) {
+    const size_t k = strlen(key);
+    for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+        if (!strncmp(p, key, k)) return p + k;
+    return NULL;
+}
+
+static int count_lines(const char *text, const char *key) {
+    int n = 0;
+    for (const char *p = text; (p = line_of(p, key)); n++) {}
+    return n;
+}
+
+static long slurp(int dir, const char *name, char *text, size_t n) {
+    const int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const ssize_t k = read(fd, text, n - 1);
+    close(fd);
+    if (k < 0) return -1;
+    text[k] = 0;
+    return k;
+}
+
+/* The card is the queue: a take waits while its sidecar asks for a conversion and has neither its result nor all
+ * its tries */
+static int pending(int dir, const char *side, take_t *t) {
+    char text[SIDECAR_MAX];
+    const size_t stem = strlen(side) - strlen(".TG.TXT");
+    if (stem >= sizeof t->stem || slurp(dir, side, text, sizeof text) < 0) return 0;
+    const char *fields = line_of(text, "fields=");
+    if (!line_of(text, "convert=1\n") || line_of(text, "converted=") || !fields ||
+        count_lines(text, "convert_failed=") >= TG_LIMIT_ANALOG_CONVERT_FAIL_MAX) return 0;
+    const size_t n = strcspn(fields, "\n");
+    if (!n || n >= sizeof t->fields || memchr(fields, '/', n)) return 0;
+    memcpy(t->stem, side, stem);
+    t->stem[stem] = 0;
+    memcpy(t->fields, fields, n);
+    t->fields[n] = 0;
+    struct stat st;
+    if (fstatat(dir, t->fields, &st, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISREG(st.st_mode)) return 0;
+    t->size = st.st_size;
+    return 1;
+}
+
+static int by_name(const void *a, const void *b) { return strcmp(((const take_t *)a)->stem, ((const take_t *)b)->stem); }
+
+static int scan(int dir, take_t *takes) {
+    const int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!d) { if (fd >= 0) close(fd); return 0; }
+    int n = 0;
+    for (struct dirent *e; n < TAKES && (e = readdir(d));) {
+        const size_t l = strlen(e->d_name);
+        if (l > 7 && !strcmp(e->d_name + l - 7, ".TG.TXT") && pending(dir, e->d_name, &takes[n])) n++;
+    }
+    closedir(d);
+    qsort(takes, (size_t)n, sizeof *takes, by_name);
+    return n;
+}
+
+static uint64_t periods(uint64_t us, unsigned lines) {
+    return lines == 288 ? (us + 10000) / 20000 : (us * 60 + 500500) / 1001000;
+}
+
+/* The picture of each field, as host/core FieldTimeline places it for tg analog-export: from its time, at least one
+ * after the one before, with no more repeats than the take's length leaves */
+static const char *timeline_add(timeline_t *t, const fld_field_t *h, uint64_t *index) {
+    if (t->fields && (h->t_us < t->last || h->seq <= t->seq)) return "field timestamps out of order";
+    if (t->fields && h->t_us - t->last > 60000000) return "a gap of over a minute";
+    if (!t->fields) t->first = h->t_us;
+    const uint64_t at = periods(h->t_us - t->first, h->lines);
+    uint64_t fill = at > t->frames ? at - t->frames : 0;
+    if (fill > t->repeats) fill = t->repeats;
+    t->repeats -= fill;
+    *index = t->frames + fill;
+    t->frames = *index + 1;
+    t->fields++;
+    t->last = h->t_us;
+    t->seq = h->seq;
+    return NULL;
+}
+
+static const char *field_at(int fd, off_t at, uint8_t *buf, unsigned lines) {
+    fld_field_t *h = (fld_field_t *)buf;
+    if (pread(fd, h, sizeof *h, at) != (ssize_t)sizeof *h) return "a short read of the fields";
+    if (h->magic != FLD_FIELD_MAGIC) return "a damaged field header";
+    if (h->lines != lines) return "the video standard changed";
+    const size_t n = (size_t)FLD_W * lines * 3 / 2;
+    return pread(fd, buf + sizeof *h, n, at + (off_t)sizeof *h) == (ssize_t)n ? NULL : "a short read of the fields";
+}
+
+typedef struct {
+    int fd;
+    unsigned lines;
+    off_t stride;
+    uint64_t count;
+    timeline_t line;
+} source_t;
+
+static const char *source_open(int dir, const take_t *t, source_t *s) {
+    *s = (source_t){ .fd = openat(dir, t->fields, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) };
+    if (s->fd < 0) return "the fields file cannot be opened";
+    fld_file_t h;
+    fld_field_t first, last;
+    if (pread(s->fd, &h, sizeof h, 0) != (ssize_t)sizeof h || memcmp(h.magic, FLD_MAGIC, sizeof h.magic) ||
+        h.version != FLD_VERSION || h.width != FLD_W || h.chroma_width != FLD_CHROMA_W || h.chroma_vsub != FLD_CHROMA_VSUB)
+        return "not a fields file";
+    if (pread(s->fd, &first, sizeof first, HEADER) != (ssize_t)sizeof first || first.magic != FLD_FIELD_MAGIC ||
+        (first.lines != 240 && first.lines != 288))
+        return "no complete field";
+    s->lines = first.lines;
+    s->stride = (off_t)sizeof first + (off_t)FLD_W * s->lines * 3 / 2;
+    s->count = (uint64_t)((t->size - HEADER) / s->stride);
+    if (!s->count) return "no complete field";
+    if (pread(s->fd, &last, sizeof last, HEADER + (off_t)(s->count - 1) * s->stride) != (ssize_t)sizeof last ||
+        last.magic != FLD_FIELD_MAGIC || last.t_us < first.t_us)
+        return "a damaged field header";
+    const uint64_t target = periods(last.t_us - first.t_us, s->lines) + 1;
+    s->line.repeats = target > s->count ? target - s->count : 0;
+    return NULL;
+}
+
+/* Only the headers: what an MP4 already made of this take must hold */
+static const char *source_expect(source_t *s) {
+    fld_field_t h;
+    uint64_t index;
+    for (uint64_t i = 0; i < s->count; i++) {
+        if (pread(s->fd, &h, sizeof h, HEADER + (off_t)i * s->stride) != (ssize_t)sizeof h || h.magic != FLD_FIELD_MAGIC)
+            return "a damaged field header";
+        if (h.lines != s->lines) return "the video standard changed";
+        const char *why = timeline_add(&s->line, &h, &index);
+        if (why) return why;
+    }
+    return NULL;
+}
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static uint64_t be64(const uint8_t *p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
+
+/* The first child box of this type in [p, p + n): its payload and length */
+static const uint8_t *child(const uint8_t *p, size_t n, const char *type, size_t *len) {
+    for (size_t at = 0; at + 8 <= n;) {
+        const uint32_t size = be32(p + at);
+        if (size < 8 || size > n - at) return NULL;
+        if (!memcmp(p + at + 4, type, 4)) { *len = size - 8; return p + at + 8; }
+        at += size;
+    }
+    return NULL;
+}
+
+static int has_avcc(const uint8_t *moov, size_t n) {
+    static const char *const path[] = { "trak", "mdia", "minf", "stbl", "stsd" };
+    const uint8_t *p = moov;
+    size_t len = n;
+    for (unsigned i = 0; i < 5; i++)
+        if (!(p = child(p, len, path[i], &len))) return 0;
+    if (len < 8 || !(p = child(p + 8, len - 8, "avc1", &len)) || len < 78 || !(p = child(p + 78, len - 78, "avcC", &len)))
+        return 0;
+    return len >= 8 && (p[5] & 31) >= 1 && be32(p + 4) >> 16 >= 1;
+}
+
+typedef struct { uint32_t n, offset, size[TRUN_MAX]; } run_t;
+
+static const char *fragment_run(const uint8_t *moof, size_t n, size_t moof_size, uint64_t units, run_t *r, uint64_t *sum) {
+    size_t len;
+    const uint8_t *traf = child(moof, n, "traf", &len), *x;
+    size_t tl = len;
+    if (!child(moof, n, "mfhd", &len) || !traf) return "a fragment without its header";
+    if (!(x = child(traf, tl, "tfhd", &len)) || len < 8 || be32(x + 4) != 1) return "a fragment of another track";
+    if (!(x = child(traf, tl, "tfdt", &len)) || len < 12 || x[0] != 1 || be64(x + 4) != units) return "a fragment out of time";
+    if (!(x = child(traf, tl, "trun", &len)) || len < 12 || (be32(x) & 0xffffff) != 0x701) return "a fragment's samples are unreadable";
+    r->n = be32(x + 4);
+    r->offset = be32(x + 8);
+    if (!r->n || r->n > TRUN_MAX || len != 12 + 12 * (size_t)r->n) return "a fragment's sample count is wrong";
+    if (r->offset != moof_size + 8) return "a fragment's data is not where it says";
+    *sum = 0;
+    for (uint32_t i = 0; i < r->n; i++) {
+        const uint8_t *e = x + 12 + 12 * i;
+        if (!be32(e)) return "a sample without duration";
+        if (!i && be32(e + 8) != 0x02000000) return "a fragment that does not begin with a key picture";
+        *sum += be32(e);
+        r->size[i] = be32(e + 4);
+    }
+    return NULL;
+}
+
+static const char *samples_tile(int fd, off_t at, const run_t *r, uint8_t **buf, size_t *cap) {
+    for (uint32_t i = 0; i < r->n; i++) {
+        const size_t n = r->size[i];
+        if (n > *cap) { free(*buf); *cap = n; if (!(*buf = malloc(n))) { *cap = 0; return "out of memory"; } }
+        if (pread(fd, *buf, n, at) != (ssize_t)n) return "a short read of the MP4";
+        int key = 0, first = 1;
+        size_t p = 0;
+        while (p < n) {
+            if (n - p < 5) return "a sample's pictures do not fill it";
+            const uint32_t len = be32(*buf + p);
+            if (!len || len > n - p - 4) return "a sample's pictures do not fill it";
+            const int type = (*buf)[p + 4] & 31;
+            if (first && type != 6 && type != 9) { key = type == 5; first = 0; }
+            p += 4 + len;
+        }
+        if (!i && !key) return "a fragment that does not begin with a key picture";
+        at += (off_t)n;
+    }
+    return NULL;
+}
+
+typedef struct { int fd, stage; uint8_t *box, *pic; size_t cap; run_t run; uint64_t samples, units; } walk_t;
+
+/* One top-level box in the order our writer makes them: ftyp, moov, then moof and mdat pairs */
+static const char *walk_box(walk_t *w, off_t at, uint32_t size, const uint8_t *type) {
+    static const char *const order[] = { "ftyp", "moov", "moof", "mdat" };
+    if (memcmp(type, order[w->stage], 4)) return !memcmp(type, "free", 4) ? "an unpublished fragment" : "a box out of place";
+    const int stage = w->stage;
+    w->stage = stage == 3 ? 2 : stage + 1;
+    if (stage == 0) return NULL;
+    if (stage == 3) {
+        uint64_t bytes = 8;
+        for (uint32_t i = 0; i < w->run.n; i++) bytes += w->run.size[i];
+        if (bytes != size) return "a fragment's data does not match its samples";
+        return samples_tile(w->fd, at + 8, &w->run, &w->pic, &w->cap);
+    }
+    if (size > BOX_MAX || pread(w->fd, w->box, size - 8, at + 8) != (ssize_t)(size - 8)) return "a short read of the MP4";
+    if (stage == 1) return has_avcc(w->box, size - 8) ? NULL : "no codec configuration";
+    uint64_t sum = 0;
+    const char *why = fragment_run(w->box, size - 8, size, w->units, &w->run, &sum);
+    w->samples += why ? 0 : w->run.n;
+    w->units += why ? 0 : sum;
+    return why;
+}
+
+int convert_verify(int fd, convert_check_t *c) {
+    struct stat st;
+    walk_t *w = calloc(1, sizeof *w);
+    uint8_t h[8];
+    c->why = w && (w->box = malloc(BOX_MAX)) ? NULL : "out of memory";
+    if (!c->why && fstat(fd, &st) < 0) c->why = "the MP4 cannot be read";
+    if (w) w->fd = fd;
+    for (off_t at = 0; !c->why && at < st.st_size;) {
+        const uint32_t size = pread(fd, h, 8, at) == 8 ? be32(h) : 0;
+        c->why = size < 8 || size > st.st_size - at ? "a box runs past the end" : walk_box(w, at, size, h + 4);
+        at += size;
+    }
+    if (!c->why && w->stage != 2) c->why = "the MP4 ends inside a fragment";
+    if (!c->why && w->samples != c->samples) c->why = "the MP4 has another number of pictures";
+    if (!c->why && w->units != c->units) c->why = "the MP4 lasts another time";
+    if (w) {
+        c->samples = w->samples;
+        c->units = w->units;
+        free(w->box);
+        free(w->pic);
+        free(w);
+    }
+    return c->why ? -1 : 0;
+}
+
+static int enough_space(int dir, off_t size) {
+    struct statvfs v;
+    if (fstatvfs(dir, &v) < 0) return 0;
+    return (uint64_t)v.f_bavail * v.f_frsize >= (uint64_t)size / 8 + (uint64_t)TG_LIMIT_ANALOG_CONVERT_FREE_MB * 1048576;
+}
+
+static int dir_sync(int dir) { return fsync(dir); }
+
+static const char *verify_file(int dir, const char *name, const source_t *s) {
+    const int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return "the MP4 cannot be read";
+    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    convert_check_t c = { .samples = s->line.fields, .units = s->line.frames * (s->lines == 288 ? 1 : 1001) };
+    convert_verify(fd, &c);
+    close(fd);
+    return c.why;
+}
+
+/* Only after the MP4 is in place under its name and the sidecar says so on the card may the fields go */
+static const char *publish(int dir, const take_t *t, const char *mp4, const source_t *s, int keep) {
+    char side[48], iso[32];
+    snprintf(side, sizeof side, "%.31s.TG.TXT", t->stem);
+    const int fd = openat(dir, side, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return "the sidecar cannot be written";
+    stamp(iso, sizeof iso);
+    const int ok = dprintf(fd, "video=%s\nconverted=%s pictures=%u holes=%llu\n", mp4, iso, s->line.fields,
+                           (unsigned long long)(s->line.frames - s->line.fields)) > 0 && fdatasync(fd) == 0;
+    close(fd);
+    if (!ok) return "the sidecar cannot be written";
+    if (!keep && (unlinkat(dir, t->fields, 0) < 0 || dir_sync(dir) < 0)) perror("convert: removing the fields");
+    return NULL;
+}
+
+static uint64_t done_bytes, total_bytes;
+
+static int convert_take(int dir, const take_t *t, int keep, unsigned left, const char **why) {
+    char mp4[48], part[56];
+    snprintf(mp4, sizeof mp4, "%.31s.MP4", t->stem);
+    snprintf(part, sizeof part, "%.31s.MP4.part", t->stem);
+    source_t s;
+    const uint64_t t0 = micros();
+    say("p %s %u %llu %llu", t->stem, left, (unsigned long long)done_bytes, (unsigned long long)total_bytes);
+    K.said = t0;
+    if ((*why = source_open(dir, t, &s))) { if (s.fd >= 0) close(s.fd); return CONVERT_FAILED; }
+    if (faccessat(dir, mp4, F_OK, AT_SYMLINK_NOFOLLOW) == 0) {
+        *why = source_expect(&s);
+        if (!*why && verify_file(dir, mp4, &s)) *why = "an MP4 of this take is already there";
+        if (!*why) *why = publish(dir, t, mp4, &s, keep);
+        close(s.fd);
+        return *why ? CONVERT_FAILED : CONVERT_DONE;
+    }
+    if (!enough_space(dir, t->size)) { *why = "card full"; close(s.fd); return CONVERT_FAILED; }
+    const int out = openat(dir, part, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (out < 0) { *why = "the MP4 cannot be created"; close(s.fd); return CONVERT_FAILED; }
+    if (hwenc_open(out, s.lines, TG_LIMIT_ANALOG_REC_AVC_KBPS) < 0) {
+        *why = "the encoder did not start";
+        close(out);
+        unlinkat(dir, part, 0);
+        close(s.fd);
+        return CONVERT_FAILED;
+    }
+    uint8_t *buf = malloc(FLD_SLOT_BYTES);
+    posix_fadvise(s.fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+    off_t dropped = 0;
+    *why = buf ? NULL : "out of memory";
+    for (uint64_t i = 0; !*why && i < s.count; i++) {
+        control();
+        if (K.stop) break;
+        pace();
+        const off_t at = HEADER + (off_t)i * s.stride;
+        uint64_t index;
+        if (!(*why = field_at(s.fd, at, buf, s.lines)) && !(*why = timeline_add(&s.line, (fld_field_t *)buf, &index)) &&
+            hwenc_picture(buf, index) < 0)
+            *why = "the encoder failed";
+        if (at - dropped >= READ_BEHIND) { posix_fadvise(s.fd, dropped, at - dropped, POSIX_FADV_DONTNEED); dropped = at; }
+        if (micros() - K.said >= 1000000) {
+            K.said = micros();
+            say("p %s %u %llu %llu", t->stem, left, (unsigned long long)(done_bytes + (uint64_t)at), (unsigned long long)total_bytes);
+        }
+    }
+    free(buf);
+    const int ended = hwenc_end() == 0;
+    if (!*why && !K.stop && !ended) *why = "the encoder did not finish";
+    if (!*why && fdatasync(out) < 0) *why = "the MP4 could not be synced";
+    close(out);
+    if (K.stop && !*why) { close(s.fd); return CONVERT_STOPPED; }
+    if (!*why) *why = verify_file(dir, part, &s);
+    if (!*why && syscall(SYS_renameat2, dir, part, dir, mp4, RENAME_NOREPLACE) < 0) *why = "the MP4 cannot be named";
+    if (!*why && dir_sync(dir) < 0) *why = "the MP4 cannot be named";
+    if (*why) {
+        unlinkat(dir, part, 0);
+        close(s.fd);
+        return CONVERT_FAILED;
+    }
+    *why = publish(dir, t, mp4, &s, keep);
+    close(s.fd);
+    if (*why) return CONVERT_FAILED;
+    const double secs = (double)(micros() - t0) / 1e6, real = (double)s.line.frames * (s.lines == 288 ? 0.02 : 1001.0 / 60000);
+    fprintf(stderr, "convert: %s: %u pictures, %llu holes, %.1f s, %.2fx real time\n", t->stem, s.line.fields,
+            (unsigned long long)(s.line.frames - s.line.fields), secs, secs > 0 ? real / secs : 0);
+    return CONVERT_DONE;
+}
+
+static void mark_failed(int dir, const take_t *t, const char *why) {
+    char side[48], iso[32];
+    snprintf(side, sizeof side, "%.31s.TG.TXT", t->stem);
+    const int fd = openat(dir, side, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    stamp(iso, sizeof iso);
+    if (dprintf(fd, "convert_failed=%s %s\n", iso, why) < 0 || fdatasync(fd) < 0) perror("convert: failure mark");
+    close(fd);
+}
+
+static int finish(int code) {
+    say("x %d", code);
+    return code;
+}
+
+int convert_main(int argc, char **argv) {
+    if (argc != 6) return 2;
+    K.ctl = atoi(argv[4]);
+    const int keep = atoi(argv[5]) != 0;
+    if (K.ctl >= 0) fcntl(K.ctl, F_SETFD, FD_CLOEXEC);
+    say("h %d", (int)getpid());
+    const int lock = open(argv[3], O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) < 0) return finish(CONVERT_STOPPED);
+    if (ftruncate(lock, 0) < 0 || dprintf(lock, "%d\n", (int)getpid()) < 0) perror("convert: lock");
+    /* Before DJI's libraries start their threads, which inherit it; not idle: a starved thread of ours could hold
+     * the encoder core while DJI's live view waits (rec-plan.md) */
+    if (setpriority(PRIO_PROCESS, 0, TG_LIMIT_ANALOG_CONVERT_NICE) < 0) perror("convert: priority");
+    const int dir = open(argv[2], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    static take_t takes[TAKES];
+    const int n = dir >= 0 ? scan(dir, takes) : 0;
+    if (!n) return finish(CONVERT_DONE);
+    for (int i = 0; i < n; i++) total_bytes += (uint64_t)takes[i].size;
+    if (hwenc_libs() < 0) { say("e encoder"); return finish(CONVERT_FAILED); }
+    int code = CONVERT_DONE;
+    for (int i = 0; i < n && code != CONVERT_STOPPED; i++) {
+        control();
+        if (K.stop) { code = CONVERT_STOPPED; break; }
+        const char *why = NULL;
+        const int r = convert_take(dir, &takes[i], keep, (unsigned)(n - i), &why);
+        done_bytes += (uint64_t)takes[i].size;
+        if (r == CONVERT_STOPPED) code = r;
+        if (r != CONVERT_FAILED) continue;
+        fprintf(stderr, "convert: %s: %s\n", takes[i].stem, why);
+        code = CONVERT_FAILED;
+        if (!strcmp(why, "card full") || !strcmp(why, "the encoder did not start")) {
+            say("e %s", !strcmp(why, "card full") ? "full" : "encoder");
+            break;
+        }
+        say("e failed");
+        mark_failed(dir, &takes[i], why);
+    }
+    say("p - 0 %llu %llu", (unsigned long long)done_bytes, (unsigned long long)total_bytes);
+    return finish(code);
+}

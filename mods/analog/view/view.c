@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
+#include "convert.h"
 #include "fieldrec.h"
 #include "fm_cvbs_demod.h"
 #include "settings.h"
@@ -707,7 +708,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "encode")) return hwenc_main(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "convert")) return convert_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;
