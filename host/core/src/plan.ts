@@ -261,15 +261,18 @@ export function compareVersions(a: string, b: string): number {
  * directory, verified and switched as a whole), so it never leaves a half-updated mix behind.
  * Besides tinkerglass' version, every installed mod's version counts: a mod may change in a build
  * that keeps tinkerglass' version. A bundle with an older tinkerglass version, or with the same
- * version and an older mod or core module, is not offered: that would be a downgrade. */
+ * version and an older mod or core module, is not offered: that would be a downgrade.
+ * `anyBuild` (the stack site, whose bundle's version ends in its commit) offers every build that
+ * differs, also one that sorts below the installed version: a pre-release over the same release. */
 export function updateFor(
   installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
   bundle: Bundle,
+  opts: { anyBuild?: boolean } = {},
 ): Update | null {
   if (!installed?.version) return null;
   const from = installed.version, to = bundle.meta.version;
   const order = compareVersions(to, from);
-  if (order < 0) return null;
+  if (order < 0 && !opts.anyBuild) return null;
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m.manifest]));
   const changed: ModChange[] = [];
   const gone: string[] = [];
@@ -289,7 +292,7 @@ export function updateFor(
       changed.push({ id: m.id, name: b.name, from: m.version, to: b.version });
     }
   }
-  if (order === 0 && older) return null;
+  if (order === 0 && older && !opts.anyBuild) return null;
   if (from === to && !changed.length && !core && !gone.length) return null;
   return { from, to, changed, core, gone, selection };
 }
