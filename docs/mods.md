@@ -21,6 +21,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or live-reload checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -338,7 +339,8 @@ device-native mod code runs with device privileges.
   "assets": ["assets/*"],               // installed to mods/<id>/assets/
   "menu": [{ "label": "My Tool", "subtitle": "…", "icon": "assets/icon.rgba",
              "run": "my_tool", "args": ["-x"], "priority": 300,
-             "kind": "app" }],             // app | toggle (+ "state") | action | hidden
+             "kind": "app", "in_settings": "Open" }],   // app | toggle (+ "state") | action | hidden;
+                                           // in_settings: a first row on the mod's Settings page that starts the app
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },

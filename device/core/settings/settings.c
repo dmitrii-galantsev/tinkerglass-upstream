@@ -33,7 +33,7 @@ typedef struct {
 } field_t;
 
 typedef struct {
-    const char *id, *name;
+    const char *id, *name, *open_id, *open_label;   /* open_*: a menu entry its page starts (plan.ts, "open") */
     field_t f[MAX_FIELDS];
     int nf;
 } modset_t;
@@ -319,7 +319,10 @@ static int load_schema(void) {
         } else if (!strcmp(t[0], "card") && home) home->card = 1;
         else if (!strcmp(t[0], "footer") && home && n >= 3) home->footer = t[2];
         else if (!strcmp(t[0], "log") && home && n >= 4) source_add(t[2], id, t[3]);
-        else if (!strcmp(t[0], "live") && m && n >= 3) {
+        else if (!strcmp(t[0], "open") && m && n >= 4) {
+            m->open_id = t[2];
+            m->open_label = t[3];
+        } else if (!strcmp(t[0], "live") && m && n >= 3) {
             for (int i = 0; i < m->nf; i++) if (!strcmp(m->f[i].key, t[2])) m->f[i].live = 1;
         } else if (n >= 5 && (m || g_nmods < MAX_MODS)) {
             modset_t *dst = m ? m : &g_mods[g_nmods];
@@ -527,8 +530,16 @@ static const struct { const char *label, *question, *consequence, *ok; int dange
     { "Turn off Tinkerglass permanently", "Turn off Tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off", 1 },
 };
 
+/* The app a page opens, when this install has it in Apps */
+static app_t *page_app(const modset_t *m) {
+    if (!m->open_id) return NULL;
+    for (int i = 0; i < g_napps; i++) if (g_apps[i].kind == APP_APP && !strcmp(g_apps[i].id, m->open_id)) return &g_apps[i];
+    return NULL;
+}
+
 static void build_page(frame_t *f, const modset_t *m) {
     int staged = 0;
+    if (page_app(m)) add(f, (tg_ui_item){ .label = m->open_label, .kind = TG_ITEM_SUBMENU });
     for (int i = 0; i < m->nf; i++) {
         const field_t *fd = &m->f[i];
         staged |= !fd->live;
@@ -895,20 +906,19 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     tg_ui_present(ui);
 }
 
-static int page_key(tg_ui *ui, console_t *c, int key) {
-    modset_t *m = &g_mods[c->page];
-    if (key == TG_UI_BACK || (key == TG_UI_OK && c->field == m->nf)) {
-        if (mod_changes(m)) {
-            int reload = 0;
-            if (save_mod(m, &reload) < 0) { c->note = "Not applied"; c->failed = 1; return 0; }
-            c->reload |= reload;
-            c->note = "Applied";
-        }
-        if (key == TG_UI_BACK) c->page = -1;
-        return 0;
-    }
-    if (c->field < 0 || c->field >= m->nf) return 0;
-    field_t *fd = &m->f[c->field];
+/* Back's save, for the ways of leaving a page: 0 when nothing is left unsaved */
+static int apply_page(console_t *c, modset_t *m) {
+    if (!mod_changes(m)) return 0;
+    int reload = 0;
+    if (save_mod(m, &reload) < 0) { c->note = "Not applied"; c->failed = 1; return -1; }
+    c->reload |= reload;
+    c->note = "Applied";
+    return 0;
+}
+
+static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int idx, int key) {
+    if (idx < 0 || idx >= m->nf) return 0;
+    field_t *fd = &m->f[idx];
     if (key == TG_UI_OK && fd->kind == TG_ITEM_PICKER) {
         int cur = 0;
         for (int i = 0; i < fd->nopt; i++) if (!strcmp(fd->opt[i], fd->value)) cur = i;
@@ -918,6 +928,21 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
     if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
     return 0;
+}
+
+static int page_key(tg_ui *ui, console_t *c, int key) {
+    modset_t *m = &g_mods[c->page];
+    app_t *open = page_app(m);
+    const int first = open != NULL;
+    if (key == TG_UI_BACK || (key == TG_UI_OK && c->field == m->nf + first)) {
+        if (apply_page(c, m) < 0) return 0;
+        if (key == TG_UI_BACK) c->page = -1;
+        return 0;
+    }
+    if (!open || c->field != 0) return page_field_key(ui, c, m, c->field - first, key);
+    if (key != TG_UI_OK && key != TG_UI_RIGHT) return 0;
+    if (apply_page(c, m) < 0) return 0;
+    return app_key(c, open, TG_UI_OK);
 }
 
 static int logs_key(tg_ui *ui, int row) {

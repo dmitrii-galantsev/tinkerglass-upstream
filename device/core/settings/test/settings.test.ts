@@ -598,6 +598,61 @@ test("a live setting is saved as it changes, before the page is left", () => {
   assert.ok(!existsSync(join(r2, "data/tinkerglass/config/background.conf")), "a normal setting waits for Apply");
 });
 
+// a mod whose Settings page starts its own app: the first row
+const tuner = validateManifest({
+  schema: 2, id: "tuner", name: "Tuner", version: "1", summary: "s", build: { bins: { tuner: { src: ["t.c"] } } },
+  menu: [{ label: "Tuner", run: "tuner", kind: "hidden" }, { label: "Tuner", run: "tuner", in_settings: "Channels" }],
+  config: {
+    band: { type: "enum", label: "Band", default: "A", options: ["A", "B"] },
+    auto: { type: "bool", label: "Auto", default: true, live: true },
+  },
+});
+const tunerRoot = () => withMenu(tuner);
+
+test("a page starts the mod's app from a first row: the schema line, the row, one launch request, the console closes", () => {
+  assert.match(settingsText(bundle(tuner)), /^open\ttuner\ttuner\.1\tChannels$/m);
+  assert.doesNotMatch(settingsText(bundle(background)), /^open\t/m);
+  const r = tunerRoot();
+  const page = last(r, `${RAIL},OK`);
+  assert.deepEqual(page.items.map((i) => [i.label, i.kind, i.sel]), [["Channels", K.SUBMENU, true], ["Band", 2, false], ["Auto", K.TOGGLE, false], ["No unsaved changes", K.BAR, false]]);
+  run(r, `${RAIL},OK,OK`);
+  assert.equal(launched(r), "tuner.1\n");
+  const right = tunerRoot();
+  run(right, `${RAIL},OK,RIGHT`);
+  assert.equal(launched(right), "tuner.1\n");
+});
+
+test("the fields below the app row keep their keys: left/right change them, Back applies, Apply is the last row", () => {
+  const r = tunerRoot();
+  run(r, `${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,BACK,BACK`);
+  assert.equal(conf(r, "tuner"), "auto=0\nband=B\n");
+  assert.equal(launched(r), "");
+  const apply = tunerRoot();
+  run(apply, `${RAIL},OK,DOWN,RIGHT,DOWN,DOWN,OK,BACK`);
+  assert.equal(conf(apply, "tuner"), "band=B\n", "OK on the Apply bar saves it");
+});
+
+test("opening the app with an unsaved change saves it first; a failed save keeps the page", () => {
+  const r = tunerRoot();
+  run(r, `${RAIL},OK,DOWN,RIGHT,UP,OK`);
+  assert.equal(conf(r, "tuner"), "band=B\n");
+  assert.ok(reload(r), "the change is for the next UI, like any other");
+  assert.equal(launched(r), "", "so the app goes to it, not to the menu of the UI the reload stops");
+  const runRoot = join(r, "data/tinkerglass/run");
+  const after = readdirSync(runRoot).filter((f) => f.startsWith("launch.after-"));
+  assert.equal(readFileSync(join(runRoot, after[0]), "utf8"), "tuner.1\n");
+  const bad = tunerRoot();
+  mkdirSync(join(bad, "data/tinkerglass/config/tuner.conf"));   // a directory where the file goes
+  const s = screens(bad, `${RAIL},OK,DOWN,RIGHT,UP,OK,EXIT`);
+  assert.deepEqual(s.map((x) => x.note).filter(Boolean), ["Not applied"]);
+  assert.equal(launched(bad), "");
+});
+
+test("without the app in this install's menu the page has no row", () => {
+  const r = root(undefined, bundle(tuner));   // no menu file
+  assert.deepEqual(last(r, `${RAIL},OK`).items.map((i) => i.label), ["Band", "Auto", "No unsaved changes"]);
+});
+
 // tg_ui's colours in a box of a dumped frame
 function count(ppm: string, x0: number, y0: number, x1: number, y1: number, rgb: number[]) {
   const at = pixels(ppm);

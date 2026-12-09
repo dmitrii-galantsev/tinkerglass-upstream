@@ -46,9 +46,18 @@ are never modified, and one click puts the goggles back the way they were.
 
 ## Mods
 
-Mods live in separate forge repositories. The platform bundle contains only core services.
-Use a repository URL to download, preview and install its latest release; suggested repositories
-may not yet be published. See [Writing a mod](docs/mods.md).
+| Mod | Description |
+|---|---|
+| [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
+| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
+| [OSD fonts](mods/osd_fonts) | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
+| [Button sounds](mods/sounds) | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact *(experimental)*. |
+| [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(experimental)*. |
+| [template](mods/template) | Minimal starter template for authoring new mods. |
+| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, UI-hide lease, and health monitoring. |
+
+Mods can also live in their own repositories and install from a release by URL; see
+[Writing a mod](docs/mods.md).
 
 ## Quick start
 
