@@ -10,13 +10,20 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { device, firmwareInfo } from "../src/contract.ts";
 import { status, tgdOk } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
-import { isRunning, kv, sessionView } from "../src/session.ts";
+import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
 
-const { after, before, test } = linuxC;
+const { after, before } = linuxC;
+// Each test has goggles of its own and mostly waits on tgd's timers: run them side by side.
+const cases: [string, () => Promise<void>][] = [];
+let sealed = false;
+const test = (name: string, fn: () => Promise<void>) => {
+  if (sealed) throw new Error(`install test "${name}" comes after the suite that runs them: move it above it`);
+  cases.push([name, fn]);
+};
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = tmpDir("install-");
@@ -27,6 +34,8 @@ after(() => {
   for (const r of roots) spawnSync(TGD, ["stop"], { env: fakeEnv(r) });
   rmSync(TMP, { recursive: true, force: true });
 });
+
+watchTiming.pollMs = 100;
 
 const fw = firmwareInfo("01.00.1600");
 const quiet = () => {};
@@ -552,3 +561,8 @@ test("a reconnect that did not finish leaves the SELinux mode unknown: refused a
   await assert.rejects(startSession(dev, { log: quiet }), /the SELinux mode is not known/);
   assert.deepEqual(dev.runconModes, [], "no runcon");
 });
+
+linuxC.describe("install", { concurrency: 8 }, () => {
+  for (const [name, fn] of cases) linuxC.test(name, fn);
+});
+sealed = true;

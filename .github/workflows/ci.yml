@@ -60,8 +60,9 @@ jobs:
         run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
+      # attested on main, so without objects from the experimental build above
       - name: Build the release bundle
-        run: ./tg dev build
+        run: ./tg dev build --no-cache
       - name: Committed generated contract header is current
         run: git diff --exit-code device/sdk/tg_contract.h
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
