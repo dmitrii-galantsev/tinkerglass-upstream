@@ -37,8 +37,10 @@ static int conv_peer = -1, held_first = -1;
 static int held(void) { char c = 0; return conv_peer >= 0 && recv(conv_peer, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 1 && c == 'S'; }
 static int fake_start(void *p) { if (held_first < 0) held_first = held(); if (!fake_result) *(int *)p = RECORDING; return fake_result; }
 static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
+static const char *fake_keep;
 static int get_fields(const char *mod, const char *key, char *buf, int n) {
     if (!mod && !strcmp(key, "recording")) return snprintf(buf, n, "%s", setting);
+    if (!mod && !strcmp(key, "keep_raw")) return fake_keep ? snprintf(buf, n, "%s", fake_keep) : -1;
     return !mod && !strcmp(key, "record_fields") ? snprintf(buf, n, "%d", fake_fields) : -1;
 }
 static void no_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; }
@@ -165,6 +167,18 @@ static void convert_test(void) {
     close(pair[1]);
     CV.code = 4; CV.maybe = 1;
     test_convert_read(pair[0]);
+    const tg_host *was = H;
+    H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
+    fake_keep = NULL;
+    CHECK(!test_keep_raw(), "keep_raw unreadable: the fields go after a verified MP4");
+    fake_keep = "0";
+    CHECK(!test_keep_raw(), "keep_raw off: the fields go");
+    fake_keep = "1";
+    CHECK(test_keep_raw(), "keep_raw on: the fields stay");
+    fake_keep = NULL;
+    H = NULL;
+    CHECK(!test_keep_raw(), "no host: the fields go");
+    H = was;
     CHECK(CV.code == 0 && !CV.maybe && g_conv_fd < 0, "its exit line is read after the reset");
     char home2[TG_HOME_STATUS_MAX];
     conv_view_t neutral = { .state = CV_WAIT, .percent = 5 };
