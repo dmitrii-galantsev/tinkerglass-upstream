@@ -593,13 +593,14 @@ static void status(int mhz) {
     none = g_fields >= 60 && (pct >= NOISE_ONLY || l < 60) ? none + 1 : 0;     /* the first second is for locking */
     if (none >= 2) video = 0;
     else if (ok * 4 > n) video = 1;     /* the noise alone goes up and down while the gain finds its place */
-    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\n",
+    int seconds = fieldrec_seconds();
+    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nrecording_s=%d\n",
              ok * 2 > n, video, pct, n ? 100 * ok / n : 0, (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - g_gain - 30, g_name, mhz,
-             D.out_h == 288 ? "PAL" : "NTSC");
+             D.out_h == 288 ? "PAL" : "NTSC", seconds);
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
-    const int now = (ok * 2 > n) | video << 1 | (D.out_h == 288) << 2;
-    if (g_fields >= 60 && now == was && ++same < 3) return;
+    const int now = (ok * 2 > n) | video << 1 | (D.out_h == 288) << 2 | (seconds >= 0) << 3;
+    if (seconds < 0 && g_fields >= 60 && now == was && ++same < 3) return;
     if (later(LATER_STATUS, g_status, t)) { was = now; same = 0; }
 }
 
@@ -702,6 +703,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "encode")) return hwenc_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;

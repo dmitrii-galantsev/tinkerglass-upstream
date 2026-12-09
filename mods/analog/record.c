@@ -6,6 +6,9 @@
  * shortcut bar's Record (stock_ui.c) and the handler of the buttons, "sdr state is disconnected, override
  * this trigger". While analog, both lead here. The UI shows DJI's own REC sign with the time.
  *
+ * The setting "recording" can leave DJI's recorder out: then the press records our own picture at the full field
+ * rate (H.264 from the goggles' encoder, or raw fields), and the 30 fps clip of the panel is not made.
+ *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #ifndef _GNU_SOURCE
@@ -25,6 +28,18 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
 static atomic_uint generation;
+enum { MODE_DJI, MODE_AVC, MODE_RAW };
+enum { ENDING = -1 };
+static atomic_int own, confirmed, selected;
+static int request_fd = -1;
+
+static int mode(void) {
+    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate" };
+    char value[24];
+    if (!H || H->cfg_get(NULL, "recording", value, sizeof value) <= 0) return MODE_DJI;
+    for (int m = MODE_AVC; m <= MODE_RAW; m++) if (!strcmp(value, names[m])) return m;
+    return MODE_DJI;
+}
 
 static void changed(int running)
 {
@@ -40,12 +55,25 @@ int record_wanted(int trigger, int long_press, int running)
 }
 
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
-int record_runs(void) { int s = state(); return s == STARTING || s == RECORDING; }
+int record_runs(void) { int s = state(); return atomic_load(&confirmed) || s == STARTING || s == RECORDING; }
 
 int record_press(int trigger, int long_press)
 {
-    if (!R.get || !stock_ui_analog()) return 0;
-    int s = state(), want = s == STOPPING ? -1 : record_wanted(trigger, long_press, s == STARTING || s == RECORDING);
+    int was = atomic_load(&own);
+    if (!stock_ui_analog()) return was != 0;
+    int s = state(), setting = atomic_load(&selected);
+    if (was == ENDING) return 1;
+    if (was || (s == IDLE && setting != MODE_DJI)) {
+        const int want = record_wanted(trigger, long_press, was != 0);
+        if (want < 0) return 1;
+        if (!R.get || !atomic_compare_exchange_strong(&own, &was, want ? 1 + setting : ENDING)) return 1;
+        changed(want);
+        TG_LOG(H, TG_INFO, "recording of our own: %s (trigger %d)", want ? "start" : "stop", trigger);
+        return 1;
+    }
+    if (!R.get) return 0;
+    if (s != IDLE && s != STARTING && s != RECORDING) return 1;
+    int want = record_wanted(trigger, long_press, s == STARTING || s == RECORDING);
     if (want < 0) return 1;
     int r = want ? R.start(R.get()) : R.stop(R.get());
     if (r == 0) changed(want);
@@ -64,22 +92,48 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
 
 void record_step(int analog)
 {
+    if (analog) atomic_store(&selected, mode());
     static unsigned handled = ~0u;
     unsigned take = atomic_load(&generation);
     if (!analog && (take & 1)) {
         if (!atomic_compare_exchange_strong(&generation, &take, take & ~1u)) return;
         take &= ~1u;
-        if (record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+        if (atomic_load(&own) > 0) atomic_store(&own, ENDING);
+        else if (record_runs() && !atomic_load(&own)) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+    }
+    if (!(take & 1) && atomic_load(&own) == ENDING) {
+        if (request_fd >= 0 && pwrite(request_fd, "!", 1, 6) != 1) return;
+        if (request_fd >= 0 && flock(request_fd, LOCK_EX | LOCK_NB) < 0) return;
+        if (unlink(TG_PATH_ANALOG_RECORD) < 0 && errno != ENOENT) return;
+        if (request_fd >= 0) { close(request_fd); request_fd = -1; }
+        atomic_store(&confirmed, 0);
+        atomic_store(&own, 0);
+    }
+    if (request_fd >= 0 && (take & 1) && atomic_load(&own) > 0) {
+        char c = 0;
+        if (pread(request_fd, &c, 1, 4) != 1 || c == '0') {
+            int before = atomic_load(&own);
+            if (before > 0 && atomic_compare_exchange_strong(&own, &before, ENDING)) changed(0);
+            atomic_store(&confirmed, 0);
+            return;
+        }
+        atomic_store(&confirmed, c == '2');
     }
     if (handled == take) return;
     handled = take;
+    static const char *const requests[] = { [MODE_DJI] = "fields=1\n", [MODE_AVC] = "avc=1\n", [MODE_RAW] = "raw=1\n" };
+    const int ours = atomic_load(&own);
+    if (ours == ENDING) return;
     char value[8];
-    if (!(take & 1) || H->cfg_get(NULL, "record_fields", value, sizeof value) <= 0 || strcmp(value, "1")) {
+    if (!(take & 1) || (!ours && (H->cfg_get(NULL, "record_fields", value, sizeof value) <= 0 || strcmp(value, "1")))) {
         unlink(TG_PATH_ANALOG_RECORD);
         return;
     }
-    if (files_replace(TG_PATH_ANALOG_RECORD, "fields=1\n", 9) < 0) {
+    const char *request = requests[ours ? ours - 1 : MODE_DJI];
+    if (files_replace(TG_PATH_ANALOG_RECORD, request, strlen(request)) < 0 ||
+        (ours && (request_fd = open(TG_PATH_ANALOG_RECORD, O_RDWR | O_CLOEXEC | O_NOFOLLOW)) < 0)) {
         unlink(TG_PATH_ANALOG_RECORD);
+        if (ours) { atomic_store(&own, ENDING); changed(0); }
         TG_LOG(H, TG_WARN, "could not request full-rate recording");
     }
 }
@@ -87,6 +141,15 @@ void record_step(int analog)
 void record_start(const tg_host *host)
 {
     H = host;
+    atomic_store(&selected, mode());
+    int fd = open(TG_PATH_ANALOG_RECORD, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) {
+        char line[8];
+        if (read(fd, line, sizeof line) >= 6 && (!memcmp(line, "avc=", 4) || !memcmp(line, "raw=", 4))) {
+            request_fd = fd;
+            atomic_store(&own, ENDING);
+        } else close(fd);
+    }
     void *get = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11getInstanceEv");
     *(void **)&R.start = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11startRecordEv");
     *(void **)&R.stop = dlsym(RTLD_DEFAULT, "_ZN13RecordManager10stopRecordEv");

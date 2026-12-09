@@ -40,6 +40,10 @@ int __wrap_fstatvfs(int fd, struct statvfs *v) {
 
 extern ssize_t __real_write(int, const void *, size_t);
 ssize_t __wrap_write(int fd, const void *p, size_t n) {
+    static int fragments, cut;
+    if (cut) { __real_write(fd, p, n / 2); _exit(90); }
+    if (getenv("TG_FAKE_ENC_TORN") && n > 8 && (!memcmp((const char *)p + 4, "free", 4) ||
+        !memcmp((const char *)p + 4, "moof", 4)) && ++fragments == 3) cut = 1;
     if (short_write == 1 && n > 200000) { short_write = 2; return __real_write(fd, p, 100); }
     if (short_write == 2) { short_write = 0; errno = EIO; return -1; }
     return __real_write(fd, p, n);
@@ -523,7 +527,81 @@ static void scenario_restart(void) {
     CHECK(wait_ms(stopped, 3000) == 0, "still recording");
 }
 
+static void own_take(int avc, int broken) {
+    char ctl[500], path[500], names[2][64];
+    mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
+    mov("DJI_99999.MOV", 64, 20);
+    path_of(ctl, sizeof ctl, "record");
+    put(ctl, avc ? "avc=1\n" : "raw=1\n");
+    struct timeval old[2] = {{12345, 0}, {12345, 0}};
+    utimes(ctl, old);
+    fieldrec_test_waits(50, 50);
+    fieldrec_open(ctl, g_dir, "R2", 5695);
+    CHECK(wait_ms(recording, 750) == 0, "standalone request did not start");
+    if (!recording()) return;
+    usleep(240000);
+    CHECK(recording(), "stopped waiting for a DJI clip");
+    CHECK(fieldrec_seconds() < 0, "timer before a field");
+    field_t f;
+    for (int i = 0; i < 65 && recording(); i++) {
+        field_fill(&f, i, 240);
+        if (i >= 9) f.t_us += 2 * 16683;
+        fieldrec_offer(&f, 1);
+        usleep(6000);
+    }
+    if (broken) CHECK(wait_ms(stopped, 2500) == 0, "encoder failure did not end the take");
+    if (!broken) {
+        CHECK(recording() && fieldrec_seconds() >= 0, "no active take timer");
+        usleep(1000000);
+        CHECK(fieldrec_seconds() >= 1, "timer did not advance");
+    }
+    fieldrec_stats_t stats;
+    fieldrec_stats(&stats);
+    size_t n = 0;
+    char *s = slurp(ctl, &n);
+    CHECK(s && n == 6 && s[4] == (broken ? '0' : '2'), "request feedback: %s", s ? s : "missing");
+    free(s);
+    int owner = open(ctl, O_RDWR);
+    CHECK(owner >= 0 && pwrite(owner, "!", 1, 6) == 1, "stop request");
+    CHECK(wait_ms(stopped, 1000) == 0, "stop without unlinking the draining encoder's lock");
+    close(owner);
+    fieldrec_close(); unlink(ctl);
+    CHECK(fieldrec_seconds() < 0, "timer after stop");
+    CHECK(stats.dropped == 0 && (broken || stats.written == 65), "written %u, dropped %u", stats.written, stats.dropped);
+    CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
+    path_of(path, sizeof path, avc ? "DJI_1761.MP4" : "DJI_1761.TG.FLD");
+    struct stat st;
+    CHECK(stat(path, &st) == 0 && (avc ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
+    path_of(path, sizeof path, "DJI_1761.TG.TXT");
+    s = slurp(path, &n);
+    CHECK(s && strstr(s, avc ? "video=DJI_1761.MP4\n" : "fields=DJI_1761.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    free(s);
+    if (broken) {
+        put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
+        CHECK(wait_ms(recording, 750) == 0, "raw take after child failure");
+        fieldrec_offer(&f, 1); fieldrec_close();
+    }
+}
+
+static void scenario_raw(void) { own_take(0, 0); }
+static void scenario_avc(void) { own_take(1, 0); }
+static void scenario_crash(void) { setenv("TG_FAKE_ENC_CRASH", "45", 1); own_take(1, 1); }
+static void scenario_torn(void) { setenv("TG_FAKE_ENC_TORN", "1", 1); own_take(1, 1); }
+
+static void scenario_avc_backlog(void) {
+    char ctl[500]; path_of(ctl, sizeof ctl, "record");
+    fieldrec_test_stall(1);
+    put(ctl, "avc=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
+    CHECK(wait_ms(recording, 750) == 0, "start");
+    field_t f;
+    for (int i = 0; i < TG_LIMIT_ANALOG_REC_RING + 8; i++) { field_fill(&f, i, 240); fieldrec_offer(&f, 1); }
+    unlink(ctl); fieldrec_test_stall(0); fieldrec_close();
+    fieldrec_stats_t s; fieldrec_stats(&s);
+    CHECK(s.written == TG_LIMIT_ANALOG_REC_RING && s.dropped == 8, "did not drain a full ring on stop");
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "encode")) return hwenc_main(argc, argv);
     if (argc != 3) {
         printf("usage: %s <scenario> <dir>\n", argv[0]);
         return 2;
@@ -538,6 +616,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;

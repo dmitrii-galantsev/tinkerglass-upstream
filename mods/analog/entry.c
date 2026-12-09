@@ -186,6 +186,8 @@ static int home_text(char *out, size_t n, long pid, const char *conf, const char
             tone = AMBER;
             snprintf(detail, sizeof detail, "No video");
         }
+        int seconds = kv_int(status, "recording_s", -1);
+        if (seconds >= 0) snprintf(detail, sizeof detail, "Recording %d s%s", seconds, tone == AMBER ? "  ·  No video" : "");
     } else {
         tone = AMBER; value = "Stopping\xe2\x80\xa6"; shortv = "Stopping";
         snprintf(detail, sizeof detail, "Back to O4");

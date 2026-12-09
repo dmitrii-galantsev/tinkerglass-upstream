@@ -27,7 +27,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 | Antennas | the best of the goggles' four, chosen anew up to every few milliseconds |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
-| Recording | Record starts DJI's usual clip with the goggles' UI and requests a second recording of the camera fields without that UI |
+| Recording | By default Record starts DJI's usual clip with the goggles' UI. Two experimental modes record just the analog picture instead. |
 | Album | the picture pauses while a video plays and comes back by itself |
 | Flying O4 | ANALOG, a search and a new channel are refused while a connected O4 aircraft is armed, and for 10 s after its link is lost |
 | Sleep | no screensaver and no sleep while analog is on, with a signal or without: switch the goggles off after flying |
@@ -44,6 +44,8 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
+| `recording` | DJI 30 fps | What the next press of Record starts. `H.264 full rate` writes an MP4; `Raw full rate` saves the fields for export. Neither starts DJI's DVR. |
+| `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
@@ -52,8 +54,8 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 ### Full-rate recording
 
 With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.
-**Full-rate recording** saves the fields before they reach the panel. It is on by default. Use the usual Record
-button or the shortcut bar. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
+Use the usual Record button or the shortcut bar. In `DJI 30 fps` mode, the default, **Full-rate recording** also
+saves the fields before they reach the panel. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
 Budget about **830 MB/minute** on the SD card for the fields alone.
 
 In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
@@ -64,6 +66,17 @@ about half a second). The writer runs at nice -20 and sends each field to the ca
 waited for a core most of the time while a Screen Cast ran, and dropped up to 16 fields in 15 s.
 The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
 An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
+
+With `Raw full rate` there is no MOV. The writer takes the number after the largest `DJI_nnnn.*` already on the card
+and creates `DJI_nnnn.TG.FLD` and `DJI_nnnn.TG.TXT`. With `H.264 full rate` the same button writes
+`DJI_nnnn.MP4` and `DJI_nnnn.TG.TXT`. The hardware AVC encoder receives a 640×480 NTSC or 640×576 PAL picture
+per field, with no goggles UI. Playback is 4:3; a missing field lengthens the preceding picture. Home shows how
+long the writer has been recording. A setting change does not switch recorders in the middle of a take.
+
+The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
+its payload has been synced. An interrupted take can play through the last committed fragment; before the first
+fragment there is nothing to recover. Recovery assumes the card and its filesystem retain what they reported synced.
+See [safety.md](../../docs/safety.md#analog-recording-and-flash-writes) for which paths have run on the goggles.
 
 ```sh
 tg analog-export DJI_0123.TG.FLD --check
@@ -117,8 +130,8 @@ to the camera's field rate (NTSC 59.94 Hz, PAL 50 Hz) within a few millionths
 picture or a search as a child process; one that dies or hangs is started again, the second time with a freshly loaded
 radio. After four failures, and on every way out, the radio is restarted with the stock firmware.
 
-**The stock UI.** The preload adds the ANALOG row (below), hides what belongs to O4, and passes the Record button to
-DJI's recorder.
+**The stock UI.** The preload adds the ANALOG row (below), hides what belongs to O4, and routes the Record button to
+the selected recorder.
 
 A weak burst can still carry reliable colour: the decoder checks whether its phase agrees across lines (PAL: every second line).
 
@@ -130,7 +143,7 @@ In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/
 |---|---|---|
 | `analog.cmd` | UI, channel list | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search all\|common` |
 | `analog.conf` | UI, channel list, service | `key=value`, atomic: `mode`, the remembered channel, `scan_bands` (1: a first search only of the common bands) |
-| `analog.status` | service, picture | `state`, `link`, `video`, `noise`, `sync`, `signal_db`, `channel`, `freq_mhz`, `standard` |
+| `analog.status` | service, picture | `state`, `link`, `video`, `noise`, `sync`, `signal_db`, `channel`, `freq_mhz`, `standard`, `recording_s` (negative when not recording fields) |
 | `scan-results.txt` | search | `band ch freq nf level est_dbm hit` |
 | `radio-clock` | picture | how far the radio's clock is off the goggles', in ppm |
 | `radio` | service | the boot in which the radio is ours; without a running service the UI starts one to clean up |
