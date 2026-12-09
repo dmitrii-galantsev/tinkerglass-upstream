@@ -29,7 +29,7 @@
     "legacy_natartos": "/vendor/natartos",
     "legacy_data_root": "/data/vendor/tinkerglass",
     "analog_dir": "/data/tinkerglass/data/analog",
-    "analog_record": "/data/vendor/tinkerglass/run/analog/record",
+    "analog_record": "/data/tinkerglass/run/analog/record",
     "sd_media_dir": "/mnt/media_rw/sdcard0/DCIM/100MEDIA",
     "radio_reset": "/sys/class/gpio/gpio0/value",
     "radio_power_1": "/sys/class/gpio/gpio96/value",
