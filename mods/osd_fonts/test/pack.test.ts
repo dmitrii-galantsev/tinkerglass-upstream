@@ -65,6 +65,10 @@ test("a sparse text layer is laid into the full atlas of the symbols, on every c
   assert.ok(Number(bf.split(" ")[3]) > 40, bf);
 });
 
+test("composition preserves stock atlas pixels outside the cell grid", () => {
+  assert.deepEqual(run(["padding"]), ["1 2 1"]);
+});
+
 test("a text layer whose cells do not match the atlas is refused", () => {
   // a pack holding only an Auto-sized sheet under the HD name
   const src = readFileSync(asset("text-atkinson.dpf"));

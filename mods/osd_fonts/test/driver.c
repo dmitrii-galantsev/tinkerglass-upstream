@@ -198,6 +198,14 @@ int main(void) {
             else
                 printf("bad\n");
             drop(p);
+        } else if (!strcmp(f[0], "padding")) {
+            dsheet sheet = { .cols = 16, .rows = 6, .frame_w = 17, .frame_h = 6, .cell_w = 1, .cell_h = 1 };
+            unsigned char icons[17 * 6 * 4], text[sizeof icons], out[sizeof icons];
+            memset(icons, 1, sizeof icons);
+            memset(text, 2, sizeof text);
+            memset(out, 0, sizeof out);
+            compose(out, text, &sheet, icons, &sheet);
+            printf("%u %u %u\n", out[0], out[17 * 2 * 4], out[sizeof out - 1]);
         } else if (!strcmp(f[0], "compose") && f[3]) {
             compose_cmd(f[1], f[2], f[3]);
         } else if (!strcmp(f[0], "unpack") && f[3]) {

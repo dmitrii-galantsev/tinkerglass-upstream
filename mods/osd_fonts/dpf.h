@@ -189,7 +189,7 @@ static unsigned char *ew_pack(const unsigned char *src, size_t len, size_t *out_
     if (bits_put(&w, 0x101, width) < 0) {
         free(w.buf);
         return NULL;
-    }                                      /* END */
+    } /* END */
     *out_len = ((w.bitpos + 31) / 32) * 4; /* the decoder reads 32-bit words */
     memset(w.buf + (w.bitpos + 7) / 8, 0, *out_len - (w.bitpos + 7) / 8);
     return w.buf;
@@ -363,20 +363,16 @@ static void compose(unsigned char *dst, const unsigned char *text, const dsheet 
     size_t row = (size_t)s->frame_w * 4, cell = (size_t)s->cell_w * 4;
     size_t trow = (size_t)ts->frame_w * 4;
     int sparse = ts->rows == 4; /* see gen_dpf.py: text layers are 4 rows */
+    memcpy(dst, icons, row * s->frame_h);
     for (int code = 0; code < s->cols * s->rows; code++) {
-        int tx = code, ty = code / 16;
-        if (is_text(code) && sparse) {
-            tx = code - TEXT_LO;
-            ty = tx / 16;
-        }
-        const unsigned char *src = is_text(code) ? text : icons;
-        size_t src_row = is_text(code) ? trow : row;
+        if (!is_text(code)) continue;
+        int tx = sparse ? code - TEXT_LO : code;
         size_t src_x = (size_t)(tx % 16) * cell;
-        size_t src_y = (size_t)ty * s->cell_h;
+        size_t src_y = (size_t)(tx / 16) * s->cell_h;
         size_t xoff = (size_t)(code % 16) * cell;
         size_t y0 = (size_t)(code / 16) * s->cell_h;
         for (int y = 0; y < s->cell_h; y++)
-            memcpy(dst + (y0 + (size_t)y) * row + xoff, src + (src_y + (size_t)y) * src_row + src_x, cell);
+            memcpy(dst + (y0 + (size_t)y) * row + xoff, text + (src_y + (size_t)y) * trow + src_x, cell);
     }
 }
 
