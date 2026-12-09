@@ -148,6 +148,10 @@ jobs:
     uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<platform-commit-sha>
 ```
 
+A mod built against this branch's SDK (`users/dgalants/mod-split`, which carries the mod contracts and
+SDK 1.1.0) uses `dmitrii-galantsev/tinkerglass-upstream/.github/workflows/mod-release.yml@<commit-sha>`
+instead.
+
 Public repositories support attestations; private/internal
 repositories require GitHub Enterprise Cloud. Verify a downloaded archive against its mod
 repository and the reusable builder:
