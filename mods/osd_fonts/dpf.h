@@ -16,7 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { TEXT_LO = 0x20, TEXT_HI = 0x5F };          /* the ASCII slots of the overlay */
+enum { TEXT_LO = 0x20, TEXT_HI = 0x5F }; /* the ASCII slots of the overlay */
 static int is_text(int code) { return code >= TEXT_LO && code <= TEXT_HI; }
 
 /* ---- EW's compressed bitmap stream ------------------------------------------- */
@@ -28,13 +28,19 @@ static int is_text(int code) { return code >= TEXT_LO && code <= TEXT_HI; }
 
 /* prefix/suffix chain per code: the string is walked back through `prefix`, taking one `suffix`
  * per step; `first` and `len` are what the KwKwK case needs. */
-static struct { unsigned short prefix, len; unsigned char suffix, first; } g_dict[4096];
+static struct {
+    unsigned short prefix, len;
+    unsigned char suffix, first;
+} g_dict[4096];
 
 /* write the string of `code` at dst, return its length */
 static int dict_write(unsigned char *dst, int code) {
     int n = g_dict[code].len, c = code;
     for (int k = n - 1; k >= 0; k--) {
-        if (g_dict[c].prefix == 0xFFFF) { dst[k] = (unsigned char)c; break; }
+        if (g_dict[c].prefix == 0xFFFF) {
+            dst[k] = (unsigned char)c;
+            break;
+        }
         dst[k] = g_dict[c].suffix;
         c = g_dict[c].prefix;
     }
@@ -56,13 +62,21 @@ static int ew_unpack(const unsigned char *src, size_t len, unsigned char *dst, s
     while (out < want) {
         int c = 0;
         for (int i = 0; i < width; i++, bitpos++) {
-            if (bitpos >= words * 32) { c = -1; break; }
+            if (bitpos >= words * 32) {
+                c = -1;
+                break;
+            }
             c |= ((src[(bitpos >> 5) * 4 + ((bitpos >> 3) & 3)] >> (bitpos & 7)) & 1) << i;
         }
         if (c < 0 || c == 0x101) break;
-        if (c == 0x100) { free_code = 0x102; width = 9; prev = -1; continue; }
+        if (c == 0x100) {
+            free_code = 0x102;
+            width = 9;
+            prev = -1;
+            continue;
+        }
         if (c > free_code || (c == free_code && prev < 0)) return -1;
-        int kwk = c == free_code;                   /* the KwKwK case: string(prev) + its first */
+        int kwk = c == free_code; /* the KwKwK case: string(prev) + its first */
         int from = kwk ? prev : c;
         if (out + g_dict[from].len + (size_t)kwk > want) return -1;
         int n = dict_write(dst + out, from);
@@ -74,7 +88,7 @@ static int ew_unpack(const unsigned char *src, size_t len, unsigned char *dst, s
         if (prev >= 0 && free_code < 4096) {
             g_dict[free_code].prefix = (unsigned short)prev;
             g_dict[free_code].len = (unsigned short)(g_dict[prev].len + 1);
-            g_dict[free_code].suffix = dst[out - (size_t)n];   /* first byte just emitted */
+            g_dict[free_code].suffix = dst[out - (size_t)n]; /* first byte just emitted */
             g_dict[free_code].first = g_dict[prev].first;
             free_code++;
             if (free_code == (1 << width) && width < 12) width++;
@@ -84,7 +98,10 @@ static int ew_unpack(const unsigned char *src, size_t len, unsigned char *dst, s
     return out == want ? 0 : -1;
 }
 
-typedef struct { unsigned char *buf; size_t len, cap, bitpos; } bitwr;
+typedef struct {
+    unsigned char *buf;
+    size_t len, cap, bitpos;
+} bitwr;
 
 static int bits_put(bitwr *w, int code, int n) {
     if ((w->bitpos + (size_t)n + 7) / 8 + 4 > w->cap) {
@@ -115,19 +132,29 @@ static unsigned char *ew_pack(const unsigned char *src, size_t len, size_t *out_
     int width = 9, dec_free = 0x102, nxt = 0x102, cur = -1, emitted = 0;
     int bad = 0;
 
-    if (bits_put(&w, 0x100, width) < 0) return NULL;    /* CLEAR */
+    if (bits_put(&w, 0x100, width) < 0) return NULL; /* CLEAR */
     for (size_t i = 0; i < len && !bad; i++) {
         unsigned char byte = src[i];
-        if (cur < 0) { cur = byte; continue; }
+        if (cur < 0) {
+            cur = byte;
+            continue;
+        }
         unsigned int key = ((unsigned int)cur << 8 | byte) + 1;
         unsigned int slot = (key * 2654435761u) & (HASH - 1);
         int found = 0;
         while (hkey[slot]) {
-            if (hkey[slot] == key) { cur = hval[slot]; found = 1; break; }
+            if (hkey[slot] == key) {
+                cur = hval[slot];
+                found = 1;
+                break;
+            }
             slot = (slot + 1) & (HASH - 1);
         }
         if (found) continue;
-        if (bits_put(&w, cur, width) < 0) { bad = 1; break; }
+        if (bits_put(&w, cur, width) < 0) {
+            bad = 1;
+            break;
+        }
         if (emitted && dec_free < 4096) {
             dec_free++;
             if (dec_free == (1 << width) && width < 12) width++;
@@ -137,8 +164,11 @@ static unsigned char *ew_pack(const unsigned char *src, size_t len, size_t *out_
             hkey[slot] = key;
             hval[slot] = (unsigned short)nxt;
             nxt++;
-        } else {                                        /* full: reset, as the decoder expects */
-            if (bits_put(&w, 0x100, width) < 0) { bad = 1; break; }
+        } else { /* full: reset, as the decoder expects */
+            if (bits_put(&w, 0x100, width) < 0) {
+                bad = 1;
+                break;
+            }
             memset(hkey, 0, sizeof hkey);
             nxt = 0x102;
             width = 9;
@@ -147,11 +177,20 @@ static unsigned char *ew_pack(const unsigned char *src, size_t len, size_t *out_
         }
         cur = byte;
     }
-    if (bad) { free(w.buf); return NULL; }
-    if (cur >= 0 && bits_put(&w, cur, width) < 0) { free(w.buf); return NULL; }
-    if (cur >= 0 && emitted && dec_free < 4096) dec_free++;   /* same bookkeeping as above */
-    if (bits_put(&w, 0x101, width) < 0) { free(w.buf); return NULL; }   /* END */
-    *out_len = ((w.bitpos + 31) / 32) * 4;              /* the decoder reads 32-bit words */
+    if (bad) {
+        free(w.buf);
+        return NULL;
+    }
+    if (cur >= 0 && bits_put(&w, cur, width) < 0) {
+        free(w.buf);
+        return NULL;
+    }
+    if (cur >= 0 && emitted && dec_free < 4096) dec_free++; /* same bookkeeping as above */
+    if (bits_put(&w, 0x101, width) < 0) {
+        free(w.buf);
+        return NULL;
+    }                                      /* END */
+    *out_len = ((w.bitpos + 31) / 32) * 4; /* the decoder reads 32-bit words */
     memset(w.buf + (w.bitpos + 7) / 8, 0, *out_len - (w.bitpos + 7) / 8);
     return w.buf;
 }
@@ -179,8 +218,7 @@ typedef struct {
 
 static unsigned short rd16(const unsigned char *p) { return (unsigned short)(p[0] | (p[1] << 8)); }
 static unsigned int rd32(const unsigned char *p) {
-    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) |
-           ((unsigned int)p[3] << 24);
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
 }
 
 /* Read the headers of the `len` bytes at `buf` into `p` (which keeps `buf`). 0 = a pack whose
@@ -205,11 +243,9 @@ static int dpf_parse(dpack *p, unsigned char *buf, size_t len) {
         s->rows = rd16(h + 42);
         s->off = rd32(h + 44);
         s->end = (i + 1 < count) ? rd32(buf + 8 + (size_t)DPF_HEADER * (i + 1) + 44) : len;
-        if (s->off < 8 + (size_t)DPF_HEADER * count || s->off >= len || s->end > len ||
-            s->end <= s->off)
-            return -1;
-        if (s->cols != 16 || !s->rows || !s->cell_w || !s->cell_h ||
-            (size_t)s->cell_w * s->cols != s->frame_w || (size_t)s->cell_h * s->rows != s->frame_h)
+        if (s->off < 8 + (size_t)DPF_HEADER * count || s->off >= len || s->end > len || s->end <= s->off) return -1;
+        if (s->cols != 16 || !s->rows || !s->cell_w || !s->cell_h || (size_t)s->cell_w * s->cols != s->frame_w ||
+            (size_t)s->cell_h * s->rows != s->frame_h)
             return -1;
     }
     return 0;
@@ -264,7 +300,10 @@ static dpack *pack_load(const char *path, dpack **displaced) {
     unsigned char *buf = malloc((size_t)st.st_size);
     if (!buf) return NULL;
     int fd = open(path, O_RDONLY);
-    if (fd < 0) { free(buf); return NULL; }
+    if (fd < 0) {
+        free(buf);
+        return NULL;
+    }
     size_t got = 0;
     while (got < (size_t)st.st_size) {
         ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
@@ -272,16 +311,25 @@ static dpack *pack_load(const char *path, dpack **displaced) {
         got += (size_t)n;
     }
     close(fd);
-    if (got != (size_t)st.st_size) { free(buf); return NULL; }
+    if (got != (size_t)st.st_size) {
+        free(buf);
+        return NULL;
+    }
 
     int slot = -1;
     for (int i = 0; i < g_npack; i++)
-        if (!strcmp(g_pack[i]->path, path)) { slot = i; break; }
+        if (!strcmp(g_pack[i]->path, path)) {
+            slot = i;
+            break;
+        }
     if (slot >= 0 && g_pack[slot]->len == got && !memcmp(g_pack[slot]->file, buf, got)) {
         free(buf);
         return g_pack[slot];
     }
-    if (slot < 0 && g_npack >= MAX_PACKS) { free(buf); return NULL; }
+    if (slot < 0 && g_npack >= MAX_PACKS) {
+        free(buf);
+        return NULL;
+    }
 
     dpack *p = calloc(1, sizeof *p);
     if (!p || dpf_parse(p, buf, got) != 0) {
@@ -310,11 +358,11 @@ static int text_fits(const dsheet *ts, const dsheet *s) {
 
 /* Atlas `s` into `dst` (s->frame_w x s->frame_h RGBA): the ASCII cells from `text` (laid out as
  * `ts`), every other cell from `icons` (laid out as `s`). Call only when text_fits(ts, s). */
-static void compose(unsigned char *dst, const unsigned char *text, const dsheet *ts,
-                    const unsigned char *icons, const dsheet *s) {
+static void compose(unsigned char *dst, const unsigned char *text, const dsheet *ts, const unsigned char *icons,
+                    const dsheet *s) {
     size_t row = (size_t)s->frame_w * 4, cell = (size_t)s->cell_w * 4;
     size_t trow = (size_t)ts->frame_w * 4;
-    int sparse = ts->rows == 4;                 /* see gen_dpf.py: text layers are 4 rows */
+    int sparse = ts->rows == 4; /* see gen_dpf.py: text layers are 4 rows */
     for (int code = 0; code < s->cols * s->rows; code++) {
         int tx = code, ty = code / 16;
         if (is_text(code) && sparse) {
@@ -328,8 +376,7 @@ static void compose(unsigned char *dst, const unsigned char *text, const dsheet 
         size_t xoff = (size_t)(code % 16) * cell;
         size_t y0 = (size_t)(code / 16) * s->cell_h;
         for (int y = 0; y < s->cell_h; y++)
-            memcpy(dst + (y0 + (size_t)y) * row + xoff,
-                   src + (src_y + (size_t)y) * src_row + src_x, cell);
+            memcpy(dst + (y0 + (size_t)y) * row + xoff, src + (src_y + (size_t)y) * src_row + src_x, cell);
     }
 }
 

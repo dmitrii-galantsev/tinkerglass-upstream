@@ -24,28 +24,28 @@
 #include "bridge.h"
 
 /* ---- descriptors (sizes/offsets from test_vdec_allocate_buffer) -------- */
-#define STRM_DESC_SZ   0x1c8
-#define STRM_MEM       0x20   /* duss_hal_mem handle (void*)                */
-#define STRM_W         0x30
-#define STRM_H         0x34
-#define STRM_LEN       0x40   /* u32 bytes of bitstream                     */
-#define STRM_PTS       0x1c0  /* u64                                        */
+#define STRM_DESC_SZ 0x1c8
+#define STRM_MEM 0x20 /* duss_hal_mem handle (void*)                */
+#define STRM_W 0x30
+#define STRM_H 0x34
+#define STRM_LEN 0x40  /* u32 bytes of bitstream                     */
+#define STRM_PTS 0x1c0 /* u64                                        */
 
-#define FRM_DESC_SZ    0x330
-#define FRM_MEM        0x20
-#define FRM_FMT        0x28   /* 2 = DUSS_PIXFMT_YUV8_SP420_YUV (NV12)      */
-#define FRM_PTS        0x30   /* u64 output ts                              */
-#define FRM_W          0x38
-#define FRM_H          0x3c
-#define FRM_STRIDE     0x40
-#define FRM_VALID_A    0x50   /* both 0 → empty buffer being handed back    */
-#define FRM_LUMA_H     0x4c
-#define FRM_UV_STRIDE  0x5c
-#define FRM_UV_OFF     0x60
-#define FRM_VALID_B    0x6c
-#define FRM_UV_H       0x68
-#define FRM_PLANES     0xb0
-#define PIXFMT_NV12    2
+#define FRM_DESC_SZ 0x330
+#define FRM_MEM 0x20
+#define FRM_FMT 0x28 /* 2 = DUSS_PIXFMT_YUV8_SP420_YUV (NV12)      */
+#define FRM_PTS 0x30 /* u64 output ts                              */
+#define FRM_W 0x38
+#define FRM_H 0x3c
+#define FRM_STRIDE 0x40
+#define FRM_VALID_A 0x50 /* both 0 → empty buffer being handed back    */
+#define FRM_LUMA_H 0x4c
+#define FRM_UV_STRIDE 0x5c
+#define FRM_UV_OFF 0x60
+#define FRM_VALID_B 0x6c
+#define FRM_UV_H 0x68
+#define FRM_PLANES 0xb0
+#define PIXFMT_NV12 2
 #define PIXFMT_RGB888_I32 20002
 #define PIXFMT_ARGB8_I32 20015
 #define OVERLAY_BUFS 8
@@ -55,19 +55,22 @@
 #define U64(p, o) (*(uint64_t *)((uint8_t *)(p) + (o)))
 #define PTR(p, o) (*(void **)((uint8_t *)(p) + (o)))
 
-typedef struct { const char *name; void *attach, *detach, *rsv; } hal_dev_t;
+typedef struct {
+    const char *name;
+    void *attach, *detach, *rsv;
+} hal_dev_t;
 
 static struct {
-    int  (*initialize)(hal_dev_t *tbl);
-    int  (*device_open)(const char *name, void *cfg, void **h);
-    int  (*device_start)(void *h, void *cfg);
-    int  (*device_stop)(void *h, void *cfg);
-    int  (*device_close)(void *h);
-    int  (*mem_alloc)(void *ion, void **mem, uint32_t size, uint32_t align, uint32_t a5, uint32_t a6);
-    int  (*mem_map)(void *mem, void **va);
-    int  (*mem_sync)(void *mem, uint32_t dir);
-    int  (*mem_free)(void *mem);
-    int  (*decstrm)(void *vdec, void *req);
+    int (*initialize)(hal_dev_t *tbl);
+    int (*device_open)(const char *name, void *cfg, void **h);
+    int (*device_start)(void *h, void *cfg);
+    int (*device_stop)(void *h, void *cfg);
+    int (*device_close)(void *h);
+    int (*mem_alloc)(void *ion, void **mem, uint32_t size, uint32_t align, uint32_t a5, uint32_t a6);
+    int (*mem_map)(void *mem, void **va);
+    int (*mem_sync)(void *mem, uint32_t dir);
+    int (*mem_free)(void *mem);
+    int (*decstrm)(void *vdec, void *req);
 } hal;
 
 static hal_dev_t g_devs[4];
@@ -84,7 +87,10 @@ typedef struct __attribute__((packed)) {
     uint8_t pad[0x50 - 72];
 } vdec_open_cfg_t;
 
-typedef struct { void **frames, **strms; uint32_t nframes, nstrm; } vdec_pool_t;
+typedef struct {
+    void **frames, **strms;
+    uint32_t nframes, nstrm;
+} vdec_pool_t;
 
 /* vdec_start() config (libduml_vcodec vdec_start/vsi_set_config):        */
 typedef struct __attribute__((packed)) {
@@ -93,11 +99,11 @@ typedef struct __attribute__((packed)) {
     uint32_t scale_w, scale_h; /* 0x18 / 0x1c  0 = no scaling (must be even) */
     uint32_t stride_align;     /* 0x20                                       */
     uint32_t flag24;           /* 0x24  → instance+0x3ec (bool, unknown)     */
-    uint8_t  no_reorder;       /* 0x28  ≠0 → "Requesting non-reordering decode"
+    uint8_t no_reorder;        /* 0x28  ≠0 → "Requesting non-reordering decode"
                                         (instance+0xc8 = 1): output each picture
                                         immediately — what we want, no B-frames */
-    uint8_t  pad29[3];
-    uint32_t val2c;            /* 0x2c  → instance+0x3e0 (unknown)           */
+    uint8_t pad29[3];
+    uint32_t val2c; /* 0x2c  → instance+0x3e0 (unknown)           */
 } vdec_start_cfg_t;
 
 #define MAX_BUF 24
@@ -112,11 +118,12 @@ struct hwdec {
     uint32_t frame_size;
     int w, h, stride;
     atomic_uint disp_drops;
-    int sync_dir;                 /* <0 = no cache sync before reading frames */
-    hwdec_frame_cb cb; void *user;
-    dispout_t *disp;              /* zero-copy scan-out, or NULL               */
+    int sync_dir; /* <0 = no cache sync before reading frames */
+    hwdec_frame_cb cb;
+    void *user;
+    dispout_t *disp; /* zero-copy scan-out, or NULL               */
     int pane_output, pane_opaque, pane_w, pane_h, pane_stride, cvt_threads;
-    int pane_direct;              /* opaque pane: decoder NV12 scanned out on GFX1, no conversion */
+    int pane_direct; /* opaque pane: decoder NV12 scanned out on GFX1, no conversion */
     int (*prepare_output)(void *user);
     int (*skip_output)(void *user);
     void (*output_error)(void *user);
@@ -124,18 +131,22 @@ struct hwdec {
     uint8_t pane_alpha;
     yuv_img_t retained_img;
     uint64_t retained_pts;
-    struct { void *desc, *va; int busy; } overlay[OVERLAY_BUFS];
+    struct {
+        void *desc, *va;
+        int busy;
+    } overlay[OVERLAY_BUFS];
     pthread_t ret_thread;
     int ret_thread_started;
     atomic_int overlay_failed;
     unsigned overlay_rejections;
-    uint64_t pane_us[3];          /* convert, cache sync, push (under staging_mu) */
+    uint64_t pane_us[3]; /* convert, cache sync, push (under staging_mu) */
     unsigned pane_timed;
     pthread_mutex_t mu;
     pthread_mutex_t staging_mu;
     pthread_cond_t strm_cv, ret_cv, callbacks_cv;
     int callbacks_active;
-    void *ret_q[MAX_BUF * 2]; int ret_n;
+    void *ret_q[MAX_BUF * 2];
+    int ret_n;
     int returning, last_frame_pending;
     uint64_t last_submitted_pts, last_output_pts;
     atomic_int stop;
@@ -148,9 +159,18 @@ static int load_hal(int with_display) {
     done = -1;
     void *hh = dlopen("libduml_hal.so", RTLD_NOW | RTLD_GLOBAL);
     void *vc = dlopen("libduml_vcodec.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!hh || !vc) { vlog("hwdec: dlopen: %s", dlerror()); return -1; }
-#define L(lib, f, n) do { *(void **)&hal.f = dlsym(lib, n); \
-        if (!hal.f) { vlog("hwdec: missing %s", n); return -1; } } while (0)
+    if (!hh || !vc) {
+        vlog("hwdec: dlopen: %s", dlerror());
+        return -1;
+    }
+#define L(lib, f, n)                                                                                                   \
+    do {                                                                                                               \
+        *(void **)&hal.f = dlsym(lib, n);                                                                              \
+        if (!hal.f) {                                                                                                  \
+            vlog("hwdec: missing %s", n);                                                                              \
+            return -1;                                                                                                 \
+        }                                                                                                              \
+    } while (0)
     L(hh, initialize, "duss_hal_initialize");
     L(hh, device_open, "duss_hal_device_open");
     L(hh, device_start, "duss_hal_device_start");
@@ -166,19 +186,28 @@ static int load_hal(int with_display) {
     void *ai = dlsym(hh, "duss_hal_attach_ion_mem"), *di = dlsym(hh, "duss_hal_detach_ion_mem");
     if (!ai) ai = dlsym(RTLD_DEFAULT, "duss_hal_attach_ion_mem");
     if (!di) di = dlsym(RTLD_DEFAULT, "duss_hal_detach_ion_mem");
-    if (!av || !dv || !ai || !di) { vlog("hwdec: attach/detach symbols missing"); return -1; }
+    if (!av || !dv || !ai || !di) {
+        vlog("hwdec: attach/detach symbols missing");
+        return -1;
+    }
     /* same device table test_vdec passes to duss_hal_initialize (NULL-terminated) */
     g_devs[0] = (hal_dev_t){ "/dev/vdec0", av, dv, NULL };
     g_devs[1] = (hal_dev_t){ "/dev/ion0", ai, di, NULL };
     g_devs[2] = (hal_dev_t){ NULL, NULL, NULL, NULL };
     g_devs[3] = (hal_dev_t){ NULL, NULL, NULL, NULL };
-    if (with_display) {   /* same entry test_disp registers */
+    if (with_display) { /* same entry test_disp registers */
         void *ad = dlsym(hh, "duss_hal_attach_disp"), *dd = dlsym(hh, "duss_hal_detach_disp");
-        if (!ad || !dd) { vlog("hwdec: duss_hal_attach_disp missing"); return -1; }
+        if (!ad || !dd) {
+            vlog("hwdec: duss_hal_attach_disp missing");
+            return -1;
+        }
         g_devs[2] = (hal_dev_t){ "/dev/dji_display", ad, dd, NULL };
     }
     int r = hal.initialize(g_devs);
-    if (r != 0) { vlog("hwdec: duss_hal_initialize: %d", r); return -1; }
+    if (r != 0) {
+        vlog("hwdec: duss_hal_initialize: %d", r);
+        return -1;
+    }
     done = 1;
     return 0;
 }
@@ -192,14 +221,21 @@ static int cb_strm_empty(void *user, void *desc) {
     hwdec_t *d = user;
     pthread_mutex_lock(&d->mu);
     for (int i = 0; i < d->nstrm; i++)
-        if (d->strm[i] == desc) { d->strm_busy[i] = 0; break; }
+        if (d->strm[i] == desc) {
+            d->strm_busy[i] = 0;
+            break;
+        }
     pthread_cond_signal(&d->strm_cv);
     pthread_cond_broadcast(&d->callbacks_cv);
     pthread_mutex_unlock(&d->mu);
     return 0;
 }
 
-static int cb_frame_start(void *user, void *desc) { (void)user; (void)desc; return 0; }
+static int cb_frame_start(void *user, void *desc) {
+    (void)user;
+    (void)desc;
+    return 0;
+}
 
 static void queue_return(hwdec_t *d, void *desc) {
     pthread_mutex_lock(&d->mu);
@@ -241,7 +277,11 @@ static int overlay_present(hwdec_t *d, const yuv_img_t *img, uint64_t pts) {
     int slot = -1;
     pthread_mutex_lock(&d->mu);
     for (int i = 0; i < OVERLAY_BUFS; i++) {
-        if (!d->overlay[i].busy) { d->overlay[i].busy = 1; slot = i; break; }
+        if (!d->overlay[i].busy) {
+            d->overlay[i].busy = 1;
+            slot = i;
+            break;
+        }
     }
     pthread_mutex_unlock(&d->mu);
     if (slot < 0) {
@@ -252,11 +292,10 @@ static int overlay_present(hwdec_t *d, const yuv_img_t *img, uint64_t pts) {
     }
     void *frame = d->overlay[slot].desc;
     uint64_t t0 = now_us();
-    int r = d->pane_opaque
-        ? yuv_opaque_to_rgbx_staged(img, d->staging, d->frame_size,
-                                    d->overlay[slot].va, d->pane_stride, d->cvt_threads)
-        : yuv_packed_alpha_to_bgra_staged(img, d->staging, d->frame_size,
-                                          d->overlay[slot].va, d->pane_stride, d->cvt_threads, d->pane_alpha);
+    int r = d->pane_opaque ? yuv_opaque_to_rgbx_staged(img, d->staging, d->frame_size, d->overlay[slot].va,
+                                                       d->pane_stride, d->cvt_threads)
+                           : yuv_packed_alpha_to_bgra_staged(img, d->staging, d->frame_size, d->overlay[slot].va,
+                                                             d->pane_stride, d->cvt_threads, d->pane_alpha);
     if (r != 0) {
         overlay_release(d, frame);
         overlay_error(d, "pane frame conversion failed");
@@ -273,7 +312,9 @@ static int overlay_present(hwdec_t *d, const yuv_img_t *img, uint64_t pts) {
     U64(frame, FRM_PTS) = pts;
     uint64_t t2 = now_us();
     r = dispout_push(d->disp, frame);
-    d->pane_us[0] += t1 - t0; d->pane_us[1] += t2 - t1; d->pane_us[2] += now_us() - t2;
+    d->pane_us[0] += t1 - t0;
+    d->pane_us[1] += t2 - t1;
+    d->pane_us[2] += now_us() - t2;
     if (++d->pane_timed == 600) {
         vlog("hwdec: pane stages per frame: convert %llu us, cache sync %llu us, push %llu us",
              (unsigned long long)(d->pane_us[0] / 600), (unsigned long long)(d->pane_us[1] / 600),
@@ -305,13 +346,20 @@ static int overlay_present(hwdec_t *d, const yuv_img_t *img, uint64_t pts) {
 }
 
 static int frame_full(hwdec_t *d, void *desc) {
-    if (U32(desc, FRM_VALID_A) == 0 || U32(desc, FRM_VALID_B) == 0) {   /* empty hand-back */
+    if (U32(desc, FRM_VALID_A) == 0 || U32(desc, FRM_VALID_B) == 0) { /* empty hand-back */
         queue_return(d, desc);
         return 0;
     }
     int idx = -1;
-    for (int i = 0; i < d->nframe; i++) if (d->frame[i] == desc) { idx = i; break; }
-    if (idx < 0) { vlog("hwdec: unknown frame desc %p", desc); return 0; }
+    for (int i = 0; i < d->nframe; i++)
+        if (d->frame[i] == desc) {
+            idx = i;
+            break;
+        }
+    if (idx < 0) {
+        vlog("hwdec: unknown frame desc %p", desc);
+        return 0;
+    }
     if (d->sync_dir >= 0) {
         int r = hal.mem_sync(PTR(desc, FRM_MEM), (uint32_t)d->sync_dir);
         if (r != 0 && d->pane_output) {
@@ -324,17 +372,18 @@ static int frame_full(hwdec_t *d, void *desc) {
     int w = (int)U32(desc, FRM_W), h = (int)U32(desc, FRM_H);
     int stride = (int)U32(desc, FRM_STRIDE), uvoff = (int)U32(desc, FRM_UV_OFF);
     if (d->frames_out == 0) {
-        vlog("hwdec: first frame fmt=%u %dx%d stride=%d uvoff=%d pts=%llu",
-             U32(desc, FRM_FMT), w, h, stride, uvoff, (unsigned long long)U64(desc, FRM_PTS));
+        vlog("hwdec: first frame fmt=%u %dx%d stride=%d uvoff=%d pts=%llu", U32(desc, FRM_FMT), w, h, stride, uvoff,
+             (unsigned long long)U64(desc, FRM_PTS));
         /* the descriptor as the decoder leaves it (for display clients that fill frames themselves) */
         for (int o = 0x28; o < 0xc0; o += 0x20)
-            vlog("hwdec: desc+0x%02x: %08x %08x %08x %08x %08x %08x %08x %08x", o,
-                 U32(desc, o), U32(desc, o + 4), U32(desc, o + 8), U32(desc, o + 12),
-                 U32(desc, o + 16), U32(desc, o + 20), U32(desc, o + 24), U32(desc, o + 28));
+            vlog("hwdec: desc+0x%02x: %08x %08x %08x %08x %08x %08x %08x %08x", o, U32(desc, o), U32(desc, o + 4),
+                 U32(desc, o + 8), U32(desc, o + 12), U32(desc, o + 16), U32(desc, o + 20), U32(desc, o + 24),
+                 U32(desc, o + 28));
     }
     if (w > 0 && h > 0 && stride >= w && (int64_t)uvoff >= (int64_t)stride * h &&
-        (!d->pane_output || (U32(desc, FRM_FMT) == PIXFMT_NV12 &&
-         (int64_t)uvoff + (int64_t)stride * ((h + 1LL) / 2) <= d->frame_size)) && d->frame_va[idx]) {
+        (!d->pane_output ||
+         (U32(desc, FRM_FMT) == PIXFMT_NV12 && (int64_t)uvoff + (int64_t)stride * ((h + 1LL) / 2) <= d->frame_size)) &&
+        d->frame_va[idx]) {
         if (d->pane_output && d->skip_output && d->skip_output(d->user)) {
             unsigned skipped = ++d->output_skips;
             if (skipped == 1 || skipped % 600 == 0)
@@ -343,9 +392,16 @@ static int frame_full(hwdec_t *d, void *desc) {
             return 0;
         }
         const uint8_t *va = d->frame_va[idx];
-        yuv_img_t img = { .y = va, .u = va + uvoff, .v = va + uvoff + 1,
-                          .ys = stride, .us = stride, .vs = stride, .cstep = 2,
-                          .w = w, .h = h, .full_range = 0 };
+        yuv_img_t img = { .y = va,
+                          .u = va + uvoff,
+                          .v = va + uvoff + 1,
+                          .ys = stride,
+                          .us = stride,
+                          .vs = stride,
+                          .cstep = 2,
+                          .w = w,
+                          .h = h,
+                          .full_range = 0 };
         if (d->prepare_output && d->prepare_output(d->user) < 0) {
             queue_return(d, desc);
             return 0;
@@ -413,7 +469,10 @@ static int frame_full(hwdec_t *d, void *desc) {
 static int cb_frame_full(void *user, void *desc) {
     hwdec_t *d = user;
     pthread_mutex_lock(&d->mu);
-    if (d->stop) { pthread_mutex_unlock(&d->mu); return 0; }
+    if (d->stop) {
+        pthread_mutex_unlock(&d->mu);
+        return 0;
+    }
     d->callbacks_active++;
     pthread_mutex_unlock(&d->mu);
     int valid = U32(desc, FRM_VALID_A) && U32(desc, FRM_VALID_B);
@@ -448,7 +507,10 @@ static void *return_thread(void *arg) {
     for (;;) {
         pthread_mutex_lock(&d->mu);
         while (!d->ret_n && !d->stop) pthread_cond_wait(&d->ret_cv, &d->mu);
-        if (d->stop) { pthread_mutex_unlock(&d->mu); break; }
+        if (d->stop) {
+            pthread_mutex_unlock(&d->mu);
+            break;
+        }
         void *f = d->ret_q[--d->ret_n];
         d->returning = 1;
         pthread_mutex_unlock(&d->mu);
@@ -481,9 +543,12 @@ static int overlay_open(hwdec_t *d, const hwdec_tune_t *tune) {
     }
     d->pane_direct = d->pane_opaque && !getenv("EYEPIECE_PANE_RGB");
     if (d->pane_direct) {
-        d->disp = dispout_open_pane(d->pane_w, d->pane_h, tune->pane_x, tune->pane_y,
-                                    1, d->pane_alpha, disp_release, d);
-        if (!d->disp) { vlog("hwdec: GFX1 unavailable (dji_arhome may own it)"); return -1; }
+        d->disp =
+            dispout_open_pane(d->pane_w, d->pane_h, tune->pane_x, tune->pane_y, 1, d->pane_alpha, disp_release, d);
+        if (!d->disp) {
+            vlog("hwdec: GFX1 unavailable (dji_arhome may own it)");
+            return -1;
+        }
         vlog("hwdec: opaque pane scans out decoder NV12 directly (no colour conversion)");
         return 0;
     }
@@ -491,18 +556,26 @@ static int overlay_open(hwdec_t *d, const hwdec_tune_t *tune) {
     d->staging = malloc(d->frame_size);
     d->retained_staging = malloc(d->frame_size);
     if (!d->staging || !d->retained_staging) {
-        vlog("hwdec: pane staging allocation failed"); return -1;
+        vlog("hwdec: pane staging allocation failed");
+        return -1;
     }
     uint32_t size = (uint32_t)(d->pane_stride * d->pane_h);
     for (int i = 0; i < OVERLAY_BUFS; i++) {
         void *f = calloc(1, FRM_DESC_SZ);
-        if (!f) { vlog("hwdec: overlay descriptor allocation failed"); return -1; }
+        if (!f) {
+            vlog("hwdec: overlay descriptor allocation failed");
+            return -1;
+        }
         d->overlay[i].desc = f;
         int r = hal.mem_alloc(d->ion, (void **)((uint8_t *)f + FRM_MEM), size, 0x80, 0, 0);
-        if (r != 0) { vlog("hwdec: overlay buffer %d allocation: %d", i, r); return -1; }
+        if (r != 0) {
+            vlog("hwdec: overlay buffer %d allocation: %d", i, r);
+            return -1;
+        }
         r = hal.mem_map(PTR(f, FRM_MEM), &d->overlay[i].va);
         if (r != 0 || !d->overlay[i].va) {
-            vlog("hwdec: overlay buffer %d map: %d", i, r); return -1;
+            vlog("hwdec: overlay buffer %d map: %d", i, r);
+            return -1;
         }
         U32(f, FRM_FMT) = d->pane_opaque ? PIXFMT_RGB888_I32 : PIXFMT_ARGB8_I32;
         U32(f, FRM_W) = (uint32_t)d->pane_w;
@@ -512,14 +585,17 @@ static int overlay_open(hwdec_t *d, const hwdec_tune_t *tune) {
         U32(f, FRM_VALID_A) = size;
         U32(f, FRM_PLANES) = 1;
     }
-    d->disp = dispout_open_pane(d->pane_w, d->pane_h, tune->pane_x, tune->pane_y,
-                                d->pane_opaque, d->pane_alpha, overlay_release, d);
-    if (!d->disp) { vlog("hwdec: GFX1 unavailable (dji_arhome may own it)"); return -1; }
+    d->disp = dispout_open_pane(d->pane_w, d->pane_h, tune->pane_x, tune->pane_y, d->pane_opaque, d->pane_alpha,
+                                overlay_release, d);
+    if (!d->disp) {
+        vlog("hwdec: GFX1 unavailable (dji_arhome may own it)");
+        return -1;
+    }
     return 0;
 }
 
-hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
-                    const hwdec_tune_t *tune, hwdec_frame_cb cb, void *user) {
+hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir, const hwdec_tune_t *tune, hwdec_frame_cb cb,
+                    void *user) {
     if (load_hal(tune && tune->direct_vops) < 0) return NULL;
     hwdec_t *d = calloc(1, sizeof(*d));
     if (!d) return NULL;
@@ -534,7 +610,11 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     pthread_cond_init(&d->strm_cv, NULL);
     pthread_cond_init(&d->ret_cv, NULL);
     pthread_cond_init(&d->callbacks_cv, NULL);
-    d->cb = cb; d->user = user; d->w = w; d->h = h; d->sync_dir = sync_dir;
+    d->cb = cb;
+    d->user = user;
+    d->w = w;
+    d->h = h;
+    d->sync_dir = sync_dir;
     if (tune) {
         d->prepare_output = tune->prepare_output;
         d->skip_output = tune->skip_output;
@@ -546,8 +626,7 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     /* Check VIDEO0 ownership before starting the decoder, whose teardown is
      * unsafe on this firmware. Overlay sessions acquire GFX1 separately. */
     if (tune && tune->direct_vops && !tune->pane_output) {
-        d->disp = dispout_open(tune->direct_vops, w, h, tune->stereo,
-                               disp_release, d);
+        d->disp = dispout_open(tune->direct_vops, w, h, tune->stereo, disp_release, d);
         if (!d->disp) {
             vlog("hwdec: direct scan-out unavailable");
             pthread_cond_destroy(&d->ret_cv);
@@ -563,11 +642,14 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     uint32_t zero = 0;
     int r = hal.device_open("/dev/ion0", &zero, &d->ion);
     if (r == 0) r = hal.device_start(d->ion, &zero);
-    if (r != 0) { vlog("hwdec: ion0 open/start: %d", r); return NULL; }
+    if (r != 0) {
+        vlog("hwdec: ion0 open/start: %d", r);
+        return NULL;
+    }
 
     vdec_open_cfg_t oc;
     memset(&oc, 0, sizeof(oc));
-    oc.codec = codec == eyepiece_rpc_v1_Codec_CODEC_HEVC ? 1 : 0;        /* 0 = H264, 1 = H265 */
+    oc.codec = codec == eyepiece_rpc_v1_Codec_CODEC_HEVC ? 1 : 0; /* 0 = H264, 1 = H265 */
     oc.one = 1;
     oc.strm_empty_cb = (void *)cb_strm_empty;
     oc.frame_start_cb = (void *)cb_frame_start;
@@ -575,7 +657,10 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     oc.error_cb = (void *)cb_error;
     for (int i = 0; i < 4; i++) oc.user[i] = d;
     r = hal.device_open("/dev/vdec0", &oc, &d->vdec);
-    if (r != 0) { vlog("hwdec: vdec0 open: %d", r); return NULL; }
+    if (r != 0) {
+        vlog("hwdec: vdec0 open: %d", r);
+        return NULL;
+    }
 
     /* stride / size rules from test_vdec instance_task (NV12, align ≥ 64).
      * 256, not 64: the display's VIDEO0 plane rejects NV12 whose stride isn't
@@ -591,23 +676,29 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     for (int i = 0; i < d->nstrm; i++) {
         void *s = calloc(1, STRM_DESC_SZ);
         if (!s || hal.mem_alloc(d->ion, (void **)((uint8_t *)s + STRM_MEM), d->strm_size, 0x80, 0, 0) != 0) {
-            vlog("hwdec: stream buffer %d alloc failed", i); return NULL;
+            vlog("hwdec: stream buffer %d alloc failed", i);
+            return NULL;
         }
-        U32(s, STRM_W) = (uint32_t)w; U32(s, STRM_H) = (uint32_t)h;
+        U32(s, STRM_W) = (uint32_t)w;
+        U32(s, STRM_H) = (uint32_t)h;
         r = hal.mem_map(PTR(s, STRM_MEM), &d->strm_va[i]);
         if (r != 0 || !d->strm_va[i]) {
-            vlog("hwdec: stream buffer %d map: %d", i, r); return NULL;
+            vlog("hwdec: stream buffer %d map: %d", i, r);
+            return NULL;
         }
         d->strm[i] = s;
     }
     for (int i = 0; i < d->nframe; i++) {
         void *f = calloc(1, FRM_DESC_SZ);
         if (!f || hal.mem_alloc(d->ion, (void **)((uint8_t *)f + FRM_MEM), fsize, 0x80, 0, 0) != 0) {
-            vlog("hwdec: frame buffer %d alloc failed (%u B)", i, fsize); return NULL;
+            vlog("hwdec: frame buffer %d alloc failed (%u B)", i, fsize);
+            return NULL;
         }
         U32(f, FRM_FMT) = PIXFMT_NV12;
-        U32(f, FRM_W) = (uint32_t)w; U32(f, FRM_H) = (uint32_t)h;
-        U32(f, FRM_STRIDE) = (uint32_t)d->stride; U32(f, 0x44) = 0;
+        U32(f, FRM_W) = (uint32_t)w;
+        U32(f, FRM_H) = (uint32_t)h;
+        U32(f, FRM_STRIDE) = (uint32_t)d->stride;
+        U32(f, 0x44) = 0;
         U32(f, FRM_LUMA_H) = (uint32_t)h;
         U32(f, FRM_UV_STRIDE) = (uint32_t)d->stride;
         U32(f, FRM_UV_OFF) = (uint32_t)(h * d->stride);
@@ -615,7 +706,8 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
         U32(f, FRM_PLANES) = 2;
         r = hal.mem_map(PTR(f, FRM_MEM), &d->frame_va[i]);
         if (r != 0 || !d->frame_va[i]) {
-            vlog("hwdec: frame buffer %d map: %d", i, r); return NULL;
+            vlog("hwdec: frame buffer %d map: %d", i, r);
+            return NULL;
         }
         d->frame[i] = f;
     }
@@ -623,11 +715,17 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
     vdec_start_cfg_t sc;
     memset(&sc, 0, sizeof(sc));
     sc.pool = &d->pool;
-    sc.stride_align = align;                         /* scale 0×0 = no scaling */
+    sc.stride_align = align; /* scale 0×0 = no scaling */
     sc.no_reorder = tune ? (uint8_t)tune->no_reorder : 1;
-    if (tune) { sc.flag24 = (uint32_t)tune->flag24; sc.val2c = (uint32_t)tune->val2c; }
+    if (tune) {
+        sc.flag24 = (uint32_t)tune->flag24;
+        sc.val2c = (uint32_t)tune->val2c;
+    }
     r = hal.device_start(d->vdec, &sc);
-    if (r != 0) { vlog("hwdec: vdec0 start: %d", r); return NULL; }
+    if (r != 0) {
+        vlog("hwdec: vdec0 start: %d", r);
+        return NULL;
+    }
     if (tune && tune->pane_output) {
         if (overlay_open(d, tune) != 0) {
             hwdec_stop_overlay(d);
@@ -647,30 +745,47 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir,
         if (d->pane_output) hwdec_stop_overlay(d);
         return NULL;
     }
-    if (d->pane_output) { d->ret_thread = t; d->ret_thread_started = 1; }
-    else pthread_detach(t);
+    if (d->pane_output) {
+        d->ret_thread = t;
+        d->ret_thread_started = 1;
+    } else
+        pthread_detach(t);
     vlog("hwdec: VC8000D %s %dx%d ready (stride %d, %d×%u B frames, %d×1 MiB streams, sync %d, "
-         "no_reorder %u, +0x24=%u, +0x2c=%u)", oc.codec ? "HEVC" : "H264", w, h, d->stride, d->nframe,
-         fsize, d->nstrm, sync_dir, sc.no_reorder, sc.flag24, sc.val2c);
+         "no_reorder %u, +0x24=%u, +0x2c=%u)",
+         oc.codec ? "HEVC" : "H264", w, h, d->stride, d->nframe, fsize, d->nstrm, sync_dir, sc.no_reorder, sc.flag24,
+         sc.val2c);
     return d;
 }
 
 int hwdec_submit(hwdec_t *d, const uint8_t *au, int len, uint64_t pts) {
-    if ((uint32_t)len > d->strm_size) { vlog("hwdec: AU too big (%d)", len); return -1; }
+    if ((uint32_t)len > d->strm_size) {
+        vlog("hwdec: AU too big (%d)", len);
+        return -1;
+    }
     struct timespec dl;
     clock_gettime(CLOCK_REALTIME, &dl);
     dl.tv_nsec += 200 * 1000000L;
-    if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+    if (dl.tv_nsec >= 1000000000L) {
+        dl.tv_sec++;
+        dl.tv_nsec -= 1000000000L;
+    }
     pthread_mutex_lock(&d->mu);
     int idx = -1;
     for (;;) {
-        for (int i = 0; i < d->nstrm; i++) if (!d->strm_busy[i]) { idx = i; break; }
+        for (int i = 0; i < d->nstrm; i++)
+            if (!d->strm_busy[i]) {
+                idx = i;
+                break;
+            }
         if (idx >= 0) break;
         if (pthread_cond_timedwait(&d->strm_cv, &d->mu, &dl) != 0) break;
     }
     if (idx >= 0) d->strm_busy[idx] = 1;
     pthread_mutex_unlock(&d->mu);
-    if (idx < 0) { vlog("hwdec: no free stream buffer (decoder stalled?)"); return -1; }
+    if (idx < 0) {
+        vlog("hwdec: no free stream buffer (decoder stalled?)");
+        return -1;
+    }
     void *s = d->strm[idx];
     memcpy(d->strm_va[idx], au, (size_t)len);
     U32(s, STRM_LEN) = (uint32_t)len;
@@ -679,7 +794,9 @@ int hwdec_submit(hwdec_t *d, const uint8_t *au, int len, uint64_t pts) {
     int r = hal.decstrm(d->vdec, req);
     if (r != 0) {
         vlog("hwdec: decstrm: %d", r);
-        pthread_mutex_lock(&d->mu); d->strm_busy[idx] = 0; pthread_mutex_unlock(&d->mu);
+        pthread_mutex_lock(&d->mu);
+        d->strm_busy[idx] = 0;
+        pthread_mutex_unlock(&d->mu);
         return -1;
     }
     pthread_mutex_lock(&d->mu);
@@ -774,9 +891,7 @@ static int stop_overlay(hwdec_t *d) {
     return 0;
 }
 
-void hwdec_stop_overlay(hwdec_t *d) {
-    (void)stop_overlay(d);
-}
+void hwdec_stop_overlay(hwdec_t *d) { (void)stop_overlay(d); }
 
 int hwdec_reconfigure_close(hwdec_t *d) {
     if (!d) return 0;
@@ -788,21 +903,36 @@ int hwdec_reconfigure_close(hwdec_t *d) {
     }
     for (int i = 0; i < d->nstrm; i++) {
         r = hal.mem_free(PTR(d->strm[i], STRM_MEM));
-        if (r != 0) { vlog("hwdec: stream buffer release failed: %d", r); return -1; }
+        if (r != 0) {
+            vlog("hwdec: stream buffer release failed: %d", r);
+            return -1;
+        }
     }
     for (int i = 0; i < d->nframe; i++) {
         r = hal.mem_free(PTR(d->frame[i], FRM_MEM));
-        if (r != 0) { vlog("hwdec: frame buffer release failed: %d", r); return -1; }
+        if (r != 0) {
+            vlog("hwdec: frame buffer release failed: %d", r);
+            return -1;
+        }
     }
     for (int i = 0; i < OVERLAY_BUFS; i++) {
         if (!d->overlay[i].desc) continue;
         r = hal.mem_free(PTR(d->overlay[i].desc, FRM_MEM));
-        if (r != 0) { vlog("hwdec: overlay buffer release failed: %d", r); return -1; }
+        if (r != 0) {
+            vlog("hwdec: overlay buffer release failed: %d", r);
+            return -1;
+        }
     }
     r = stop_device(d->ion);
-    if (r != 0) { vlog("hwdec: ion stop failed: %d", r); return -1; }
+    if (r != 0) {
+        vlog("hwdec: ion stop failed: %d", r);
+        return -1;
+    }
     r = hal.device_close(d->ion);
-    if (r != 0) { vlog("hwdec: ion close failed: %d", r); return -1; }
+    if (r != 0) {
+        vlog("hwdec: ion close failed: %d", r);
+        return -1;
+    }
     free(d->staging);
     free(d->retained_staging);
     d->staging = NULL;

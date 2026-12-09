@@ -7,7 +7,10 @@ static void *released[8];
 static int released_count, push_result, defer_pop;
 static dispout_t *pop_during_push;
 void vlog(const char *fmt, ...) { (void)fmt; }
-uint64_t now_us(void) { static uint64_t t; return ++t; }
+uint64_t now_us(void) {
+    static uint64_t t;
+    return ++t;
+}
 int hwdec_hal_init(void) { return 0; }
 static int push(void *disp, int8_t plane, void *fb) {
     if (pop_during_push) {
@@ -25,8 +28,8 @@ static void release(void *user, void *fb) {
 }
 
 int main(void) {
-    dispout_t o = {0};
-    uint64_t frames[4][0x330 / sizeof(uint64_t)] = {{0}};
+    dispout_t o = { 0 };
+    uint64_t frames[4][0x330 / sizeof(uint64_t)] = { { 0 } };
     pthread_mutex_init(&o.mu, NULL);
     pthread_mutex_init(&o.push_mu, NULL);
     o.nvop = 1;

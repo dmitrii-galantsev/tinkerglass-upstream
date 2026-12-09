@@ -39,8 +39,10 @@ static inline int kf_is_down(const kf_state *s, unsigned code) {
 
 static inline void kf_set_down(kf_state *s, unsigned code, int on) {
     unsigned char bit = (unsigned char)(1u << (code % 8));
-    if (on) __atomic_fetch_or(&s->down[code / 8], bit, __ATOMIC_RELAXED);
-    else __atomic_fetch_and(&s->down[code / 8], (unsigned char)~bit, __ATOMIC_RELAXED);
+    if (on)
+        __atomic_fetch_or(&s->down[code / 8], bit, __ATOMIC_RELAXED);
+    else
+        __atomic_fetch_and(&s->down[code / 8], (unsigned char)~bit, __ATOMIC_RELAXED);
 }
 
 /* Filter n input events in place; returns how many are left (in order).
@@ -52,10 +54,10 @@ static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, co
         const struct input_event *e = &ev[i];
         int keep = 1;
         if (e->type == EV_KEY && e->code <= KEY_MAX && kf_watched(e->code, codes, ncodes)) {
-            if (e->value == 0) {                 /* release: only after a press the UI got */
+            if (e->value == 0) { /* release: only after a press the UI got */
                 keep = kf_is_down(s, e->code);
                 kf_set_down(s, e->code, 0);
-            } else if (kf_watched(e->code, drop, ndrop)) {   /* press or repeat the app takes */
+            } else if (kf_watched(e->code, drop, ndrop)) { /* press or repeat the app takes */
                 keep = 0;
             } else if (e->value == 1) {
                 kf_set_down(s, e->code, 1);

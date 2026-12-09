@@ -38,7 +38,7 @@
 #include "tgd.h"
 
 #define GADGET_UDC "/sys/kernel/config/usb_gadget/g1/UDC"
-#define PROP_MAX 92   /* PROP_VALUE_MAX */
+#define PROP_MAX 92 /* PROP_VALUE_MAX */
 #define FFS_DIR "/dev/usb-ffs/"
 static const char *const EPS[] = {
     FFS_DIR TG_USB_FUNCTIONS_CONTROL0 "/ep2",
@@ -95,7 +95,10 @@ static int ensure_rc(void) {
         return 0;
     }
     tgc_sleep_ms(500);
-    if (!rc_loaded()) { tgc_log('W', "usb", "init did not load boot.rc"); return 0; }
+    if (!rc_loaded()) {
+        tgc_log('W', "usb", "init did not load boot.rc");
+        return 0;
+    }
     return 1;
 }
 
@@ -103,7 +106,10 @@ static void enter(void) {
     char was[PROP_MAX] = "";
     plat_prop_get("sys.usb.config", was, sizeof was);
     if (!strcmp(was, TG_USB_CONFIG_MODE)) return;
-    if (!ensure_rc()) { tgc_log('W', "usb", "USB stays %s", was); return; }
+    if (!ensure_rc()) {
+        tgc_log('W', "usb", "USB stays %s", was);
+        return;
+    }
     if (plat_prop_set("dji.tinkerglass.usb", "1") < 0) {
         tgc_log('W', "usb", "cannot request the functions; USB stays %s", was);
         return;
@@ -114,7 +120,8 @@ static void enter(void) {
         tgc_log('W', "usb", "tg-usbd not ready after 5 s; USB stays %s", was);
         return;
     }
-    tgc_log('I', "usb", "functions ready after %ld ms; switching USB %s -> %s", (long)(tgc_mono_ms() - t0), was, TG_USB_CONFIG_MODE);
+    tgc_log('I', "usb", "functions ready after %ld ms; switching USB %s -> %s", (long)(tgc_mono_ms() - t0), was,
+            TG_USB_CONFIG_MODE);
     plat_prop_set("sys.usb.config", "none");
     tgc_sleep_ms(1000);
     plat_prop_set("sys.usb.config", TG_USB_CONFIG_MODE);
@@ -133,15 +140,26 @@ static void enter(void) {
 /* Enter the mode in a detached child (about 15 s at most), so the caller never waits. */
 static void enter_detached(void) {
     pid_t c = fork();
-    if (c < 0) { tgc_log('W', "usb", "fork: cannot switch USB"); return; }
-    if (c > 0) { waitpid(c, NULL, 0); return; }
+    if (c < 0) {
+        tgc_log('W', "usb", "fork: cannot switch USB");
+        return;
+    }
+    if (c > 0) {
+        waitpid(c, NULL, 0);
+        return;
+    }
     /* child: detach once more so the supervisor never has to reap it */
     if (fork() != 0) _exit(0);
     /* it may run for ~15 s: hold none of the session's files, above all not its lock (flock
      * locks are shared across fork), or the next start in that time finds a session running */
     for (int fd = 3; fd < 1024; fd++) close(fd);
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+    if (null >= 0) {
+        dup2(null, 0);
+        dup2(null, 1);
+        dup2(null, 2);
+        if (null > 2) close(null);
+    }
     enter();
     _exit(0);
 }
@@ -184,7 +202,8 @@ static int cmd_usb_switch(void) {
         tgc_sleep_ms(100);
         plat_service_state(SWITCH_SERVICE, st, sizeof st);
     }
-    if (!st[0]) return tgd_fail("init has no " SWITCH_SERVICE " service: an older boot.rc is loaded; restart the goggles once");
+    if (!st[0])
+        return tgd_fail("init has no " SWITCH_SERVICE " service: an older boot.rc is loaded; restart the goggles once");
     printf("{\"ok\":true,\"switching\":true,\"active\":false}\n");
     return 0;
 }
@@ -206,7 +225,7 @@ int cmd_usb(const char *arg) {
     }
     char cfg[PROP_MAX] = "";
     plat_prop_get("sys.usb.config", cfg, sizeof cfg);
-    printf("{\"ok\":true,\"enabled\":%s,\"active\":%s,\"config\":\"%s\"}\n",
-           usb_mode_enabled() ? "true" : "false", usb_mode_active() ? "true" : "false", cfg);
+    printf("{\"ok\":true,\"enabled\":%s,\"active\":%s,\"config\":\"%s\"}\n", usb_mode_enabled() ? "true" : "false",
+           usb_mode_active() ? "true" : "false", cfg);
     return 0;
 }

@@ -23,16 +23,25 @@
 #include "mcu.h"
 
 static duss_api_t api;
-static void *g_client;          /* test:7: MCU start/stop        */
-static void *g_client_mp;       /* test:3: receives the stream   */
+static void *g_client;    /* test:7: MCU start/stop        */
+static void *g_client_mp; /* test:3: receives the stream   */
 static uint16_t g_seq = 0x4000;
 static mcu_packet_cb g_cb;
 
 static int load_duss(void) {
     void *h = dlopen("libduml_frwk.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!h) { tgc_log('E', "hub.imu", "dlopen libduml_frwk.so: %s", dlerror()); return -1; }
-#define L(f, n) do { *(void **)&api.f = dlsym(h, n); \
-        if (!api.f) { tgc_log('E', "hub.imu", "missing %s", n); return -1; } } while (0)
+    if (!h) {
+        tgc_log('E', "hub.imu", "dlopen libduml_frwk.so: %s", dlerror());
+        return -1;
+    }
+#define L(f, n)                                                                                                        \
+    do {                                                                                                               \
+        *(void **)&api.f = dlsym(h, n);                                                                                \
+        if (!api.f) {                                                                                                  \
+            tgc_log('E', "hub.imu", "missing %s", n);                                                                  \
+            return -1;                                                                                                 \
+        }                                                                                                              \
+    } while (0)
     L(sketch_initialize, "duss_sketch_initialize");
     L(sketch_get_config_file_name, "duss_sketch_get_config_file_name");
     L(mb_create_route_table, "duss_mb_create_route_table");
@@ -40,8 +49,7 @@ static int load_duss(void) {
     L(event_create_client, "duss_event_create_client");
     L(event_start_client, "duss_event_start_client");
     L(event_send_sync_v2, "duss_event_send_sync_v2");
-    L(event_register_dynamic_command_with_user_data,
-      "duss_event_register_dynamic_command_with_user_data");
+    L(event_register_dynamic_command_with_user_data, "duss_event_register_dynamic_command_with_user_data");
 #undef L
     return 0;
 }
@@ -79,7 +87,8 @@ int mcu_attitude(int on) {
 
 /* Glass 0x15/0x32 relayed by dji_media_server to test:3. Framework thread. */
 static int on_mcu_attitude(void *client, duss_msg_t *ev, void *user) {
-    (void)client; (void)user;
+    (void)client;
+    (void)user;
     if (ev && g_cb && ev->len <= 0x1000) g_cb(ev->data, ev->len);
     return 0;
 }
@@ -91,7 +100,10 @@ static int create_client(const char *cfg, const char *svc, const char *role, uin
     uint16_t host = 0;
     memset(rt, 0, sizeof(rt));
     int r = api.mb_create_route_table(cfg, svc, role, &host, rt);
-    if (r != 0) { tgc_log('W', "hub.imu", "route table %s/%s: %d", svc, role, r); return -1; }
+    if (r != 0) {
+        tgc_log('W', "hub.imu", "route table %s/%s: %d", svc, role, r);
+        return -1;
+    }
     if (host != want_host) {
         tgc_log('W', "hub.imu", "%s/%s is host 0x%04x, expected 0x%04x", svc, role, host, want_host);
         api.mb_destroy_route_table(rt);
@@ -101,7 +113,11 @@ static int create_client(const char *cfg, const char *svc, const char *role, uin
     r = api.event_create_client(rt, host, a1[k], a2[k], NULL, out);
     if (r == 0) r = api.event_start_client(*out);
     api.mb_destroy_route_table(rt);
-    if (r != 0) { tgc_log('W', "hub.imu", "client %s/%s (0x%04x): %d", svc, role, host, r); *out = NULL; return -1; }
+    if (r != 0) {
+        tgc_log('W', "hub.imu", "client %s/%s (0x%04x): %d", svc, role, host, r);
+        *out = NULL;
+        return -1;
+    }
     return 0;
 }
 
@@ -126,7 +142,10 @@ int mcu_open(void) {
     sigaction(SIGTERM, &saved_term, NULL);
     sigaction(SIGINT, &saved_int, NULL);
     sigaction(SIGHUP, &saved_hup, NULL);
-    if (r != 0) { tgc_log('E', "hub.imu", "duss_sketch_initialize: %d", r); return -1; }
+    if (r != 0) {
+        tgc_log('E', "hub.imu", "duss_sketch_initialize: %d", r);
+        return -1;
+    }
     if (create_client(cfg, "test", "diag", HOST_TEST_DIAG, &g_client) < 0) return -1;
     return 0;
 }
@@ -135,8 +154,8 @@ int mcu_listen(mcu_packet_cb cb) {
     g_cb = cb;
     /* only if test:3 is free: if dji_media_server's ATW holds it, DJI uses the stream itself →
      * leave it alone (and never stop it) */
-    if (create_client(api.sketch_get_config_file_name(), "media_service", "media_player",
-                      HOST_MEDIA_PLAYER, &g_client_mp) < 0) {
+    if (create_client(api.sketch_get_config_file_name(), "media_service", "media_player", HOST_MEDIA_PLAYER,
+                      &g_client_mp) < 0) {
         tgc_log('W', "hub.imu", "test:3 unavailable (liveview ATW active?): no head tracking now");
         return -1;
     }
@@ -144,7 +163,10 @@ int mcu_listen(mcu_packet_cb cb) {
     memset(&desc, 0, sizeof(desc));
     desc.req_cb = on_mcu_attitude;
     int r = api.event_register_dynamic_command_with_user_data(g_client_mp, 0x15, 0x32, &desc);
-    if (r != 0) { tgc_log('E', "hub.imu", "register 0x15/0x32: %d", r); return -1; }
+    if (r != 0) {
+        tgc_log('E', "hub.imu", "register 0x15/0x32: %d", r);
+        return -1;
+    }
     /* the clients are never destroyed: the helper _exits and the framework cleans the hosts up */
     return 0;
 }

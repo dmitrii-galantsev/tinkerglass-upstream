@@ -48,10 +48,9 @@
  * same millisecond), and every millisecond between the stock reader deleting
  * the trigger and `tgd boot` planting it again is a window in which an
  * interrupted boot (power-on from charger mode) loses it. */
-#define TG_BOOT_PAYLOAD                                                          \
-    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC                            \
-    "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY " 1; : "              \
-    TG_INIT_PAYLOAD_MARKER
+#define TG_BOOT_PAYLOAD                                                                                                \
+    "/system/bin/setprop ctl.loadrc " TG_PATH_BOOT_RC "; /system/bin/setprop " TG_INIT_BOOT_TRIGGER_PROPERTY           \
+    " 1; : " TG_INIT_PAYLOAD_MARKER
 
 /* A tag file longer than this is not ours to rewrite. The stock parser accepts
  * 256 tags of <= 143 + 271 bytes each. */
@@ -87,7 +86,10 @@ static int read_all(const char *path, char *buf, size_t n) {
     struct stat st;
     buf[0] = 0;
     if (stat(path, &st) < 0) return errno == ENOENT ? 0 : -1;
-    if ((size_t)st.st_size >= n) { errno = EFBIG; return -1; }
+    if ((size_t)st.st_size >= n) {
+        errno = EFBIG;
+        return -1;
+    }
     return tgc_read(path, buf, n) < 0 ? -1 : 0;
 }
 
@@ -119,8 +121,8 @@ int boot_mode_skip(char *why, size_t n) {
 static int payload_ok(void) {
     const char *s = TG_BOOT_PAYLOAD;
     size_t len = strlen(s);
-    return len > 0 && len < TG_LIMIT_BOOT_BLOCK_MAX && strstr(s, TG_INIT_PAYLOAD_MARKER) &&
-           !strchr(s, '\n') && !strchr(s, '\r');
+    return len > 0 && len < TG_LIMIT_BOOT_BLOCK_MAX && strstr(s, TG_INIT_PAYLOAD_MARKER) && !strchr(s, '\n') &&
+           !strchr(s, '\r');
 }
 
 static int file_matches(const char *path, const char *data, size_t len) {
@@ -222,9 +224,7 @@ int boot_trigger_readable(void) {
     return !((access(bp, R_OK) < 0 && errno == EACCES) || (access(tp, R_OK) < 0 && errno == EACCES));
 }
 
-int boot_trigger_ensure(void) {
-    return boot_trigger_present() ? 0 : boot_trigger_plant();
-}
+int boot_trigger_ensure(void) { return boot_trigger_present() ? 0 : boot_trigger_plant(); }
 
 int boot_trigger_remove(void) {
     char tp[TGC_PATH_MAX], bp[TGC_PATH_MAX], dir[TGC_PATH_MAX];
@@ -238,17 +238,26 @@ int boot_trigger_remove(void) {
     }
 
     char *old = malloc(TAG_FILE_MAX), *neu = malloc(TAG_FILE_MAX);
-    if (!old || !neu) { free(old); free(neu); return -1; }
-    if (read_all(tp, old, TAG_FILE_MAX) < 0) rc = -1;
+    if (!old || !neu) {
+        free(old);
+        free(neu);
+        return -1;
+    }
+    if (read_all(tp, old, TAG_FILE_MAX) < 0)
+        rc = -1;
     else if (strstr(old, TAG_LINE)) {
         long n = merge_without_tag(old, neu, TAG_FILE_MAX);
-        if (n < 0 || tgc_write_atomic(tp, neu, (size_t)n, 0600) < 0) rc = -1;
-        else tgc_log('I', "tgd", "boot trigger tag removed");
+        if (n < 0 || tgc_write_atomic(tp, neu, (size_t)n, 0600) < 0)
+            rc = -1;
+        else
+            tgc_log('I', "tgd", "boot trigger tag removed");
     }
     free(old);
     free(neu);
-    if (unlink(bp) == 0) tgc_log('I', "tgd", "boot trigger block removed");
-    else if (errno != ENOENT) rc = -1;
+    if (unlink(bp) == 0)
+        tgc_log('I', "tgd", "boot trigger block removed");
+    else if (errno != ENOENT)
+        rc = -1;
     tgc_fsync_dir(dir);
     return rc;
 }
@@ -270,8 +279,10 @@ int boot_trigger_plant(void) {
     }
 
     if (foreign_pending(tp, bp)) {
-        tgc_log('W', "tgd", "a saved command that is not ours is pending in %s (DJI's upgrade test); "
-                "not planting, the next boot belongs to it", dir);
+        tgc_log('W', "tgd",
+                "a saved command that is not ours is pending in %s (DJI's upgrade test); "
+                "not planting, the next boot belongs to it",
+                dir);
         return BOOT_TRIGGER_FOREIGN;
     }
 
@@ -283,7 +294,11 @@ int boot_trigger_plant(void) {
     }
 
     char *old = malloc(TAG_FILE_MAX), *neu = malloc(TAG_FILE_MAX);
-    if (!old || !neu) { free(old); free(neu); return -1; }
+    if (!old || !neu) {
+        free(old);
+        free(neu);
+        return -1;
+    }
     if (read_all(tp, old, TAG_FILE_MAX) < 0) {
         tgc_log('E', "tgd", "cannot read %s: %s", tp, strerror(errno));
         free(old);
@@ -299,7 +314,10 @@ int boot_trigger_plant(void) {
     }
     if (n && neu[n - 1] != '\n') neu[n++] = '\n';
     int w = snprintf(neu + n, TAG_FILE_MAX - (size_t)n, TAG_LINE "\nvalue:0x%zx\n", plen);
-    if (w < 0 || (size_t)w >= TAG_FILE_MAX - (size_t)n) { free(neu); return -1; }
+    if (w < 0 || (size_t)w >= TAG_FILE_MAX - (size_t)n) {
+        free(neu);
+        return -1;
+    }
     n += w;
     if (tgc_write_atomic(tp, neu, (size_t)n, 0600) < 0) {
         tgc_log('E', "tgd", "cannot write %s: %s", tp, strerror(errno));

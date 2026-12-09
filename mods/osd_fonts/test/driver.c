@@ -31,7 +31,10 @@ static unsigned char *slurp(const char *path, size_t *len) {
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
     unsigned char *buf = malloc(n > 0 ? (size_t)n : 1);
-    if (buf && fread(buf, 1, (size_t)n, f) != (size_t)n) { free(buf); buf = NULL; }
+    if (buf && fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        buf = NULL;
+    }
     fclose(f);
     *len = (size_t)n;
     return buf;
@@ -41,7 +44,11 @@ static dpack *load(const char *path) {
     size_t len;
     unsigned char *buf = slurp(path, &len);
     dpack *p = calloc(1, sizeof *p);
-    if (!buf || !p || dpf_parse(p, buf, len) != 0) { free(buf); free(p); return NULL; }
+    if (!buf || !p || dpf_parse(p, buf, len) != 0) {
+        free(buf);
+        free(p);
+        return NULL;
+    }
     return p;
 }
 
@@ -69,17 +76,23 @@ static void compose_cmd(const char *tpath, const char *ipath, const char *name) 
             int t = ts->rows == 4 ? code - TEXT_LO : code;
             for (int y = 0; y < s->cell_h; y++) {
                 const unsigned char *o = out + ((size_t)(code / 16) * s->cell_h + y) * row + (size_t)(code % 16) * cell;
-                const unsigned char *ic = icons + ((size_t)(code / 16) * s->cell_h + y) * row + (size_t)(code % 16) * cell;
+                const unsigned char *ic =
+                    icons + ((size_t)(code / 16) * s->cell_h + y) * row + (size_t)(code % 16) * cell;
                 const unsigned char *want = ic;
                 if (is_text(code)) {
                     want = text + ((size_t)(t / 16) * s->cell_h + y) * trow + (size_t)(t % 16) * cell;
                     if (memcmp(want, ic, cell)) differ++;
                 }
-                if (memcmp(o, want, cell)) { wrong = code; break; }
+                if (memcmp(o, want, cell)) {
+                    wrong = code;
+                    break;
+                }
             }
         }
-        if (wrong >= 0) printf("wrong cell 0x%02x\n", wrong);
-        else printf("ok %u %u %d\n", s->frame_w, s->frame_h, differ);
+        if (wrong >= 0)
+            printf("wrong cell 0x%02x\n", wrong);
+        else
+            printf("ok %u %u %d\n", s->frame_w, s->frame_h, differ);
         free(out);
     }
     free(text);
@@ -121,8 +134,10 @@ static void ofa_cmd(const char *path, const char *face_s, const char *code_s) {
     ofa_face face[OFA_FACES];
     int ok = buf && ofa_parse(buf, len, face) == 0;
     if (!face_s) {
-        if (ok) printf("ok %u %u %u %u\n", face[0].count, face[1].count, face[2].count, face[3].count);
-        else printf("bad\n");
+        if (ok)
+            printf("ok %u %u %u %u\n", face[0].count, face[1].count, face[2].count, face[3].count);
+        else
+            printf("bad\n");
     } else {
         ofa_glyph g;
         int k = atoi(face_s);
@@ -138,7 +153,7 @@ static void ofa_cmd(const char *path, const char *face_s, const char *code_s) {
 }
 
 static void load_cmd(const char *path) {
-    static dpack *last[MAX_PACKS];              /* per slot, the entry the previous load gave */
+    static dpack *last[MAX_PACKS]; /* per slot, the entry the previous load gave */
     dpack *displaced = NULL;
     dpack *p = pack_load(path, &displaced);
     if (!p) {
@@ -151,7 +166,7 @@ static void load_cmd(const char *path) {
         printf("%s %zu %08x\n", last[slot] == p ? "cached" : "loaded", p->len, h);
         last[slot] = p;
     }
-    drop(displaced);                            /* the mod keeps it; the driver need not */
+    drop(displaced); /* the mod keeps it; the driver need not */
 }
 
 static void put_cmd(const char *src, const char *dst) {
@@ -171,11 +186,17 @@ int main(void) {
         char *f[5] = { line };
         for (int i = 1; i < 5 && f[i - 1]; i++) {
             char *t = strchr(f[i - 1], '\t');
-            if (t) { *t = 0; f[i] = t + 1; }
+            if (t) {
+                *t = 0;
+                f[i] = t + 1;
+            }
         }
         if (!strcmp(f[0], "parse") && f[1]) {
             dpack *p = load(f[1]);
-            if (p) printf("ok %d\n", p->count); else printf("bad\n");
+            if (p)
+                printf("ok %d\n", p->count);
+            else
+                printf("bad\n");
             drop(p);
         } else if (!strcmp(f[0], "compose") && f[3]) {
             compose_cmd(f[1], f[2], f[3]);

@@ -24,9 +24,7 @@
 #define TMPFS_MAGIC_ 0x01021994
 #endif
 
-int plat_service(const char *name, int start) {
-    return plat_prop_set(start ? "ctl.start" : "ctl.stop", name);
-}
+int plat_service(const char *name, int start) { return plat_prop_set(start ? "ctl.start" : "ctl.stop", name); }
 
 int plat_service_state(const char *name, char *out, size_t n) {
     char prop[128];
@@ -45,9 +43,7 @@ int plat_prop_get(const char *name, char *out, size_t n) {
     return len;
 }
 
-int plat_prop_set(const char *name, const char *value) {
-    return __system_property_set(name, value) == 0 ? 0 : -1;
-}
+int plat_prop_set(const char *name, const char *value) { return __system_property_set(name, value) == 0 ? 0 : -1; }
 
 int plat_remount(const char *mountpoint, int rw) {
     unsigned long flags = MS_REMOUNT | (rw ? 0 : MS_RDONLY);
@@ -64,10 +60,16 @@ int plat_is_ro(const char *mountpoint) {
 
 int plat_self_context(char *out, size_t n) {
     int fd = open("/proc/self/attr/current", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) { out[0] = 0; return -1; }
+    if (fd < 0) {
+        out[0] = 0;
+        return -1;
+    }
     ssize_t r = read(fd, out, n - 1);
     close(fd);
-    if (r <= 0) { out[0] = 0; return -1; }
+    if (r <= 0) {
+        out[0] = 0;
+        return -1;
+    }
     out[r] = 0;
     out[strcspn(out, "\n")] = 0;
     return 0;
@@ -84,7 +86,7 @@ int plat_get_label(const char *path, char *out, size_t n) {
     ssize_t r = lgetxattr(path, "security.selinux", out, n - 1);
     if (r <= 0) return -1;
     out[r] = 0;
-    while (r > 0 && out[r - 1] == 0) r--;   /* the kernel includes the NUL */
+    while (r > 0 && out[r - 1] == 0) r--; /* the kernel includes the NUL */
     return (int)r;
 }
 
@@ -118,9 +120,7 @@ long long plat_free_bytes(const char *mountpoint) {
 
 #define BITS_LONG (sizeof(long) * 8)
 #define NLONGS(x) (((x) + BITS_LONG - 1) / BITS_LONG)
-static int test_bit(int bit, const unsigned long *a) {
-    return (a[bit / BITS_LONG] >> (bit % BITS_LONG)) & 1;
-}
+static int test_bit(int bit, const unsigned long *a) { return (a[bit / BITS_LONG] >> (bit % BITS_LONG)) & 1; }
 
 /* The bypass key during a window. EVIOCGKEY reads the held state, but under
  * enforcing dji_services may only use EVIOCGVERSION/EVIOCGNAME on these nodes
@@ -178,7 +178,10 @@ int plat_prop_get(const char *name, char *out, size_t n) {
     char p[TGC_PATH_MAX];
     prop_path(p, sizeof p, name);
     long r = tgc_read(p, out, n);
-    if (r <= 0) { if (n) out[0] = 0; return 0; }
+    if (r <= 0) {
+        if (n) out[0] = 0;
+        return 0;
+    }
     if (out[r - 1] == '\n') out[--r] = 0;
     return (int)r;
 }
@@ -198,7 +201,11 @@ int plat_prop_set(const char *name, const char *value) {
         tgc_path(log, sizeof log, "/props/ctl.log");
         snprintf(line, sizeof line, "%s %s\n", name, value);
         int fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) { ssize_t w = write(fd, line, strlen(line)); (void)w; close(fd); }
+        if (fd >= 0) {
+            ssize_t w = write(fd, line, strlen(line));
+            (void)w;
+            close(fd);
+        }
         return 0;
     }
     prop_path(p, sizeof p, name);
@@ -225,7 +232,11 @@ int plat_remount(const char *mountpoint, int rw) {
         tgc_path(log, sizeof log, "/mounts/remount.log");
         snprintf(line, sizeof line, "%s %s\n", mountpoint, rw ? "rw" : "ro");
         int fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
-        if (fd >= 0) { ssize_t w = write(fd, line, strlen(line)); (void)w; close(fd); }
+        if (fd >= 0) {
+            ssize_t w = write(fd, line, strlen(line));
+            (void)w;
+            close(fd);
+        }
     }
     if (rw) return tgc_write_str(p, "rw");
     unlink(p);
@@ -238,15 +249,21 @@ int plat_is_ro(const char *mountpoint) {
     return tgc_exists(p) ? 0 : 1;
 }
 
-int plat_self_context(char *out, size_t n) { snprintf(out, (size_t)n, "host"); return 0; }
+int plat_self_context(char *out, size_t n) {
+    snprintf(out, (size_t)n, "host");
+    return 0;
+}
 
 int plat_set_label(const char *path, const char *label) {
-    (void)path; (void)label;
+    (void)path;
+    (void)label;
     return 0;
 }
 
 int plat_get_label(const char *path, char *out, size_t n) {
-    (void)path; (void)out; (void)n;
+    (void)path;
+    (void)out;
+    (void)n;
     return -1;
 }
 

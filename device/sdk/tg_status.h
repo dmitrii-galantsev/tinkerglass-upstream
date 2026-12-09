@@ -45,7 +45,7 @@ enum { TG_TONE_GREY, TG_TONE_GREEN, TG_TONE_AMBER, TG_TONE_RED, TG_TONE_BLUE };
 
 typedef struct {
     char glyph[16];
-    int tone, count, level;     /* count -1: none */
+    int tone, count, level; /* count -1: none */
 } tg_status_pill;
 
 typedef struct {
@@ -111,16 +111,26 @@ static inline void tg_status_parse(const char *text, tg_status *s) {
             char *end = (char *)v;
             unsigned long long num = *v >= '0' && *v <= '9' ? strtoull(v, &end, 10) : 0;
             int valid = vn && end == v + vn;
-            if (TG_KEY("pid")) s->pid = valid && num <= LONG_MAX ? (long)num : -1;
-            else if (TG_KEY("start")) s->start = valid ? num : 0;
-            else s->level = !valid ? 0 : num > 4 ? 4 : (int)num;
-        } else if (TG_KEY("tone")) s->tone = tg_status_tone(v, vn);
-        else if (TG_KEY("value")) tg_status_copy(s->value, sizeof s->value, v, vn);
-        else if (TG_KEY("detail")) tg_status_copy(s->detail, sizeof s->detail, v, vn);
-        else if (TG_KEY("short")) tg_status_copy(s->shortv, sizeof s->shortv, v, vn);
-        else if (TG_KEY("tag")) tg_status_copy(s->tag, sizeof s->tag, v, vn);
-        else if (TG_KEY("glyph")) tg_status_copy(s->glyph, sizeof s->glyph, v, vn);
-        else if (TG_KEY("pill") && s->npill < TG_HOME_PILLS) tg_status_pill_parse(v, vn, &s->pill[s->npill++]);
+            if (TG_KEY("pid"))
+                s->pid = valid && num <= LONG_MAX ? (long)num : -1;
+            else if (TG_KEY("start"))
+                s->start = valid ? num : 0;
+            else
+                s->level = !valid ? 0 : num > 4 ? 4 : (int)num;
+        } else if (TG_KEY("tone"))
+            s->tone = tg_status_tone(v, vn);
+        else if (TG_KEY("value"))
+            tg_status_copy(s->value, sizeof s->value, v, vn);
+        else if (TG_KEY("detail"))
+            tg_status_copy(s->detail, sizeof s->detail, v, vn);
+        else if (TG_KEY("short"))
+            tg_status_copy(s->shortv, sizeof s->shortv, v, vn);
+        else if (TG_KEY("tag"))
+            tg_status_copy(s->tag, sizeof s->tag, v, vn);
+        else if (TG_KEY("glyph"))
+            tg_status_copy(s->glyph, sizeof s->glyph, v, vn);
+        else if (TG_KEY("pill") && s->npill < TG_HOME_PILLS)
+            tg_status_pill_parse(v, vn, &s->pill[s->npill++]);
         else if ((TG_KEY("device") || TG_KEY("viewer")) && s->npeer < TG_HOME_PEERS) {
             tg_status_peer *p = &s->peer[s->npeer];
             size_t a = strcspn(v, "\t\r\n");
@@ -151,7 +161,11 @@ static inline int tg_status_alive(const tg_status *s, const char *stat) {
 static inline int tg_status_open(const char *path) {
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     struct stat st;
-    if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode))) { close(fd); errno = EINVAL; fd = -1; }
+    if (fd >= 0 && (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode))) {
+        close(fd);
+        errno = EINVAL;
+        fd = -1;
+    }
     return fd;
 }
 
@@ -159,7 +173,8 @@ static inline int tg_status_read(const char *path, char *buf, size_t cap) {
     int fd = tg_status_open(path);
     if (fd < 0) return -1;
     ssize_t n;
-    do n = read(fd, buf, cap - 1); while (n < 0 && errno == EINTR);
+    do n = read(fd, buf, cap - 1);
+    while (n < 0 && errno == EINTR);
     close(fd);
     if (n < 0) return -1;
     buf[n] = 0;
@@ -169,13 +184,17 @@ static inline int tg_status_read(const char *path, char *buf, size_t cap) {
 /* 1: new snapshot; 0: unchanged; -1: unavailable. Check the writer even on a cache hit. */
 static inline int tg_status_load(const char *path, struct stat *last, tg_status *s) {
     struct stat st;
-    if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) { last->st_ino = 0; return -1; }
+    if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
+        last->st_ino = 0;
+        return -1;
+    }
 #ifdef __APPLE__
     struct timespec a = st.st_mtimespec, b = last->st_mtimespec;
 #else
     struct timespec a = st.st_mtim, b = last->st_mtim;
 #endif
-    if (st.st_ino == last->st_ino && st.st_size == last->st_size && a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec) return 0;
+    if (st.st_ino == last->st_ino && st.st_size == last->st_size && a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec)
+        return 0;
     char buf[TG_HOME_STATUS_MAX + 1];
     if (tg_status_read(path, buf, sizeof buf) < 0) return -1;
     tg_status_parse(buf, s);

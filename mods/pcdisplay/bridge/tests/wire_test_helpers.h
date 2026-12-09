@@ -19,8 +19,7 @@ typedef struct {
 
 static bool test_encode_bytes(pb_ostream_t *stream, const pb_field_t *field, void *const *arg) {
     const test_bytes *bytes = *arg;
-    return pb_encode_tag_for_field(stream, field) &&
-           pb_encode_string(stream, bytes->data, bytes->length);
+    return pb_encode_tag_for_field(stream, field) && pb_encode_string(stream, bytes->data, bytes->length);
 }
 
 static bool test_decode_bytes(pb_istream_t *stream, const pb_field_t *field, void **arg) {

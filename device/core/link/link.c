@@ -60,7 +60,7 @@
 #define FRAME_VERSION 1
 #define FRAME_HDR 8
 #define PAYLOAD_MAX TG_LIMIT_LINK_PAYLOAD_MAX
-#define PACKET 512                       /* high-speed bulk packets; a multiple of it gets a ZLP */
+#define PACKET 512 /* high-speed bulk packets; a multiple of it gets a ZLP */
 #define BUF_CAP (((FRAME_HDR + PAYLOAD_MAX + PACKET - 1) / PACKET + 1) * PACKET)
 #define MAX_ENTRIES 32
 #define MAX_ARGS_TOTAL 12
@@ -77,10 +77,10 @@ static pthread_mutex_t g_launch_mu = PTHREAD_MUTEX_INITIALIZER;
 
 typedef struct iface {
     int n;
-    int out, in;                         /* ep1 (we read), ep2 (we write; under wmu) */
-    int fifo;                            /* host tests: the endpoints are fifos */
-    pthread_mutex_t wmu;                 /* one writer at a time: answers and events */
-    atomic_uint topics;                  /* the subscription: 1 << Topic */
+    int out, in;         /* ep1 (we read), ep2 (we write; under wmu) */
+    int fifo;            /* host tests: the endpoints are fifos */
+    pthread_mutex_t wmu; /* one writer at a time: answers and events */
+    atomic_uint topics;  /* the subscription: 1 << Topic */
     pthread_t thread, ev_thread;
     atomic_int done, ev_done;
 } iface;
@@ -96,7 +96,10 @@ static void lg(char level, const char *fmt, ...) {
     va_end(ap);
 }
 
-static void on_term(int sig) { (void)sig; g_term = 1; }
+static void on_term(int sig) {
+    (void)sig;
+    g_term = 1;
+}
 static void on_wake(int sig) { (void)sig; }
 
 static void set_msg(response *r, int code, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -112,7 +115,7 @@ static void set_msg(response *r, int code, const char *fmt, ...) {
 
 typedef struct entry {
     char id[64], mod[64], label[48];
-    char run[TGC_PATH_MAX];              /* the program's real path */
+    char run[TGC_PATH_MAX]; /* the program's real path */
 } entry;
 
 /* App entries of the running version's menu file (the format core.menu reads:
@@ -133,7 +136,7 @@ static int load_entries(entry *e, int max) {
         entry *x = &e[n++];
         snprintf(x->id, sizeof x->id, "%s", field[0]);
         snprintf(x->mod, sizeof x->mod, "%s", field[0]);
-        char *dot = strrchr(x->mod, '.');          /* mod id: the entry id before its last '.' */
+        char *dot = strrchr(x->mod, '.'); /* mod id: the entry id before its last '.' */
         if (dot) *dot = 0;
         snprintf(x->label, sizeof x->label, "%s", field[2]);
         snprintf(x->run, sizeof x->run, "%s/%s", g_version_dir, field[5]);
@@ -143,8 +146,10 @@ static int load_entries(entry *e, int max) {
 }
 
 static const entry *find_entry(const entry *e, int n, const char *name) {
-    for (int i = 0; i < n; i++) if (!strcmp(e[i].id, name)) return &e[i];
-    for (int i = 0; i < n; i++) if (!strcmp(e[i].mod, name)) return &e[i];
+    for (int i = 0; i < n; i++)
+        if (!strcmp(e[i].id, name)) return &e[i];
+    for (int i = 0; i < n; i++)
+        if (!strcmp(e[i].mod, name)) return &e[i];
     return NULL;
 }
 
@@ -206,14 +211,15 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     args[0] = 0;
     for (pb_size_t i = 0; i < l->args_count; i++) {
         if (!valid_arg(l->args[i])) {
-            set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "argument %u is empty or has whitespace", (unsigned)i + 1);
+            set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "argument %u is empty or has whitespace",
+                    (unsigned)i + 1);
             return;
         }
         alen += snprintf(args + alen, sizeof args - (size_t)alen, " %s", l->args[i]);
     }
 
     pthread_mutex_lock(&g_launch_mu);
-    static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
+    static entry e[MAX_ENTRIES]; /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
     const entry *x = find_entry(e, n, l->entry);
     if (!x) {
@@ -223,7 +229,7 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     }
     char line[1000];
     int len = snprintf(line, sizeof line, "%s%s\n", x->id, args);
-    if (len >= 511) {                    /* core.menu reads one line of up to 511 bytes */
+    if (len >= 511) { /* core.menu reads one line of up to 511 bytes */
         set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "the arguments are too long");
         goto out;
     }
@@ -239,15 +245,15 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     char prefix[TGC_PATH_MAX], req[TG_REQUEST_PATH];
     tgc_join(prefix, sizeof prefix, TG_PATH_RUN, TG_FILE_LAUNCH);
     if (tg_request_put(prefix, "link", line, (size_t)len, req, sizeof req) < 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI, "cannot write the launch request (%s): is the modded UI running?",
-                strerror(errno));
+        set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI,
+                "cannot write the launch request (%s): is the modded UI running?", strerror(errno));
         goto out;
     }
     lg('I', "launch %s%s (%u argument%s)%s", x->id, old ? " over a running one" : "", (unsigned)l->args_count,
        l->args_count == 1 ? "" : "s", l->ready_timeout_ms ? ", waiting for ready" : "");
     int64_t t0 = tgc_mono_ms();
     while (tgc_exists(req) && tgc_mono_ms() - t0 < TG_LIMIT_LINK_LAUNCH_TAKE_MS && !g_term) tgc_sleep_ms(25);
-    if (unlink(req) == 0) {             /* still ours, untaken: withdrawn */
+    if (unlink(req) == 0) { /* still ours, untaken: withdrawn */
         set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI,
                 "the goggles' menu did not take the request: is the modded UI running (start the mods)?");
         goto out;
@@ -257,7 +263,7 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
     int64_t deadline = tgc_mono_ms() + (wait ? wait : 3000);
     pid_t seen = 0;
     for (;;) {
-        pid_t skip = runs(old, x->run) ? old : 0;   /* the old one, while it is still taking its leave */
+        pid_t skip = runs(old, x->run) ? old : 0; /* the old one, while it is still taking its leave */
         pid_t p = find_pid(x->run, skip);
         if (p) seen = p;
         pid_t rp = ready_pid(x->mod);
@@ -283,8 +289,8 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         tgc_sleep_ms(25);
     }
     if (seen) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_TIMEOUT, "%s started (pid %d) but was not ready after %u ms",
-                x->id, (int)seen, (unsigned)wait);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_TIMEOUT, "%s started (pid %d) but was not ready after %u ms", x->id,
+                (int)seen, (unsigned)wait);
         r->which_body = tinkerglass_control_v1_Response_launch_tag;
         r->body.launch.pid = (uint32_t)seen;
     } else {
@@ -324,7 +330,7 @@ static void do_status(response *r) {
     }
     tgd_status(s->tgd, sizeof s->tgd);
     pthread_mutex_lock(&g_launch_mu);
-    static entry e[MAX_ENTRIES];         /* only under g_launch_mu */
+    static entry e[MAX_ENTRIES]; /* only under g_launch_mu */
     int n = load_entries(e, MAX_ENTRIES);
     for (int i = 0; i < n && s->apps_count < sizeof s->apps / sizeof s->apps[0]; i++) {
         tinkerglass_control_v1_App *a = &s->apps[s->apps_count++];
@@ -345,11 +351,18 @@ static int run_capture(char *const argv[], char *out, size_t n) {
     if (n) out[0] = 0;
     if (pipe2(fd, O_CLOEXEC) < 0) return -1;
     pid_t pid = fork();
-    if (pid < 0) { close(fd[0]); close(fd[1]); return -1; }
+    if (pid < 0) {
+        close(fd[0]);
+        close(fd[1]);
+        return -1;
+    }
     if (pid == 0) {
         dup2(fd[1], 1);
         int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
+        if (dn >= 0) {
+            dup2(dn, 0);
+            dup2(dn, 2);
+        }
         execv(argv[0], argv);
         _exit(127);
     }
@@ -360,7 +373,7 @@ static int run_capture(char *const argv[], char *out, size_t n) {
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
         len += (size_t)r;
-        if (len + 1 >= n) {             /* too long: drain the rest */
+        if (len + 1 >= n) { /* too long: drain the rest */
             char sink[512];
             while (read(fd[0], sink, sizeof sink) > 0) {}
             break;
@@ -376,9 +389,11 @@ static int run_capture(char *const argv[], char *out, size_t n) {
 /* `tgd status`: its one JSON line (the last line that starts with '{'). */
 static void tgd_status(char *out, size_t n) {
     char tgd[TGC_PATH_MAX];
-    const char *own = getenv("TG_LINK_TGD");          /* host tests: the host build of tgd */
-    if (own && *own) snprintf(tgd, sizeof tgd, "%s", own);
-    else snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
+    const char *own = getenv("TG_LINK_TGD"); /* host tests: the host build of tgd */
+    if (own && *own)
+        snprintf(tgd, sizeof tgd, "%s", own);
+    else
+        snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
     static __thread char buf[16384];
     char *argv[] = { tgd, "status", NULL };
     out[0] = 0;
@@ -391,7 +406,7 @@ static void tgd_status(char *out, size_t n) {
     }
     if (!line) return;
     size_t l = strcspn(line, "\n");
-    if (l >= n) return;                              /* never a cut JSON */
+    if (l >= n) return; /* never a cut JSON */
     memcpy(out, line, l);
     out[l] = 0;
 }
@@ -417,7 +432,8 @@ static void do_get_config(const tinkerglass_control_v1_GetConfig *q, response *r
     if (q->mod[0]) {
         if (fill_mod(&c->mods[0], q->mod) <= 0) {
             r->which_body = 0;
-            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", q->mod);
+            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version",
+                    q->mod);
             return;
         }
         c->mods_count = 1;
@@ -466,7 +482,8 @@ static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r
         x->live = f[i].live;
         char v[64];
         if (!strcmp(f[i].type, "enum")) {
-            for (int k = 0; x->options_count < sizeof x->options / sizeof x->options[0] && nth(f[i].opts, k, v, sizeof v); k++)
+            for (int k = 0;
+                 x->options_count < sizeof x->options / sizeof x->options[0] && nth(f[i].opts, k, v, sizeof v); k++)
                 snprintf(x->options[x->options_count++], sizeof x->options[0], "%s", v);
         } else if (!strcmp(f[i].type, "int")) {
             if (nth(f[i].opts, 0, v, sizeof v)) x->min = atoi(v);
@@ -490,12 +507,18 @@ static void do_set_config(const tinkerglass_control_v1_SetConfig *q, response *r
     }
     const char *keys[32], *vals[32];
     pb_size_t n = q->values_count > 32 ? 32 : q->values_count;
-    for (pb_size_t i = 0; i < n; i++) { keys[i] = q->values[i].key; vals[i] = q->values[i].value; }
+    for (pb_size_t i = 0; i < n; i++) {
+        keys[i] = q->values[i].key;
+        vals[i] = q->values[i].value;
+    }
     int reload = 0;
     char bad[TGC_CFG_KEY];
     if (tgc_cfg_set(q->mod, (int)n, keys, vals, &reload, bad, sizeof bad) < 0) {
-        if (bad[0]) set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no setting \"%s\"", q->mod, bad);
-        else set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot save the settings of %s: %s", q->mod, strerror(errno));
+        if (bad[0])
+            set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no setting \"%s\"", q->mod, bad);
+        else
+            set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot save the settings of %s: %s", q->mod,
+                    strerror(errno));
         return;
     }
     r->which_body = tinkerglass_control_v1_Response_config_set_tag;
@@ -508,7 +531,9 @@ static void do_set_config(const tinkerglass_control_v1_SetConfig *q, response *r
     cs->reload_needed = reload;
     if (reload && q->apply) cs->reloading = request_reload() == 0;
     lg('I', "settings of %s changed (%u key%s)%s", q->mod, (unsigned)n, n == 1 ? "" : "s",
-       cs->reloading ? ", reloading the UI" : reload ? ", a UI reload is needed" : "");
+       cs->reloading ? ", reloading the UI"
+       : reload      ? ", a UI reload is needed"
+                     : "");
 }
 
 static void do_reload(response *r) {
@@ -563,17 +588,20 @@ static int clean_path(const char *p) {
 
 static void do_read_file(const tinkerglass_control_v1_ReadFile *q, response *r) {
     if (!clean_path(q->path)) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "ReadFile needs an absolute path without empty, . or .. parts");
+        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID,
+                "ReadFile needs an absolute path without empty, . or .. parts");
         return;
     }
     char real[TGC_PATH_MAX];
-    if (below(q->path, "/proc")) snprintf(real, sizeof real, "%s", q->path);   /* host tests: the real one */
-    else tgc_path(real, sizeof real, q->path);
+    if (below(q->path, "/proc"))
+        snprintf(real, sizeof real, "%s", q->path); /* host tests: the real one */
+    else
+        tgc_path(real, sizeof real, q->path);
     r->which_body = tinkerglass_control_v1_Response_file_tag;
     tinkerglass_control_v1_FileData *d = &r->body.file;
     int fd = open(real, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        if (errno == ENOENT) return;             /* exists = false */
+        if (errno == ENOENT) return; /* exists = false */
         r->which_body = 0;
         set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot read %s: %s", q->path, strerror(errno));
         return;
@@ -600,7 +628,8 @@ static void do_read_file(const tinkerglass_control_v1_ReadFile *q, response *r) 
 
 static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r) {
     if (!clean_path(q->path) || q->path[1] == 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "WriteFile needs an absolute path without empty, . or .. parts");
+        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID,
+                "WriteFile needs an absolute path without empty, . or .. parts");
         return;
     }
     if (below(q->path, "/system") || below(q->path, "/vendor")) {
@@ -622,7 +651,10 @@ static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r
     snprintf(part, sizeof part, "%s.part", real);
     snprintf(dir, sizeof dir, "%s", real);
     char *slash = strrchr(dir, '/');
-    if (slash && slash != dir) { slash[1] = 0; tgc_mkdirs(dir, 0755); }
+    if (slash && slash != dir) {
+        slash[1] = 0;
+        tgc_mkdirs(dir, 0755);
+    }
     int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (q->offset == 0 ? O_TRUNC : 0), 0644);
     if (fd < 0) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot write %s: %s", q->path, strerror(errno));
@@ -632,8 +664,9 @@ static void do_write_file(const tinkerglass_control_v1_WriteFile *q, response *r
     fstat(fd, &st);
     if ((uint64_t)st.st_size != q->offset) {
         close(fd);
-        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID, "%s: the next piece starts at %lld, not %llu (start again at 0)",
-                q->path, (long long)st.st_size, (unsigned long long)q->offset);
+        set_msg(r, tinkerglass_control_v1_Code_CODE_INVALID,
+                "%s: the next piece starts at %lld, not %llu (start again at 0)", q->path, (long long)st.st_size,
+                (unsigned long long)q->offset);
         return;
     }
     if (q->data.size && pwrite(fd, q->data.bytes, q->data.size, (off_t)q->offset) != (ssize_t)q->data.size) {
@@ -713,7 +746,10 @@ static int read_frame(const iface *f, uint8_t *buf, size_t *len) {
         if (have >= FRAME_HDR) {
             uint32_t n = le32(buf + 4);
             if (buf[1] != FRAME_VERSION || (buf[2] | buf[3]) || n > PAYLOAD_MAX) return FRAME_BAD;
-            if (have >= FRAME_HDR + n) { *len = n; return FRAME_OK; }
+            if (have >= FRAME_HDR + n) {
+                *len = n;
+                return FRAME_OK;
+            }
         }
         ssize_t r = read(fd, buf + have, BUF_CAP - have);
         if (r < 0 && errno == EINTR && !g_term) continue;
@@ -747,12 +783,17 @@ static int send_msg(iface *f, const server_msg *m) {
         return 0;
     }
     uint32_t n = (uint32_t)os.bytes_written;
-    out[0] = FRAME_MAGIC; out[1] = FRAME_VERSION; out[2] = out[3] = 0;
-    out[4] = n & 0xff; out[5] = n >> 8 & 0xff; out[6] = n >> 16 & 0xff; out[7] = n >> 24;
+    out[0] = FRAME_MAGIC;
+    out[1] = FRAME_VERSION;
+    out[2] = out[3] = 0;
+    out[4] = n & 0xff;
+    out[5] = n >> 8 & 0xff;
+    out[6] = n >> 16 & 0xff;
+    out[7] = n >> 24;
     pthread_mutex_lock(&f->wmu);
     int rc = f->in < 0 ? -1 : write_all(f->in, out, FRAME_HDR + n);
     if (rc == 0 && (FRAME_HDR + n) % PACKET == 0) {
-        ssize_t z = write(f->in, out, 0);            /* a zero-length packet ends the transfer */
+        ssize_t z = write(f->in, out, 0); /* a zero-length packet ends the transfer */
         (void)z;
     }
     pthread_mutex_unlock(&f->wmu);
@@ -784,7 +825,10 @@ static long long status_stamp(void) {
 }
 
 #define MAX_CONFS 40
-typedef struct { char mod[64]; long long stamp; } conf_stamp;
+typedef struct {
+    char mod[64];
+    long long stamp;
+} conf_stamp;
 
 /* every config/<mod>.conf with its stamp; returns how many */
 static int conf_stamps(conf_stamp *out) {
@@ -908,16 +952,16 @@ static void serve(iface *f) {
         case tinkerglass_control_v1_ClientMessage_subscribe_tag: {
             unsigned t = 0;
             for (pb_size_t i = 0; i < in.body.subscribe.topics_count; i++)
-                if (in.body.subscribe.topics[i] > 0 && in.body.subscribe.topics[i] < 32) t |= 1u << in.body.subscribe.topics[i];
+                if (in.body.subscribe.topics[i] > 0 && in.body.subscribe.topics[i] < 32)
+                    t |= 1u << in.body.subscribe.topics[i];
             atomic_store(&f->topics, t);
-            continue;                    /* no answer */
+            continue; /* no answer */
         }
         case tinkerglass_control_v1_ClientMessage_request_tag:
             out.which_body = tinkerglass_control_v1_ServerMessage_response_tag;
             handle_request(&in.body.request, &out.body.response);
             break;
-        default:
-            continue;                    /* a newer client's message this server does not know */
+        default: continue; /* a newer client's message this server does not know */
         }
         if (send_msg(f, &out) < 0) {
             if (!g_term) lg('I', "control %d: write failed (%s)", f->n, strerror(errno));
@@ -932,7 +976,7 @@ static void *iface_thread(void *arg) {
     sigemptyset(&s);
     sigaddset(&s, SIGTERM);
     sigaddset(&s, SIGINT);
-    pthread_sigmask(SIG_BLOCK, &s, NULL);       /* the main thread handles those */
+    pthread_sigmask(SIG_BLOCK, &s, NULL); /* the main thread handles those */
     char dir[TGC_PATH_MAX], ep_out[TGC_PATH_MAX + 8], ep_in[TGC_PATH_MAX + 8];
     char abs[64];
     snprintf(abs, sizeof abs, "/dev/usb-ffs/%s", g_func[f->n]);
@@ -967,7 +1011,7 @@ static void *iface_thread(void *arg) {
         if (f->out >= 0) close(f->out);
         f->out = -1;
         atomic_store(&f->topics, 0);
-        if (!g_term) tgc_sleep_ms(500);         /* not a busy loop while the function is down */
+        if (!g_term) tgc_sleep_ms(500); /* not a busy loop while the function is down */
     }
     atomic_store(&f->done, 1);
     return NULL;
@@ -981,11 +1025,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     snprintf(g_version_dir, sizeof g_version_dir, "%s", argv[1]);
-    prctl(PR_SET_PDEATHSIG, SIGTERM);            /* never outlive tgd */
+    prctl(PR_SET_PDEATHSIG, SIGTERM); /* never outlive tgd */
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_term;                     /* no SA_RESTART: blocking calls return */
+    sa.sa_handler = on_term; /* no SA_RESTART: blocking calls return */
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sa.sa_handler = on_wake;
@@ -1008,11 +1052,13 @@ int main(int argc, char **argv) {
         if (pthread_create(&g_if[i].thread, NULL, iface_thread, &g_if[i]) != 0) {
             lg('E', "control %d: no thread", i);
             atomic_store(&g_if[i].done, 1);
-        } else started |= 1 << i;
+        } else
+            started |= 1 << i;
         if (pthread_create(&g_if[i].ev_thread, NULL, event_thread, &g_if[i]) != 0) {
             lg('E', "control %d: no event thread", i);
             atomic_store(&g_if[i].ev_done, 1);
-        } else started |= 1 << (i + NIF);
+        } else
+            started |= 1 << (i + NIF);
     }
     while (!g_term) tgc_sleep_ms(200);
 
@@ -1020,8 +1066,14 @@ int main(int argc, char **argv) {
     for (int t = 0; t < 40; t++) {
         int left = 0;
         for (int i = 0; i < NIF; i++) {
-            if ((started >> i & 1) && !atomic_load(&g_if[i].done)) { left++; pthread_kill(g_if[i].thread, SIGUSR1); }
-            if ((started >> (i + NIF) & 1) && !atomic_load(&g_if[i].ev_done)) { left++; pthread_kill(g_if[i].ev_thread, SIGUSR1); }
+            if ((started >> i & 1) && !atomic_load(&g_if[i].done)) {
+                left++;
+                pthread_kill(g_if[i].thread, SIGUSR1);
+            }
+            if ((started >> (i + NIF) & 1) && !atomic_load(&g_if[i].ev_done)) {
+                left++;
+                pthread_kill(g_if[i].ev_thread, SIGUSR1);
+            }
         }
         if (!left) break;
         tgc_sleep_ms(50);

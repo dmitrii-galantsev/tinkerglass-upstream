@@ -48,12 +48,12 @@
 #include "hub.h"
 #include "mcu.h"
 
-#define HELPER_CTL 3                 /* helper: read end of the control pipe (EOF = stop) */
-#define HELPER_OUT 4                 /* helper: write end of the sample pipe */
-#define PKT_LEN 26                   /* Glass 0x15/0x32: f32 w,x,y,z; u32 t_us; u32 0; u16 rate */
-#define HELPER_EXIT_MS 1500          /* a helper's stop: poll (100 ms) + one ACKed send (300 ms) */
-#define RETRY_MIN_MS 2000             /* a helper that failed: the next one after this, doubling */
-#define RETRY_MAX_MS 60000           /* ... up to this; back to the minimum once samples flow */
+#define HELPER_CTL 3        /* helper: read end of the control pipe (EOF = stop) */
+#define HELPER_OUT 4        /* helper: write end of the sample pipe */
+#define PKT_LEN 26          /* Glass 0x15/0x32: f32 w,x,y,z; u32 t_us; u32 0; u16 rate */
+#define HELPER_EXIT_MS 1500 /* a helper's stop: poll (100 ms) + one ACKed send (300 ms) */
+#define RETRY_MIN_MS 2000   /* a helper that failed: the next one after this, doubling */
+#define RETRY_MAX_MS 60000  /* ... up to this; back to the minimum once samples flow */
 #define STATS_MS 60000
 
 static uint64_t now_us(void) {
@@ -67,22 +67,34 @@ static void marker_path(char *p, size_t n) { tgc_join(p, n, TG_PATH_RUN, TG_FILE
 /* ==== the helper process (fresh exec of the hub binary) ==================== */
 
 static volatile sig_atomic_t h_exit;
-static volatile uint64_t h_last_us;          /* last good packet (or the last start) */
+static volatile uint64_t h_last_us; /* last good packet (or the last start) */
 static volatile uint32_t h_count, h_bad;
-static int h_started;                        /* a start went out: we owe a stop */
+static int h_started; /* a start went out: we owe a stop */
 
-static void h_sig(int sig) { (void)sig; h_exit = 1; }
+static void h_sig(int sig) {
+    (void)sig;
+    h_exit = 1;
+}
 
 /* Framework thread (device) / fake feeder thread (host). */
 static void on_packet(const uint8_t *d, uint32_t len) {
-    if (len < PKT_LEN) { h_bad++; return; }
+    if (len < PKT_LEN) {
+        h_bad++;
+        return;
+    }
     tg_hub_imu s;
     float q[4];
     uint16_t rate;
     memcpy(q, d, sizeof q);
     float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
-    if (!(n > 0.9f && n < 1.1f)) { h_bad++; return; }            /* also rejects NaN */
-    s.w = q[0]; s.x = q[1]; s.y = q[2]; s.z = q[3];
+    if (!(n > 0.9f && n < 1.1f)) {
+        h_bad++;
+        return;
+    } /* also rejects NaN */
+    s.w = q[0];
+    s.x = q[1];
+    s.y = q[2];
+    s.z = q[3];
     memcpy(&s.mcu_t_us, d + 16, 4);
     memcpy(&rate, d + 24, 2);
     s.rate_hz = rate;
@@ -104,7 +116,7 @@ static void h_start(void) {
     }
     h_started = 1;
     mcu_attitude(1);
-    h_last_us = now_us();                    /* grace: the first packet takes a while */
+    h_last_us = now_us(); /* grace: the first packet takes a while */
 }
 
 /* Every 100 ms. A silent stream is started again: normal once at startup (the first start is
@@ -120,21 +132,21 @@ static void h_tick(void) {
     }
     if (!last_log) last_log = t;
     if (t - last_log >= STATS_MS * 1000ull) {
-        tgc_log('I', "hub.imu", "MCU attitude: %u packets in %d s, %u rejected", h_count - last_count,
-                STATS_MS / 1000, h_bad);
+        tgc_log('I', "hub.imu", "MCU attitude: %u packets in %d s, %u rejected", h_count - last_count, STATS_MS / 1000,
+                h_bad);
         last_log = t;
         last_count = h_count;
     }
 }
 
 int imu_helper_main(void) {
-    prctl(PR_SET_PDEATHSIG, SIGTERM);        /* the hub died: stop */
-    if (getppid() == 1) return 0;            /* it is gone already: start nothing */
-    setsid();                                /* a kill of the hub's process group spares us */
+    prctl(PR_SET_PDEATHSIG, SIGTERM); /* the hub died: stop */
+    if (getppid() == 1) return 0;     /* it is gone already: start nothing */
+    setsid();                         /* a kill of the hub's process group spares us */
     signal(SIGPIPE, SIG_IGN);
     fcntl(HELPER_OUT, F_SETFL, fcntl(HELPER_OUT, F_GETFL) | O_NONBLOCK);
     if (mcu_open() < 0 || mcu_listen(on_packet) < 0) return 3;
-    struct sigaction sa;                     /* after the framework's init (it installs its own) */
+    struct sigaction sa; /* after the framework's init (it installs its own) */
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = h_sig;
     sigaction(SIGTERM, &sa, NULL);
@@ -175,8 +187,10 @@ int imu_stop_cli(int force) {
         }
         close(lk);
         if (busy) {
-            fprintf(stderr, "[tinkerglass] hub: MCU attitude stream belongs to the running hub (pid %s), "
-                            "which stops it itself; not sent (-f sends it anyway)\n", pid);
+            fprintf(stderr,
+                    "[tinkerglass] hub: MCU attitude stream belongs to the running hub (pid %s), "
+                    "which stops it itself; not sent (-f sends it anyway)\n",
+                    pid);
             return 0;
         }
     }
@@ -190,17 +204,18 @@ int imu_stop_cli(int force) {
         marker_path(p, sizeof p);
         unlink(p);
     }
-    fprintf(stderr, "[tinkerglass] hub: MCU attitude stop -> imu:2: %s\n", r == 0 ? "acknowledged" : "no acknowledgement");
+    fprintf(stderr, "[tinkerglass] hub: MCU attitude stop -> imu:2: %s\n",
+            r == 0 ? "acknowledged" : "no acknowledgement");
     return r == 0 ? 0 : 1;
 }
 
 /* ==== the provider (in the hub process) ==================================== */
 
 static pid_t g_helper, g_stopper;
-static int g_ctl = -1;                       /* helper's control pipe; closing it = stop */
-static int g_smp = -1;                       /* helper's samples */
+static int g_ctl = -1; /* helper's control pipe; closing it = stop */
+static int g_smp = -1; /* helper's samples */
 static int g_wanted;
-static int g_asked;                          /* we closed the control pipe: the exit is ordered */
+static int g_asked; /* we closed the control pipe: the exit is ordered */
 static int64_t g_next_spawn, g_stopper_deadline, g_helper_since;
 static uint32_t g_published;
 static long g_retry_ms = RETRY_MIN_MS;
@@ -265,8 +280,14 @@ static void reap_stopper(int block) {
 }
 
 static void close_pipes(void) {
-    if (g_ctl >= 0) { close(g_ctl); g_ctl = -1; }
-    if (g_smp >= 0) { close(g_smp); g_smp = -1; }
+    if (g_ctl >= 0) {
+        close(g_ctl);
+        g_ctl = -1;
+    }
+    if (g_smp >= 0) {
+        close(g_smp);
+        g_smp = -1;
+    }
 }
 
 /* The helper is gone (status from waitpid). In normal operation (not shutting down) also
@@ -290,8 +311,10 @@ static int helper_gone(int st, int shutting_down) {
         g_next_spawn = retry_at(now);
         return 0;
     }
-    if (WIFSIGNALED(st)) tgc_log('E', "hub.imu", "helper killed by signal %d after %.1f s", WTERMSIG(st), ran);
-    else tgc_log('E', "hub.imu", "helper exited with %d after %.1f s", code, ran);
+    if (WIFSIGNALED(st))
+        tgc_log('E', "hub.imu", "helper killed by signal %d after %.1f s", WTERMSIG(st), ran);
+    else
+        tgc_log('E', "hub.imu", "helper exited with %d after %.1f s", code, ran);
     if (!shutting_down) hub_event(TG_HUB_TOPIC_IMU, TG_HUB_E_FAILED);
     g_next_spawn = retry_at(now);
     return 1;
@@ -300,7 +323,11 @@ static int helper_gone(int st, int shutting_down) {
 static void spawn_helper(void) {
     int ctl[2], smp[2];
     if (pipe2(ctl, O_CLOEXEC) < 0) return;
-    if (pipe2(smp, O_CLOEXEC) < 0) { close(ctl[0]); close(ctl[1]); return; }
+    if (pipe2(smp, O_CLOEXEC) < 0) {
+        close(ctl[0]);
+        close(ctl[1]);
+        return;
+    }
     pid_t pid = spawn_self("--imu-helper", NULL, ctl[0], smp[1]);
     close(ctl[0]);
     close(smp[1]);
@@ -332,7 +359,7 @@ static void imu_start(void) { g_wanted = 1; }
 static void imu_stop(void) {
     g_wanted = 0;
     if (g_ctl >= 0) {
-        close(g_ctl);                        /* the helper sends the stop and exits */
+        close(g_ctl); /* the helper sends the stop and exits */
         g_ctl = -1;
         g_asked = 1;
         tgc_log('I', "hub.imu", "no subscribers: stopping the MCU stream");
@@ -346,11 +373,14 @@ static void imu_readable(void) {
     for (;;) {
         ssize_t n = read(g_smp, &s, sizeof s);
         if (n == (ssize_t)sizeof s) {
-            if (!g_published++) g_retry_ms = RETRY_MIN_MS;   /* it works: retries start short again */
+            if (!g_published++) g_retry_ms = RETRY_MIN_MS; /* it works: retries start short again */
             hub_publish(TG_HUB_TOPIC_IMU, &s, sizeof s);
             continue;
         }
-        if (n == 0) { close(g_smp); g_smp = -1; }   /* helper exiting; tick reaps it */
+        if (n == 0) {
+            close(g_smp);
+            g_smp = -1;
+        } /* helper exiting; tick reaps it */
         break;
     }
 }
@@ -369,14 +399,24 @@ static void imu_tick(int64_t now) {
 
 static void imu_shutdown(void) {
     g_wanted = 0;
-    if (g_ctl >= 0) { close(g_ctl); g_ctl = -1; g_asked = 1; }
+    if (g_ctl >= 0) {
+        close(g_ctl);
+        g_ctl = -1;
+        g_asked = 1;
+    }
     int owe = 0;
     if (g_helper > 0) {
         int64_t end = now_ms() + HELPER_EXIT_MS;
         for (;;) {
-            if (g_smp >= 0) { char b[512]; while (read(g_smp, b, sizeof b) > 0) {} }
+            if (g_smp >= 0) {
+                char b[512];
+                while (read(g_smp, b, sizeof b) > 0) {}
+            }
             int st;
-            if (waitpid(g_helper, &st, WNOHANG) == g_helper) { owe = helper_gone(st, 1); break; }
+            if (waitpid(g_helper, &st, WNOHANG) == g_helper) {
+                owe = helper_gone(st, 1);
+                break;
+            }
             if (now_ms() >= end) {
                 tgc_log('E', "hub.imu", "helper did not stop in %d ms, killing it", HELPER_EXIT_MS);
                 kill(g_helper, SIGKILL);

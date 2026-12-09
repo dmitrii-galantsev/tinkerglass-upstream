@@ -42,14 +42,14 @@ typedef struct {
     char id[16];
     char sdk[IDX_TOKEN];
     int nfiles;
-    idx_file *files;          /* heap, IDX_MAX_FILES */
+    idx_file *files; /* heap, IDX_MAX_FILES */
     int npreload;
     char preload[IDX_MAX_PRELOAD][TG_LIMIT_MAX_PATH + 1];
     int nmods;
     idx_mod mods[IDX_MAX_MODS];
     int ndirs;
     char dirs[IDX_MAX_MODS][IDX_TOKEN];
-    char rc[TG_LIMIT_MAX_PATH + 1];   /* empty: no boot start */
+    char rc[TG_LIMIT_MAX_PATH + 1]; /* empty: no boot start */
 } idx_t;
 
 /* Parse; returns 0 or -1 with a message in err. */

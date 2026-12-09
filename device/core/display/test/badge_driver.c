@@ -13,7 +13,8 @@ static uint32_t px[W * H];
 
 static const char *glyph_name(int icon) {
     static const char *const names[] = TG_HOME_GLYPHS;
-    for (size_t i = 0; i < TG_HOME_GLYPHS_COUNT; i++) if (tg_ui_icon_named(names[i]) == icon) return names[i];
+    for (size_t i = 0; i < TG_HOME_GLYPHS_COUNT; i++)
+        if (tg_ui_icon_named(names[i]) == icon) return names[i];
     return "dot";
 }
 
@@ -62,7 +63,8 @@ int main(void) {
             int x[TG_STATUS_BADGE_MAX];
             badge_slots(show, &st, W, x);
             printf("slots");
-            for (int i = 0; i < st.n; i++) printf(" %d:%s:%d:%d", x[i], glyph_name(st.p[i].glyph), st.p[i].tone, st.p[i].count);
+            for (int i = 0; i < st.n; i++)
+                printf(" %d:%s:%d:%d", x[i], glyph_name(st.p[i].glyph), st.p[i].tone, st.p[i].count);
             printf("\n");
         } else if (!strcmp(line, "render")) {
             badge_render(px, W, H, show, &st);
@@ -76,13 +78,14 @@ int main(void) {
             char *dir = line + 9, *text = declared ? strchr(dir, ' ') : line + 7;
             if (!text) continue;
             if (declared) *text++ = 0;
-            for (char *c = text; *c; c++) if (*c == ';') *c = '\n';
+            for (char *c = text; *c; c++)
+                if (*c == ';') *c = '\n';
             badge_decl d[BADGE_SOURCES_MAX];
             int nd = badge_declarations(text, d);
             for (int i = 0; i < nd && !declared; i++) printf("%s:%s:%s\n", d[i].id, d[i].file, d[i].glyph[0]);
             for (int i = 0; i < nd && declared; i++) {
                 char p[4608];
-                struct stat file = {0};
+                struct stat file = { 0 };
                 tg_status status;
                 snprintf(p, sizeof p, "%s/%s", dir, d[i].file);
                 int live = tg_status_load(p, &file, &status) >= 0 && tg_status_writer_alive(&status);

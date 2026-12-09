@@ -12,9 +12,7 @@
 
 #include "../choice.h"
 
-static const char *what(int c) {
-    return c == BG_STOCK ? "stock" : c == BG_MINE ? "mine" : BG_PRESETS[c].slug;
-}
+static const char *what(int c) { return c == BG_STOCK ? "stock" : c == BG_MINE ? "mine" : BG_PRESETS[c].slug; }
 
 static const char *opt(const char *s) { return s && strcmp(s, "-") ? s : NULL; }
 
@@ -25,7 +23,10 @@ int main(void) {
         char *f[4] = { line };
         for (int i = 1; i < 4 && f[i - 1]; i++) {
             char *t = strchr(f[i - 1], '\t');
-            if (t) { *t = 0; f[i] = t + 1; }
+            if (t) {
+                *t = 0;
+                f[i] = t + 1;
+            }
         }
         if (!strcmp(f[0], "presets")) {
             for (int p = 0; p < BG_PRESET_COUNT; p++) printf("%s\t%s\n", BG_PRESETS[p].name, BG_PRESETS[p].slug);

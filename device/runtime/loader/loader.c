@@ -33,7 +33,11 @@
 #define MAX_MODS 32
 #define MAX_SVC 16
 
-static struct { char name[32]; int version; const void *api; } g_svc[MAX_SVC];
+static struct {
+    char name[32];
+    int version;
+    const void *api;
+} g_svc[MAX_SVC];
 static int g_nsvc;
 static tg_host g_hosts[MAX_MODS];
 static char g_ids[MAX_MODS][64];
@@ -49,9 +53,7 @@ static void host_log(char level, const char *comp, const char *fmt, ...) {
     va_end(ap);
 }
 
-static const char *dir_name(const char *mod) {
-    return strncmp(mod, "core.", 5) == 0 ? mod + 5 : mod;
-}
+static const char *dir_name(const char *mod) { return strncmp(mod, "core.", 5) == 0 ? mod + 5 : mod; }
 
 static int host_path_for(const char *mod_id, int kind, const char *mod, char *out, int outlen) {
     const char *m = mod ? mod : mod_id;
@@ -61,8 +63,10 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
     case TG_PATH_KIND_DATA: snprintf(abs, sizeof abs, "%s/%s", TG_PATH_DATA, dir_name(m)); break;
     case TG_PATH_KIND_CONFIG: snprintf(abs, sizeof abs, "%s/%s.conf", TG_PATH_CONFIG, m); break;
     case TG_PATH_KIND_FILES:
-        if (!strncmp(m, "core.", 5)) snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
-        else snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
+        if (!strncmp(m, "core.", 5))
+            snprintf(abs, sizeof abs, "%s/core", TG_PATH_CURRENT);
+        else
+            snprintf(abs, sizeof abs, "%s/mods/%s", TG_PATH_CURRENT, m);
         break;
     default: return -1;
     }
@@ -95,7 +99,11 @@ static const struct { int (*path)(int, const char *, char *, int); int (*cfg)(co
 
 static int svc_register(const char *name, int version, const void *api) {
     for (int i = 0; i < g_nsvc; i++)
-        if (!strcmp(g_svc[i].name, name)) { g_svc[i].version = version; g_svc[i].api = api; return 0; }
+        if (!strcmp(g_svc[i].name, name)) {
+            g_svc[i].version = version;
+            g_svc[i].api = api;
+            return 0;
+        }
     if (g_nsvc >= MAX_SVC) return -1;
     snprintf(g_svc[g_nsvc].name, sizeof g_svc[0].name, "%s", name);
     g_svc[g_nsvc].version = version;
@@ -133,13 +141,13 @@ static void on_crash(int sig, siginfo_t *si, void *ucv) {
     Dl_info di;
     const char *lib = "?";
     memset(&di, 0, sizeof di);
-    if (pc && dladdr((void *)pc, &di) && di.dli_fname) lib = di.dli_fname;   /* best effort */
+    if (pc && dladdr((void *)pc, &di) && di.dli_fname) lib = di.dli_fname; /* best effort */
     char line[512];
-    snprintf(line, sizeof line, "sig=%d pc=0x%lx addr=0x%lx lib=%s\n", sig, pc,
-             (unsigned long)(si ? si->si_addr : 0), lib);
+    snprintf(line, sizeof line, "sig=%d pc=0x%lx addr=0x%lx lib=%s\n", sig, pc, (unsigned long)(si ? si->si_addr : 0),
+             lib);
     write_small(g_crash_path, line);
-    sigaction(sig, &g_old[sig], NULL);       /* hand over to the previous handler */
-    if (sig == SIGABRT) raise(sig);          /* faults re-trigger when we return */
+    sigaction(sig, &g_old[sig], NULL); /* hand over to the previous handler */
+    if (sig == SIGABRT) raise(sig);    /* faults re-trigger when we return */
 }
 
 static void install_crash_handler(void) {
@@ -163,8 +171,8 @@ static int health_running(long frames) { return g_loaded == g_expected && frames
 
 static void health_report(const char *path, int t, long frames, int last) {
     char line[200];
-    snprintf(line, sizeof line, "pid=%d loaded=%d expected=%d frames=%ld t=%d\n", (int)getpid(), g_loaded,
-             g_expected, frames, t);
+    snprintf(line, sizeof line, "pid=%d loaded=%d expected=%d frames=%ld t=%d\n", (int)getpid(), g_loaded, g_expected,
+             frames, t);
     tgc_write_str(path, line);
     if (last) tgc_log('I', "loader", "health at %d s: loaded %d/%d, frames %ld", t, g_loaded, g_expected, frames);
 }
@@ -250,7 +258,10 @@ static void init_module(const char *path, int idx) {
 
     void *h = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
     if (!h) h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
-    if (!h) { tgc_log('E', "loader", "dlopen %s: %s", path, dlerror()); return; }
+    if (!h) {
+        tgc_log('E', "loader", "dlopen %s: %s", path, dlerror());
+        return;
+    }
     const char *id = dlsym(h, "tg_mod_id");
     const int *sdk_major = dlsym(h, "tg_mod_sdk_major");
     const int *sdk_minor = dlsym(h, "tg_mod_sdk_minor");
@@ -260,10 +271,10 @@ static void init_module(const char *path, int idx) {
         tgc_log('E', "loader", "%s is not a tinkerglass module", path);
         return;
     }
-    if (*sdk_major < 0 || *sdk_minor < 0 || *sdk_patch < 0 ||
-        *sdk_major != TG_SDK_MAJOR || *sdk_minor > TG_SDK_MINOR ||
+    if (*sdk_major < 0 || *sdk_minor < 0 || *sdk_patch < 0 || *sdk_major != TG_SDK_MAJOR || *sdk_minor > TG_SDK_MINOR ||
         (*sdk_minor == TG_SDK_MINOR && *sdk_patch > TG_SDK_PATCH)) {
-        tgc_log('E', "loader", "%s: SDK %d.%d.%d, loader SDK %s", id, *sdk_major, *sdk_minor, *sdk_patch, TG_SDK_VERSION);
+        tgc_log('E', "loader", "%s: SDK %d.%d.%d, loader SDK %s", id, *sdk_major, *sdk_minor, *sdk_patch,
+                TG_SDK_VERSION);
         return;
     }
 
@@ -278,7 +289,11 @@ static void init_module(const char *path, int idx) {
     hh->service_register = svc_register;
     hh->service_get = svc_get;
     int rc = init(hh);
-    if (rc < 0) { tgc_log('E', "loader", "%s: init failed (%d)", id, rc); g_changed[idx] = NULL; return; }
+    if (rc < 0) {
+        tgc_log('E', "loader", "%s: init failed (%d)", id, rc);
+        g_changed[idx] = NULL;
+        return;
+    }
     g_loaded++;
     tgc_log('I', "loader", "%s initialised", id);
 }
@@ -299,7 +314,10 @@ __attribute__((constructor)) static void tg_loader_init(void) {
     char *save = NULL;
     for (char *p = strtok_r(list, ": ", &save); p; p = strtok_r(NULL, ": ", &save)) {
         if (strstr(p, TG_FILE_LOADER)) continue;
-        if (idx >= MAX_MODS) { tgc_log('E', "loader", "too many modules"); break; }
+        if (idx >= MAX_MODS) {
+            tgc_log('E', "loader", "too many modules");
+            break;
+        }
         init_module(p, idx++);
     }
     write_small(g_bc_path, "done\n");

@@ -18,7 +18,7 @@
 
 typedef struct {
     int suppressed;
-    int saved;          /* the layer's opacity before (or set by the UI during) suppression */
+    int saved; /* the layer's opacity before (or set by the UI during) suppression */
 } bg_supp;
 
 typedef int (*bgsupp_get_fn)(void *layer);
@@ -33,7 +33,7 @@ static inline void bgsupp_tick(bg_supp *s, int want, void *layer, bgsupp_get_fn 
         set(layer, 0);
     } else if (want) {
         int now = get(layer);
-        if (now != 0) {              /* the UI changed it: remember, keep it hidden */
+        if (now != 0) { /* the UI changed it: remember, keep it hidden */
             s->saved = now;
             set(layer, 0);
         }

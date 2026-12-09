@@ -29,10 +29,13 @@
 
 enum tg_ui_key {
     TG_UI_NONE = 0,
-    TG_UI_UP, TG_UI_DOWN, TG_UI_LEFT, TG_UI_RIGHT,
-    TG_UI_OK,         /* joystick press */
-    TG_UI_BACK,       /* back button click */
-    TG_UI_EXIT,       /* back held 1.5 s, or a stop signal: leave the app */
+    TG_UI_UP,
+    TG_UI_DOWN,
+    TG_UI_LEFT,
+    TG_UI_RIGHT,
+    TG_UI_OK,   /* joystick press */
+    TG_UI_BACK, /* back button click */
+    TG_UI_EXIT, /* back held 1.5 s, or a stop signal: leave the app */
 };
 
 enum tg_ui_font { TG_FONT_BODY, TG_FONT_STRONG, TG_FONT_SMALL, TG_FONT_TITLE, TG_FONT_MONO, TG_FONT_COUNT };
@@ -51,8 +54,8 @@ tg_ui *tg_ui_open_popup(const char *app);
 /* Give everything back; the stock GUI shows again. */
 void tg_ui_close(tg_ui *ui);
 
-uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H */
-int tg_ui_present(tg_ui *ui);                     /* 0 ok */
+uint32_t *tg_ui_pixels(tg_ui *ui); /* canvas, TG_UI_W x TG_UI_H */
+int tg_ui_present(tg_ui *ui);      /* 0 ok */
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 
@@ -75,32 +78,32 @@ enum tg_ui_item_kind {
     TG_ITEM_ACTION,
     TG_ITEM_HEADER,
     TG_ITEM_PICKER,
-    TG_ITEM_HERO,         /* a compact live card: consecutive heroes share the row */
-    TG_ITEM_LIVE,         /* one line of a status list: icon, label, reading; not selectable */
-    TG_ITEM_ROW,          /* a slim reading: icon, label, value, tag; not selectable */
-    TG_ITEM_ALERT,        /* a slim selectable line: level chip, text, time, an open chevron */
-    TG_ITEM_NOTE,         /* a slim non-selectable line of text */
-    TG_ITEM_FILTER,       /* a pill in the pane's filter strip; label is the current choice */
-    TG_ITEM_BAR,          /* the apply bar, pinned under the pane's content */
-    TG_ITEM_LOG,          /* label is the text, value the time, level the severity */
+    TG_ITEM_HERO,   /* a compact live card: consecutive heroes share the row */
+    TG_ITEM_LIVE,   /* one line of a status list: icon, label, reading; not selectable */
+    TG_ITEM_ROW,    /* a slim reading: icon, label, value, tag; not selectable */
+    TG_ITEM_ALERT,  /* a slim selectable line: level chip, text, time, an open chevron */
+    TG_ITEM_NOTE,   /* a slim non-selectable line of text */
+    TG_ITEM_FILTER, /* a pill in the pane's filter strip; label is the current choice */
+    TG_ITEM_BAR,    /* the apply bar, pinned under the pane's content */
+    TG_ITEM_LOG,    /* label is the text, value the time, level the severity */
 };
 typedef struct {
     const char *label;
-    const char *detail;   /* second line or NULL */
+    const char *detail; /* second line or NULL */
     const char *value;
     int kind;
-    int pos, min, max;    /* slider only: the bar shows pos within min..max */
-    int icon, level;      /* status glyph and signal strength; log severity on a log row */
+    int pos, min, max; /* slider only: the bar shows pos within min..max */
+    int icon, level;   /* status glyph and signal strength; log severity on a log row */
     uint32_t dot;
     int danger;
-    const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
+    const char *tag; /* a small chip beside the label ("live", "1 watching") or NULL */
 } tg_ui_item;
 
-#define TG_UI_DOT_GREY  0xff6b7b7eu
+#define TG_UI_DOT_GREY 0xff6b7b7eu
 #define TG_UI_DOT_GREEN 0xff3ec46du
 #define TG_UI_DOT_AMBER 0xffffb020u
-#define TG_UI_DOT_RED   0xffe5484du
-#define TG_UI_DOT_BLUE  0xff3b8cf6u
+#define TG_UI_DOT_RED 0xffe5484du
+#define TG_UI_DOT_BLUE 0xff3b8cf6u
 
 int tg_ui_move(const tg_ui_item *items, int n, int sel, int dir);
 /* A centred message on the standard background (e.g. "Applying…"). */
@@ -109,8 +112,8 @@ void tg_ui_message(tg_ui *ui, const char *title, const char *text);
 typedef struct {
     const char *label;
     int icon;
-    uint32_t dot;         /* a status dot before the label, 0 for none */
-    const char *value;    /* small text at the tile's right (a count, "up") or NULL */
+    uint32_t dot;      /* a status dot before the label, 0 for none */
+    const char *value; /* small text at the tile's right (a count, "up") or NULL */
 } tg_ui_tab;
 
 typedef struct {
@@ -121,22 +124,22 @@ typedef struct {
 
 typedef struct {
     const char *title;
-    const char *note;     /* transient result, e.g. "Applied" */
-    int note_failed;      /* draws the note red (e.g. "Not applied") */
-    const char *status;   /* Home uptime and storage */
+    const char *note;   /* transient result, e.g. "Applied" */
+    int note_failed;    /* draws the note red (e.g. "Not applied") */
+    const char *status; /* Home uptime and storage */
 } tg_ui_head;
 
 typedef struct {
     const tg_ui_tab *tabs;
     int ntabs, tab;
-    int focus;            /* 0 the rail takes the keys, 1 the content */
-    int dim_rail;         /* a page over the rail: it is shown but not reachable */
+    int focus;    /* 0 the rail takes the keys, 1 the content */
+    int dim_rail; /* a page over the rail: it is shown but not reachable */
     tg_ui_head head;
-    const tg_ui_line *live;  /* up to two live lines at the rail's foot */
+    const tg_ui_line *live; /* up to two live lines at the rail's foot */
     int nlive;
     const tg_ui_item *items;
     int n, sel;
-    const char *hint;     /* after the key hint, e.g. "Back  close" */
+    const char *hint; /* after the key hint, e.g. "Back  close" */
 } tg_ui_screen;
 
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the

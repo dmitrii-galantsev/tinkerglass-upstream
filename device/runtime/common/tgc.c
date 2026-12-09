@@ -34,9 +34,7 @@ char *tgc_join(char *out, size_t n, const char *dir, const char *name) {
 
 /* ---- files ---------------------------------------------------------------- */
 
-int tgc_exists(const char *path) {
-    return access(path, F_OK) == 0;
-}
+int tgc_exists(const char *path) { return access(path, F_OK) == 0; }
 
 int tgc_is_dir(const char *path) {
     struct stat st;
@@ -49,7 +47,11 @@ long tgc_read(const char *path, char *buf, size_t n) {
     size_t got = 0;
     while (got + 1 < n) {
         ssize_t r = read(fd, buf + got, n - 1 - got);
-        if (r < 0) { if (errno == EINTR) continue; close(fd); return -1; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return -1;
+        }
         if (r == 0) break;
         got += (size_t)r;
     }
@@ -62,15 +64,22 @@ static int write_all(int fd, const void *data, size_t len) {
     const char *p = data;
     while (len) {
         ssize_t w = write(fd, p, len);
-        if (w < 0) { if (errno == EINTR) continue; return -1; }
-        p += w; len -= (size_t)w;
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        p += w;
+        len -= (size_t)w;
     }
     return 0;
 }
 
 int tgc_fsync_dir(const char *dir) {
 #ifdef TG_HOST
-    if (getenv("TG_TEST_FSYNC_FAIL")) { errno = EIO; return -1; }
+    if (getenv("TG_TEST_FSYNC_FAIL")) {
+        errno = EIO;
+        return -1;
+    }
 #endif
     int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) return -1;
@@ -82,8 +91,10 @@ int tgc_fsync_dir(const char *dir) {
 static void dir_of(const char *path, char *out, size_t n) {
     snprintf(out, n, "%s", path);
     char *s = strrchr(out, '/');
-    if (s && s != out) *s = 0;
-    else if (s) s[1] = 0;
+    if (s && s != out)
+        *s = 0;
+    else if (s)
+        s[1] = 0;
 }
 
 int tgc_write_atomic(const char *path, const void *data, size_t len, mode_t mode) {
@@ -92,19 +103,22 @@ int tgc_write_atomic(const char *path, const void *data, size_t len, mode_t mode
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd < 0) return -1;
     if (write_all(fd, data, len) < 0 || fsync(fd) < 0) {
-        close(fd); unlink(tmp); return -1;
+        close(fd);
+        unlink(tmp);
+        return -1;
     }
     fchmod(fd, mode);
     close(fd);
-    if (rename(tmp, path) < 0) { unlink(tmp); return -1; }
+    if (rename(tmp, path) < 0) {
+        unlink(tmp);
+        return -1;
+    }
     dir_of(path, dir, sizeof dir);
     tgc_fsync_dir(dir);
     return 0;
 }
 
-int tgc_write_str(const char *path, const char *s) {
-    return tgc_write_atomic(path, s, strlen(s), 0644);
-}
+int tgc_write_str(const char *path, const char *s) { return tgc_write_atomic(path, s, strlen(s), 0644); }
 
 long tgc_read_long(const char *path, long dflt) {
     char buf[64];
@@ -160,14 +174,24 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
     int in = open(src, O_RDONLY | O_CLOEXEC);
     if (in < 0) return -1;
     int out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
-    if (out < 0) { close(in); return -1; }
+    if (out < 0) {
+        close(in);
+        return -1;
+    }
     char buf[65536];
     int rc = 0;
     for (;;) {
         ssize_t r = read(in, buf, sizeof buf);
-        if (r < 0) { if (errno == EINTR) continue; rc = -1; break; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            rc = -1;
+            break;
+        }
         if (r == 0) break;
-        if (write_all(out, buf, (size_t)r) < 0) { rc = -1; break; }
+        if (write_all(out, buf, (size_t)r) < 0) {
+            rc = -1;
+            break;
+        }
     }
     if (rc == 0 && fsync(out) < 0) rc = -1;
     if (rc == 0) fchmod(out, mode);
@@ -189,7 +213,10 @@ int tgc_session_running(void) {
 
 int tgc_power_request(int off) {
     char p[TGC_PATH_MAX];
-    if (!tgc_session_running()) { errno = ESRCH; return -1; }
+    if (!tgc_session_running()) {
+        errno = ESRCH;
+        return -1;
+    }
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POWER_REQ);
     return tgc_write_str(p, off ? "off\n" : "reboot\n") < 0 ? -1 : 0;
 }
@@ -221,8 +248,8 @@ void tgc_iso_time(char *out, size_t n, int64_t ms) {
     time_t s = (time_t)(ms / 1000);
     struct tm tm;
     gmtime_r(&s, &tm);
-    snprintf(out, n, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1,
-             tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)(ms % 1000));
+    snprintf(out, n, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+             tm.tm_min, tm.tm_sec, (int)(ms % 1000));
 }
 
 /* ---- ring log ------------------------------------------------------------- */
@@ -242,10 +269,15 @@ void tgc_vlog(char level, const char *comp, const char *fmt, va_list ap) {
     /* rate limit: 50 lines per second per process, then a summary line */
     if (now / 1000 != g_bucket_ms / 1000) {
         int sup = g_suppressed;
-        g_bucket_ms = now; g_bucket_n = 0; g_suppressed = 0;
+        g_bucket_ms = now;
+        g_bucket_n = 0;
+        g_suppressed = 0;
         if (sup) tgc_log('W', "log", "suppressed %d lines", sup);
     }
-    if (++g_bucket_n > 50) { g_suppressed++; return; }
+    if (++g_bucket_n > 50) {
+        g_suppressed++;
+        return;
+    }
 
     tgc_iso_time(ts, sizeof ts, now);
     int n = snprintf(line, sizeof line, "%s %c %s[%d] ", ts, level, comp ? comp : "-", (int)getpid());
@@ -255,10 +287,14 @@ void tgc_vlog(char level, const char *comp, const char *fmt, va_list ap) {
         if (m > 0) n += m;
     }
     if ((size_t)n > sizeof line - 2) n = (int)sizeof line - 2;
-    for (int i = 0; i < n; i++) if (line[i] == '\n') line[i] = ' ';
+    for (int i = 0; i < n; i++)
+        if (line[i] == '\n') line[i] = ' ';
     line[n++] = '\n';
 
-    if (g_echo) { ssize_t w = write(2, line, (size_t)n); (void)w; }
+    if (g_echo) {
+        ssize_t w = write(2, line, (size_t)n);
+        (void)w;
+    }
 
     char path[TGC_PATH_MAX];
     tgc_join(path, sizeof path, TG_PATH_LOG, TG_FILE_LOG);
@@ -269,7 +305,7 @@ void tgc_vlog(char level, const char *comp, const char *fmt, va_list ap) {
         char old[TGC_PATH_MAX];
         snprintf(old, sizeof old, "%s.1", path);
         close(fd);
-        rename(path, old);   /* another process may have rotated already: fine */
+        rename(path, old); /* another process may have rotated already: fine */
         fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (fd < 0) return;
     }
@@ -318,10 +354,23 @@ static void sha_block(tgc_sha256 *c, const uint8_t *p) {
         uint32_t S0 = ROR(a, 2) ^ ROR(a, 13) ^ ROR(a, 22);
         uint32_t mj = (a & b) ^ (a & cc) ^ (b & cc);
         uint32_t t2 = S0 + mj;
-        h = g; g = f; f = e; e = d + t1; d = cc; cc = b; b = a; a = t1 + t2;
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = cc;
+        cc = b;
+        b = a;
+        a = t1 + t2;
     }
-    c->s[0] += a; c->s[1] += b; c->s[2] += cc; c->s[3] += d;
-    c->s[4] += e; c->s[5] += f; c->s[6] += g; c->s[7] += h;
+    c->s[0] += a;
+    c->s[1] += b;
+    c->s[2] += cc;
+    c->s[3] += d;
+    c->s[4] += e;
+    c->s[5] += f;
+    c->s[6] += g;
+    c->s[7] += h;
 }
 
 void tgc_sha256_init(tgc_sha256 *c) {
@@ -339,8 +388,13 @@ void tgc_sha256_update(tgc_sha256 *c, const void *data, size_t len) {
         size_t take = 64 - c->bl;
         if (take > len) take = len;
         memcpy(c->b + c->bl, p, take);
-        c->bl += take; p += take; len -= take;
-        if (c->bl == 64) { sha_block(c, c->b); c->bl = 0; }
+        c->bl += take;
+        p += take;
+        len -= take;
+        if (c->bl == 64) {
+            sha_block(c, c->b);
+            c->bl = 0;
+        }
     }
 }
 
@@ -370,7 +424,11 @@ int tgc_sha256_file(const char *path, char hex[65], long long *size) {
     long long total = 0;
     for (;;) {
         ssize_t r = read(fd, buf, sizeof buf);
-        if (r < 0) { if (errno == EINTR) continue; close(fd); return -1; }
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return -1;
+        }
         if (r == 0) break;
         tgc_sha256_update(&c, buf, (size_t)r);
         total += r;
@@ -386,15 +444,24 @@ int tgc_sha256_file(const char *path, char hex[65], long long *size) {
 /* ---- JSON + validation ---------------------------------------------------- */
 
 void tgc_json_str(FILE *f, const char *s) {
-    if (!s) { fputs("null", f); return; }
+    if (!s) {
+        fputs("null", f);
+        return;
+    }
     fputc('"', f);
     for (; *s; s++) {
         unsigned char ch = (unsigned char)*s;
-        if (ch == '"' || ch == '\\') { fputc('\\', f); fputc(ch, f); }
-        else if (ch == '\n') fputs("\\n", f);
-        else if (ch == '\t') fputs("\\t", f);
-        else if (ch < 0x20) fprintf(f, "\\u%04x", ch);
-        else fputc(ch, f);
+        if (ch == '"' || ch == '\\') {
+            fputc('\\', f);
+            fputc(ch, f);
+        } else if (ch == '\n')
+            fputs("\\n", f);
+        else if (ch == '\t')
+            fputs("\\t", f);
+        else if (ch < 0x20)
+            fprintf(f, "\\u%04x", ch);
+        else
+            fputc(ch, f);
     }
     fputc('"', f);
 }
@@ -404,8 +471,8 @@ int tgc_valid_token(const char *s, size_t max) {
     if (!s || !*s) return 0;
     for (; *s; s++, n++) {
         char c = *s;
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-' || c == '+'))
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-' || c == '+'))
             return 0;
     }
     return n <= max;
@@ -418,14 +485,14 @@ int tgc_valid_relpath(const char *p) {
         char c = *s;
         if (c == '/' || c == 0) {
             size_t len = (size_t)(s - seg);
-            if (len == 0) return 0;                                  /* "//" or trailing / */
+            if (len == 0) return 0; /* "//" or trailing / */
             if ((len == 1 && seg[0] == '.') || (len == 2 && seg[0] == '.' && seg[1] == '.')) return 0;
             if (c == 0) break;
             seg = s + 1;
             continue;
         }
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-              c == '.' || c == '_' || c == '-'))
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-'))
             return 0;
     }
     return 1;
@@ -451,7 +518,10 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
     char *buf = malloc(65536);
     if (!buf) return -1;
-    if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
+    if (cfg_schema(buf, 65536) < 0) {
+        free(buf);
+        return -1;
+    }
     int r = 0;
     char *line = buf;
     while (line && *line && !r) {
@@ -466,8 +536,8 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
             if (tab) *tab = 0;
             s = tab ? tab + 1 : NULL;
         }
-        int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
-                                !strcmp(t[0], "string"));
+        int field = nf >= 5 &&
+                    (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") || !strcmp(t[0], "string"));
         if (field && (!mod || !strcmp(t[1], mod))) {
             tgc_cfg_field f;
             memset(&f, 0, sizeof f);
@@ -489,7 +559,10 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
     return r;
 }
 
-struct cfg_list { tgc_cfg_field *out; int max, n; };
+struct cfg_list {
+    tgc_cfg_field *out;
+    int max, n;
+};
 static int cfg_list_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
     (void)mod;
     struct cfg_list *l = ctx;
@@ -503,7 +576,10 @@ int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max) {
     return l.n;
 }
 
-struct cfg_find { const char *key; tgc_cfg_field *f; };
+struct cfg_find {
+    const char *key;
+    tgc_cfg_field *f;
+};
 static int cfg_find_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
     (void)mod;
     struct cfg_find *q = ctx;
@@ -517,14 +593,22 @@ int tgc_cfg_field_get(const char *mod, const char *key, tgc_cfg_field *f) {
     return cfg_each(mod, cfg_find_fn, &q) == 1;
 }
 
-struct cfg_mods { char *out; size_t n, len; int count; char last[64]; };
+struct cfg_mods {
+    char *out;
+    size_t n, len;
+    int count;
+    char last[64];
+};
 static int cfg_mods_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
     (void)f;
     struct cfg_mods *m = ctx;
     if (!strcmp(m->last, mod)) return 0;
     snprintf(m->last, sizeof m->last, "%s", mod);
     int w = snprintf(m->out + m->len, m->n - m->len, "%s%s", m->count ? "\n" : "", mod);
-    if (w > 0 && (size_t)w < m->n - m->len) { m->len += (size_t)w; m->count++; }
+    if (w > 0 && (size_t)w < m->n - m->len) {
+        m->len += (size_t)w;
+        m->count++;
+    }
     return 0;
 }
 
@@ -550,8 +634,14 @@ static int cfg_opt(const char *opts, int i, char *out, size_t n) {
 int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n) {
     char tmp[TGC_CFG_VALUE];
     if (!strcmp(f->type, "bool")) {
-        if (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on")) { snprintf(out, n, "1"); return 0; }
-        if (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off")) { snprintf(out, n, "0"); return 0; }
+        if (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on")) {
+            snprintf(out, n, "1");
+            return 0;
+        }
+        if (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off")) {
+            snprintf(out, n, "0");
+            return 0;
+        }
     } else if (!strcmp(f->type, "int")) {
         char *end;
         errno = 0;
@@ -568,7 +658,10 @@ int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n
         }
     } else if (!strcmp(f->type, "enum")) {
         for (int i = 0; cfg_opt(f->opts, i, tmp, sizeof tmp); i++)
-            if (!strcmp(tmp, v)) { snprintf(out, n, "%s", v); return 0; }
+            if (!strcmp(tmp, v)) {
+                snprintf(out, n, "%s", v);
+                return 0;
+            }
     } else {
         size_t k = 0;
         for (const char *s = v; *s && k + 1 < n; s++) out[k++] = *s == '\n' || *s == '\r' ? ' ' : *s;
@@ -613,12 +706,15 @@ int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
     return (int)strlen(out);
 }
 
-int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
-                int *reload, char *bad, size_t badn) {
+int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values, int *reload, char *bad,
+                size_t badn) {
     enum { MAXK = 32 };
     if (reload) *reload = 0;
     if (bad && badn) bad[0] = 0;
-    if (count < 0 || count > MAXK || !tgc_valid_token(mod, 63)) { errno = EINVAL; return -1; }
+    if (count < 0 || count > MAXK || !tgc_valid_token(mod, 63)) {
+        errno = EINVAL;
+        return -1;
+    }
     tgc_cfg_field f[MAXK];
     char val[MAXK][TGC_CFG_VALUE];
     for (int i = 0; i < count; i++) {
@@ -654,14 +750,19 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
             size_t kl = strlen(keys[i]);
             if (!strncmp(line, keys[i], kl) && line[kl] == '=') mine = i;
         }
-        if (mine < 0) { if (*line) len += (size_t)snprintf(out + len, sizeof out - len, "%s\n", line); }
-        else if (!done[mine]++) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", keys[mine], val[mine]);
+        if (mine < 0) {
+            if (*line) len += (size_t)snprintf(out + len, sizeof out - len, "%s\n", line);
+        } else if (!done[mine]++)
+            len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", keys[mine], val[mine]);
         line = nl ? nl + 1 : NULL;
     }
     for (int i = 0; i < count && len < sizeof out; i++)
         if (!done[i]) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", keys[i], val[i]);
-    if (len >= sizeof out) { errno = EFBIG; rc = -1; }
-    else rc = tgc_write_atomic(p, out, len, 0644);
+    if (len >= sizeof out) {
+        errno = EFBIG;
+        rc = -1;
+    } else
+        rc = tgc_write_atomic(p, out, len, 0644);
     if (lfd >= 0) close(lfd);
     return rc;
 }

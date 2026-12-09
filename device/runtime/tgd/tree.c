@@ -41,7 +41,10 @@ int tree_dir(const char *real, mode_t mode, const char *label, int create, int c
             snprintf(why, n, "cannot create %s: %s", real, strerror(errno));
             return -1;
         }
-        if (lstat(real, &st) < 0) { snprintf(why, n, "%s missing", real); return -1; }
+        if (lstat(real, &st) < 0) {
+            snprintf(why, n, "%s missing", real);
+            return -1;
+        }
     }
     if (!S_ISDIR(st.st_mode)) {
         snprintf(why, n, "%s is not a directory%s", real, S_ISLNK(st.st_mode) ? " (symlink)" : "");
@@ -49,7 +52,10 @@ int tree_dir(const char *real, mode_t mode, const char *label, int create, int c
     }
     int soft = 0;
     if ((st.st_mode & 07777) != mode) {
-        if (check_only) { snprintf(why, n, "%s has mode %o, not %o", real, st.st_mode & 07777, mode); return 1; }
+        if (check_only) {
+            snprintf(why, n, "%s has mode %o, not %o", real, st.st_mode & 07777, mode);
+            return 1;
+        }
         if (chmod(real, mode) < 0) {
             tgc_log('W', "tgd", "chmod %o %s: %s", mode, real, strerror(errno));
             snprintf(why, n, "cannot chmod %s", real);
@@ -62,10 +68,16 @@ int tree_dir(const char *real, mode_t mode, const char *label, int create, int c
     int known = plat_get_label(real, have, sizeof have) >= 0;
     if (known && !strcmp(have, label)) return soft;
     if (check_only) {
-        if (known) { snprintf(why, n, "%s is labeled %s, not %s", real, have, label); return 1; }
+        if (known) {
+            snprintf(why, n, "%s is labeled %s, not %s", real, have, label);
+            return 1;
+        }
         return soft;
     }
-    if (plat_set_label(real, label) < 0) { snprintf(why, n, "cannot label %s", real); soft = 1; }
+    if (plat_set_label(real, label) < 0) {
+        snprintf(why, n, "cannot label %s", real);
+        soft = 1;
+    }
     return soft;
 }
 
@@ -87,7 +99,10 @@ static int tree_files(const char *dir, const char *label, int check_only, char *
         int known = plat_get_label(p, have, sizeof have) >= 0;
         if (known && !strcmp(have, label)) continue;
         if (!check_only && plat_set_label(p, label) == 0) continue;
-        if (!soft && known) { snprintf(why, n, "%s is labeled %s, not %s", p, have, label); soft = 1; }
+        if (!soft && known) {
+            snprintf(why, n, "%s is labeled %s, not %s", p, have, label);
+            soft = 1;
+        }
     }
     closedir(d);
     return soft;
@@ -104,17 +119,29 @@ static int data_tree(const idx_t *x, int check_only, char *err, int n) {
     for (int i = 0; i < TG_TREE_DATA_DIRS_COUNT; i++) {
         tgc_path(p, sizeof p, dirs[i]);
         int r = tree_dir(p, TG_TREE_DATA_MODE, TG_TREE_DATA_LABEL, 1, check_only, why, sizeof why);
-        if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
+        if (r < 0) {
+            snprintf(err, (size_t)n, "%s", why);
+            return -1;
+        }
         if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
-        if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
+        if (r > 0 && !soft) {
+            snprintf(err, (size_t)n, "%s", why);
+            soft = 1;
+        }
     }
     for (int m = 0; x && m < x->ndirs; m++)
         for (int i = 0; i < TG_TREE_MOD_DIRS_COUNT; i++) {
             tgc_join(p, sizeof p, under[i], x->dirs[m]);
             int r = tree_dir(p, TG_TREE_DATA_MODE, TG_TREE_DATA_LABEL, 1, check_only, why, sizeof why);
-            if (r < 0) { snprintf(err, (size_t)n, "%s", why); return -1; }
+            if (r < 0) {
+                snprintf(err, (size_t)n, "%s", why);
+                return -1;
+            }
             if (r == 0) r = tree_files(p, TG_TREE_DATA_LABEL, check_only, why, sizeof why);
-            if (r > 0 && !soft) { snprintf(err, (size_t)n, "%s", why); soft = 1; }
+            if (r > 0 && !soft) {
+                snprintf(err, (size_t)n, "%s", why);
+                soft = 1;
+            }
         }
     if (!soft) err[0] = 0;
     return soft;
@@ -125,6 +152,4 @@ int tgd_tree_ensure(const idx_t *x, char *err, int n) {
     return data_tree(x, 0, err, n);
 }
 
-int tgd_tree_check(const idx_t *x, char *err, int n) {
-    return data_tree(x, 1, err, n);
-}
+int tgd_tree_check(const idx_t *x, char *err, int n) { return data_tree(x, 1, err, n); }

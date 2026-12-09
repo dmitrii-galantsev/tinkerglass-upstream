@@ -62,9 +62,10 @@ int main(int argc, char **argv) {
     /* There is no pane to apply opacity to before the first Configure. */
     pane_alpha(fd, "5", 128, 2);
 
-    eyepiece_rpc_v1_Configure opaque = {
-        eyepiece_rpc_v1_Codec_CODEC_H264, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, true,
-        { 100, 50, 640, 480, eyepiece_rpc_v1_PaneFormat_PANE_OPAQUE_BGRA } };
+    eyepiece_rpc_v1_Configure opaque = { eyepiece_rpc_v1_Codec_CODEC_H264,
+                                         eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO,
+                                         true,
+                                         { 100, 50, 640, 480, eyepiece_rpc_v1_PaneFormat_PANE_OPAQUE_BGRA } };
     configure(fd, "6", &opaque, EP_CONFIGURE_READY);
     pane_alpha(fd, "7", 128, 0);
     pane_alpha(fd, "8", 256, 1);
@@ -86,9 +87,10 @@ int main(int argc, char **argv) {
     shown(fd, 2, eyepiece_rpc_v1_Codec_CODEC_H264, 1);
 
     /* Replacing the stream: new shape, HEVC; video waits for a keyframe. */
-    eyepiece_rpc_v1_Configure packed = {
-        eyepiece_rpc_v1_Codec_CODEC_HEVC, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, true,
-        { 300, 200, 320, 240, eyepiece_rpc_v1_PaneFormat_PANE_BGRA } };
+    eyepiece_rpc_v1_Configure packed = { eyepiece_rpc_v1_Codec_CODEC_HEVC,
+                                         eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO,
+                                         true,
+                                         { 300, 200, 320, 240, eyepiece_rpc_v1_PaneFormat_PANE_BGRA } };
     configure(fd, "13", &packed, EP_CONFIGURE_READY);
     pane_alpha(fd, "14", 255, 0);
     video(fd, 3, eyepiece_rpc_v1_Codec_CODEC_HEVC, 0);
@@ -103,7 +105,8 @@ int main(int argc, char **argv) {
 
     /* Dropping the pane selects the full-panel plane; stereo is not available here. */
     eyepiece_rpc_v1_Configure panel = {
-        eyepiece_rpc_v1_Codec_CODEC_H264, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, false, {0} };
+        eyepiece_rpc_v1_Codec_CODEC_H264, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, false, { 0 }
+    };
     configure(fd, "17", &panel, EP_CONFIGURE_READY);
     pane_alpha(fd, "18", 255, 2);
     shown(fd, 7, eyepiece_rpc_v1_Codec_CODEC_H264, 1);

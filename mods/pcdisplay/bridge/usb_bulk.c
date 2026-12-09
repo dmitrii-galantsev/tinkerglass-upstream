@@ -29,12 +29,12 @@
 #ifndef TG_USB_FFS_DIR
 #define TG_USB_FFS_DIR "/dev/usb-ffs/" TG_USB_FUNCTIONS_VIDEO
 #endif
-#define EP_OUT TG_USB_FFS_DIR "/ep1"      /* host to goggles (descriptor order in tg-usbd) */
-#define EP_IN  TG_USB_FFS_DIR "/ep2"      /* goggles to host */
+#define EP_OUT TG_USB_FFS_DIR "/ep1" /* host to goggles (descriptor order in tg-usbd) */
+#define EP_IN TG_USB_FFS_DIR "/ep2"  /* goggles to host */
 #define PUMP_BUF 65536
 
-static int g_server_fd = -1;              /* the protocol code's end */
-static int g_pump_fd = -1;                /* the pumps' end */
+static int g_server_fd = -1; /* the protocol code's end */
+static int g_pump_fd = -1;   /* the pumps' end */
 static int g_ep_in = -1, g_ep_out = -1;
 static pthread_t g_rx, g_tx;
 static int g_started;
@@ -48,14 +48,13 @@ static void wake_handler(int sig) { (void)sig; }
 int bulk_ready(void) { return access(EP_OUT, F_OK) == 0 && access(EP_IN, F_OK) == 0; }
 
 void bulk_log_diagnostics(void) {
-    vlog("bulk: OUT totals: reads=%llu usb_bytes=%llu relayed_bytes=%llu",
-         (unsigned long long)atomic_load(&g_rx_reads), (unsigned long long)atomic_load(&g_rx_bytes),
-         (unsigned long long)atomic_load(&g_rx_relayed));
+    vlog("bulk: OUT totals: reads=%llu usb_bytes=%llu relayed_bytes=%llu", (unsigned long long)atomic_load(&g_rx_reads),
+         (unsigned long long)atomic_load(&g_rx_bytes), (unsigned long long)atomic_load(&g_rx_relayed));
 }
 
 static void stop_pumps(void) {
     atomic_store(&g_stop, 1);
-    if (g_pump_fd >= 0) shutdown(g_pump_fd, SHUT_RDWR);   /* the protocol side sees EOF */
+    if (g_pump_fd >= 0) shutdown(g_pump_fd, SHUT_RDWR); /* the protocol side sees EOF */
 }
 
 static int poll_ready(int fd, short events) {
@@ -64,7 +63,10 @@ static int poll_ready(int fd, short events) {
     do { r = poll(&p, 1, 100); } while (r < 0 && errno == EINTR && !atomic_load(&g_stop));
     if (r <= 0) return r;
     if (p.revents & events) return 1;
-    if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) { errno = EIO; return -1; }
+    if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = EIO;
+        return -1;
+    }
     return 0;
 }
 
@@ -105,7 +107,7 @@ static void *rx_pump(void *unused) {
             if (!atomic_load(&g_stop)) vlog("bulk: OUT endpoint read failed (%s)", strerror(errno));
             break;
         }
-        if (n == 0) continue;                    /* a zero-length packet is not an end of stream */
+        if (n == 0) continue; /* a zero-length packet is not an end of stream */
         atomic_fetch_add(&g_rx_reads, 1);
         atomic_fetch_add(&g_rx_bytes, (unsigned long long)n);
         if (write_socket_all(g_pump_fd, buf, (size_t)n) < 0) break;
@@ -139,8 +141,8 @@ static void *tx_pump(void *unused) {
 
 int bulk_open(void) {
     if (g_server_fd >= 0) return g_server_fd;
-    struct sigaction wake = {0};
-    wake.sa_handler = wake_handler;                  /* wakes a pump blocked in the endpoint */
+    struct sigaction wake = { 0 };
+    wake.sa_handler = wake_handler; /* wakes a pump blocked in the endpoint */
     sigemptyset(&wake.sa_mask);
     if (sigaction(SIGUSR1, &wake, &g_old_wake) < 0) return -1;
     g_wake_installed = 1;
@@ -157,15 +159,22 @@ int bulk_open(void) {
     atomic_store(&g_rx_done, 0);
     atomic_store(&g_tx_done, 0);
     g_started = 0;
-    if (pthread_create(&g_rx, NULL, rx_pump, NULL) != 0) { bulk_close(); return -1; }
+    if (pthread_create(&g_rx, NULL, rx_pump, NULL) != 0) {
+        bulk_close();
+        return -1;
+    }
     g_started |= 1;
-    if (pthread_create(&g_tx, NULL, tx_pump, NULL) != 0) { bulk_close(); return -1; }
+    if (pthread_create(&g_tx, NULL, tx_pump, NULL) != 0) {
+        bulk_close();
+        return -1;
+    }
     g_started |= 2;
     return g_server_fd;
 
 fail:;
     int saved = errno;
-    for (int i = 0; i < 2; i++) if (pair[i] >= 0) close(pair[i]);
+    for (int i = 0; i < 2; i++)
+        if (pair[i] >= 0) close(pair[i]);
     if (g_ep_out >= 0) close(g_ep_out);
     if (g_ep_in >= 0) close(g_ep_in);
     g_ep_out = g_ep_in = -1;
@@ -191,5 +200,8 @@ void bulk_close(void) {
     if (g_ep_in >= 0) close(g_ep_in);
     if (g_ep_out >= 0) close(g_ep_out);
     g_server_fd = g_pump_fd = g_ep_in = g_ep_out = -1;
-    if (g_wake_installed) { sigaction(SIGUSR1, &g_old_wake, NULL); g_wake_installed = 0; }
+    if (g_wake_installed) {
+        sigaction(SIGUSR1, &g_old_wake, NULL);
+        g_wake_installed = 0;
+    }
 }

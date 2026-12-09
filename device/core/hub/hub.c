@@ -40,21 +40,21 @@
 
 #define MAX_CLIENTS TG_LIMIT_HUB_CLIENTS_MAX
 #define HELLO_TIMEOUT_MS 2000
-#define SNDBUF 16384                 /* per client: about 15 queued samples, then drops */
+#define SNDBUF 16384 /* per client: about 15 queued samples, then drops */
 
 static const hub_provider *const g_providers[] = { &hub_imu };
 #define NPROV ((int)(sizeof g_providers / sizeof g_providers[0]))
 
 typedef struct client {
-    int fd;                          /* -1 = free slot */
+    int fd; /* -1 = free slot */
     pid_t pid;
-    int ready;                       /* HELLO accepted */
-    int closing;                     /* close once the pending reply is out */
+    int ready;   /* HELLO accepted */
+    int closing; /* close once the pending reply is out */
     char name[32];
-    uint32_t subs;                   /* bit (1 << topic) */
+    uint32_t subs; /* bit (1 << topic) */
     int64_t since;
     uint32_t sent, dropped;
-    tg_hub_msg pending;              /* a reply that didn't fit into its socket yet */
+    tg_hub_msg pending; /* a reply that didn't fit into its socket yet */
     size_t pending_len;
 } client;
 
@@ -63,7 +63,10 @@ static int g_nsubs[TG_HUB_TOPIC_MAX];
 static uint32_t g_seq[TG_HUB_TOPIC_MAX];
 static volatile sig_atomic_t g_term;
 
-static void on_term(int sig) { (void)sig; g_term = 1; }
+static void on_term(int sig) {
+    (void)sig;
+    g_term = 1;
+}
 
 static const hub_provider *provider(int topic) {
     for (int i = 0; i < NPROV; i++)
@@ -117,8 +120,10 @@ void hub_publish(int topic, const void *payload, size_t len) {
         client *c = &g_cl[i];
         if (c->fd < 0 || !(c->subs & bit)) continue;
         int r = c->pending_len ? 0 : send_msg(c, &m, sizeof(tg_hub_hdr) + len);
-        if (r > 0) c->sent++;
-        else c->dropped++;           /* gone (r < 0): poll reports the hang-up next */
+        if (r > 0)
+            c->sent++;
+        else
+            c->dropped++; /* gone (r < 0): poll reports the hang-up next */
     }
 }
 
@@ -169,8 +174,8 @@ static void clean_name(char *dst, size_t n, const char *src) {
     size_t k = 0;
     for (size_t i = 0; src[i] && i < sizeof(((tg_hub_hello *)0)->name) && k + 1 < n; i++) {
         char ch = src[i];
-        int ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-                 ch == '.' || ch == '_' || ch == '-';
+        int ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' ||
+                 ch == '_' || ch == '-';
         dst[k++] = ok ? ch : '?';
     }
     dst[k] = 0;
@@ -181,7 +186,10 @@ static void handle_request(client *c) {
     tg_hub_msg m;
     ssize_t n = recv(c->fd, &m, sizeof m, MSG_TRUNC | MSG_DONTWAIT);
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
-    if (n <= 0) { drop_client(c, n == 0 ? "left" : "lost"); return; }
+    if (n <= 0) {
+        drop_client(c, n == 0 ? "left" : "lost");
+        return;
+    }
     if (n < (ssize_t)sizeof(tg_hub_hdr) || n > (ssize_t)sizeof m || m.hdr.magic != TG_HUB_MAGIC) {
         tgc_log('W', "hub", "client pid %d: not a hub message (%zd bytes), closing", (int)c->pid, n);
         reply(c, TG_HUB_REPLY, 0, TG_HUB_E_PROTO, 0, NULL, 0);
@@ -197,8 +205,7 @@ static void handle_request(client *c) {
         return;
     }
     if (!tg_hub_valid(&m, (long)n) || (!c->ready && m.hdr.type != TG_HUB_HELLO)) {
-        tgc_log('W', "hub", "client pid %d: bad message (type 0x%02x, %zd bytes), closing", (int)c->pid,
-                m.hdr.type, n);
+        tgc_log('W', "hub", "client pid %d: bad message (type 0x%02x, %zd bytes), closing", (int)c->pid, m.hdr.type, n);
         reply(c, TG_HUB_REPLY, m.hdr.topic, TG_HUB_E_PROTO, m.hdr.seq, NULL, 0);
         c->closing = 1;
         return;
@@ -206,7 +213,10 @@ static void handle_request(client *c) {
     int topic = m.hdr.topic;
     switch (m.hdr.type) {
     case TG_HUB_HELLO: {
-        if (c->ready) { reply(c, TG_HUB_REPLY, 0, TG_HUB_E_PROTO, m.hdr.seq, NULL, 0); return; }
+        if (c->ready) {
+            reply(c, TG_HUB_REPLY, 0, TG_HUB_E_PROTO, m.hdr.seq, NULL, 0);
+            return;
+        }
         clean_name(c->name, sizeof c->name, m.u.hello.name);
         c->ready = 1;
         c->since = tgc_mono_ms();
@@ -218,12 +228,17 @@ static void handle_request(client *c) {
     }
     case TG_HUB_SUB:
     case TG_HUB_UNSUB:
-        if (!provider(topic)) { reply(c, TG_HUB_REPLY, topic, TG_HUB_E_TOPIC, m.hdr.seq, NULL, 0); return; }
-        if (m.hdr.type == TG_HUB_SUB) subscribe(c, topic);
-        else unsubscribe(c, topic);
+        if (!provider(topic)) {
+            reply(c, TG_HUB_REPLY, topic, TG_HUB_E_TOPIC, m.hdr.seq, NULL, 0);
+            return;
+        }
+        if (m.hdr.type == TG_HUB_SUB)
+            subscribe(c, topic);
+        else
+            unsubscribe(c, topic);
         reply(c, TG_HUB_REPLY, topic, TG_HUB_OK, m.hdr.seq, NULL, 0);
         return;
-    default:                         /* hub → client types sent by a client */
+    default: /* hub → client types sent by a client */
         reply(c, TG_HUB_REPLY, topic, TG_HUB_E_PROTO, m.hdr.seq, NULL, 0);
         return;
     }
@@ -231,8 +246,10 @@ static void handle_request(client *c) {
 
 static void flush_pending(client *c) {
     int r = send_msg(c, &c->pending, c->pending_len);
-    if (r > 0) c->pending_len = 0;
-    else if (r < 0) c->pending_len = 0, c->closing = 1;
+    if (r > 0)
+        c->pending_len = 0;
+    else if (r < 0)
+        c->pending_len = 0, c->closing = 1;
 }
 
 static void accept_clients(int ls) {
@@ -240,7 +257,8 @@ static void accept_clients(int ls) {
         int fd = accept4(ls, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) return;
         client *c = NULL;
-        for (int i = 0; i < MAX_CLIENTS && !c; i++) if (g_cl[i].fd < 0) c = &g_cl[i];
+        for (int i = 0; i < MAX_CLIENTS && !c; i++)
+            if (g_cl[i].fd < 0) c = &g_cl[i];
         if (!c) {
             tg_hub_msg m;
             fill_hdr(&m.hdr, TG_HUB_REPLY, 0, TG_HUB_E_FULL, 0);
@@ -267,7 +285,10 @@ static int take_lock(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_HUB_LOCK);
     int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0) { tgc_log('E', "hub", "cannot open %s: %s", p, strerror(errno)); return -1; }
+    if (fd < 0) {
+        tgc_log('E', "hub", "cannot open %s: %s", p, strerror(errno));
+        return -1;
+    }
     if (flock(fd, LOCK_EX | LOCK_NB) < 0) {
         tgc_log('E', "hub", "another hub is running (%s held)", p);
         close(fd);
@@ -275,8 +296,11 @@ static int take_lock(void) {
     }
     char b[16];
     int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
-    if (ftruncate(fd, 0) == 0) { ssize_t w = pwrite(fd, b, (size_t)n, 0); (void)w; }
-    return fd;                       /* held while the hub runs; `-Z` checks it */
+    if (ftruncate(fd, 0) == 0) {
+        ssize_t w = pwrite(fd, b, (size_t)n, 0);
+        (void)w;
+    }
+    return fd; /* held while the hub runs; `-Z` checks it */
 }
 
 static int open_socket(char *path, size_t n) {
@@ -284,12 +308,18 @@ static int open_socket(char *path, size_t n) {
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
     tgc_join(path, n, TG_PATH_RUN, TG_FILE_HUB_SOCKET);
-    if (strlen(path) >= sizeof a.sun_path) { tgc_log('E', "hub", "socket path too long: %s", path); return -1; }
+    if (strlen(path) >= sizeof a.sun_path) {
+        tgc_log('E', "hub", "socket path too long: %s", path);
+        return -1;
+    }
     memcpy(a.sun_path, path, strlen(path) + 1);
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) { tgc_log('E', "hub", "socket: %s", strerror(errno)); return -1; }
-    unlink(path);                    /* left by a hub that died; the lock says none runs now */
-    mode_t old = umask(0117);        /* srw-rw----: root and its group */
+    if (fd < 0) {
+        tgc_log('E', "hub", "socket: %s", strerror(errno));
+        return -1;
+    }
+    unlink(path);             /* left by a hub that died; the lock says none runs now */
+    mode_t old = umask(0117); /* srw-rw----: root and its group */
     int r = bind(fd, (struct sockaddr *)&a, sizeof a);
     umask(old);
     if (r < 0 || listen(fd, MAX_CLIENTS) < 0) {
@@ -305,7 +335,7 @@ static int run_hub(void) {
     prctl(PR_SET_PDEATHSIG, SIGTERM);
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = on_term;         /* no SA_RESTART: poll returns at once */
+    sa.sa_handler = on_term; /* no SA_RESTART: poll returns at once */
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
@@ -345,9 +375,12 @@ static int run_hub(void) {
             for (int i = 0; i < MAX_CLIENTS; i++) {
                 if (cix[i] < 0 || g_cl[i].fd < 0) continue;
                 short ev = pfd[cix[i]].revents;
-                if (ev & POLLOUT) flush_pending(&g_cl[i]);
-                else if (ev & POLLIN) handle_request(&g_cl[i]);
-                else if (ev & (POLLHUP | POLLERR | POLLNVAL)) drop_client(&g_cl[i], "left");
+                if (ev & POLLOUT)
+                    flush_pending(&g_cl[i]);
+                else if (ev & POLLIN)
+                    handle_request(&g_cl[i]);
+                else if (ev & (POLLHUP | POLLERR | POLLNVAL))
+                    drop_client(&g_cl[i], "left");
             }
             for (int i = 0; i < NPROV; i++)
                 if (pix[i] >= 0 && pfd[pix[i]].revents) g_providers[i]->readable();
@@ -356,8 +389,10 @@ static int run_hub(void) {
         for (int i = 0; i < MAX_CLIENTS; i++) {
             client *c = &g_cl[i];
             if (c->fd < 0) continue;
-            if (c->closing && !c->pending_len) drop_client(c, "closed by the hub");
-            else if (!c->ready && now - c->since > HELLO_TIMEOUT_MS) drop_client(c, "no hello");
+            if (c->closing && !c->pending_len)
+                drop_client(c, "closed by the hub");
+            else if (!c->ready && now - c->since > HELLO_TIMEOUT_MS)
+                drop_client(c, "no hello");
         }
         for (int i = 0; i < NPROV; i++) g_providers[i]->tick(now);
     }
@@ -375,14 +410,17 @@ static int run_hub(void) {
 
 int main(int argc, char **argv) {
     int rc;
-    if (argc >= 2 && !strcmp(argv[1], "--imu-helper")) rc = imu_helper_main();
-    else if (argc >= 2 && !strcmp(argv[1], "-Z")) rc = imu_stop_cli(argc >= 3 && !strcmp(argv[2], "-f"));
-    else if (argc == 1) rc = run_hub();
+    if (argc >= 2 && !strcmp(argv[1], "--imu-helper"))
+        rc = imu_helper_main();
+    else if (argc >= 2 && !strcmp(argv[1], "-Z"))
+        rc = imu_stop_cli(argc >= 3 && !strcmp(argv[2], "-f"));
+    else if (argc == 1)
+        rc = run_hub();
     else {
         fprintf(stderr, "usage: tinkerglass_hub            the hub (tgd starts it with the session)\n"
                         "       tinkerglass_hub -Z [-f]    send the MCU head-attitude stop (recovery);\n"
                         "                               -f: even while a hub runs\n");
         rc = 2;
     }
-    _exit(rc);                       /* the bus framework's atexit handlers never run */
+    _exit(rc); /* the bus framework's atexit handlers never run */
 }

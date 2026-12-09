@@ -5,8 +5,8 @@
 
 #include <stddef.h>
 
-int plat_prop_get(const char *name, char *out, size_t n);   /* length, 0 if unset */
-int plat_prop_set(const char *name, const char *value);     /* 0 ok */
+int plat_prop_get(const char *name, char *out, size_t n); /* length, 0 if unset */
+int plat_prop_set(const char *name, const char *value);   /* 0 ok */
 
 /* Remount a mount point read-write (rw=1) or read-only (rw=0). */
 int plat_remount(const char *mountpoint, int rw);
@@ -25,9 +25,9 @@ int plat_get_label(const char *path, char *out, size_t n);
 
 /* RAM installs: a tmpfs over the vendor root. Host builds simulate the mount with a marker
  * file under $TG_ROOT/mounts/; what was below waits there (`<dir>.under`) until the umount. */
-int plat_is_tmpfs(const char *path);                 /* 1 yes, 0 no */
-int plat_mount_tmpfs(const char *path, long bytes);  /* 0 ok */
-int plat_umount(const char *path);                   /* lazy (MNT_DETACH); 0 ok */
+int plat_is_tmpfs(const char *path);                /* 1 yes, 0 no */
+int plat_mount_tmpfs(const char *path, long bytes); /* 0 ok */
+int plat_umount(const char *path);                  /* lazy (MNT_DETACH); 0 ok */
 
 /* Bytes still free for us on the filesystem at `mountpoint`; LLONG_MAX if unknown (a write
  * then reports a full filesystem). Host builds: a simulated tmpfs has its mount size

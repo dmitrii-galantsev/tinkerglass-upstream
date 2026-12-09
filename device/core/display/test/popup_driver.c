@@ -19,18 +19,23 @@
 #define PH 5
 
 static uint32_t canvas[CW * CH];
-static union { tg_popup_hdr h; unsigned char b[sizeof(tg_popup_hdr) + PW * PH * 4]; } file;
+static union {
+    tg_popup_hdr h;
+    unsigned char b[sizeof(tg_popup_hdr) + PW * PH * 4];
+} file;
 static uint32_t mine[PW * PH];
 static uint32_t have;
 
 static void reader(int tear) {
     tg_popup_hdr *h = &file.h;
     uint32_t seq = tg_popup_begin(h);
-    if (!seq) { printf("read 0 0 0 0 0 none\n"); return; }
+    if (!seq) {
+        printf("read 0 0 0 0 0 none\n");
+        return;
+    }
     tg_popup_rect a = tg_popup_area(h, seq, have);
     const uint32_t *src = tg_popup_pixels(h);
-    for (int y = a.y0; y < a.y1; y++)
-        memcpy(mine + y * PW + a.x0, src + y * PW + a.x0, (size_t)(a.x1 - a.x0) * 4);
+    for (int y = a.y0; y < a.y1; y++) memcpy(mine + y * PW + a.x0, src + y * PW + a.x0, (size_t)(a.x1 - a.x0) * 4);
     if (tear) {
         canvas[0 + 3 * CW + 5] ^= 0x00ffffff;
         tg_popup_write(h, canvas, CW);
@@ -50,11 +55,13 @@ int main(void) {
         if (sscanf(line, "fill %d %d %d %d %x", &x0, &y0, &x1, &y1, &c) == 5) {
             for (y = y0; y < y1; y++)
                 for (x = x0; x < x1; x++) canvas[y * CW + x] = c;
-            continue;   /* no answer */
+            continue; /* no answer */
         } else if (!strncmp(line, "write", 5)) {
             tg_popup_hdr *h = &file.h;
-            if (tg_popup_write(h, canvas, CW)) printf("published %u %d %d %d %d\n", h->seq, h->dx0, h->dy0, h->dx1, h->dy1);
-            else printf("unchanged %u\n", h->seq);
+            if (tg_popup_write(h, canvas, CW))
+                printf("published %u %d %d %d %d\n", h->seq, h->dx0, h->dy0, h->dx1, h->dy1);
+            else
+                printf("unchanged %u\n", h->seq);
         } else if (!strncmp(line, "read", 4)) {
             reader(0);
         } else if (!strncmp(line, "tear", 4)) {

@@ -13,7 +13,7 @@
 typedef enum { BADGE_SHOW_ALL = 0, BADGE_SHOW_ACTIVE, BADGE_SHOW_OFF } badge_show;
 
 typedef struct {
-    int glyph, tone, count, level;     /* count -1: none; level: the signal glyph's bars */
+    int glyph, tone, count, level; /* count -1: none; level: the signal glyph's bars */
 } badge_pill;
 
 typedef struct {
@@ -32,13 +32,14 @@ typedef struct {
 #define BADGE_SOURCES_MAX 32
 
 static inline int badge_declarations(char *text, badge_decl out[BADGE_SOURCES_MAX]) {
-    badge_decl home = {0};
+    badge_decl home = { 0 };
     int n = 0;
     char *save = NULL;
     for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char *cols[5];
         int k = 0;
-        do cols[k++] = strsep(&line, "\t"); while (line && k < 5);
+        do cols[k++] = strsep(&line, "\t");
+        while (line && k < 5);
         if (!strcmp(cols[0], "mod")) home.id = NULL;
         if (!strcmp(cols[0], "home") && k == 5)
             home = (badge_decl){ .id = cols[1], .order = atoi(cols[2]), .file = cols[4] };
@@ -67,7 +68,8 @@ static inline void badge_add(badge_state *s, const char decl[][16], int ndecl, c
     for (int i = 0; i < ndecl && s->n < TG_STATUS_BADGE_MAX; i++) {
         const tg_status_pill *live = st && i < st->npill ? &st->pill[i] : NULL;
         badge_pill p = { .glyph = tg_ui_icon_named(live && *live->glyph ? live->glyph : decl[i]),
-                         .tone = live ? live->tone : TG_TONE_GREY, .count = live ? live->count : -1 };
+                         .tone = live ? live->tone : TG_TONE_GREY,
+                         .count = live ? live->count : -1 };
         p.level = live && p.glyph == TG_ICON_SIGNAL ? live->level : 0;
         if (badge_slot_on(show, &p)) s->p[s->n++] = p;
     }
@@ -78,7 +80,10 @@ static inline int badge_same(const badge_state *a, const badge_state *b) {
 }
 
 static inline badge_show badge_show_of(const char *v) {
-    return !v ? BADGE_SHOW_ALL : !strcmp(v, "off") ? BADGE_SHOW_OFF : !strcmp(v, "active") ? BADGE_SHOW_ACTIVE : BADGE_SHOW_ALL;
+    return !v                     ? BADGE_SHOW_ALL
+           : !strcmp(v, "off")    ? BADGE_SHOW_OFF
+           : !strcmp(v, "active") ? BADGE_SHOW_ACTIVE
+                                  : BADGE_SHOW_ALL;
 }
 
 static const uint32_t badge_fill[] = { 0xa0161c1eu, 0xff3ec46du, 0xffffb020u, 0xffe5484du, 0xff3b8cf6u };
@@ -113,8 +118,8 @@ static inline unsigned badge_round_cov(int px, int py, int x0, int y0, int x1, i
     for (int sy = 0; sy < 4; sy++)
         for (int sx = 0; sx < 4; sx++) {
             int X = px * 8 + sx * 2 + 1, Y = py * 8 + sy * 2 + 1;
-            int cx = X < (x0 + r) * 8 ? (x0 + r) * 8 : X > (x1 - r) * 8 ? (x1 - r) * 8 : X;
-            int cy = Y < (y0 + r) * 8 ? (y0 + r) * 8 : Y > (y1 - r) * 8 ? (y1 - r) * 8 : Y;
+            int cx = X<(x0 + r) * 8 ? (x0 + r) * 8 : X>(x1 - r) * 8 ? (x1 - r) * 8 : X;
+            int cy = Y<(y0 + r) * 8 ? (y0 + r) * 8 : Y>(y1 - r) * 8 ? (y1 - r) * 8 : Y;
             in += (X - cx) * (X - cx) + (Y - cy) * (Y - cy) <= r * r * 64;
         }
     return (unsigned)in * 255 / 16;
@@ -129,12 +134,14 @@ static inline void badge_pill_fill(uint32_t *o, int w, int h, int x0, int y0, in
         }
 }
 
-static inline void badge_pill_edge(uint32_t *o, int w, int h, int x0, int y0, int x1, int y1, int r, int t, uint32_t c) {
+static inline void badge_pill_edge(uint32_t *o, int w, int h, int x0, int y0, int x1, int y1, int r, int t,
+                                   uint32_t c) {
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
             unsigned outer = badge_round_cov(x, y, x0, y0, x1, y1, r);
             unsigned inner = x >= x0 + t && x < x1 - t && y >= y0 + t && y < y1 - t
-                           ? badge_round_cov(x, y, x0 + t, y0 + t, x1 - t, y1 - t, r - t) : 0;
+                                 ? badge_round_cov(x, y, x0 + t, y0 + t, x1 - t, y1 - t, r - t)
+                                 : 0;
             if (outer > inner) badge_put(o, w, h, x, y, c, outer - inner);
         }
 }
@@ -151,9 +158,7 @@ static inline void badge_digit(uint32_t *o, int w, int h, int x0, int y0, int d,
                 badge_rect(o, w, h, x0 + b * scale, y0 + r * scale, x0 + (b + 1) * scale, y0 + (r + 1) * scale, c);
 }
 
-static inline int badge_ndigits(int v) {
-    return v >= 100 ? 3 : v >= 10 ? 2 : 1;
-}
+static inline int badge_ndigits(int v) { return v >= 100 ? 3 : v >= 10 ? 2 : 1; }
 
 static inline int badge_slot_w(const badge_pill *p) {
     return BADGE_PAD * 2 + BADGE_GLYPH + (p->count >= 0 ? 2 + badge_ndigits(p->count) * BADGE_DIGIT : 0);
@@ -177,11 +182,12 @@ static inline void badge_slots(badge_show show, const badge_state *s, int w, int
 
 /* Compare only pills that can reach the bitmap; hidden, clipped or non-signal levels don't dirty it. */
 static inline badge_state badge_visible(const badge_state *s, badge_show show, int width, int hidden) {
-    if (hidden || show == BADGE_SHOW_OFF) return (badge_state){0};
+    if (hidden || show == BADGE_SHOW_OFF) return (badge_state){ 0 };
     int x[TG_STATUS_BADGE_MAX];
     badge_slots(show, s, width, x);
-    badge_state out = {0};
-    for (int i = 0; i < s->n; i++) if (x[i] >= 0) out.p[out.n++] = s->p[i];
+    badge_state out = { 0 };
+    for (int i = 0; i < s->n; i++)
+        if (x[i] >= 0) out.p[out.n++] = s->p[i];
     return out;
 }
 

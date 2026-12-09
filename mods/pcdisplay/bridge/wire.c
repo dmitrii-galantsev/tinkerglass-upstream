@@ -14,8 +14,7 @@ static bool read_bytes(pb_istream_t *stream, const pb_field_t *field, void **arg
 
 static bool write_bytes(pb_ostream_t *stream, const pb_field_t *field, void *const *arg) {
     const ep_bytes_t *view = *arg;
-    return pb_encode_tag_for_field(stream, field) &&
-           pb_encode_string(stream, view->data, view->length);
+    return pb_encode_tag_for_field(stream, field) && pb_encode_string(stream, view->data, view->length);
 }
 
 void ep_wire_set_bytes(pb_callback_t *field, ep_bytes_t *bytes) {
@@ -50,8 +49,8 @@ static int valid_id(ep_bytes_t id) {
     return 1;
 }
 
-int ep_wire_decode(const uint8_t *buffer, size_t length, eyepiece_rpc_v1_Envelope *message,
-                   ep_bytes_t *video, ep_bytes_t *id) {
+int ep_wire_decode(const uint8_t *buffer, size_t length, eyepiece_rpc_v1_Envelope *message, ep_bytes_t *video,
+                   ep_bytes_t *id) {
     *message = (eyepiece_rpc_v1_Envelope)eyepiece_rpc_v1_Envelope_init_zero;
     *video = (ep_bytes_t){ buffer, 0 };
     *id = (ep_bytes_t){ buffer, 0 };
@@ -65,23 +64,18 @@ int ep_wire_decode(const uint8_t *buffer, size_t length, eyepiece_rpc_v1_Envelop
     switch (message->which_message) {
     case eyepiece_rpc_v1_Envelope_video_tag:
         return message->message.video.codec <= eyepiece_rpc_v1_Codec_CODEC_HEVC && video->length ? 0 : -1;
-    case eyepiece_rpc_v1_Envelope_ping_tag:
-        return 0;
-    case eyepiece_rpc_v1_Envelope_control_tag:
-        return message->message.control.operation <= UINT8_MAX ? 0 : -1;
+    case eyepiece_rpc_v1_Envelope_ping_tag: return 0;
+    case eyepiece_rpc_v1_Envelope_control_tag: return message->message.control.operation <= UINT8_MAX ? 0 : -1;
     case eyepiece_rpc_v1_Envelope_configure_tag:
         /* Inconsistent contents are acknowledged as invalid; only the correlation ID is structural. */
         return valid_id(*id) ? 0 : -1;
     case eyepiece_rpc_v1_Envelope_gui_alpha_tag:
-    case eyepiece_rpc_v1_Envelope_pane_alpha_tag:
-        return valid_id(*id) ? 0 : -1;
-    default:
-        return -1;
+    case eyepiece_rpc_v1_Envelope_pane_alpha_tag: return valid_id(*id) ? 0 : -1;
+    default: return -1;
     }
 }
 
-int ep_wire_encode(const eyepiece_rpc_v1_Envelope *message,
-                   uint8_t *output, size_t capacity, size_t *written) {
+int ep_wire_encode(const eyepiece_rpc_v1_Envelope *message, uint8_t *output, size_t capacity, size_t *written) {
     pb_ostream_t stream = pb_ostream_from_buffer(output, capacity);
     if (!pb_encode(&stream, eyepiece_rpc_v1_Envelope_fields, message)) return -1;
     *written = stream.bytes_written;

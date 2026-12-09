@@ -25,9 +25,7 @@ const idx_file *idx_find(const idx_t *x, const char *relpath) {
     return NULL;
 }
 
-void idx_dirname(const idx_t *x, char *out, int n) {
-    snprintf(out, (size_t)n, "v%s-%s", x->version, x->id);
-}
+void idx_dirname(const idx_t *x, char *out, int n) { snprintf(out, (size_t)n, "v%s-%s", x->version, x->id); }
 
 static int is_hex(const char *s, size_t len) {
     if (strlen(s) != len) return 0;
@@ -36,14 +34,25 @@ static int is_hex(const char *s, size_t len) {
     return 1;
 }
 
-#define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
+#define FAIL(...)                                                                                                      \
+    do {                                                                                                               \
+        snprintf(err, (size_t)errlen, __VA_ARGS__);                                                                    \
+        goto bad;                                                                                                      \
+    } while (0)
 
 int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     memset(x, 0, sizeof *x);
     x->files = calloc(IDX_MAX_FILES, sizeof(idx_file));
-    if (!x->files) { snprintf(err, (size_t)errlen, "out of memory"); return -1; }
+    if (!x->files) {
+        snprintf(err, (size_t)errlen, "out of memory");
+        return -1;
+    }
     FILE *f = fopen(path, "re");
-    if (!f) { snprintf(err, (size_t)errlen, "cannot open index"); idx_free(x); return -1; }
+    if (!f) {
+        snprintf(err, (size_t)errlen, "cannot open index");
+        idx_free(x);
+        return -1;
+    }
 
     char line[1024];
     int lineno = 0, have_header = 0;

@@ -20,15 +20,21 @@ static uint8_t global_alpha;
 static void *last_frame;
 static const uint8_t *expected_staging;
 
-static int fake_initialize(hal_dev_t *devices) { (void)devices; return 0; }
+static int fake_initialize(hal_dev_t *devices) {
+    (void)devices;
+    return 0;
+}
 static int fake_device_open(const char *name, void *config, void **handle) {
-    (void)name; (void)config; (void)handle;
+    (void)name;
+    (void)config;
+    (void)handle;
     device_opens++;
     return -1;
 }
 static void fake_symbol(void) {}
 static void *fake_dlopen(const char *name, int flags) {
-    (void)name; (void)flags;
+    (void)name;
+    (void)flags;
     return (void *)1;
 }
 static void *fake_dlsym(void *handle, const char *name) {
@@ -40,9 +46,13 @@ static void *fake_dlsym(void *handle, const char *name) {
 
 void vlog(const char *fmt, ...) { (void)fmt; }
 uint64_t now_us(void) { return 1; }
-int yuv_packed_alpha_to_bgra_staged(const yuv_img_t *img, uint8_t *staging, size_t staging_size,
-                                    uint8_t *dst, int stride, int threads, uint8_t alpha) {
-    (void)img; (void)staging; (void)staging_size; (void)stride; (void)threads;
+int yuv_packed_alpha_to_bgra_staged(const yuv_img_t *img, uint8_t *staging, size_t staging_size, uint8_t *dst,
+                                    int stride, int threads, uint8_t alpha) {
+    (void)img;
+    (void)staging;
+    (void)staging_size;
+    (void)stride;
+    (void)threads;
     if (convert_error) return -1;
     if (expected_staging) {
         assert(staging == expected_staging && staging_size == 24);
@@ -54,8 +64,8 @@ int yuv_packed_alpha_to_bgra_staged(const yuv_img_t *img, uint8_t *staging, size
     dst[3] = alpha;
     return 0;
 }
-int yuv_opaque_to_rgbx_staged(const yuv_img_t *img, uint8_t *staging, size_t staging_size,
-                              uint8_t *dst, int stride, int threads) {
+int yuv_opaque_to_rgbx_staged(const yuv_img_t *img, uint8_t *staging, size_t staging_size, uint8_t *dst, int stride,
+                              int threads) {
     opaque_conversions++;
     return yuv_packed_alpha_to_bgra_staged(img, staging, staging_size, dst, stride, threads, 255);
 }
@@ -66,7 +76,10 @@ int dispout_push(dispout_t *disp, void *fb) {
     return push_error;
 }
 int dispout_move_pane(dispout_t *disp, int x, int y) {
-    (void)disp; (void)x; (void)y; return 0;
+    (void)disp;
+    (void)x;
+    (void)y;
+    return 0;
 }
 int dispout_set_pane_alpha(dispout_t *disp, uint8_t alpha) {
     (void)disp;
@@ -75,45 +88,80 @@ int dispout_set_pane_alpha(dispout_t *disp, uint8_t alpha) {
     global_alpha = alpha;
     return 0;
 }
-dispout_t *dispout_open(int mask, int w, int h, int stereo,
-                        dispout_release_cb release, void *user) {
-    (void)mask; (void)w; (void)h; (void)stereo; (void)release; (void)user;
+dispout_t *dispout_open(int mask, int w, int h, int stereo, dispout_release_cb release, void *user) {
+    (void)mask;
+    (void)w;
+    (void)h;
+    (void)stereo;
+    (void)release;
+    (void)user;
     display_opens++;
     return NULL;
 }
-dispout_t *dispout_open_pane(int w, int h, int x, int y, int opaque, uint8_t alpha,
-                            dispout_release_cb release, void *user) {
-    (void)w; (void)h; (void)x; (void)y; (void)opaque; (void)alpha; (void)release; (void)user;
+dispout_t *dispout_open_pane(int w, int h, int x, int y, int opaque, uint8_t alpha, dispout_release_cb release,
+                             void *user) {
+    (void)w;
+    (void)h;
+    (void)x;
+    (void)y;
+    (void)opaque;
+    (void)alpha;
+    (void)release;
+    (void)user;
     return NULL;
 }
-int dispout_close_checked(dispout_t *disp) { (void)disp; return display_failure ? -1 : 0; }
+int dispout_close_checked(dispout_t *disp) {
+    (void)disp;
+    return display_failure ? -1 : 0;
+}
 static int fake_stop(void *device, void *config) {
     (void)device;
     assert(config && *(uint32_t *)config == 0);
     stops++;
     return stop_failure ? -1 : 0;
 }
-static int fake_close(void *device) { (void)device; closes++; return 0; }
-static int fake_free(void *memory) { (void)memory; frees++; return 0; }
+static int fake_close(void *device) {
+    (void)device;
+    closes++;
+    return 0;
+}
+static int fake_free(void *memory) {
+    (void)memory;
+    frees++;
+    return 0;
+}
 
 static int fake_sync(void *mem, uint32_t direction) {
     (void)mem;
     assert(direction == 1);
     return sync_error;
 }
-static void failed(void *user) { (void)user; failures++; }
+static void failed(void *user) {
+    (void)user;
+    failures++;
+}
 static int prepare(void *user) {
     (void)user;
     prepare_calls++;
     return prepare_failure ? -1 : 0;
 }
-static int should_skip(void *user) { (void)user; return skip_output; }
+static int should_skip(void *user) {
+    (void)user;
+    return skip_output;
+}
 static void frame_shown(void *user, const yuv_img_t *img, uint64_t pts, uint32_t us) {
-    (void)user; (void)img; (void)pts; (void)us;
+    (void)user;
+    (void)img;
+    (void)pts;
+    (void)us;
     shown++;
 }
 
-typedef struct { hwdec_t *decoder; atomic_int done; int result; } drain_test_t;
+typedef struct {
+    hwdec_t *decoder;
+    atomic_int done;
+    int result;
+} drain_test_t;
 static void *run_drain(void *arg) {
     drain_test_t *test = arg;
     test->result = hwdec_drain_overlay(test->decoder);
@@ -126,10 +174,10 @@ int main(void) {
     assert(hwdec_open(eyepiece_rpc_v1_Codec_CODEC_HEVC, 1920, 1080, 4, -1, &tune, NULL, NULL) == NULL);
     assert(display_opens == 1 && device_opens == 0);
 
-    hwdec_t reset = {0};
-    uint64_t stream_desc[STRM_DESC_SZ / sizeof(uint64_t)] = {0};
-    uint64_t frame_desc[FRM_DESC_SZ / sizeof(uint64_t)] = {0};
-    uint64_t overlay_desc[OVERLAY_BUFS][FRM_DESC_SZ / sizeof(uint64_t)] = {{0}};
+    hwdec_t reset = { 0 };
+    uint64_t stream_desc[STRM_DESC_SZ / sizeof(uint64_t)] = { 0 };
+    uint64_t frame_desc[FRM_DESC_SZ / sizeof(uint64_t)] = { 0 };
+    uint64_t overlay_desc[OVERLAY_BUFS][FRM_DESC_SZ / sizeof(uint64_t)] = { { 0 } };
     pthread_mutex_init(&reset.mu, NULL);
     pthread_cond_init(&reset.ret_cv, NULL);
     pthread_cond_init(&reset.strm_cv, NULL);
@@ -192,13 +240,18 @@ int main(void) {
     pthread_cond_destroy(&reset.ret_cv);
     pthread_mutex_destroy(&reset.mu);
 
-    eyepiece_rpc_v1_Pane pane = { .x = 100, .y = 50, .width = 640, .height = 480, .format = eyepiece_rpc_v1_PaneFormat_PANE_BGRA };
+    eyepiece_rpc_v1_Pane pane = {
+        .x = 100, .y = 50, .width = 640, .height = 480, .format = eyepiece_rpc_v1_PaneFormat_PANE_BGRA
+    };
     assert(ep_pane_bgra_valid(&pane, 1920, 1080));
     pane.width = 641;
     assert(!ep_pane_bgra_valid(&pane, 1920, 1080));
-    pane.width = 640; pane.x = 1300;
+    pane.width = 640;
+    pane.x = 1300;
     assert(!ep_pane_bgra_valid(&pane, 1920, 1080));
-    pane.x = 100; pane.width = 640; pane.format = 255;
+    pane.x = 100;
+    pane.width = 640;
+    pane.format = 255;
     assert(!ep_pane_bgra_valid(&pane, 1920, 1080));
     pane = (eyepiece_rpc_v1_Pane){ .width = 1920, .height = 1080, .format = eyepiece_rpc_v1_PaneFormat_PANE_BGRA };
     assert(ep_pane_bgra_valid(&pane, 1920, 1080));
@@ -208,17 +261,19 @@ int main(void) {
     pane.x = 1;
     assert(!ep_pane_bgra_valid(&pane, 1920, 1080));
 
-    hwdec_t d = {0};
-    uint64_t desc[OVERLAY_BUFS][FRM_DESC_SZ / sizeof(uint64_t)] = {{0}};
-    uint8_t pixels[OVERLAY_BUFS][32] = {{0}};
-    uint8_t initial_stage[24] = {0}, initial_retained[24] = {0};
+    hwdec_t d = { 0 };
+    uint64_t desc[OVERLAY_BUFS][FRM_DESC_SZ / sizeof(uint64_t)] = { { 0 } };
+    uint8_t pixels[OVERLAY_BUFS][32] = { { 0 } };
+    uint8_t initial_stage[24] = { 0 }, initial_retained[24] = { 0 };
     pthread_mutex_init(&d.mu, NULL);
     pthread_mutex_init(&d.staging_mu, NULL);
     d.staging = initial_stage;
     d.retained_staging = initial_retained;
     d.pane_output = 1;
     assert(hwdec_set_overlay_alpha(&d, 255) == 0);
-    d.pane_w = 4; d.pane_h = 2; d.pane_stride = 16;
+    d.pane_w = 4;
+    d.pane_h = 2;
+    d.pane_stride = 16;
     d.output_error = failed;
     hal.mem_sync = fake_sync;
     for (int i = 0; i < OVERLAY_BUFS; i++) {
@@ -263,14 +318,13 @@ int main(void) {
     atomic_store(&d.overlay_failed, 0);
     failures = 0;
     push_error = DISPOUT_PUSH_REJECTED;
-    for (int i = 0; i < OVERLAY_REJECT_LIMIT - 1; i++)
-        assert(overlay_present(&d, &img, 203 + i) == 0);
+    for (int i = 0; i < OVERLAY_REJECT_LIMIT - 1; i++) assert(overlay_present(&d, &img, 203 + i) == 0);
     assert(!d.overlay[3].busy && failures == 0);
     assert(overlay_present(&d, &img, 300) == -1);
     assert(!d.overlay[3].busy && failures == 1);
 
-    uint64_t decoded[FRM_DESC_SZ / sizeof(uint64_t)] = {0};
-    uint8_t decoded_pixels[24] = {42}, staged_pixels[24] = {0}, spare_pixels[24] = {0};
+    uint64_t decoded[FRM_DESC_SZ / sizeof(uint64_t)] = { 0 };
+    uint8_t decoded_pixels[24] = { 42 }, staged_pixels[24] = { 0 }, spare_pixels[24] = { 0 };
     decoded_pixels[16] = 99;
     d.pane_output = 1;
     d.nframe = 1;
@@ -283,9 +337,12 @@ int main(void) {
     d.sync_dir = -1;
     pthread_cond_init(&d.ret_cv, NULL);
     U32(decoded, FRM_FMT) = PIXFMT_NV12;
-    U32(decoded, FRM_W) = 8; U32(decoded, FRM_H) = 2;
-    U32(decoded, FRM_STRIDE) = 8; U32(decoded, FRM_UV_OFF) = 16;
-    U32(decoded, FRM_VALID_A) = 1; U32(decoded, FRM_VALID_B) = 1;
+    U32(decoded, FRM_W) = 8;
+    U32(decoded, FRM_H) = 2;
+    U32(decoded, FRM_STRIDE) = 8;
+    U32(decoded, FRM_UV_OFF) = 16;
+    U32(decoded, FRM_VALID_A) = 1;
+    U32(decoded, FRM_VALID_B) = 1;
     d.prepare_output = prepare;
     d.skip_output = should_skip;
     int pushes_before = pushes;
@@ -337,7 +394,10 @@ int main(void) {
     atomic_store(&d.overlay_failed, 0);
     failures = 0;
     U32(decoded, FRM_FMT) = PIXFMT_NV12;
-    d.pane_opaque = 1; d.pane_direct = 1; d.pane_w = 8; d.pane_h = 2;
+    d.pane_opaque = 1;
+    d.pane_direct = 1;
+    d.pane_w = 8;
+    d.pane_h = 2;
     d.disp = (dispout_t *)1;
     int conversions = opaque_conversions, returned = d.ret_n, shown_before = shown;
     pushes_before = pushes;
@@ -356,7 +416,8 @@ int main(void) {
     d.pane_w = 4;
     cb_frame_full(&d, decoded);
     assert(d.ret_n == returned + 3 && failures == 1 && shown == shown_before + 1);
-    d.pane_opaque = 0; d.pane_direct = 0;
+    d.pane_opaque = 0;
+    d.pane_direct = 0;
     d.disp = NULL;
     d.ret_n = 6;
     shown = 1;

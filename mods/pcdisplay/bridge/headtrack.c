@@ -41,7 +41,10 @@ static void *hub_thread(void *arg) {
             continue;
         }
         if (fd < 0) {
-            if (now_us() < next_try) { usleep(50000); continue; }
+            if (now_us() < next_try) {
+                usleep(50000);
+                continue;
+            }
             next_try = now_us() + 1000000;
             tg_hub_welcome w;
             int st, ver = 0;
@@ -53,9 +56,11 @@ static void *hub_thread(void *arg) {
             if (fd < 0) {
                 if (!warned++) {
                     if (st == TG_HUB_E_VERSION)
-                        vlog("headtrack: the hub speaks protocol %d, this bridge %d: no head tracking", ver, TG_HUB_VERSION);
+                        vlog("headtrack: the hub speaks protocol %d, this bridge %d: no head tracking", ver,
+                             TG_HUB_VERSION);
                     else
-                        vlog("headtrack: %s (%s): no head tracking until a hub answers", tg_hub_strerror(st), strerror(errno));
+                        vlog("headtrack: %s (%s): no head tracking until a hub answers", tg_hub_strerror(st),
+                             strerror(errno));
                 }
                 continue;
             }
@@ -98,7 +103,7 @@ void headtrack_enable(int on) { g_wanted = on; }
 void headtrack_stop(void) {
     if (!g_thr_ok) return;
     g_run = 0;
-    pthread_join(g_thr, NULL);      /* ≤ ~150 ms; an unsubscribe waits ≤ 2 s for its reply */
+    pthread_join(g_thr, NULL); /* ≤ ~150 ms; an unsubscribe waits ≤ 2 s for its reply */
     g_thr_ok = 0;
 }
 

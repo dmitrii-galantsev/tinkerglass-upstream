@@ -70,7 +70,7 @@ extern "C" {
 #endif
 
 #define TG_HUB_VERSION 1
-#define TG_HUB_MAGIC 0x42484754u            /* "TGHB" */
+#define TG_HUB_MAGIC 0x42484754u /* "TGHB" */
 
 enum tg_hub_type {
     TG_HUB_HELLO = 1,
@@ -84,48 +84,50 @@ enum tg_hub_type {
 
 enum tg_hub_topic {
     TG_HUB_TOPIC_IMU = 1,
-    TG_HUB_TOPIC_MAX = 8,                   /* topics are < this (bits in tg_hub_welcome.topics) */
+    TG_HUB_TOPIC_MAX = 8, /* topics are < this (bits in tg_hub_welcome.topics) */
 };
 
 /* Status (header.status of replies and events; also returned by the helper functions). */
 #define TG_HUB_OK 0
-#define TG_HUB_E_VERSION (-1)      /* the hub speaks another version (in the reply's header) */
-#define TG_HUB_E_PROTO (-2)        /* malformed or unexpected message */
-#define TG_HUB_E_TOPIC (-3)        /* no such topic in this hub */
-#define TG_HUB_E_FULL (-4)         /* too many clients */
-#define TG_HUB_E_UNAVAILABLE (-5)  /* event: the hardware can't be started now (in use by DJI's own
+#define TG_HUB_E_VERSION (-1) /* the hub speaks another version (in the reply's header) */
+#define TG_HUB_E_PROTO (-2)   /* malformed or unexpected message */
+#define TG_HUB_E_TOPIC (-3)   /* no such topic in this hub */
+#define TG_HUB_E_FULL (-4)    /* too many clients */
+#define TG_HUB_E_UNAVAILABLE                                                                                           \
+    (-5) /* event: the hardware can't be started now (in use by DJI's own
                                       software, or the bus is not ready); the hub retries while
                                       you stay subscribed */
-#define TG_HUB_E_FAILED (-6)       /* event: the provider failed; the hardware was stopped and the
+#define TG_HUB_E_FAILED                                                                                                \
+    (-6)                      /* event: the provider failed; the hardware was stopped and the
                                       hub starts it again while you stay subscribed */
-#define TG_HUB_E_NOHUB (-7)        /* helper: no hub listening (no session, or not reachable) */
-#define TG_HUB_E_TIMEOUT (-8)      /* helper: no reply in time */
-#define TG_HUB_E_IO (-9)           /* helper: socket error or connection closed (errno is kept) */
+#define TG_HUB_E_NOHUB (-7)   /* helper: no hub listening (no session, or not reachable) */
+#define TG_HUB_E_TIMEOUT (-8) /* helper: no reply in time */
+#define TG_HUB_E_IO (-9)      /* helper: socket error or connection closed (errno is kept) */
 
 typedef struct tg_hub_hdr {
-    uint32_t magic;                         /* TG_HUB_MAGIC */
-    uint16_t version;                       /* TG_HUB_VERSION of the sender */
-    uint8_t type;                           /* enum tg_hub_type */
-    uint8_t topic;                          /* enum tg_hub_topic, 0 = none */
-    int32_t status;                         /* replies and events: TG_HUB_OK or TG_HUB_E_* */
-    uint32_t seq;                           /* requests: echoed by the reply; samples: counter */
+    uint32_t magic;   /* TG_HUB_MAGIC */
+    uint16_t version; /* TG_HUB_VERSION of the sender */
+    uint8_t type;     /* enum tg_hub_type */
+    uint8_t topic;    /* enum tg_hub_topic, 0 = none */
+    int32_t status;   /* replies and events: TG_HUB_OK or TG_HUB_E_* */
+    uint32_t seq;     /* requests: echoed by the reply; samples: counter */
 } tg_hub_hdr;
 
 typedef struct tg_hub_hello {
-    char name[32];                          /* for the hub's log: the mod id; NUL-padded */
+    char name[32]; /* for the hub's log: the mod id; NUL-padded */
 } tg_hub_hello;
 
 typedef struct tg_hub_welcome {
     uint32_t hub_pid;
-    uint32_t topics;                        /* bit (1 << topic) for every provider in this hub */
+    uint32_t topics; /* bit (1 << topic) for every provider in this hub */
 } tg_hub_welcome;
 
 /* TG_HUB_TOPIC_IMU: one MCU attitude packet (Glass 0x15/0x32), checked to be a unit quaternion. */
 typedef struct tg_hub_imu {
-    float w, x, y, z;                       /* unit quaternion; x = roll, y = pitch, z = yaw axis */
-    uint32_t mcu_t_us;                      /* the MCU's timestamp (wraps) */
-    uint32_t rate_hz;                       /* the rate the MCU reports (100) */
-    uint64_t t_us;                          /* when the hub received it, CLOCK_MONOTONIC µs */
+    float w, x, y, z;  /* unit quaternion; x = roll, y = pitch, z = yaw axis */
+    uint32_t mcu_t_us; /* the MCU's timestamp (wraps) */
+    uint32_t rate_hz;  /* the rate the MCU reports (100) */
+    uint64_t t_us;     /* when the hub received it, CLOCK_MONOTONIC µs */
 } tg_hub_imu;
 
 #define TG_HUB_PAYLOAD_MAX 48
@@ -143,7 +145,8 @@ typedef struct tg_hub_msg {
 #ifndef __cplusplus
 _Static_assert(sizeof(tg_hub_hdr) == 16, "tg_hub_hdr is 16 bytes in every version");
 _Static_assert(offsetof(tg_hub_hdr, version) == 4 && offsetof(tg_hub_hdr, type) == 6 &&
-               offsetof(tg_hub_hdr, status) == 8 && offsetof(tg_hub_hdr, seq) == 12, "tg_hub_hdr layout");
+                   offsetof(tg_hub_hdr, status) == 8 && offsetof(tg_hub_hdr, seq) == 12,
+               "tg_hub_hdr layout");
 _Static_assert(sizeof(tg_hub_hello) == 32, "tg_hub_hello size");
 _Static_assert(sizeof(tg_hub_welcome) == 8, "tg_hub_welcome size");
 _Static_assert(sizeof(tg_hub_imu) == 32 && offsetof(tg_hub_imu, t_us) == 24, "tg_hub_imu layout");
@@ -155,7 +158,10 @@ static inline int tg_hub_payload_size(int type, int topic) {
     switch (type) {
     case TG_HUB_HELLO: return (int)sizeof(tg_hub_hello);
     case TG_HUB_WELCOME: return (int)sizeof(tg_hub_welcome);
-    case TG_HUB_SUB: case TG_HUB_UNSUB: case TG_HUB_REPLY: case TG_HUB_EVENT: return 0;
+    case TG_HUB_SUB:
+    case TG_HUB_UNSUB:
+    case TG_HUB_REPLY:
+    case TG_HUB_EVENT: return 0;
     case TG_HUB_SAMPLE: return topic == TG_HUB_TOPIC_IMU ? (int)sizeof(tg_hub_imu) : -1;
     default: return -1;
     }
@@ -198,11 +204,13 @@ static inline int tg_hub_socket_path(char *out, size_t n) {
 static inline int tg_hub_recv(int fd, tg_hub_msg *m, int timeout_ms) {
     struct pollfd p = { fd, POLLIN, 0 };
     int r;
-    do r = poll(&p, 1, timeout_ms); while (r < 0 && errno == EINTR);
+    do r = poll(&p, 1, timeout_ms);
+    while (r < 0 && errno == EINTR);
     if (r < 0) return -1;
     if (r == 0) return 0;
     ssize_t n;
-    do n = recv(fd, m, sizeof *m, MSG_TRUNC | MSG_DONTWAIT); while (n < 0 && errno == EINTR);
+    do n = recv(fd, m, sizeof *m, MSG_TRUNC | MSG_DONTWAIT);
+    while (n < 0 && errno == EINTR);
     /* the hub closed with our request unread: the kernel reports that first, but its last
      * message (a refusal) may still be queued behind it */
     if (n < 0 && errno == ECONNRESET && (n = recv(fd, m, sizeof *m, MSG_TRUNC | MSG_DONTWAIT)) <= 0) {
@@ -210,14 +218,20 @@ static inline int tg_hub_recv(int fd, tg_hub_msg *m, int timeout_ms) {
         return -1;
     }
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
-    if (n <= 0) { if (n == 0) errno = ECONNRESET; return -1; }
-    if (!tg_hub_valid(m, (long)n)) { errno = EPROTO; return -1; }
+    if (n <= 0) {
+        if (n == 0) errno = ECONNRESET;
+        return -1;
+    }
+    if (!tg_hub_valid(m, (long)n)) {
+        errno = EPROTO;
+        return -1;
+    }
     return 1;
 }
 
 static inline uint32_t tg_hub__seq(void) {
     static uint32_t s;
-    if (++s == 0) s = 1;            /* 0 is the hub's "before any request" */
+    if (++s == 0) s = 1; /* 0 is the hub's "before any request" */
     return s;
 }
 
@@ -228,7 +242,8 @@ static inline int tg_hub_call(int fd, tg_hub_msg *req, size_t len, tg_hub_msg *r
     req->hdr.version = TG_HUB_VERSION;
     req->hdr.seq = tg_hub__seq();
     ssize_t w;
-    do w = send(fd, req, len, MSG_NOSIGNAL); while (w < 0 && errno == EINTR);
+    do w = send(fd, req, len, MSG_NOSIGNAL);
+    while (w < 0 && errno == EINTR);
     if (w != (ssize_t)len) {
         /* the hub may have refused us before reading anything (TG_HUB_E_FULL) and closed */
         if (tg_hub_recv(fd, reply, 100) > 0 && reply->hdr.type == TG_HUB_REPLY && reply->hdr.status < 0)
@@ -244,12 +259,10 @@ static inline int tg_hub_call(int fd, tg_hub_msg *req, size_t len, tg_hub_msg *r
         int r = tg_hub_recv(fd, reply, (int)left);
         if (r < 0) return TG_HUB_E_IO;
         if (r == 0) continue;
-        if ((reply->hdr.type == TG_HUB_REPLY || reply->hdr.type == TG_HUB_WELCOME) &&
-            reply->hdr.seq == req->hdr.seq)
+        if ((reply->hdr.type == TG_HUB_REPLY || reply->hdr.type == TG_HUB_WELCOME) && reply->hdr.seq == req->hdr.seq)
             return reply->hdr.status;
         /* seq 0: a refusal the hub sends before it read any request (full, not a hub message) */
-        if (reply->hdr.type == TG_HUB_REPLY && reply->hdr.seq == 0 && reply->hdr.status < 0)
-            return reply->hdr.status;
+        if (reply->hdr.type == TG_HUB_REPLY && reply->hdr.seq == 0 && reply->hdr.status < 0) return reply->hdr.status;
     }
 }
 
@@ -262,10 +275,17 @@ static inline int tg_hub_open_v(const char *name, tg_hub_welcome *info, int *sta
     struct sockaddr_un a;
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
-    if (tg_hub_socket_path(a.sun_path, sizeof a.sun_path) < 0) { errno = ENAMETOOLONG; *status = TG_HUB_E_NOHUB; return -1; }
+    if (tg_hub_socket_path(a.sun_path, sizeof a.sun_path) < 0) {
+        errno = ENAMETOOLONG;
+        *status = TG_HUB_E_NOHUB;
+        return -1;
+    }
     /* non-blocking connect: a hub that is stopped can't keep us waiting on a full backlog */
     int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (fd < 0) { *status = TG_HUB_E_IO; return -1; }
+    if (fd < 0) {
+        *status = TG_HUB_E_IO;
+        return -1;
+    }
     if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
         int e = errno;
         close(fd);

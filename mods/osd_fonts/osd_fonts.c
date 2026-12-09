@@ -45,20 +45,20 @@ TG_MOD("osd_fonts");
 
 #include "dpf.h"
 
-int goggles_font_init(const tg_host *host);    /* goggles_font.c */
+int goggles_font_init(const tg_host *host); /* goggles_font.c */
 
-static long long g_epoch;               /* bumped on every settings change */
+static long long g_epoch; /* bumped on every settings change */
 
 /* ---- what we hand the engine -------------------------------------------------- */
 
-typedef struct {                        /* ewextbmp.h XBmpFrameRes, 24 B */
+typedef struct { /* ewextbmp.h XBmpFrameRes, 24 B */
     int opq_x, opq_y, opq_w, opq_h;
     unsigned int pixel1, pixel2;
 } ew_frame;
 
-typedef struct {                        /* ewextbmp.h XBmpRes, 80 B */
+typedef struct { /* ewextbmp.h XBmpRes, 80 B */
     unsigned int magic;
-    int format;                         /* 1 = RGBA8888, straight alpha */
+    int format; /* 1 = RGBA8888, straight alpha */
     int frame_w, frame_h;
     int delay, frames;
     const unsigned short *mapping;
@@ -69,13 +69,13 @@ typedef struct {                        /* ewextbmp.h XBmpRes, 80 B */
     const char *name;
 } ew_bmp;
 
-typedef struct {                        /* the 24-byte XVariant the UI passes to EwLoadResource */
+typedef struct { /* the 24-byte XVariant the UI passes to EwLoadResource */
     const void *entries;
     long count;
     long reserved;
 } ew_variant;
 
-typedef struct {                        /* one entry of that variant, 16 B */
+typedef struct { /* one entry of that variant, 16 B */
     int lang, style;
     const void *block;
     int reserved;
@@ -83,8 +83,10 @@ typedef struct {                        /* one entry of that variant, 16 B */
 
 #define ATLASES 4
 static const char *const ATLAS_NAMES[ATLASES] = {
-    "MxDisplayPortBFHDFont", "MxDisplayPortBFAutoFont",
-    "MxDisplayPortINAVHDFont", "MxDisplayPortINAVAutoFont",
+    "MxDisplayPortBFHDFont",
+    "MxDisplayPortBFAutoFont",
+    "MxDisplayPortINAVHDFont",
+    "MxDisplayPortINAVAutoFont",
 };
 enum { CANVAS_BF = 0, CANVAS_INAV = 1 };
 
@@ -95,23 +97,23 @@ typedef struct {
     ew_frame frame;
     unsigned short mapping[2];
     unsigned int clut[1];
-    unsigned char *stream;              /* the composed sheet, ours to keep */
+    unsigned char *stream; /* the composed sheet, ours to keep */
     int built;
     long long epoch;
 } atlas;
 
-static atlas *g_at;                     /* ATLASES, one set per settings change */
-static const void *g_stock[ATLASES];    /* the stock descriptors, for identity */
+static atlas *g_at;                  /* ATLASES, one set per settings change */
+static const void *g_stock[ATLASES]; /* the stock descriptors, for identity */
 static int g_stock_ready;
 
-static struct {                         /* the resolved layers, per canvas */
+static struct { /* the resolved layers, per canvas */
     dpack *text;
-    dpack *icons;                       /* NULL = DJI's own symbol art */
+    dpack *icons; /* NULL = DJI's own symbol art */
 } g_side[2];
 
 static const tg_host *H;
-static const tg_display_api *g_display;   /* core.display, for ui_post */
-static void *g_view;                      /* the live DisplayPort view, NULL once it is destroyed */
+static const tg_display_api *g_display; /* core.display, for ui_post */
+static void *g_view;                    /* the live DisplayPort view, NULL once it is destroyed */
 static int g_enabled;
 static unsigned g_served;
 
@@ -168,7 +170,7 @@ static long long now_ms(void) {
 
 static void build_atlas(int i) {
     if (g_at[i].built) return;
-    g_at[i].built = 1;                  /* tried once per settings change, even if it fails */
+    g_at[i].built = 1; /* tried once per settings change, even if it fails */
     g_at[i].epoch = g_epoch;
 
     const char *name = ATLAS_NAMES[i];
@@ -214,8 +216,8 @@ static void build_atlas(int i) {
         return;
     }
     if (!text_fits(ts, s)) {
-        TG_LOG(H, TG_WARN, "%s: the text layer's %ux%u cells do not fit the atlas's %ux%u; DJI's atlas stays",
-               name, ts->cell_w, ts->cell_h, s->cell_w, s->cell_h);
+        TG_LOG(H, TG_WARN, "%s: the text layer's %ux%u cells do not fit the atlas's %ux%u; DJI's atlas stays", name,
+               ts->cell_w, ts->cell_h, s->cell_w, s->cell_h);
         free(text);
         free(icons);
         return;
@@ -255,8 +257,8 @@ static void build_atlas(int i) {
         g_at[i].variant.entries = &g_at[i].entry;
         g_at[i].variant.count = 1;
         g_at[i].variant.reserved = 0;
-        TG_LOG(H, TG_INFO, "%s: %ux%u, %u B stream from %s + %s in %lld ms", name, s->frame_w,
-               s->frame_h, (unsigned)stream_len, text_from, icons_from, now_ms() - t0);
+        TG_LOG(H, TG_INFO, "%s: %ux%u, %u B stream from %s + %s in %lld ms", name, s->frame_w, s->frame_h,
+               (unsigned)stream_len, text_from, icons_from, now_ms() - t0);
     } else {
         TG_LOG(H, TG_WARN, "%s: could not compose (out of memory?)", name);
     }
@@ -275,7 +277,7 @@ __attribute__((visibility("default"))) void *EwLoadResource(const void *res, con
         stock_resolve();
         for (int i = 0; i < ATLASES; i++) {
             if (!g_stock[i] || g_stock[i] != res) continue;
-            if (g_at[i].epoch != g_epoch) g_at[i].built = 0;    /* settings changed since */
+            if (g_at[i].epoch != g_epoch) g_at[i].built = 0; /* settings changed since */
             build_atlas(i);
             if (g_at[i].built && g_at[i].stream) {
                 if (!(++g_served & 7)) TG_LOG(H, TG_INFO, "atlases served: %u", g_served);
@@ -322,8 +324,7 @@ static void reload_on_ui(void *arg) {
 
 static const char *const NATIVE[2] = { "betaflight", "inav" };
 
-static dpack *resolve(const char *kind, const char *value, int canvas, const char *files,
-                      const char *data) {
+static dpack *resolve(const char *kind, const char *value, int canvas, const char *files, const char *data) {
     const char *pick = !strcmp(value, "auto") ? NATIVE[canvas] : value;
     char path[512];
     if (!strcmp(pick, "uploaded")) {
@@ -336,7 +337,7 @@ static dpack *resolve(const char *kind, const char *value, int canvas, const cha
         if (!files) return NULL;
         snprintf(path, sizeof path, "%s/assets/%s-%s.dpf", files, kind, pick);
     }
-    dpack *p = pack_load(path, NULL);   /* a replaced pack stays allocated */
+    dpack *p = pack_load(path, NULL); /* a replaced pack stays allocated */
     if (!p) TG_LOG(H, TG_WARN, "%s: not a usable pack", path);
     return p;
 }
@@ -358,10 +359,9 @@ static void apply_config(void) {
         return;
     }
     for (int c = 0; c < 2; c++) {
-        g_side[c].text = !strcmp(font, "dji") ? NULL
-                       : resolve("text", font, c, have_files ? files : NULL, have_data ? data : NULL);
-        g_side[c].icons = !strcmp(icons, "dji") ? NULL
-                        : resolve("icons", icons, c, have_files ? files : NULL, NULL);
+        g_side[c].text =
+            !strcmp(font, "dji") ? NULL : resolve("text", font, c, have_files ? files : NULL, have_data ? data : NULL);
+        g_side[c].icons = !strcmp(icons, "dji") ? NULL : resolve("icons", icons, c, have_files ? files : NULL, NULL);
     }
     if (!g_side[0].text && !g_side[0].icons && !g_side[1].text && !g_side[1].icons) {
         TG_LOG(H, TG_WARN, "nothing to serve; DJI's atlases stay");
@@ -376,10 +376,8 @@ static void apply_config(void) {
     g_at = fresh;
     g_enabled = 1;
     for (int c = 0; c < 2; c++)
-        TG_LOG(H, TG_INFO, "ready: %s canvas: text %s, icons %s",
-               c == CANVAS_BF ? "BF" : "INAV",
-               g_side[c].text ? g_side[c].text->path : "-",
-               g_side[c].icons ? g_side[c].icons->path : "DJI's");
+        TG_LOG(H, TG_INFO, "ready: %s canvas: text %s, icons %s", c == CANVAS_BF ? "BF" : "INAV",
+               g_side[c].text ? g_side[c].text->path : "-", g_side[c].icons ? g_side[c].icons->path : "DJI's");
 }
 
 __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
@@ -399,7 +397,6 @@ __attribute__((visibility("default"))) void tg_mod_changed(int what) {
     /* turned off (font=dji icons=dji, or nothing usable): the view still holds our last atlas, so
      * it re-reads too, and the hook now passes DJI's own descriptor through */
     if (!g_enabled && !was) return;
-    if (!g_display || g_display->ui_post(reload_on_ui, NULL) < 0 ||
-        !__atomic_load_n(&g_view, __ATOMIC_ACQUIRE))
+    if (!g_display || g_display->ui_post(reload_on_ui, NULL) < 0 || !__atomic_load_n(&g_view, __ATOMIC_ACQUIRE))
         TG_LOG(H, TG_INFO, "the overlay picks this up with the next OSD session");
 }

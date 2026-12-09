@@ -50,11 +50,11 @@ TG_MOD("background");
 
 static const tg_host *H;
 static char g_dir[256], g_conf[256], g_files[256];
-static int g_ready;                  /* tg_mod_init ran: only then is anything redirected */
+static int g_ready; /* tg_mod_init ran: only then is anything redirected */
 
-static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;        /* the settings below */
-static int g_choice;                 /* what is shown: decided at init and on every change notice */
-static long long g_stamp;            /* the uploaded picture's identity when g_choice was decided */
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; /* the settings below */
+static int g_choice;                                     /* what is shown: decided at init and on every change notice */
+static long long g_stamp;                                /* the uploaded picture's identity when g_choice was decided */
 
 static const char *const SOURCES[] = { "/system/etc/extern_bitmap/", "/etc/extern_bitmap/" };
 
@@ -65,9 +65,7 @@ static get_bitmap_fn g_get_bitmap;
 static reload_fn g_reload;
 static const tg_display_api *g_display;
 
-static const char *choice_name(int c) {
-    return c == BG_STOCK ? "DJI's" : c == BG_MINE ? "mine" : BG_PRESETS[c].name;
-}
+static const char *choice_name(int c) { return c == BG_STOCK ? "DJI's" : c == BG_MINE ? "mine" : BG_PRESETS[c].name; }
 
 /* Is `key` in the config file itself, not just a default? (Settings from mod 2.x had no
  * `picture`; remove with bg_decide's 2.x branch.) */
@@ -119,9 +117,7 @@ static int preset_path(int preset, char *out, size_t n) {
     return access(out, R_OK) == 0 ? 0 : -1;
 }
 
-static void log_choice(int c) {
-    TG_LOG(H, TG_INFO, "background %s", choice_name(c));
-}
+static void log_choice(int c) { TG_LOG(H, TG_INFO, "background %s", choice_name(c)); }
 
 /* 1 and the replacement path in out, when `path` should be redirected */
 static int redirect(const char *path, char *out, size_t n) {
@@ -152,9 +148,7 @@ __attribute__((visibility("default"))) int stat64(const char *path, struct stat6
     return stat(path, (struct stat *)st);
 }
 
-static int mode_arg(int flags, va_list ap) {
-    return (flags & O_CREAT) ? va_arg(ap, int) : 0;
-}
+static int mode_arg(int flags, va_list ap) { return (flags & O_CREAT) ? va_arg(ap, int) : 0; }
 
 static int do_openat(int dirfd, const char *path, int flags, int mode) {
     char alt[320];
@@ -198,7 +192,7 @@ __attribute__((visibility("default"))) int openat64(int dirfd, const char *path,
 /* on the UI thread (core.display's ui_post) */
 static void reload_on_ui(void *arg) {
     (void)arg;
-    void *bmp = g_get_bitmap(NULL);     /* the getter ignores its object: an auto object */
+    void *bmp = g_get_bitmap(NULL); /* the getter ignores its object: an auto object */
     if (bmp) g_reload(bmp);
 }
 

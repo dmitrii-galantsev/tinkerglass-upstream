@@ -31,7 +31,10 @@
 #include "ui_internal.h"
 
 static volatile sig_atomic_t g_stop;
-static void on_stop(int sig) { (void)sig; g_stop = 1; }
+static void on_stop(int sig) {
+    (void)sig;
+    g_stop = 1;
+}
 
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) {
     va_list ap;
@@ -44,7 +47,7 @@ uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 
 /* ---- NV12 (BT.709, limited range), 2048-byte stride ---------------------- */
 
-#define STRIDE 2048                     /* the video plane wants 256-aligned NV12 strides */
+#define STRIDE 2048 /* the video plane wants 256-aligned NV12 strides */
 #define LUMA (STRIDE * TG_UI_H)
 #define FRAME_BYTES (LUMA + LUMA / 2)
 
@@ -60,9 +63,13 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
             for (int k = 0; k < 4; k++) {
                 int r = (q[k] >> 16) & 255, g = (q[k] >> 8) & 255, b = q[k] & 255;
                 *dst[k] = (uint8_t)(16 + ((47 * r + 157 * g + 16 * b + 128) >> 8));
-                rs += r; gs += g; bs += b;
+                rs += r;
+                gs += g;
+                bs += b;
             }
-            rs >>= 2; gs >>= 2; bs >>= 2;
+            rs >>= 2;
+            gs >>= 2;
+            bs >>= 2;
             c[x] = (uint8_t)(128 + ((-26 * rs - 87 * gs + 112 * bs + 128) >> 8));
             c[x + 1] = (uint8_t)(128 + ((112 * rs - 102 * gs - 10 * bs + 128) >> 8));
         }
@@ -72,7 +79,7 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
 /* ---- screenshots (tg dev snap) while the app is in front --------------------- */
 
 static void answer_screencap(tg_ui *ui) {
-    if (ui->popup) return;        /* the UI is in front and core.display answers */
+    if (ui->popup) return; /* the UI is in front and core.display answers */
     char req[TGC_PATH_MAX], out[TGC_PATH_MAX], buf[16] = "";
     tgc_join(req, sizeof req, TG_PATH_RUN, TG_FILE_SCREENCAP_REQ);
     if (access(req, F_OK) != 0) return;
@@ -160,7 +167,10 @@ __attribute__((unused)) static int popup_shown(void) {
 #ifndef TG_HOST
 /* ---- device: DJI display HAL ------------------------------------------- */
 
-typedef struct { const char *name; void *attach, *detach, *rsv; } hal_dev_t;
+typedef struct {
+    const char *name;
+    void *attach, *detach, *rsv;
+} hal_dev_t;
 typedef int (*pop_cb_t)(void *inst, int8_t plane, void *fb, void *user);
 
 static struct {
@@ -198,7 +208,11 @@ static int hal_load(void) {
     done = -1;
     void *h = dlopen("libduml_hal.so", RTLD_NOW | RTLD_GLOBAL);
     if (!h) return -1;
-#define L(f, n) do { *(void **)&H.f = dlsym(h, n); if (!H.f) return -1; } while (0)
+#define L(f, n)                                                                                                        \
+    do {                                                                                                               \
+        *(void **)&H.f = dlsym(h, n);                                                                                  \
+        if (!H.f) return -1;                                                                                           \
+    } while (0)
     L(initialize, "duss_hal_initialize");
     L(device_open, "duss_hal_device_open");
     L(device_start, "duss_hal_device_start");
@@ -223,16 +237,21 @@ static int hal_load(void) {
 }
 
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
-    (void)inst; (void)plane;
+    (void)inst;
+    (void)plane;
     tg_ui *ui = user;
     pthread_mutex_lock(&ui->mu);
-    for (int i = 0; i < UI_FRAMES; i++) if (ui->desc[i] == fb) ui->busy[i] = 0;
+    for (int i = 0; i < UI_FRAMES; i++)
+        if (ui->desc[i] == fb) ui->busy[i] = 0;
     pthread_mutex_unlock(&ui->mu);
     return 0;
 }
 
 static int screen_open(tg_ui *ui) {
-    if (hal_load() < 0) { ui_log(ui, 'E', "display HAL not available"); return -1; }
+    if (hal_load() < 0) {
+        ui_log(ui, 'E', "display HAL not available");
+        return -1;
+    }
     uint32_t zero = 0;
     if (H.device_open("/dev/ion0", &zero, &ui->ion) != 0 || H.device_start(ui->ion, &zero) != 0) {
         ui_log(ui, 'E', "ion0 unavailable");
@@ -246,18 +265,21 @@ static int screen_open(tg_ui *ui) {
         }
         void *va = NULL;
         H.mem_map(PTR(d, FRM_MEM), &va);
-        if (!va) { ui_log(ui, 'E', "frame %d: map failed", i); return -1; }
-        U32(d, 0x28) = 2;                       /* NV12 */
+        if (!va) {
+            ui_log(ui, 'E', "frame %d: map failed", i);
+            return -1;
+        }
+        U32(d, 0x28) = 2; /* NV12 */
         U32(d, 0x38) = TG_UI_W;
         U32(d, 0x3c) = TG_UI_H;
         U32(d, 0x40) = STRIDE;
-        U32(d, 0x4c) = TG_UI_H;                 /* luma height */
-        U32(d, 0x50) = LUMA;                    /* luma bytes */
-        U32(d, 0x5c) = STRIDE;                  /* chroma stride */
-        U32(d, 0x60) = LUMA;                    /* chroma offset */
-        U32(d, 0x68) = TG_UI_H / 2;             /* chroma height */
-        U32(d, 0x6c) = LUMA / 2;                /* chroma bytes */
-        U32(d, 0xb0) = 2;                       /* planes */
+        U32(d, 0x4c) = TG_UI_H;     /* luma height */
+        U32(d, 0x50) = LUMA;        /* luma bytes */
+        U32(d, 0x5c) = STRIDE;      /* chroma stride */
+        U32(d, 0x60) = LUMA;        /* chroma offset */
+        U32(d, 0x68) = TG_UI_H / 2; /* chroma height */
+        U32(d, 0x6c) = LUMA / 2;    /* chroma bytes */
+        U32(d, 0xb0) = 2;           /* planes */
         ui->desc[i] = d;
         ui->va[i] = va;
     }
@@ -265,16 +287,17 @@ static int screen_open(tg_ui *ui) {
         ui_log(ui, 'E', "display unavailable");
         return -1;
     }
-    ui->plane = 4;                               /* VIDEO0 */
+    ui->plane = 4; /* VIDEO0 */
     if (H.aquire_plane(ui->disp, 6, &ui->plane) != 0) {
         ui_log(ui, 'E', "video plane busy (another app or live view?)");
-        ui->disp = NULL;   /* no display_close: see screen_close */
+        ui->disp = NULL; /* no display_close: see screen_close */
         return -1;
     }
     /* without blending the plane stays "enabled, no input frame" and drops every frame */
     disp_blend_t b = { .enable = 1, .glb_alpha_en = 1, .glb_alpha_val = 255 };
     if (H.blending_set(ui->disp, ui->plane, &b) != 0) ui_log(ui, 'W', "blending_set failed");
-    if (H.register_frame_cycle_callback(ui->disp, ui->plane, on_pop, ui) != 0) ui_log(ui, 'W', "no frame-cycle callback");
+    if (H.register_frame_cycle_callback(ui->disp, ui->plane, on_pop, ui) != 0)
+        ui_log(ui, 'W', "no frame-cycle callback");
     return 0;
 }
 
@@ -297,14 +320,21 @@ int tg_ui_present(tg_ui *ui) {
     if (!ui->disp) return -1;
     to_nv12(ui->px, ui->nv12);
     int slot = -1;
-    for (int t = 0; t < 50 && slot < 0; t++) {   /* the display returns a frame once the next one shows */
+    for (int t = 0; t < 50 && slot < 0; t++) { /* the display returns a frame once the next one shows */
         pthread_mutex_lock(&ui->mu);
-        for (int i = 0; i < UI_FRAMES; i++) if (!ui->busy[i]) { slot = i; break; }
+        for (int i = 0; i < UI_FRAMES; i++)
+            if (!ui->busy[i]) {
+                slot = i;
+                break;
+            }
         if (slot >= 0) ui->busy[slot] = 1;
         pthread_mutex_unlock(&ui->mu);
         if (slot < 0) usleep(10000);
     }
-    if (slot < 0) { ui_log(ui, 'W', "no free frame"); return -1; }
+    if (slot < 0) {
+        ui_log(ui, 'W', "no free frame");
+        return -1;
+    }
     memcpy(ui->va[slot], ui->nv12, FRAME_BYTES);
     if (H.push_frame(ui->disp, ui->plane, ui->desc[slot]) != 0) {
         pthread_mutex_lock(&ui->mu);
@@ -335,8 +365,8 @@ static int lease_take(tg_ui *ui) {
             return -1;
         }
         struct stat locked, named;
-        if (fstat(fd, &locked) != 0 || stat(p, &named) != 0 ||
-            locked.st_dev != named.st_dev || locked.st_ino != named.st_ino) {
+        if (fstat(fd, &locked) != 0 || stat(p, &named) != 0 || locked.st_dev != named.st_dev ||
+            locked.st_ino != named.st_ino) {
             close(fd);
             fd = -1;
         }
@@ -348,8 +378,11 @@ static int lease_take(tg_ui *ui) {
     char b[16];
     int n = snprintf(b, sizeof b, "%d\n", (int)getpid());
     if (ftruncate(fd, 0) == 0) (void)!pwrite(fd, b, (size_t)n, 0);
-    for (int i = 0; i < 100; i++) {              /* core.display checks every 20 ms */
-        if (access(ack, F_OK) == 0) { ui->lease_fd = fd; return 0; }
+    for (int i = 0; i < 100; i++) { /* core.display checks every 20 ms */
+        if (access(ack, F_OK) == 0) {
+            ui->lease_fd = fd;
+            return 0;
+        }
         usleep(20000);
     }
     ui_log(ui, 'E', "the GUI did not hide (is a session with core.display running?)");
@@ -371,7 +404,11 @@ static void lease_give(tg_ui *ui) {
 
 /* ---- device: buttons ----------------------------------------------------- */
 
-static const struct { const char *dev; int code; int key; } KEYMAP[] = {
+static const struct {
+    const char *dev;
+    int code;
+    int key;
+} KEYMAP[] = {
     { TG_KEY_UP_DEV, TG_KEY_UP_CODE, TG_UI_UP },       { TG_KEY_DOWN_DEV, TG_KEY_DOWN_CODE, TG_UI_DOWN },
     { TG_KEY_LEFT_DEV, TG_KEY_LEFT_CODE, TG_UI_LEFT }, { TG_KEY_RIGHT_DEV, TG_KEY_RIGHT_CODE, TG_UI_RIGHT },
     { TG_KEY_OK_DEV, TG_KEY_OK_CODE, TG_UI_OK },       { TG_KEY_BACK_DEV, TG_KEY_BACK_CODE, TG_UI_BACK },
@@ -383,16 +420,24 @@ static int keys_open(tg_ui *ui) {
         char p[64];
         snprintf(p, sizeof p, "%s/%s", TG_PATH_INPUT_DIR, devs[i]);
         ui->key_fd[i] = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-        if (ui->key_fd[i] < 0) { ui_log(ui, 'E', "cannot open %s: %s", p, strerror(errno)); return -1; }
+        if (ui->key_fd[i] < 0) {
+            ui_log(ui, 'E', "cannot open %s: %s", p, strerror(errno));
+            return -1;
+        }
         /* exclusive where the policy allows it (permissive, as sessions are); under
          * enforcing the grab is refused and core.display keeps the keys from the hidden UI */
-        if (ioctl(ui->key_fd[i], EVIOCGRAB, 1) < 0) ui_log(ui, 'I', "no grab on %s (%s): core.display filters the UI's keys", p, strerror(errno));
+        if (ioctl(ui->key_fd[i], EVIOCGRAB, 1) < 0)
+            ui_log(ui, 'I', "no grab on %s (%s): core.display filters the UI's keys", p, strerror(errno));
     }
     return 0;
 }
 
 static void keys_close(tg_ui *ui) {
-    for (int i = 0; i < 2; i++) if (ui->key_fd[i] >= 0) { close(ui->key_fd[i]); ui->key_fd[i] = -1; }
+    for (int i = 0; i < 2; i++)
+        if (ui->key_fd[i] >= 0) {
+            close(ui->key_fd[i]);
+            ui->key_fd[i] = -1;
+        }
 }
 
 int tg_ui_key(tg_ui *ui, int timeout_ms) {
@@ -401,7 +446,10 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     while (!g_stop) {
         answer_screencap(ui);
         int64_t now = tgc_mono_ms();
-        if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return TG_UI_EXIT; }
+        if (ui->back_down_ms && now - ui->back_down_ms >= 1500) {
+            ui->back_down_ms = 0;
+            return TG_UI_EXIT;
+        }
         if (end >= 0 && now >= end) return TG_UI_NONE;
         struct pollfd pf[2] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
         int wait = end >= 0 && end - now < 100 ? (int)(end - now) : 100;
@@ -414,12 +462,16 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
             struct input_event ev;
             while (read(ui->key_fd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 if (ev.type != EV_KEY) continue;
-                if (tgc_mono_ms() - ui->opened_ms < 400) continue;   /* the press that opened us */
+                if (tgc_mono_ms() - ui->opened_ms < 400) continue; /* the press that opened us */
                 for (size_t k = 0; k < sizeof KEYMAP / sizeof KEYMAP[0]; k++) {
                     if (strcmp(KEYMAP[k].dev, devs[i]) || KEYMAP[k].code != ev.code) continue;
                     if (KEYMAP[k].key == TG_UI_BACK) {
-                        if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
-                        else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
+                        if (ev.value == 1)
+                            ui->back_down_ms = tgc_mono_ms();
+                        else if (ev.value == 0 && ui->back_down_ms) {
+                            ui->back_down_ms = 0;
+                            return TG_UI_BACK;
+                        }
                     } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
                         return KEYMAP[k].key;
                     }
@@ -433,16 +485,25 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
 #else
 /* ---- host builds: frames to files, keys from $TG_UI_KEYS ------------------ */
 
-static int screen_open(tg_ui *ui) { (void)ui; return 0; }
+static int screen_open(tg_ui *ui) {
+    (void)ui;
+    return 0;
+}
 static void screen_close(tg_ui *ui) { (void)ui; }
-static int lease_take(tg_ui *ui) { ui->lease_fd = -1; return 0; }
+static int lease_take(tg_ui *ui) {
+    ui->lease_fd = -1;
+    return 0;
+}
 static void lease_give(tg_ui *ui) { (void)ui; }
-static int keys_open(tg_ui *ui) { (void)ui; return 0; }
+static int keys_open(tg_ui *ui) {
+    (void)ui;
+    return 0;
+}
 static void keys_close(tg_ui *ui) { (void)ui; }
 
 int tg_ui_present(tg_ui *ui) {
     if (ui->popup) popup_present(ui);
-    const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
+    const char *pat = getenv("TG_UI_DUMP"); /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
     if (!pat) return 0;
     char p[512];
@@ -464,13 +525,18 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     static const char *names[] = { "", "UP", "DOWN", "LEFT", "RIGHT", "OK", "BACK", "EXIT" };
     static char *keys, *pos;
     answer_screencap(ui);
-    if (!keys) { const char *k = getenv("TG_UI_KEYS"); keys = strdup(k ? k : ""); pos = keys; }
+    if (!keys) {
+        const char *k = getenv("TG_UI_KEYS");
+        keys = strdup(k ? k : "");
+        pos = keys;
+    }
     while (!g_stop && pos && *pos) {
         char *tok = pos;
         pos = strchr(pos, ',');
         if (pos) *pos++ = 0;
         if (!strcmp(tok, "TIMEOUT") && timeout_ms >= 0) return TG_UI_NONE;
-        for (int i = 1; i < 8; i++) if (!strcmp(tok, names[i])) return i;
+        for (int i = 1; i < 8; i++)
+            if (!strcmp(tok, names[i])) return i;
     }
     return TG_UI_EXIT;
 }
@@ -490,9 +556,11 @@ static tg_ui *open_common(const char *app, int popup) {
     signal(SIGHUP, SIG_IGN);
 
     char fonts[TGC_PATH_MAX];
-    const char *fe = getenv("TG_UI_FONTS");      /* host previews: the repo's font dir */
-    if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
-    else tgc_join(fonts, sizeof fonts, TG_PATH_CURRENT, TG_FILE_UI_FONTS);
+    const char *fe = getenv("TG_UI_FONTS"); /* host previews: the repo's font dir */
+    if (fe && *fe)
+        snprintf(fonts, sizeof fonts, "%s", fe);
+    else
+        tgc_join(fonts, sizeof fonts, TG_PATH_CURRENT, TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
     if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
     if (popup) {
@@ -508,7 +576,10 @@ static tg_ui *open_common(const char *app, int popup) {
             int ok = 0;
             for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
 #endif
-            if (ok && keys_open(ui) == 0) { ui_log(ui, 'I', "popup in front"); return ui; }
+            if (ok && keys_open(ui) == 0) {
+                ui_log(ui, 'I', "popup in front");
+                return ui;
+            }
             keys_close(ui);
             ui_log(ui, 'W', "core.display did not show the popup: full screen instead");
         }
@@ -538,7 +609,7 @@ void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
     keys_close(ui);
     popup_close(ui);
-    lease_give(ui);              /* the GUI comes back on top first */
+    lease_give(ui); /* the GUI comes back on top first */
     screen_close(ui);
     ui_log(ui, 'I', "closed");
     ui_fonts_free(ui);

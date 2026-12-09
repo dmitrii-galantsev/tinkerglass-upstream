@@ -27,7 +27,10 @@ static void show(void) {
 void fake_sleep(int ms) {
     show();
     g_now += ms / 1000;
-    if (g_now > 120) { printf("gone on\n"); exit(0); }
+    if (g_now > 120) {
+        printf("gone on\n");
+        exit(0);
+    }
 }
 
 int main(int argc, char **argv) {

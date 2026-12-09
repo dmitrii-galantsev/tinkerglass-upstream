@@ -17,8 +17,11 @@ int main(void) {
     refresh(&c);
     render(ui, &c, &f);
     while (fgets(cmd, sizeof cmd, stdin)) {
-        if (!strcmp(cmd, "down\n")) { handle_key(ui, &c, &f, TG_UI_DOWN); g_drawn = 0; }
-        else refresh(&c);
+        if (!strcmp(cmd, "down\n")) {
+            handle_key(ui, &c, &f, TG_UI_DOWN);
+            g_drawn = 0;
+        } else
+            refresh(&c);
         render(ui, &c, &f);
         printf("%s\n", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
         fflush(stdout);

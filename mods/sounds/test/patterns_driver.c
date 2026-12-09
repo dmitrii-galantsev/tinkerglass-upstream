@@ -24,7 +24,10 @@ int main(void) {
         char *f[5] = { line, NULL, NULL, NULL, NULL };
         for (int i = 1; i < 5 && f[i - 1]; i++) {
             char *t = strchr(f[i - 1], '\t');
-            if (t) { *t = 0; f[i] = t + 1; }
+            if (t) {
+                *t = 0;
+                f[i] = t + 1;
+            }
         }
         if (!strcmp(f[0], "choices")) {
             for (int c = 0; snd_choice_name(c); c++) printf("%s\n", snd_choice_name(c));
@@ -35,10 +38,11 @@ int main(void) {
             int a = snd_decide(snd_choice(f[1]), vol, wav, (unsigned)atoi(f[2]), &p);
             if (a == SND_PLAY) {
                 printf("play");
-                for (int i = 0; i < p->count; i++) printf(" %u/%d/%u", p->n[i].hz, snd_duty(p->n[i].duty, vol), p->n[i].ms);
+                for (int i = 0; i < p->count; i++)
+                    printf(" %u/%d/%u", p->n[i].hz, snd_duty(p->n[i].duty, vol), p->n[i].ms);
                 printf("\n");
-            }
-            else printf("%s\n", a == SND_MUTE ? "mute" : "pass");
+            } else
+                printf("%s\n", a == SND_MUTE ? "mute" : "pass");
         } else if (!strcmp(f[0], "duty") && f[2]) {
             printf("%d\n", snd_duty(atoi(f[1]), atoi(f[2])));
         } else if (!strcmp(f[0], "sets")) {

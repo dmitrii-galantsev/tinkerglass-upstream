@@ -33,7 +33,8 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *h) {
     TG_LOG(h, TG_WARN, "crashtest mode=%s", mode);
     if (!strcmp(mode, "init")) raise(SIGSEGV);
     if (!strcmp(mode, "fail")) return -1;
-    if (!strcmp(mode, "hang")) for (;;) pause();
+    if (!strcmp(mode, "hang"))
+        for (;;) pause();
     if (!strcmp(mode, "later")) {
         pthread_t t;
         pthread_create(&t, NULL, later, NULL);

@@ -31,10 +31,13 @@
 #include "ofa.h"
 
 static const char *const FACE_NAMES[OFA_FACES] = {
-    "DuFontOSDFontSize22", "DuFontOSDFontSize26", "DuFontOSDFontSize32", "DuFontOSDFontSize38",
+    "DuFontOSDFontSize22",
+    "DuFontOSDFontSize26",
+    "DuFontOSDFontSize32",
+    "DuFontOSDFontSize38",
 };
 
-static unsigned char *g_file;       /* the whole .ofa in memory, never freed */
+static unsigned char *g_file; /* the whole .ofa in memory, never freed */
 static ofa_face g_face[OFA_FACES];
 static int g_faces;
 
@@ -44,7 +47,10 @@ static int load_file(const char *path) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -1;
     unsigned char *buf = malloc((size_t)st.st_size);
-    if (!buf) { close(fd); return -1; }
+    if (!buf) {
+        close(fd);
+        return -1;
+    }
     size_t got = 0;
     while (got < (size_t)st.st_size) {
         ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
@@ -69,10 +75,10 @@ static int glyph_of(int face, unsigned short code, ofa_glyph *g) { return ofa_fi
 #define MAX_OPEN 8
 typedef struct {
     void *handle;
-    int face;                       /* index into g_face, -1 when not ours */
+    int face; /* index into g_face, -1 when not ours */
 } open_face;
 
-typedef struct {                 /* the renderer's glyph destination */
+typedef struct { /* the renderer's glyph destination */
     void *pixel1;
     int pitch1x, pitch1y;
     void *pixel2;
@@ -120,11 +126,12 @@ __attribute__((visibility("default"))) unsigned long EwFntOpen(const void *res) 
     return h;
 }
 
-__attribute__((visibility("default"))) int EwFntGetGlyphMetrics(void *handle, unsigned short code,
-                                                                int *ox, int *oy, int *w, int *h,
-                                                                int *advance) {
+__attribute__((visibility("default"))) int EwFntGetGlyphMetrics(void *handle, unsigned short code, int *ox, int *oy,
+                                                                int *w, int *h, int *advance) {
     static int (*real)(void *, unsigned short, int *, int *, int *, int *, int *);
-    if (!real) real = (int (*)(void *, unsigned short, int *, int *, int *, int *, int *))dlsym(RTLD_NEXT, "EwFntGetGlyphMetrics");
+    if (!real)
+        real = (int (*)(void *, unsigned short, int *, int *, int *, int *, int *))dlsym(RTLD_NEXT,
+                                                                                         "EwFntGetGlyphMetrics");
 
     /* Layout stays exactly DJI's: our advance is the stock advance, and our ink is centred in the
      * stock ink box horizontally. Only the shapes change. Without this the text gets wider than
@@ -167,8 +174,7 @@ __attribute__((visibility("default"))) int EwFntIsGlyphAvailable(void *handle, u
     return real ? real(handle, code) : 0;
 }
 
-__attribute__((visibility("default"))) int EwFntLoadGlyph(void *handle, unsigned short code,
-                                                          void *memory) {
+__attribute__((visibility("default"))) int EwFntLoadGlyph(void *handle, unsigned short code, void *memory) {
     static int (*real)(void *, unsigned short, void *);
     if (!real) real = (int (*)(void *, unsigned short, void *))dlsym(RTLD_NEXT, "EwFntLoadGlyph");
     int face = face_of_handle(handle);
@@ -186,8 +192,7 @@ __attribute__((visibility("default"))) int EwFntLoadGlyph(void *handle, unsigned
                         for (int x = 0; x < g.w; x++) dst[(long)x * m->pitch1x] = src[(long)y * g.w + x];
                     }
                 }
-                if (!(++g_served & 511))
-                    TG_LOG(H, TG_INFO, "glyphs served=%u, fell back=%u", g_served, g_fell_back);
+                if (!(++g_served & 511)) TG_LOG(H, TG_INFO, "glyphs served=%u, fell back=%u", g_served, g_fell_back);
                 return 1;
             }
         }
@@ -214,8 +219,10 @@ int goggles_font_init(const tg_host *host) {
         TG_LOG(H, TG_WARN, "no %s folder; DJI's OSD text faces stay", uploaded ? "data" : "files");
         return 0;
     }
-    if (uploaded) snprintf(path, sizeof path, "%s/osd_fonts.ofa", dir);
-    else snprintf(path, sizeof path, "%s/assets/goggles-%s.ofa", dir, v);
+    if (uploaded)
+        snprintf(path, sizeof path, "%s/osd_fonts.ofa", dir);
+    else
+        snprintf(path, sizeof path, "%s/assets/goggles-%s.ofa", dir, v);
     if (load_file(path) != 0) {
         TG_LOG(H, TG_WARN, "%s: not a usable atlas; DJI's OSD text faces stay", path);
         return 0;

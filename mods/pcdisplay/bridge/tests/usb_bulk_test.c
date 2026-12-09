@@ -39,14 +39,14 @@ int main(void) {
     assert(bulk_ready());
 
     /* the "host" ends, opened first so that the bridge's opens don't block */
-    int host_out = open(EP_OUT, O_RDWR | O_NONBLOCK);     /* host to goggles: we write */
-    int host_in = open(EP_IN, O_RDWR | O_NONBLOCK);       /* goggles to host: we read */
+    int host_out = open(EP_OUT, O_RDWR | O_NONBLOCK); /* host to goggles: we write */
+    int host_in = open(EP_IN, O_RDWR | O_NONBLOCK);   /* goggles to host: we read */
     assert(host_out >= 0 && host_in >= 0);
 
-    for (int round = 0; round < 3; round++) {             /* a session, then the interface again */
+    for (int round = 0; round < 3; round++) { /* a session, then the interface again */
         int fd = bulk_open();
         assert(fd >= 0);
-        assert(bulk_open() == fd);                        /* idempotent while open */
+        assert(bulk_open() == fd); /* idempotent while open */
 
         uint8_t rec[300];
         for (size_t i = 0; i < sizeof rec; i++) rec[i] = (uint8_t)(i + round);
@@ -60,16 +60,16 @@ int main(void) {
         read_exact(host_in, got, sizeof got);
         assert(!memcmp(rec, got, sizeof rec));
 
-        if (round == 1) {                                 /* the endpoint breaks: the session ends */
+        if (round == 1) { /* the endpoint breaks: the session ends */
             shutdown(g_pump_fd, SHUT_RDWR);
             struct pollfd pf = { .fd = fd, .events = POLLIN };
             assert(poll(&pf, 1, 3000) == 1);
             char c;
-            assert(recv(fd, &c, 1, 0) == 0);              /* EOF, not a hang */
+            assert(recv(fd, &c, 1, 0) == 0); /* EOF, not a hang */
         }
-        bulk_close();                                     /* joins the pumps blocked in the endpoints */
+        bulk_close(); /* joins the pumps blocked in the endpoints */
     }
-    bulk_close();                                         /* closing twice is fine */
+    bulk_close(); /* closing twice is fine */
     system("rm -rf " TG_USB_FFS_DIR);
     puts("usb bulk pump ok");
     return 0;

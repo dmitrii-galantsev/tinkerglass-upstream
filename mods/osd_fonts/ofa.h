@@ -31,14 +31,13 @@ typedef struct {
 
 typedef struct {
     unsigned short ascent, descent, count;
-    const unsigned char *rec;       /* count records */
-    const unsigned char *blob;      /* coverage, glyph offsets are relative to it */
+    const unsigned char *rec;  /* count records */
+    const unsigned char *blob; /* coverage, glyph offsets are relative to it */
 } ofa_face;
 
 static unsigned short ofa_rd16(const unsigned char *p) { return (unsigned short)(p[0] | (p[1] << 8)); }
 static unsigned int ofa_rd32(const unsigned char *p) {
-    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) |
-           ((unsigned int)p[3] << 24);
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
 }
 
 static void ofa_record(const unsigned char *r, ofa_glyph *g) {
@@ -87,7 +86,10 @@ static int ofa_find(const ofa_face *f, unsigned short code, ofa_glyph *g) {
             ofa_record(f->rec + OFA_RECORD * mid, g);
             return 1;
         }
-        if (c < code) lo = mid + 1; else hi = mid;
+        if (c < code)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
     return 0;
 }

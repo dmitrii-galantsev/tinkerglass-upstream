@@ -64,7 +64,12 @@ static pid_t spawn(const char *path, const char *argv0, const char *arg) {
     unsetenv("LD_PRELOAD");
     /* never on tgd's stdout: that is the JSON channel of a foreground `tgd start` */
     int nul = open("/dev/null", O_RDWR);
-    if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
+    if (nul >= 0) {
+        dup2(nul, 0);
+        dup2(nul, 1);
+        dup2(nul, 2);
+        if (nul > 2) close(nul);
+    }
     execl(path, argv0, arg && *arg ? arg : (char *)NULL, (char *)NULL);
     _exit(127);
 }
@@ -77,14 +82,17 @@ static void core_poll(tgd_core *c) {
         if (waitpid(c->pid, &st, WNOHANG) != c->pid) return;
         long ran = (long)(now - c->started);
         char why[64];
-        if (WIFSIGNALED(st)) snprintf(why, sizeof why, "killed by signal %d", WTERMSIG(st));
-        else snprintf(why, sizeof why, "exited with %d", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+        if (WIFSIGNALED(st))
+            snprintf(why, sizeof why, "killed by signal %d", WTERMSIG(st));
+        else
+            snprintf(why, sizeof why, "exited with %d", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
         /* one that ran a while starts over at the short delay; one that keeps dying waits
          * longer each time, up to TG_LIMIT_HUB_RESTART_MAX_MS */
         if (ran >= TG_LIMIT_HUB_RESTART_MAX_MS) c->backoff_ms = RESTART_MIN_MS;
         c->next = now + c->backoff_ms;
         tgc_log('W', "tgd", "%s %s after %ld ms; restarting in %ld ms", c->name, why, ran, c->backoff_ms);
-        c->backoff_ms = c->backoff_ms * 2 > TG_LIMIT_HUB_RESTART_MAX_MS ? TG_LIMIT_HUB_RESTART_MAX_MS : c->backoff_ms * 2;
+        c->backoff_ms =
+            c->backoff_ms * 2 > TG_LIMIT_HUB_RESTART_MAX_MS ? TG_LIMIT_HUB_RESTART_MAX_MS : c->backoff_ms * 2;
         c->pid = 0;
         return;
     }
@@ -102,7 +110,7 @@ static void core_poll(tgd_core *c) {
 
 static void core_term(tgd_core *c) {
     if (!c->enabled && !c->pid) return;
-    c->enabled = 0;                            /* no restarts from here on */
+    c->enabled = 0; /* no restarts from here on */
     if (c->pid > 0) {
         kill(c->pid, SIGTERM);
         c->term_at = tgc_mono_ms();
@@ -137,8 +145,7 @@ static void core_finish(tgd_core *c) {
     tgc_log('W', "tgd", "the hub left the MCU attitude stream marked on: running its stopper");
     pid_t s = spawn(c->path, c->argv0, "-Z");
     if (s < 0) return;
-    if (reap_by(s, tgc_mono_ms() + TG_LIMIT_HUB_STOPPER_MS))
-        tgc_log('E', "tgd", "hub stopper hung, killed");
+    if (reap_by(s, tgc_mono_ms() + TG_LIMIT_HUB_STOPPER_MS)) tgc_log('E', "tgd", "hub stopper hung, killed");
 }
 
 void cores_poll(tgd_cores *s) {

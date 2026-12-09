@@ -11,7 +11,7 @@
 #include "../keyfilter.h"
 
 int main(void) {
-    static const unsigned codes[] = { 158, 28, 108, 103, 106, 105 };   /* the contract's buttons */
+    static const unsigned codes[] = { 158, 28, 108, 103, 106, 105 }; /* the contract's buttons */
     kf_state s;
     memset(&s, 0, sizeof s);
     struct input_event ev[64];
@@ -31,7 +31,10 @@ int main(void) {
             ndrop = 0;
             char *p = line + 5;
             int used;
-            while (ndrop < 6 && sscanf(p, "%u%n", &code, &used) == 1) { drop[ndrop++] = code; p += used; }
+            while (ndrop < 6 && sscanf(p, "%u%n", &code, &used) == 1) {
+                drop[ndrop++] = code;
+                p += used;
+            }
             continue;
         }
         if (sscanf(line, "ev %u %u %d", &type, &code, &value) == 3 && n < 64) {

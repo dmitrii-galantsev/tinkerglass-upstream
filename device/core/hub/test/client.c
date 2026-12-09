@@ -18,7 +18,10 @@
 static int open_or_die(const char *name) {
     tg_hub_welcome w;
     int st, fd = tg_hub_open(name, &w, &st);
-    if (fd < 0) { printf("open %d %s\n", st, tg_hub_strerror(st)); exit(2); }
+    if (fd < 0) {
+        printf("open %d %s\n", st, tg_hub_strerror(st));
+        exit(2);
+    }
     printf("welcome pid=%u topics=%u\n", w.hub_pid, w.topics);
     return fd;
 }
@@ -32,10 +35,17 @@ static int read_samples(int fd, int n, int timeout_ms) {
     while (got < n) {
         r = tg_hub_recv(fd, &m, timeout_ms);
         if (r <= 0) break;
-        if (m.hdr.type == TG_HUB_EVENT) { printf("event %d\n", m.hdr.status); events++; continue; }
+        if (m.hdr.type == TG_HUB_EVENT) {
+            printf("event %d\n", m.hdr.status);
+            events++;
+            continue;
+        }
         if (m.hdr.type != TG_HUB_SAMPLE || m.hdr.topic != TG_HUB_TOPIC_IMU) continue;
         float qn = m.u.imu.w * m.u.imu.w + m.u.imu.x * m.u.imu.x + m.u.imu.y * m.u.imu.y + m.u.imu.z * m.u.imu.z;
-        if (qn < 0.9f || qn > 1.1f || m.u.imu.rate_hz != 100) { printf("bad sample\n"); exit(3); }
+        if (qn < 0.9f || qn > 1.1f || m.u.imu.rate_hz != 100) {
+            printf("bad sample\n");
+            exit(3);
+        }
         if (got && m.hdr.seq != last + 1) gaps += m.hdr.seq - last - 1;
         if (!got) first = m.hdr.seq;
         last = m.hdr.seq;
@@ -79,7 +89,10 @@ int main(int argc, char **argv) {
         tg_hub_socket_path(path, sizeof path);
         memcpy(a.sun_path, path, strlen(path) + 1);
         int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
-        if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { printf("connect failed\n"); return 2; }
+        if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+            printf("connect failed\n");
+            return 2;
+        }
         tg_hub_msg m;
         memset(&m, 0, sizeof m);
         m.hdr.magic = TG_HUB_MAGIC;
@@ -89,7 +102,10 @@ int main(int argc, char **argv) {
         snprintf(m.u.hello.name, sizeof m.u.hello.name, "%s", name);
         send(fd, &m, sizeof(tg_hub_hdr) + sizeof(tg_hub_hello), MSG_NOSIGNAL);
         int r = tg_hub_recv(fd, &m, 2000);
-        if (r <= 0) { printf("no reply\n"); return 0; }
+        if (r <= 0) {
+            printf("no reply\n");
+            return 0;
+        }
         printf("reply type=0x%02x status=%d version=%u seq=%u\n", m.hdr.type, m.hdr.status, m.hdr.version, m.hdr.seq);
         r = tg_hub_recv(fd, &m, 2000);
         printf("then %s\n", r < 0 ? "closed" : r == 0 ? "open" : "more");
@@ -101,7 +117,10 @@ int main(int argc, char **argv) {
         tg_hub_socket_path(path, sizeof path);
         memcpy(a.sun_path, path, strlen(path) + 1);
         int fd = socket(AF_UNIX, SOCK_SEQPACKET, 0);
-        if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) { printf("connect failed\n"); return 2; }
+        if (connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+            printf("connect failed\n");
+            return 2;
+        }
         send(fd, "hello", 5, MSG_NOSIGNAL);
         tg_hub_msg m;
         int r = tg_hub_recv(fd, &m, 2000);

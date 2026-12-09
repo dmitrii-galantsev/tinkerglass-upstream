@@ -58,9 +58,15 @@ int tgd_current_dir(char *out, int n) {
     ssize_t r = readlink(cur, target, sizeof target);
     if (r < 0) return errno == ENOENT ? 0 : -1;
     /* swap_current writes a bare version dir name; anything else is not ours to interpret */
-    if ((size_t)r == sizeof target || r >= n) { errno = ENAMETOOLONG; return -1; }
+    if ((size_t)r == sizeof target || r >= n) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
     target[r] = 0;
-    if (target[0] != 'v' || !tgc_valid_token(target, (size_t)n - 1)) { errno = EINVAL; return -1; }
+    if (target[0] != 'v' || !tgc_valid_token(target, (size_t)n - 1)) {
+        errno = EINVAL;
+        return -1;
+    }
     memcpy(out, target, (size_t)r + 1);
     return 0;
 }
@@ -104,7 +110,7 @@ int tgd_session_stop(int timeout_ms) {
 
 static int battery_read(int *soc, int *charging, int *temp_c10) {
     char path[TGC_PATH_MAX];
-    P(path, TG_PATH_BLACKBOX_LOG);          /* tgc_path: the host tests' root */
+    P(path, TG_PATH_BLACKBOX_LOG); /* tgc_path: the host tests' root */
     FILE *f = fopen(path, "re");
     if (!f) return 0;
     char *buf = NULL;
@@ -137,7 +143,10 @@ static int battery_read(int *soc, int *charging, int *temp_c10) {
 
 static void print_battery(void) {
     int soc = 0, charging = 0, t = 0;
-    if (!battery_read(&soc, &charging, &t)) { fputs(",\"battery\":null", stdout); return; }
+    if (!battery_read(&soc, &charging, &t)) {
+        fputs(",\"battery\":null", stdout);
+        return;
+    }
     printf(",\"battery\":{\"soc\":%d,\"charging\":%s,\"temp_c10\":%d}", soc, charging ? "true" : "false", t);
 }
 
@@ -152,7 +161,10 @@ static void kv_str(const char *k, const char *v, int *first) {
 static void read_trim(const char *dir, const char *name, char *out, size_t n) {
     char p[TGC_PATH_MAX];
     PJ(p, dir, name);
-    if (tgc_read(p, out, n) < 0) { out[0] = 0; return; }
+    if (tgc_read(p, out, n) < 0) {
+        out[0] = 0;
+        return;
+    }
     size_t l = strlen(out);
     while (l && (out[l - 1] == '\n' || out[l - 1] == ' ')) out[--l] = 0;
 }
@@ -218,7 +230,8 @@ static int cmd_status(void) {
     printf(",\"disabled\":%s", tgc_exists(p) ? "true" : "false");
     PJ(p, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     printf(",\"attempts\":%ld,\"attempts_max\":%d", tgc_read_long(p, 0), TG_LIMIT_BOOT_ATTEMPTS_MAX);
-    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", usb_mode_enabled() ? "true" : "false", usb_mode_active() ? "true" : "false");
+    printf(",\"usb\":{\"enabled\":%s,\"active\":%s}", usb_mode_enabled() ? "true" : "false",
+           usb_mode_active() ? "true" : "false");
 
     char b_now[300], b_inst[300];
     tgd_build_id(b_now, sizeof b_now);
@@ -272,7 +285,8 @@ static int cmd_log(int lines) {
     /* a power cut during a write leaves NUL bytes in the file (ext4 fills the gap with
      * zeros); drop them so the rest of the log still prints */
     size_t k = 0;
-    for (size_t i = 0; i < len; i++) if (buf[i]) buf[k++] = buf[i];
+    for (size_t i = 0; i < len; i++)
+        if (buf[i]) buf[k++] = buf[i];
     len = k;
     buf[len] = 0;
     size_t start = len;
@@ -290,7 +304,10 @@ static int cmd_log(int lines) {
 
 /* ---- small state commands ------------------------------------------------- */
 
-static int ok(void) { fputs("{\"ok\":true}\n", stdout); return 0; }
+static int ok(void) {
+    fputs("{\"ok\":true}\n", stdout);
+    return 0;
+}
 
 /* ---- settings: the same writer as the settings app and core.link (tgc_cfg_*) --------------- */
 
@@ -311,7 +328,8 @@ static void print_config(const char *mod) {
 
 /* tgd config get <mod> | set <mod> key=value ... */
 static int cmd_config(int argc, char **argv) {
-    if (argc < 4 || !tgc_valid_token(argv[3], 63)) return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
+    if (argc < 4 || !tgc_valid_token(argv[3], 63))
+        return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
     const char *mod = argv[3];
     int reload = 0;
     if (!strcmp(argv[2], "set")) {
@@ -329,8 +347,10 @@ static int cmd_config(int argc, char **argv) {
         }
         char bad[TGC_CFG_KEY];
         if (tgc_cfg_set(mod, n, keys, vals, &reload, bad, sizeof bad) < 0)
-            return bad[0] ? tgd_fail("%s has no setting \"%s\"", mod, bad) : tgd_fail("cannot save the settings of %s: %s", mod, strerror(errno));
-        tgc_log('I', "tgd", "settings of %s changed (%d key%s)%s", mod, n, n == 1 ? "" : "s", reload ? ", reload needed" : "");
+            return bad[0] ? tgd_fail("%s has no setting \"%s\"", mod, bad)
+                          : tgd_fail("cannot save the settings of %s: %s", mod, strerror(errno));
+        tgc_log('I', "tgd", "settings of %s changed (%d key%s)%s", mod, n, n == 1 ? "" : "s",
+                reload ? ", reload needed" : "");
     } else if (strcmp(argv[2], "get")) {
         return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
     }
@@ -349,20 +369,33 @@ int tgd_arm(int on, char *err, size_t n) {
         int marker_error = unlink(p) < 0 && errno != ENOENT ? errno : 0;
         int cache_error = boot_trigger_remove() < 0;
         if (marker_error) {
-            snprintf(err, n, "cannot remove armed marker: %s%s", strerror(marker_error), cache_error ? "; /cache could not be cleaned" : "");
+            snprintf(err, n, "cannot remove armed marker: %s%s", strerror(marker_error),
+                     cache_error ? "; /cache could not be cleaned" : "");
             return -1;
         }
-        if (cache_error) { snprintf(err, n, "boot start disarmed, but /cache could not be cleaned"); return -1; }
+        if (cache_error) {
+            snprintf(err, n, "boot start disarmed, but /cache could not be cleaned");
+            return -1;
+        }
         tgc_log('I', "tgd", "boot start disarmed");
         return 0;
     }
-    if (tgd_is_ram()) { snprintf(err, n, "boot start needs a real install, not a RAM one"); return -1; }
+    if (tgd_is_ram()) {
+        snprintf(err, n, "boot start needs a real install, not a RAM one");
+        return -1;
+    }
     char rc[TGC_PATH_MAX];
     P(rc, TG_PATH_BOOT_RC);
-    if (!tgc_exists(rc)) { snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC); return -1; }
+    if (!tgc_exists(rc)) {
+        snprintf(err, n, "boot start is not installed (%s is missing): reinstall", TG_PATH_BOOT_RC);
+        return -1;
+    }
     char d[TGC_PATH_MAX];
     PJ(d, TG_PATH_STATE, TG_FILE_DISABLED);
-    if (tgc_exists(d)) { snprintf(err, n, "the kill switch is on (tgd safe off first)"); return -1; }
+    if (tgc_exists(d)) {
+        snprintf(err, n, "the kill switch is on (tgd safe off first)");
+        return -1;
+    }
     char a[TGC_PATH_MAX];
     PJ(a, TG_PATH_STATE, TG_FILE_ATTEMPTS);
     if (tgc_write_long(a, 0) < 0 || tgc_write_str(p, "armed\n") < 0) {
@@ -376,8 +409,10 @@ int tgd_arm(int on, char *err, size_t n) {
             return -1;
         }
         if (planted == BOOT_TRIGGER_FOREIGN)
-            snprintf(err, n, "DJI has a saved command pending in %s for the next boot; not armed "
-                             "(power-cycle once, then arm again)", TG_PATH_CACHE_DIR);
+            snprintf(err, n,
+                     "DJI has a saved command pending in %s for the next boot; not armed "
+                     "(power-cycle once, then arm again)",
+                     TG_PATH_CACHE_DIR);
         else
             snprintf(err, n, "armed, but the boot trigger could not be planted (see the log); not armed");
         return -1;
@@ -417,9 +452,7 @@ int tgd_stop_to_stock(void) {
     return 0;
 }
 
-static int cmd_stop(void) {
-    return tgd_stop_to_stock() < 0 ? tgd_fail("session did not stop") : ok();
-}
+static int cmd_stop(void) { return tgd_stop_to_stock() < 0 ? tgd_fail("session did not stop") : ok(); }
 
 /* ---- power: the session reboots or powers off, a shell may not ----------------------------- */
 
@@ -445,11 +478,15 @@ int tgd_power_off(void) {
     return 0;
 #else
     void *lib = dlopen("libsysmode_util.so", RTLD_NOW);
-    if (!lib) { tgc_log('E', "tgd", "power off: %s", dlerror()); return -1; }
+    if (!lib) {
+        tgc_log('E', "tgd", "power off: %s", dlerror());
+        return -1;
+    }
     int (*create)(void **, unsigned) = (int (*)(void **, unsigned))dlsym(lib, "sysmode_create_lpc_client_handle");
-    int (*set_level)(void *, unsigned, int) = (int (*)(void *, unsigned, int))dlsym(lib, "sysmode_set_system_power_level");
+    int (*set_level)(void *, unsigned, int) =
+        (int (*)(void *, unsigned, int))dlsym(lib, "sysmode_set_system_power_level");
     void *h = NULL;
-    int rc = create && set_level ? create(&h, 0xff) : -1;   /* 0xff: the id DJI's sysmode_client uses */
+    int rc = create && set_level ? create(&h, 0xff) : -1; /* 0xff: the id DJI's sysmode_client uses */
     if (!rc) rc = set_level(h, 6, 30000);
     if (rc) tgc_log('E', "tgd", "power off: SysMode refused: %d", rc);
     return rc;
@@ -470,7 +507,8 @@ static int cmd_power(const char *what) {
 
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
-          "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
+          "           finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall "
+          "[--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
           "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
@@ -505,10 +543,14 @@ static int leave_vendor_image(char **argv) {
 int main(int argc, char **argv) {
     /* Same modes whoever starts us: the ADB shell has umask 000, init 077. */
     umask(022);
-    if (argc < 2) { usage(); return 2; }
+    if (argc < 2) {
+        usage();
+        return 2;
+    }
     const char *c = argv[1];
     int has = 0;
-    for (int i = 2; i < argc; i++) has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : 0;
+    for (int i = 2; i < argc; i++)
+        has |= !strcmp(argv[i], "--detach") ? 1 : !strcmp(argv[i], "--purge") ? 4 : !strcmp(argv[i], "--ram") ? 8 : 0;
 
     if (!strcmp(c, "boot")) return cmd_session(1, 0);
     if (!strcmp(c, "start")) return cmd_session(0, has & 1);
@@ -520,7 +562,10 @@ int main(int argc, char **argv) {
         return cmd_log(n > 0 ? n : 200);
     }
     if (!strcmp(c, "commit")) {
-        if (argc < 3) { usage(); return 2; }
+        if (argc < 3) {
+            usage();
+            return 2;
+        }
         return cmd_commit(argv[2], has & 8);
     }
     if (!strcmp(c, "finalize") && argc == 2) return cmd_finalize(NULL, NULL, -1);
@@ -548,7 +593,10 @@ int main(int argc, char **argv) {
         tgc_log('I', "journal", "%s", msg);
         return ok();
     }
-    if (!strcmp(c, "version")) { printf("{\"ok\":true,\"tgd\":\"%s\",\"sdk\":\"%s\"}\n", TG_BUILD_VERSION, TG_SDK_VERSION); return 0; }
+    if (!strcmp(c, "version")) {
+        printf("{\"ok\":true,\"tgd\":\"%s\",\"sdk\":\"%s\"}\n", TG_BUILD_VERSION, TG_SDK_VERSION);
+        return 0;
+    }
     usage();
     return 2;
 }

@@ -14,32 +14,66 @@ void vlog(const char *fmt, ...) { (void)fmt; }
 uint64_t now_us(void) { return 1; }
 int hwdec_hal_init(void) { return 0; }
 static int dev_open(const char *name, void *cfg, void **out) {
-    (void)name; (void)cfg; *out = (void *)1; return 0;
+    (void)name;
+    (void)cfg;
+    *out = (void *)1;
+    return 0;
 }
-static int dev_close(void *dev) { (void)dev; device_closes++; return 0; }
+static int dev_close(void *dev) {
+    (void)dev;
+    device_closes++;
+    return 0;
+}
 static int display_open(void *dev, void **out, uint8_t vop) {
-    (void)dev; assert(vop == 0); *out = (void *)2; return 0;
+    (void)dev;
+    assert(vop == 0);
+    *out = (void *)2;
+    return 0;
 }
 static int display_close(void *dev, void **out) {
-    (void)dev; *out = NULL; display_closes++; return 0;
+    (void)dev;
+    *out = NULL;
+    display_closes++;
+    return 0;
 }
 static int acquire(void *disp, uint8_t mode, int8_t *plane) {
-    (void)disp; assert(mode == 6 && *plane == 6); return fail_acquire ? -1 : 0;
+    (void)disp;
+    assert(mode == 6 && *plane == 6);
+    return fail_acquire ? -1 : 0;
 }
 static int release(void *disp, int8_t plane) {
-    (void)disp; assert(plane == 6); releases++; return 0;
+    (void)disp;
+    assert(plane == 6);
+    releases++;
+    return 0;
 }
 static int register_cb(void *disp, int8_t plane, pop_cb_t cb, void *user) {
-    (void)disp; (void)user; assert(plane == 6 && cb); return fail_callback ? -1 : 0;
+    (void)disp;
+    (void)user;
+    assert(plane == 6 && cb);
+    return fail_callback ? -1 : 0;
 }
 static int push(void *disp, int8_t plane, void *fb) {
-    (void)disp; (void)plane; (void)fb; return 0;
+    (void)disp;
+    (void)plane;
+    (void)fb;
+    return 0;
 }
 static int blending(void *disp, int8_t plane, void *cfg) {
-    (void)disp; assert(plane == 6); memcpy(&blend, cfg, sizeof(blend)); return fail_move ? -1 : 0;
+    (void)disp;
+    assert(plane == 6);
+    memcpy(&blend, cfg, sizeof(blend));
+    return fail_move ? -1 : 0;
 }
-static void released(void *user, void *fb) { (void)user; (void)fb; }
-void *fake_dlopen(const char *name, int flags) { (void)name; (void)flags; return (void *)1; }
+static void released(void *user, void *fb) {
+    (void)user;
+    (void)fb;
+}
+void *fake_dlopen(const char *name, int flags) {
+    (void)name;
+    (void)flags;
+    return (void *)1;
+}
 void *fake_dlsym(void *handle, const char *name) {
     (void)handle;
     if (!strcmp(name, "duss_hal_device_open")) return (void *)dev_open;
@@ -58,7 +92,8 @@ int main(void) {
     fail_acquire = 1;
     assert(!dispout_open_pane(640, 480, 100, 50, 0, 255, released, NULL));
     assert(releases == 0 && display_closes == 1 && device_closes == 1);
-    fail_acquire = 0; fail_callback = 1;
+    fail_acquire = 0;
+    fail_callback = 1;
     assert(!dispout_open_pane(640, 480, 100, 50, 0, 255, released, NULL));
     assert(releases == 1 && display_closes == 2 && device_closes == 2);
     fail_callback = 0;

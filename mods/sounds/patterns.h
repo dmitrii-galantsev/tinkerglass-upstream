@@ -36,7 +36,7 @@
 
 typedef struct {
     unsigned short hz;
-    unsigned char duty;      /* percent; 0 = rest */
+    unsigned char duty; /* percent; 0 = rest */
     unsigned char ms;
 } snd_note;
 
@@ -48,7 +48,7 @@ typedef struct {
 enum snd_kind { SND_MOVE, SND_SELECT, SND_BACK, SND_DONE, SND_KINDS };
 
 typedef struct {
-    const char *name;        /* as in mod.json's options */
+    const char *name; /* as in mod.json's options */
     snd_pattern p[SND_KINDS];
 } snd_set;
 
@@ -68,8 +68,12 @@ static const snd_note chime_done[] = { { 2637, 8, 30 }, { 3136, 8, 30 }, { 3951,
 
 /* Bubble: a quick glide, up to go in, down to go back. */
 static const snd_note bubble_move[] = { { 2400, 6, 8 }, { 2900, 6, 8 }, { 3400, 5, 8 } };
-static const snd_note bubble_select[] = { { 1900, 8, 9 }, { 2250, 8, 9 }, { 2650, 8, 9 }, { 3100, 8, 9 }, { 3600, 7, 9 } };
-static const snd_note bubble_back[] = { { 3600, 7, 9 }, { 3100, 8, 9 }, { 2650, 8, 9 }, { 2250, 8, 9 }, { 1900, 8, 9 } };
+static const snd_note bubble_select[] = {
+    { 1900, 8, 9 }, { 2250, 8, 9 }, { 2650, 8, 9 }, { 3100, 8, 9 }, { 3600, 7, 9 }
+};
+static const snd_note bubble_back[] = {
+    { 3600, 7, 9 }, { 3100, 8, 9 }, { 2650, 8, 9 }, { 2250, 8, 9 }, { 1900, 8, 9 }
+};
 static const snd_note bubble_done[] = { { 1900, 8, 9 }, { 2400, 8, 9 }, { 3000, 8, 9 }, { 0, 0, 40 },
                                         { 2650, 8, 9 }, { 3300, 7, 9 }, { 4100, 6, 12 } };
 
@@ -100,12 +104,13 @@ static const snd_set SND_SETS[] = {
  * back, B_DIDI for connected. Played by us only when the volume is not 100 %. */
 static const snd_note stock_click[] = { { 2730, 8, 50 } };
 static const snd_note stock_done[] = { { 2730, 8, 50 }, { 0, 0, 30 }, { 2730, 8, 50 } };
-static const snd_set SND_STOCK = { "Original", { SND_P(stock_click), SND_P(stock_click), SND_P(stock_click), SND_P(stock_done) } };
+static const snd_set SND_STOCK = { "Original",
+                                   { SND_P(stock_click), SND_P(stock_click), SND_P(stock_click), SND_P(stock_done) } };
 
 /* Volume in percent of the designed loudness. */
 #define SND_VOL_MIN 10
 #define SND_VOL_MAX 200
-#define SND_VOL_DEFAULT 50      /* the shipped default (mod.json) */
+#define SND_VOL_DEFAULT 50 /* the shipped default (mod.json) */
 #define SND_CHOICE_DEFAULT "Wood"
 
 /* The duty that sounds `volume` % as loud as `duty`. A piezo's sound follows
@@ -141,7 +146,10 @@ static inline int snd_choice(const char *name) {
 }
 
 /* The UI's WAV names (/system/etc/audio) that a set replaces. */
-static const struct { const char *wav; int kind; } SND_WAVS[] = {
+static const struct {
+    const char *wav;
+    int kind;
+} SND_WAVS[] = {
     { "15-MoveFocus.wav", SND_MOVE },
     { "3-Selector.wav", SND_MOVE },
     { "5-SwitchSelectedBox.wav", SND_MOVE },

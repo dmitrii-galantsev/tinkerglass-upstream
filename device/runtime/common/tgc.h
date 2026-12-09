@@ -23,11 +23,11 @@ char *tgc_path(char *out, size_t n, const char *abs);
 /* tgc_path of "<dir>/<name>" */
 char *tgc_join(char *out, size_t n, const char *dir, const char *name);
 
-int tgc_exists(const char *path);          /* real path */
+int tgc_exists(const char *path); /* real path */
 int tgc_is_dir(const char *path);
-long tgc_read(const char *path, char *buf, size_t n);   /* NUL-terminated; -1 on error */
+long tgc_read(const char *path, char *buf, size_t n); /* NUL-terminated; -1 on error */
 int tgc_write_atomic(const char *path, const void *data, size_t len, mode_t mode);
-int tgc_write_str(const char *path, const char *s);     /* atomic, 0644 */
+int tgc_write_str(const char *path, const char *s); /* atomic, 0644 */
 long tgc_read_long(const char *path, long dflt);
 int tgc_write_long(const char *path, long v);
 int tgc_mkdirs(const char *path, mode_t mode);
@@ -43,32 +43,36 @@ int tgc_session_running(void);
  * app. 0 when asked; -1 with ESRCH when no session runs (only it may set sys.powerctl). */
 int tgc_power_request(int off);
 
-int64_t tgc_now_ms(void);        /* wall clock */
-int64_t tgc_mono_ms(void);       /* monotonic, includes suspend */
+int64_t tgc_now_ms(void);  /* wall clock */
+int64_t tgc_mono_ms(void); /* monotonic, includes suspend */
 void tgc_sleep_ms(int ms);
 void tgc_iso_time(char *out, size_t n, int64_t ms);
 
 /* Ring log: one line per call, rotated to .1 at TG_LIMIT_LOG_BYTES. Safe to
  * call from several processes (O_APPEND, single write per line). */
-void tgc_log(char level, const char *comp, const char *fmt, ...)
-    __attribute__((format(printf, 3, 4)));
+void tgc_log(char level, const char *comp, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 void tgc_vlog(char level, const char *comp, const char *fmt, va_list ap);
 /* Also echo log lines to stderr (tgd commands run from a shell). */
 void tgc_log_echo(int on);
 
 /* SHA-256 */
-typedef struct { uint32_t s[8]; uint64_t n; uint8_t b[64]; size_t bl; } tgc_sha256;
+typedef struct {
+    uint32_t s[8];
+    uint64_t n;
+    uint8_t b[64];
+    size_t bl;
+} tgc_sha256;
 void tgc_sha256_init(tgc_sha256 *c);
 void tgc_sha256_update(tgc_sha256 *c, const void *data, size_t len);
 void tgc_sha256_final(tgc_sha256 *c, uint8_t out[32]);
 int tgc_sha256_file(const char *path, char hex[65], long long *size);
 
 /* JSON output helpers (stdout) */
-void tgc_json_str(FILE *f, const char *s);   /* quoted, escaped; NULL → null */
+void tgc_json_str(FILE *f, const char *s); /* quoted, escaped; NULL → null */
 
 /* Validation */
-int tgc_valid_relpath(const char *p);        /* [A-Za-z0-9._/-], no .., no leading / */
-int tgc_valid_token(const char *s, size_t max);  /* [A-Za-z0-9._+-] */
+int tgc_valid_relpath(const char *p);           /* [A-Za-z0-9._/-], no .., no leading / */
+int tgc_valid_token(const char *s, size_t max); /* [A-Za-z0-9._+-] */
 
 /* ---- mod settings -------------------------------------------------------------------------
  * One implementation for every reader and writer: the loader's cfg_get, the settings app,
@@ -80,11 +84,11 @@ int tgc_valid_token(const char *s, size_t max);  /* [A-Za-z0-9._+-] */
 #define TGC_CFG_KEY 40
 #define TGC_CFG_VALUE 96
 typedef struct {
-    char type[8];                        /* bool, int, enum, string */
+    char type[8]; /* bool, int, enum, string */
     char key[TGC_CFG_KEY];
     char def[TGC_CFG_VALUE];
     char label[64];
-    char opts[512];                      /* enum: "a|b|c"; int: "min|max|step[|unit]" */
+    char opts[512]; /* enum: "a|b|c"; int: "min|max|step[|unit]" */
     int live;
 } tgc_cfg_field;
 
@@ -101,8 +105,8 @@ int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n);
 /* Store some keys of one mod: checked, other lines kept, atomic, under a lock. A key that is not
  * in the schema is refused (bad names it, errno ENOENT). *reload: a changed key is not live.
  * 0, or -1 with errno. */
-int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
-                int *reload, char *bad, size_t badn);
+int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values, int *reload, char *bad,
+                size_t badn);
 /* The ids of the mods with settings, '\n'-separated; how many. */
 int tgc_cfg_mods(char *out, size_t n);
 /* A mod's name as the schema has it (its mod.json name); 1 found, 0 not. */

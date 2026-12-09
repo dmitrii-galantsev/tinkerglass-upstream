@@ -26,7 +26,7 @@ typedef struct {
 
 struct tg_ui {
     char app[32];
-    uint32_t *px;                    /* canvas */
+    uint32_t *px; /* canvas */
     ui_font font[TG_FONT_COUNT];
     /* buttons */
     int key_fd[2];
@@ -43,11 +43,11 @@ struct tg_ui {
     void *desc[UI_FRAMES];
     uint8_t *va[UI_FRAMES];
     int busy[UI_FRAMES];
-    uint8_t *nv12;                   /* staging (cached) before the copy to the frame */
+    uint8_t *nv12; /* staging (cached) before the copy to the frame */
     pthread_mutex_t mu;
     uint32_t pushed;
-    int dump_n;                      /* host builds */
-    int row_box[4];                  /* the selected row of the last tg_ui_pane */
+    int dump_n;     /* host builds */
+    int row_box[4]; /* the selected row of the last tg_ui_pane */
     int row_box_ok;
 };
 

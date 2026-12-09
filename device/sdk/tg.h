@@ -25,16 +25,16 @@ extern "C" {
 #endif
 
 /* Declare the mod: id and SDK version, read by the loader with dlsym. */
-#define TG_MOD(id_) \
-    __attribute__((visibility("default"))) const char tg_mod_id[] = id_; \
-    __attribute__((visibility("default"))) const int tg_mod_sdk_major = TG_SDK_MAJOR; \
-    __attribute__((visibility("default"))) const int tg_mod_sdk_minor = TG_SDK_MINOR; \
+#define TG_MOD(id_)                                                                                                    \
+    __attribute__((visibility("default"))) const char tg_mod_id[] = id_;                                               \
+    __attribute__((visibility("default"))) const int tg_mod_sdk_major = TG_SDK_MAJOR;                                  \
+    __attribute__((visibility("default"))) const int tg_mod_sdk_minor = TG_SDK_MINOR;                                  \
     __attribute__((visibility("default"))) const int tg_mod_sdk_patch = TG_SDK_PATCH
 
 /* Log levels */
 #define TG_DEBUG 'D'
-#define TG_INFO  'I'
-#define TG_WARN  'W'
+#define TG_INFO 'I'
+#define TG_WARN 'W'
 #define TG_ERROR 'E'
 
 /* Path kinds for tg_host.path() */
@@ -46,12 +46,11 @@ enum tg_path_kind {
 };
 
 typedef struct tg_host {
-    const char *sdk;         /* TG_SDK_VERSION of the loader */
-    const char *mod_id;      /* this mod's id */
+    const char *sdk;    /* TG_SDK_VERSION of the loader */
+    const char *mod_id; /* this mod's id */
 
     /* Append one line to the shared ring log. Rate-limited; never blocks long. */
-    void (*log)(char level, const char *component, const char *fmt, ...)
-        __attribute__((format(printf, 3, 4)));
+    void (*log)(char level, const char *component, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
     /* Read config key of `mod` (NULL = this mod): the stored value, checked against the mod's
      * config in mod.json (an unknown choice or a bad number gives the default, numbers stay in
@@ -88,13 +87,13 @@ void tg_mod_changed(int what);
 #define TG_MENU_VERSION 1
 
 typedef struct tg_menu_item {
-    const char *id;          /* unique key */
-    const char *label;       /* first line */
-    const char *subtitle;    /* second line or NULL */
-    const char *icon_path;   /* NC01 RGBA icon file or NULL */
+    const char *id;        /* unique key */
+    const char *label;     /* first line */
+    const char *subtitle;  /* second line or NULL */
+    const char *icon_path; /* NC01 RGBA icon file or NULL */
     void (*on_select)(void *ctx);
     void *ctx;
-    int priority;            /* lower = higher up */
+    int priority; /* lower = higher up */
 } tg_menu_item;
 
 typedef struct tg_menu_api {
@@ -109,9 +108,9 @@ typedef struct tg_menu_api {
 #define TG_DISPLAY_VERSION 2
 
 typedef struct tg_display_api {
-    unsigned long (*frames)(void);   /* frames the GUI pushed since start */
-    int (*gui_plane)(void);          /* GUI plane id, -1 until the first frame */
-    int (*gui_hidden)(void);         /* 1 while an app hides the GUI (its lease at alpha 0) */
+    unsigned long (*frames)(void); /* frames the GUI pushed since start */
+    int (*gui_plane)(void);        /* GUI plane id, -1 until the first frame */
+    int (*gui_hidden)(void);       /* 1 while an app hides the GUI (its lease at alpha 0) */
     /* Version 2. Run fn(arg) once on the UI's own thread (Embedded Wizard is not thread-safe:
      * DJI's widget objects may only be touched there), soon: between two batches of the UI's
      * signals. From any thread; fn must not block. 0 = queued, -1 = queue full. */

@@ -45,7 +45,7 @@
 
 TG_MOD("core.menu");
 
-#define MAX_SLOTS TG_LIMIT_MENU_ENTRIES   /* core.settings' Apps lists as many: every entry stays launchable */
+#define MAX_SLOTS TG_LIMIT_MENU_ENTRIES /* core.settings' Apps lists as many: every entry stays launchable */
 #define MAX_ARGS 16
 
 typedef void (*reload_fn)(void *self);
@@ -53,8 +53,12 @@ typedef void (*add_item_fn)(void *self, void *itemdata);
 typedef void (*set_noi_fn)(void *, int);
 typedef void (*postreload_fn)(void *self);
 typedef void *(*new_str_fn)(const char *ascii);
-typedef struct { int x, y; } XPoint;
-typedef struct { int x1, y1, x2, y2; } XRect;
+typedef struct {
+    int x, y;
+} XPoint;
+typedef struct {
+    int x1, y1, x2, y2;
+} XRect;
 typedef void *(*create_bmp_fn)(int format, XPoint size, XPoint delay, int frames);
 typedef void *(*lock_bmp_fn)(void *bmp, int frame, XRect area, int rd, int wr);
 typedef void (*unlock_bmp_fn)(void *lock);
@@ -97,7 +101,10 @@ static void sort_slots(void) {
     for (int i = 1; i < g_nslots; i++) {
         slot_t tmp = g_slots[i];
         int j = i;
-        while (j > 0 && g_slots[j - 1].priority > tmp.priority) { g_slots[j] = g_slots[j - 1]; j--; }
+        while (j > 0 && g_slots[j - 1].priority > tmp.priority) {
+            g_slots[j] = g_slots[j - 1];
+            j--;
+        }
         g_slots[j] = tmp;
     }
 }
@@ -105,7 +112,10 @@ static void sort_slots(void) {
 static slot_t *slot_for(const char *id) {
     for (int i = 0; i < g_nslots; i++)
         if (!strcmp(g_slots[i].id, id)) return &g_slots[i];
-    if (g_nslots >= MAX_SLOTS) { TG_LOG(H, TG_WARN, "menu full, %s dropped", id); return NULL; }
+    if (g_nslots >= MAX_SLOTS) {
+        TG_LOG(H, TG_WARN, "menu full, %s dropped", id);
+        return NULL;
+    }
     slot_t *s = &g_slots[g_nslots++];
     memset(s, 0, sizeof *s);
     snprintf(s->id, sizeof s->id, "%s", id);
@@ -166,7 +176,7 @@ static int add_menu_line(char *line) {
     for (char *a = strtok_r(field[6], " ", &as); a && s->nargs < MAX_ARGS; a = strtok_r(NULL, " ", &as))
         snprintf(s->args[s->nargs++], sizeof s->args[0], "%s", a);
     const char *kind = p ? strsep(&p, "\t") : NULL;
-    s->hidden = kind && !strcmp(kind, "hidden");   /* only for launch requests */
+    s->hidden = kind && !strcmp(kind, "hidden"); /* only for launch requests */
     return 1;
 }
 
@@ -189,9 +199,7 @@ static void load_menu_file(void) {
 }
 
 /* the More menu shows core entries (mods' are in the console's Apps), none hidden */
-static int in_more_menu(const slot_t *s) {
-    return !s->hidden && (!s->run[0] || !strncmp(s->mod, "core.", 5));
-}
+static int in_more_menu(const slot_t *s) { return !s->hidden && (!s->run[0] || !strncmp(s->mod, "core.", 5)); }
 
 /* ---- launching apps ------------------------------------------------------- */
 
@@ -225,8 +233,11 @@ static void launch(const slot_t *s) {
     char *argv[MAX_ARGS + 2];
     if (!envp) return;
     for (int i = 0; i < nbase; i++) envp[i] = g_app_env[i];
-    envp[nbase] = e_mod; envp[nbase + 1] = e_run; envp[nbase + 2] = e_data;
-    envp[nbase + 3] = e_cfg; envp[nbase + 4] = e_root;
+    envp[nbase] = e_mod;
+    envp[nbase + 1] = e_run;
+    envp[nbase + 2] = e_data;
+    envp[nbase + 3] = e_cfg;
+    envp[nbase + 4] = e_root;
     argv[0] = (char *)s->run;
     for (int i = 0; i < s->nargs; i++) argv[i + 1] = (char *)s->args[i];
     argv[s->nargs + 1] = NULL;
@@ -238,12 +249,18 @@ static void launch(const slot_t *s) {
         if (fork() != 0) _exit(0);
         setsid();
         int nul = open("/dev/null", O_RDWR);
-        if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+        }
         execve(s->run, argv, envp);
         _exit(127);
     }
-    if (pid > 0) waitpid(pid, NULL, 0);
-    else TG_LOG(H, TG_ERROR, "fork failed: %s", strerror(errno));
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+    else
+        TG_LOG(H, TG_ERROR, "fork failed: %s", strerror(errno));
     free(envp);
 }
 
@@ -251,23 +268,30 @@ static void on_tap(void *obj) {
     slot_t *s = obj;
     if (!s) return;
     TG_LOG(H, TG_INFO, "tap: %s", s->id);
-    if (s->on_select) s->on_select(s->ctx);
-    else if (s->run[0]) launch(s);
+    if (s->on_select)
+        s->on_select(s->ctx);
+    else if (s->run[0])
+        launch(s);
 }
 
 /* ---- launch requests ------------------------------------------------------ */
 
-static char g_launch[300];   /* the requests' prefix: <run>/menu/launch- */
+static char g_launch[300]; /* the requests' prefix: <run>/menu/launch- */
 
 static void launch_request(char *line) {
     line[strcspn(line, "\r\n")] = 0;
     char *save = NULL, *name = strtok_r(line, " ", &save);
     if (!name) return;
     slot_t *s = NULL;
-    for (int i = 0; i < g_nslots && !s; i++) if (!strcmp(g_slots[i].id, name)) s = &g_slots[i];
-    for (int i = 0; i < g_nslots && !s; i++) if (!strcmp(g_slots[i].mod, name) && g_slots[i].run[0]) s = &g_slots[i];
-    if (!s || !s->run[0]) { TG_LOG(H, TG_WARN, "launch request: no app entry \"%s\"", name); return; }
-    static slot_t c;                 /* only this thread launches from requests */
+    for (int i = 0; i < g_nslots && !s; i++)
+        if (!strcmp(g_slots[i].id, name)) s = &g_slots[i];
+    for (int i = 0; i < g_nslots && !s; i++)
+        if (!strcmp(g_slots[i].mod, name) && g_slots[i].run[0]) s = &g_slots[i];
+    if (!s || !s->run[0]) {
+        TG_LOG(H, TG_WARN, "launch request: no app entry \"%s\"", name);
+        return;
+    }
+    static slot_t c; /* only this thread launches from requests */
     c = *s;
     for (char *a = strtok_r(NULL, " ", &save); a && c.nargs < MAX_ARGS; a = strtok_r(NULL, " ", &save))
         snprintf(c.args[c.nargs++], sizeof c.args[0], "%s", a);
@@ -302,15 +326,22 @@ static int load_icon(const char *path, int *w, int *h) {
     int ok = read(fd, hdr, 12) == 12 && !memcmp(hdr, "NC01", 4);
     int fw = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | hdr[7] << 24;
     int fh = hdr[8] | hdr[9] << 8 | hdr[10] << 16 | hdr[11] << 24;
-    if (!ok || fw < 1 || fw > 256 || fh < 1 || fh > 256) { close(fd); return 0; }
+    if (!ok || fw < 1 || fw > 256 || fh < 1 || fh > 256) {
+        close(fd);
+        return 0;
+    }
     long need = (long)fw * fh * 4, got = 0;
     while (got < need) {
         ssize_t r = read(fd, g_icon_buf + got, (size_t)(need - got));
-        if (r <= 0) { close(fd); return 0; }
+        if (r <= 0) {
+            close(fd);
+            return 0;
+        }
         got += r;
     }
     close(fd);
-    *w = fw; *h = fh;
+    *w = fw;
+    *h = fh;
     return 1;
 }
 
@@ -330,7 +361,10 @@ static void *make_icon(int w, int h, const unsigned char *src) {
                     unsigned char *p = px + (long)y * pitch_y + (long)x * pitch_x;
                     if (src) {
                         const unsigned char *s = src + ((long)y * w + x) * 4;
-                        p[0] = s[2]; p[1] = s[1]; p[2] = s[0]; p[3] = s[3];
+                        p[0] = s[2];
+                        p[1] = s[1];
+                        p[2] = s[0];
+                        p[3] = s[3];
                     } else {
                         int border = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
                         p[0] = p[1] = p[2] = border ? 255 : 128;
@@ -339,7 +373,7 @@ static void *make_icon(int w, int h, const unsigned char *src) {
                 }
         g_unlock_bmp(lk);
     }
-    if (g_new_obj && g_vmt_res_bmp) {     /* wrap the XBitmap in a ResourcesBitmap */
+    if (g_new_obj && g_vmt_res_bmp) { /* wrap the XBitmap in a ResourcesBitmap */
         unsigned char *o = g_new_obj(g_vmt_res_bmp, 0), *r = raw;
         if (o) {
             *(void **)(o + 40) = raw;
@@ -358,7 +392,10 @@ static void *make_icon(int w, int h, const unsigned char *src) {
 /* A copy of the menu data's vtable whose item count is 0, used while the stock Reload runs
  * (see MxBindableAbstractMenu_Reload): it clears the list and adds nothing. */
 static void *g_fake_vmt[64];
-static int zero_count(void *o) { (void)o; return 0; }
+static int zero_count(void *o) {
+    (void)o;
+    return 0;
+}
 
 /* add_stock: DJI's own entries go in after ours (the stock Reload was run without them). */
 static void inject(void *self, void *menudata, int add_stock) {
@@ -377,7 +414,10 @@ static void inject(void *self, void *menudata, int add_stock) {
         iw = *(int *)((unsigned char *)stock_bmp + 56);
         ih = *(int *)((unsigned char *)stock_bmp + 60);
     }
-    if (iw <= 0 || iw > 512 || ih <= 0 || ih > 512) { iw = 104; ih = 104; }
+    if (iw <= 0 || iw > 512 || ih <= 0 || ih > 512) {
+        iw = 104;
+        ih = 104;
+    }
 
     for (int i = 0; i < g_nslots; i++) {
         slot_t *s = &g_slots[i];
@@ -386,7 +426,7 @@ static void inject(void *self, void *menudata, int add_stock) {
         if (tmpl[4]) memcpy(s->act_data, (void *)tmpl[4], 64);
         ((unsigned long *)s->act_data)[4] = (unsigned long)s;
         ((unsigned long *)s->act_data)[5] = (unsigned long)on_tap;
-        void *name = g_new_str(s->label);              /* EW GC frees them */
+        void *name = g_new_str(s->label); /* EW GC frees them */
         void *sub = s->subtitle[0] ? g_new_str(s->subtitle) : NULL;
         if (sub) ((unsigned long *)s->act_data)[6] = (unsigned long)sub;
         int w = 0, h = 0;
@@ -402,17 +442,19 @@ static void inject(void *self, void *menudata, int add_stock) {
     if (add_stock)
         for (int i = 0; i < cnt; i++) {
             void *it = get_item(menudata, i);
-            if (it) g_add_item(self, it);       /* what the stock Reload does for each item */
+            if (it) g_add_item(self, it); /* what the stock Reload does for each item */
         }
     if (g_set_noi) g_set_noi(self, 0);
     if (g_postreload) g_postreload(self);
 }
 
-__attribute__((visibility("default")))
-void MxBindableAbstractMenu_Reload(void *self) {
+__attribute__((visibility("default"))) void MxBindableAbstractMenu_Reload(void *self) {
     if (!g_orig_reload) g_orig_reload = (reload_fn)dlsym(RTLD_NEXT, "MxBindableAbstractMenu_Reload");
     if (!g_orig_reload) return;
-    if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) { g_orig_reload(self); return; }
+    if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) {
+        g_orig_reload(self);
+        return;
+    }
     void *menudata = (void *)((unsigned long *)self)[73];
     if (menudata && g_nslots && g_add_item && g_new_str) {
         /* Our entries go above DJI's (Wireless Streaming comes last). The stock Reload clears
@@ -432,8 +474,7 @@ void MxBindableAbstractMenu_Reload(void *self) {
     if (menudata) inject(self, menudata, 0);
 }
 
-__attribute__((visibility("default")))
-int tg_mod_init(const tg_host *host) {
+__attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
     H = host;
     g_orig_reload = (reload_fn)dlsym(RTLD_NEXT, "MxBindableAbstractMenu_Reload");
     g_more_menu_vmt = dlsym(RTLD_DEFAULT, "__vmt_DuThemedControlsMoreMenu");
@@ -447,8 +488,8 @@ int tg_mod_init(const tg_host *host) {
     g_new_obj = (new_obj_fn)dlsym(RTLD_DEFAULT, "EwNewObjectIndirect");
     g_vmt_res_bmp = dlsym(RTLD_DEFAULT, "__vmt_ResourcesBitmap");
     if (!g_more_menu_vmt || !g_add_item || !g_new_str)
-        TG_LOG(H, TG_WARN, "EW menu symbols missing (vmt %p add %p); entries will not show",
-               g_more_menu_vmt, (void *)g_add_item);
+        TG_LOG(H, TG_WARN, "EW menu symbols missing (vmt %p add %p); entries will not show", g_more_menu_vmt,
+               (void *)g_add_item);
     if (!g_postreload) TG_LOG(H, TG_WARN, "Postreload not found; the list may not refresh");
     build_app_env();
     load_menu_file();
@@ -459,7 +500,7 @@ int tg_mod_init(const tg_host *host) {
         /* `run` is this module's run dir (run/menu/); the contract's name is relative to run/
          * and starts with "menu/" */
         snprintf(g_launch, sizeof g_launch, "%s/%s", run, strchr(TG_FILE_LAUNCH, '/') + 1);
-        tg_request_drop(g_launch);   /* requests from before this UI */
+        tg_request_drop(g_launch); /* requests from before this UI */
         pthread_t t;
         pthread_attr_t a;
         pthread_attr_init(&a);

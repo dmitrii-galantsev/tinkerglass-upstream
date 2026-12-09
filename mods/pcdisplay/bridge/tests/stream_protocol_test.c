@@ -21,10 +21,12 @@ int main(int argc, char **argv) {
     assert(wrong_codec || strcmp(argv[2], "before-configure") == 0);
     if (wrong_codec) {
         eyepiece_rpc_v1_Configure configure = {
-            eyepiece_rpc_v1_Codec_CODEC_H264, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, false, {0} };
+            eyepiece_rpc_v1_Codec_CODEC_H264, eyepiece_rpc_v1_StreamLayout_LAYOUT_MONO, false, { 0 }
+        };
         eyepiece_rpc_v1_Acknowledgement ack = eyepiece_rpc_v1_Acknowledgement_init_zero;
         test_send_id(fd, eyepiece_rpc_v1_Envelope_configure_tag, eyepiece_rpc_v1_Configure_fields, &configure, "1");
-        test_receive_id(fd, eyepiece_rpc_v1_Envelope_configure_ack_tag, eyepiece_rpc_v1_Acknowledgement_fields, &ack, "1");
+        test_receive_id(fd, eyepiece_rpc_v1_Envelope_configure_ack_tag, eyepiece_rpc_v1_Acknowledgement_fields, &ack,
+                        "1");
         assert(ack.status == 0);
     }
     uint8_t au = 1;

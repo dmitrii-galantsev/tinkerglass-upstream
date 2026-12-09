@@ -11,17 +11,17 @@
 #include "ui_internal.h"
 
 /* ---- palette (the app's dark theme) ------------------------------------ */
-#define C_BG_TOP     0xff0c1416u
-#define C_BG_BOTTOM  0xff050a0bu
-#define C_LINE       0x30ffffffu
-#define C_TEXT       0xffe8f1f1u
-#define C_MUTED      0xffa3b5b7u
-#define C_ACCENT     0xff5fd4c4u
+#define C_BG_TOP 0xff0c1416u
+#define C_BG_BOTTOM 0xff050a0bu
+#define C_LINE 0x30ffffffu
+#define C_TEXT 0xffe8f1f1u
+#define C_MUTED 0xffa3b5b7u
+#define C_ACCENT 0xff5fd4c4u
 #define C_ACCENT_INK 0xff062320u
-#define C_MARK_END   0xff5ab4f0u   /* the mark's gradient runs from the accent to this */
-#define C_OFF        0xff3a4b4eu
-#define C_DANGER     0xffff6b6bu
-#define C_FAIL       0xffe5534bu   /* the pill of a note that reports a failure */
+#define C_MARK_END 0xff5ab4f0u /* the mark's gradient runs from the accent to this */
+#define C_OFF 0xff3a4b4eu
+#define C_DANGER 0xffff6b6bu
+#define C_FAIL 0xffe5534bu /* the pill of a note that reports a failure */
 
 /* ---- fonts ------------------------------------------------------------- */
 
@@ -33,12 +33,22 @@ static int load_font(ui_font *f, const char *path) {
     fseek(fp, 0, SEEK_END);
     long n = ftell(fp);
     rewind(fp);
-    if (n < 16 || n > (4 << 20)) { fclose(fp); return -1; }
+    if (n < 16 || n > (4 << 20)) {
+        fclose(fp);
+        return -1;
+    }
     uint8_t *b = malloc((size_t)n);
-    if (!b || fread(b, 1, (size_t)n, fp) != (size_t)n) { fclose(fp); free(b); return -1; }
+    if (!b || fread(b, 1, (size_t)n, fp) != (size_t)n) {
+        fclose(fp);
+        free(b);
+        return -1;
+    }
     fclose(fp);
     int count = b[10] | b[11] << 8;
-    if (memcmp(b, "TGF1", 4) || count > (n - 16) / 20) { free(b); return -1; }
+    if (memcmp(b, "TGF1", 4) || count > (n - 16) / 20) {
+        free(b);
+        return -1;
+    }
     f->blob = b;
     f->size = (size_t)n;
     f->line_h = b[6] | b[7] << 8;
@@ -52,16 +62,27 @@ int ui_fonts_load(tg_ui *ui, const char *dir) {
     for (int i = 0; i < TG_FONT_COUNT; i++) {
         char p[512];
         snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[i]);
-        if (load_font(&ui->font[i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
+        if (load_font(&ui->font[i], p) < 0) {
+            ui_log(ui, 'E', "font %s missing or invalid", p);
+            return -1;
+        }
     }
     return 0;
 }
 
 void ui_fonts_free(tg_ui *ui) {
-    for (int i = 0; i < TG_FONT_COUNT; i++) { free(ui->font[i].blob); ui->font[i].blob = NULL; }
+    for (int i = 0; i < TG_FONT_COUNT; i++) {
+        free(ui->font[i].blob);
+        ui->font[i].blob = NULL;
+    }
 }
 
-typedef struct { uint16_t w, h; int16_t xo, yo; uint16_t adv; uint32_t off; } glyph_t;
+typedef struct {
+    uint16_t w, h;
+    int16_t xo, yo;
+    uint16_t adv;
+    uint32_t off;
+} glyph_t;
 
 static int glyph(const ui_font *f, uint32_t cp, glyph_t *g) {
     for (int pass = 0; pass < 2; pass++) {
@@ -89,10 +110,16 @@ static uint32_t utf8_next(const char **s) {
     const uint8_t *p = (const uint8_t *)*s;
     uint32_t c = *p++;
     int more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
-    if (c >= 0x80 && !more) { *s = (const char *)p; return '?'; }
+    if (c >= 0x80 && !more) {
+        *s = (const char *)p;
+        return '?';
+    }
     if (more) c &= 0x3f >> more;
     while (more--) {
-        if ((*p & 0xc0) != 0x80) { *s = (const char *)p; return '?'; }
+        if ((*p & 0xc0) != 0x80) {
+            *s = (const char *)p;
+            return '?';
+        }
         c = c << 6 | (*p++ & 0x3f);
     }
     *s = (const char *)p;
@@ -105,10 +132,13 @@ static uint32_t utf8_next(const char **s) {
 static inline void blend(uint32_t *d, uint32_t argb, unsigned cov) {
     unsigned a = ((argb >> 24) * cov + 127) / 255;
     if (!a) return;
-    if (a == 255) { *d = argb | 0xff000000u; return; }   /* opaque source replaces the pixel */
+    if (a == 255) {
+        *d = argb | 0xff000000u;
+        return;
+    } /* opaque source replaces the pixel */
     uint32_t s = *d;
     unsigned da = s >> 24;
-    if (da == 255) {                       /* opaque destination: the common case */
+    if (da == 255) { /* opaque destination: the common case */
         unsigned ia = 255 - a;
         unsigned r = (((argb >> 16) & 255) * a + ((s >> 16) & 255) * ia + 127) / 255;
         unsigned g = (((argb >> 8) & 255) * a + ((s >> 8) & 255) * ia + 127) / 255;
@@ -116,7 +146,7 @@ static inline void blend(uint32_t *d, uint32_t argb, unsigned cov) {
         *d = 0xff000000u | r << 16 | g << 8 | b;
         return;
     }
-    unsigned dw = da * (255 - a) / 255;    /* what is left of the destination */
+    unsigned dw = da * (255 - a) / 255; /* what is left of the destination */
     unsigned oa = a + dw;
     unsigned r = (((argb >> 16) & 255) * a + ((s >> 16) & 255) * dw + oa / 2) / oa;
     unsigned g = (((argb >> 8) & 255) * a + ((s >> 8) & 255) * dw + oa / 2) / oa;
@@ -140,8 +170,18 @@ void tg_ui_gradient(tg_ui *ui, uint32_t top, uint32_t bottom) {
 /* coverage of pixel (px,py) by a rounded rect, 0..255 (only called near corners) */
 static unsigned corner_cov(int px, int py, int x, int y, int w, int h, int r) {
     float cx = px + 0.5f, cy = py + 0.5f, ox, oy;
-    if (cx < x + r) ox = x + r - cx; else if (cx > x + w - r) ox = cx - (x + w - r); else ox = 0;
-    if (cy < y + r) oy = y + r - cy; else if (cy > y + h - r) oy = cy - (y + h - r); else oy = 0;
+    if (cx < x + r)
+        ox = x + r - cx;
+    else if (cx > x + w - r)
+        ox = cx - (x + w - r);
+    else
+        ox = 0;
+    if (cy < y + r)
+        oy = y + r - cy;
+    else if (cy > y + h - r)
+        oy = cy - (y + h - r);
+    else
+        oy = 0;
     if (ox <= 0 || oy <= 0) return 255;
     float c = (float)r + 0.5f - sqrtf(ox * ox + oy * oy);
     return c <= 0 ? 0 : c >= 1 ? 255 : (unsigned)(c * 255);
@@ -173,7 +213,10 @@ void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t
         int edge_row = py < y + t + r || py >= y + h - t - r;
         for (int px = x0; px < x1; px++) {
             int inner = px >= x + t && px < x + w - t && py >= y + t && py < y + h - t;
-            if (inner && !edge_row && px >= x + t + r && px < x + w - t - r) { px = x + w - t - r - 1; continue; }
+            if (inner && !edge_row && px >= x + t + r && px < x + w - t - r) {
+                px = x + w - t - r - 1;
+                continue;
+            }
             unsigned o = corner_cov(px, py, x, y, w, h, r);
             unsigned i = inner ? corner_cov(px, py, x + t, y + t, w - 2 * t, h - 2 * t, ir) : 0;
             unsigned cov = o > i ? o - i : 0;
@@ -182,15 +225,14 @@ void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t
     }
 }
 
-int tg_ui_line_height(tg_ui *ui, int font) {
-    return font >= 0 && font < TG_FONT_COUNT ? ui->font[font].line_h : 0;
-}
+int tg_ui_line_height(tg_ui *ui, int font) { return font >= 0 && font < TG_FONT_COUNT ? ui->font[font].line_h : 0; }
 
 int tg_ui_text_width(tg_ui *ui, int font, const char *s) {
     if (font < 0 || font >= TG_FONT_COUNT || !s) return 0;
     int w = 0;
     glyph_t g;
-    while (*s) if (glyph(&ui->font[font], utf8_next(&s), &g) == 0) w += g.adv;
+    while (*s)
+        if (glyph(&ui->font[font], utf8_next(&s), &g) == 0) w += g.adv;
     return w;
 }
 
@@ -269,7 +311,9 @@ static void mark_lens(tg_ui *ui, float cx, float cy, float u, int ring_only, uns
             float dx = px + 0.5f - cx, dy = py + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
             float ring = clamp01(0.5f + 20 * u - fabsf(d - 104 * u));
             float t = clamp01(((dx + 104 * u) + (dy + 104 * u)) / (416 * u));
-            if (ring > 0) blend(&ui->px[(size_t)py * TG_UI_W + px], (mark_color(t) & 0xffffffu) | alpha << 24, (unsigned)(ring * 255));
+            if (ring > 0)
+                blend(&ui->px[(size_t)py * TG_UI_W + px], (mark_color(t) & 0xffffffu) | alpha << 24,
+                      (unsigned)(ring * 255));
             float dot = ring_only ? 0 : clamp01(0.5f + 38 * u - d);
             if (dot > 0) blend(&ui->px[(size_t)py * TG_UI_W + px], C_ACCENT, (unsigned)(dot * 255));
         }
@@ -287,8 +331,8 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 
 /* popup card: opaque (only its rounded corners let the UI show); the edge is the accent
  * at 23 % over the card, mixed in advance */
-#define C_CARD       0xff0b1315u
-#define C_CARD_EDGE  0xff1e3f3du
+#define C_CARD 0xff0b1315u
+#define C_CARD_EDGE 0xff1e3f3du
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     if (ui->popup) {
@@ -339,10 +383,13 @@ int tg_ui_move(const tg_ui_item *items, int n, int sel, int dir) {
     if (sel < 0) sel = 0;
     if (sel >= n) sel = n - 1;
     if (dir) {
-        for (int i = sel + dir; i >= 0 && i < n; i += dir) if (selectable(&items[i])) return i;
+        for (int i = sel + dir; i >= 0 && i < n; i += dir)
+            if (selectable(&items[i])) return i;
     }
-    for (int i = sel; i < n; i++) if (selectable(&items[i])) return i;
-    for (int i = sel - 1; i >= 0; i--) if (selectable(&items[i])) return i;
+    for (int i = sel; i < n; i++)
+        if (selectable(&items[i])) return i;
+    for (int i = sel - 1; i >= 0; i--)
+        if (selectable(&items[i])) return i;
     return -1;
 }
 
@@ -372,19 +419,19 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define P_STRIP_GAP 14
 #define P_BAR 84
 
-#define C_RAIL        0xff091113u
-#define C_RAIL_ROW    0xff101d20u
-#define C_PANE_TILE   0xff122226u
-#define C_PANE_SEL    0xff1a2f33u
-#define C_PANE_CHIP   0xff1c2d30u
+#define C_RAIL 0xff091113u
+#define C_RAIL_ROW 0xff101d20u
+#define C_PANE_TILE 0xff122226u
+#define C_PANE_SEL 0xff1a2f33u
+#define C_PANE_CHIP 0xff1c2d30u
 #define C_ACCENT_DEEP 0xff123a35u
-#define C_SCRIM       0xc0000000u
+#define C_SCRIM 0xc0000000u
 
-typedef struct { int x, y, w, h; } pb;
+typedef struct {
+    int x, y, w, h;
+} pb;
 
-static pb cbox(tg_ui *ui) {
-    return ui->popup ? (pb){ POP_X, POP_Y, POP_W, POP_H } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
-}
+static pb cbox(tg_ui *ui) { return ui->popup ? (pb){ POP_X, POP_Y, POP_W, POP_H } : (pb){ 0, 0, TG_UI_W, TG_UI_H }; }
 
 static void tg_icon(tg_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {
     for (int dy = 0; dy < size; dy++) {
@@ -409,14 +456,27 @@ static void chip(tg_ui *ui, int x, int y, int w, const char *text, uint32_t fg, 
 
 static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_focus, int dim) {
     uint32_t bg, fg;
-    if (dim && active) { bg = 0xff12262au; fg = 0xff6fb3adu; }
-    else if (dim) { bg = C_RAIL_ROW; fg = 0xff657678u; }
-    else if (active && rail_focus) { bg = C_ACCENT; fg = C_ACCENT_INK; }
-    else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; }
-    else { bg = C_RAIL_ROW; fg = C_MUTED; }
+    if (dim && active) {
+        bg = 0xff12262au;
+        fg = 0xff6fb3adu;
+    } else if (dim) {
+        bg = C_RAIL_ROW;
+        fg = 0xff657678u;
+    } else if (active && rail_focus) {
+        bg = C_ACCENT;
+        fg = C_ACCENT_INK;
+    } else if (active) {
+        bg = C_ACCENT_DEEP;
+        fg = C_ACCENT;
+    } else {
+        bg = C_RAIL_ROW;
+        fg = C_MUTED;
+    }
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
-    if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 22, 2, C_ACCENT);
-    else if (!active) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff);
+    if (active && rail_focus && !dim)
+        tg_ui_outline(ui, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 22, 2, C_ACCENT);
+    else if (!active)
+        tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff);
     tg_icon(ui, t->icon, r.x + 14, r.y + (r.h - 34) / 2, 34, 4, fg);
     int vw = t->value ? tg_ui_text_width(ui, TG_FONT_SMALL, t->value) : 0;
     int max = r.w - 62 - 16 - (vw ? vw + 12 : 0) - (t->dot ? 24 : 0);
@@ -550,7 +610,8 @@ static void draw_log(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
 
 static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     if (it->kind == TG_ITEM_HEADER) {
-        int sh = tg_ui_line_height(ui, TG_FONT_SMALL), w = text_fit(ui, TG_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
+        int sh = tg_ui_line_height(ui, TG_FONT_SMALL),
+            w = text_fit(ui, TG_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
         tg_ui_rect(ui, r.x + w + 18, r.y + 2 + sh / 2, r.w - w - 18, 1, 0, C_LINE);
         return;
     }
@@ -558,17 +619,24 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         text_fit(ui, TG_FONT_SMALL, r.x, r.y + (r.h - 37) / 2 + 1, it->label, r.w, C_MUTED);
         return;
     }
-    if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) { draw_reading(ui, it, r); return; }
-    if (it->kind == TG_ITEM_ALERT) { draw_alert(ui, it, r, focused); return; }
-    if (it->kind == TG_ITEM_LOG) { draw_log(ui, it, r, focused); return; }
+    if (it->kind == TG_ITEM_LIVE || it->kind == TG_ITEM_ROW) {
+        draw_reading(ui, it, r);
+        return;
+    }
+    if (it->kind == TG_ITEM_ALERT) {
+        draw_alert(ui, it, r, focused);
+        return;
+    }
+    if (it->kind == TG_ITEM_LOG) {
+        draw_log(ui, it, r, focused);
+        return;
+    }
     int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
     int rx = r.x + r.w - 24;
     row_shell(ui, r, focused, it->danger);
     int lx = r.x + 26, vw = 0;
     switch (it->kind) {
-    case TG_ITEM_TOGGLE:
-        vw = toggle(ui, rx, r.y + (r.h - SWITCH_H) / 2, it->value && *it->value == '1');
-        break;
+    case TG_ITEM_TOGGLE: vw = toggle(ui, rx, r.y + (r.h - SWITCH_H) / 2, it->value && *it->value == '1'); break;
     case TG_ITEM_CHOICE: {
         int aw = tg_ui_text_width(ui, TG_FONT_STRONG, "‹");
         int cw = (it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0) + 44;
@@ -577,14 +645,18 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         vw = aw + 16 + cw + 16 + aw;
         tg_ui_text(ui, TG_FONT_STRONG, rx - vw, vy, "‹", focused ? C_ACCENT : C_MUTED);
         tg_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, ch / 2, C_PANE_CHIP);
-        text_fit(ui, TG_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44, focused ? C_ACCENT : C_TEXT);
+        text_fit(ui, TG_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44,
+                 focused ? C_ACCENT : C_TEXT);
         tg_ui_text(ui, TG_FONT_STRONG, rx - aw, vy, "›", focused ? C_ACCENT : C_MUTED);
         break;
     }
     case TG_ITEM_PICKER: {
         int tw = it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0;
         int cw = tw + 70, ch = lh + 14, max = r.w / 2;
-        if (cw > max) { tw -= cw - max; cw = max; }
+        if (cw > max) {
+            tw -= cw - max;
+            cw = max;
+        }
         int cx = rx - cw, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
         tg_ui_rect(ui, cx, cy, cw, ch, 14, C_PANE_CHIP);
         tg_ui_outline(ui, cx, cy, cw, ch, 14, 2, focused ? C_ACCENT : C_MUTED);
@@ -630,7 +702,10 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     default: break;
     }
     int ty = it->detail ? r.y + 8 : r.y + (r.h - lh) / 2 + 2;
-    if (it->dot) { dot(ui, lx, ty + (lh - 20) / 2, it->dot); lx += 32; }
+    if (it->dot) {
+        dot(ui, lx, ty + (lh - 20) / 2, it->dot);
+        lx += 32;
+    }
     int maxw = rx - vw - 24 - lx;
     int tagw = it->tag ? tg_ui_text_width(ui, TG_FONT_SMALL, it->tag) + 34 : 0;
     int lw = text_fit(ui, focused ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
@@ -646,14 +721,13 @@ static void draw_bar(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
     tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 2, dirty ? C_ACCENT : C_LINE);
-    if (focused) {
-        tg_ui_outline(ui, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 23, 3, C_ACCENT);
-    }
+    if (focused) { tg_ui_outline(ui, r.x - 3, r.y - 3, r.w + 6, r.h + 6, 23, 3, C_ACCENT); }
     dot(ui, r.x + 26, r.y + (r.h - 20) / 2, dirty ? (focused ? C_ACCENT_INK : C_ACCENT) : C_MUTED);
     int lw = tg_ui_text(ui, TG_FONT_STRONG, r.x + 56, r.y + (r.h - lh) / 2 + 2, it->label, fg);
     int vw = tg_ui_text_width(ui, TG_FONT_STRONG, it->value);
-    if (it->detail) text_fit(ui, TG_FONT_SMALL, r.x + 78 + lw, r.y + (r.h - 37) / 2,
-                             it->detail, r.w - 120 - lw - vw, dirty && !focused ? 0xff9fc7c2u : fg);
+    if (it->detail)
+        text_fit(ui, TG_FONT_SMALL, r.x + 78 + lw, r.y + (r.h - 37) / 2, it->detail, r.w - 120 - lw - vw,
+                 dirty && !focused ? 0xff9fc7c2u : fg);
     if (it->value && dirty) {
         tg_ui_text(ui, TG_FONT_STRONG, r.x + r.w - 26 - vw, r.y + (r.h - lh) / 2 + 2, it->value, fg);
     }
@@ -700,8 +774,10 @@ static int strip_item(int kind) { return kind == TG_ITEM_FILTER; }
 
 static int next_row(const tg_ui_item *items, int n, int i) {
     int kind = items[i++].kind;
-    if (kind == TG_ITEM_HERO) while (i < n && items[i].kind == kind) i++;
-    if (strip_item(kind)) while (i < n && strip_item(items[i].kind)) i++;
+    if (kind == TG_ITEM_HERO)
+        while (i < n && items[i].kind == kind) i++;
+    if (strip_item(kind))
+        while (i < n && strip_item(items[i].kind)) i++;
     return i;
 }
 
@@ -747,13 +823,18 @@ static void draw_strip(tg_ui *ui, const tg_ui_item *items, int n, pb r, int sel,
         int w = strip_pill_w(ui, &items[i]);
         if (space < natural) w = (int)((int64_t)w * space / natural);
         tg_ui_rect(ui, x, y, w, h, h / 2, C_PANE_CHIP);
-        if (i == sel && focus) tg_ui_outline(ui, x + 2, y + 2, w - 4, h - 4, h / 2 - 2, 2, C_ACCENT);
-        else tg_ui_outline(ui, x, y, w, h, h / 2, 1, C_LINE);
+        if (i == sel && focus)
+            tg_ui_outline(ui, x + 2, y + 2, w - 4, h - 4, h / 2 - 2, 2, C_ACCENT);
+        else
+            tg_ui_outline(ui, x, y, w, h, h / 2, 1, C_LINE);
         text_fit(ui, TG_FONT_SMALL, x + 16, y + (h - sh) / 2 + 2, items[i].label ? items[i].label : "", w - 52, C_TEXT);
         int tx = x + w - 24, ty = y + h / 2 - 4;
         for (int j = 0; j < 9; j++) tg_ui_rect(ui, tx + j, ty + j, 18 - 2 * j, 1, 0, C_TEXT);
         if (i == sel) {
-            ui->row_box[0] = x; ui->row_box[1] = y; ui->row_box[2] = w; ui->row_box[3] = h;
+            ui->row_box[0] = x;
+            ui->row_box[1] = y;
+            ui->row_box[2] = w;
+            ui->row_box[3] = h;
             ui->row_box_ok = 1;
         }
         x += w + 8;
@@ -822,7 +903,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         int k = next_row(s->items, n, i) - i;
         if (it->kind == TG_ITEM_HERO) {
             int h = item_h(it);
-            if (y + h > bottom) { more = 1; break; }
+            if (y + h > bottom) {
+                more = 1;
+                break;
+            }
             int tw = (pw - P_HERO_GAP * (k - 1)) / k;
             for (int j = 0; j < k; j++) {
                 pb r = { px + j * (tw + P_HERO_GAP), y, tw, h };
@@ -833,7 +917,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
             continue;
         }
         if (strip_item(it->kind)) {
-            if (y + P_STRIP > bottom) { more = 1; break; }
+            if (y + P_STRIP > bottom) {
+                more = 1;
+                break;
+            }
             pb r = { px, y, pw, P_STRIP };
             draw_strip(ui, it, k, r, sel - i, s->focus);
             y += P_STRIP + P_STRIP_GAP;
@@ -841,11 +928,17 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
             continue;
         }
         int h = item_h(it);
-        if (y + h > bottom) { more = 1; break; }
+        if (y + h > bottom) {
+            more = 1;
+            break;
+        }
         pb r = { px, y, pw, h };
         pane_row(ui, it, r, i == sel && s->focus == 1);
         if (i == sel) {
-            ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
+            ui->row_box[0] = r.x;
+            ui->row_box[1] = r.y;
+            ui->row_box[2] = r.w;
+            ui->row_box[3] = r.h;
             ui->row_box_ok = 1;
         }
         y += h + item_gap(it);
@@ -856,7 +949,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         pb r = { px, bar_y, pw, P_BAR };
         draw_bar(ui, &s->items[bar_index], r, sel == bar_index && s->focus == 1);
         if (sel == bar_index) {
-            ui->row_box[0] = r.x; ui->row_box[1] = r.y; ui->row_box[2] = r.w; ui->row_box[3] = r.h;
+            ui->row_box[0] = r.x;
+            ui->row_box[1] = r.y;
+            ui->row_box[2] = r.w;
+            ui->row_box[3] = r.h;
             ui->row_box_ok = 1;
         }
     }
@@ -866,8 +962,10 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         snprintf(line, sizeof line, "UP/DOWN  categories   ·   %sBack  close", enter ? "OK  open   ·   " : "");
     } else {
         const char *k = sel >= 0 && sel < s->n ? pane_keys(&s->items[sel]) : NULL;
-        if (k && s->hint && *s->hint) snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);
-        else snprintf(line, sizeof line, "%s", k ? k : s->hint ? s->hint : "");
+        if (k && s->hint && *s->hint)
+            snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);
+        else
+            snprintf(line, sizeof line, "%s", k ? k : s->hint ? s->hint : "");
     }
     int morew = more ? tg_ui_text_width(ui, TG_FONT_SMALL, "···  more") : 0;
     if (more) tg_ui_text(ui, TG_FONT_SMALL, px + pw - morew, hints_y, "···  more", C_ACCENT);
@@ -898,7 +996,13 @@ static int wrap_lines(tg_ui *ui, int font, const char *text, int max_w, char out
             buf[take] = 0;
             char *sp = strrchr(buf, ' ');
             if (tg_ui_text_width(ui, font, buf) <= max_w) break;
-            if (!sp) { if (take > 1) take--; else break; continue; }
+            if (!sp) {
+                if (take > 1)
+                    take--;
+                else
+                    break;
+                continue;
+            }
             take = (int)(sp - buf);
             if (take <= 0) break;
         }
@@ -919,8 +1023,7 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
     scrim(ui);
-    for (int r = 0; r < h; r++)
-        memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
+    for (int r = 0; r < h; r++) memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     int focus = danger ? 1 : 0;
     for (;;) {
         restore(ui, base, box);
@@ -935,26 +1038,38 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
         }
         int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
         int hw = tg_ui_text_width(ui, TG_FONT_SMALL, "‹ ›  choose   ·   OK  run   ·   Back  cancel");
-        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, by - 40, "‹ ›  choose   ·   OK  run   ·   Back  cancel", C_MUTED);
+        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, by - 40, "‹ ›  choose   ·   OK  run   ·   Back  cancel",
+                   C_MUTED);
         int bxx[2] = { x + 28, x + 28 + bw + 28 };
         const char *labels[2] = { ok, alt ? alt : "Cancel" };
         for (int i = 0; i < 2; i++) {
             int sel = i == focus;
             uint32_t fill = i == 0 ? (danger ? C_DANGER : C_ACCENT) : 0;
             if (sel) tg_ui_rect(ui, bxx[i], by, bw, bh, bh / 2, fill ? fill : C_ACCENT_DEEP);
-            tg_ui_outline(ui, bxx[i], by, bw, bh, bh / 2, sel ? 3 : 2, i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_MUTED);
+            tg_ui_outline(ui, bxx[i], by, bw, bh, bh / 2, sel ? 3 : 2,
+                          i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_MUTED);
             int lw = tg_ui_text_width(ui, TG_FONT_STRONG, labels[i]);
-            uint32_t ink = !sel ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
-                               : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
+            uint32_t ink = !sel   ? (i == 0 ? (danger ? C_DANGER : C_ACCENT) : C_TEXT)
+                           : fill ? (danger ? 0xffffffffu : C_ACCENT_INK)
+                                  : C_ACCENT;
             tg_ui_text(ui, TG_FONT_STRONG, bxx[i] + (bw - lw) / 2, by + (bh - 48) / 2 + 2, labels[i], ink);
         }
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_LEFT) focus = 0;
         if (k == TG_UI_RIGHT) focus = 1;
-        if (k == TG_UI_OK) { free(base); return focus == 0 ? 1 : 0; }
-        if (k == TG_UI_BACK) { free(base); return 0; }
-        if (k == TG_UI_EXIT) { free(base); return -1; }
+        if (k == TG_UI_OK) {
+            free(base);
+            return focus == 0 ? 1 : 0;
+        }
+        if (k == TG_UI_BACK) {
+            free(base);
+            return 0;
+        }
+        if (k == TG_UI_EXIT) {
+            free(base);
+            return -1;
+        }
     }
 }
 
@@ -970,8 +1085,10 @@ static int fit_bytes(tg_ui *ui, int font, const char *text, int len, int max_w) 
         while (cut > lo && ((unsigned char)text[cut] & 0xc0) == 0x80) cut--;
         memcpy(buf, text, (size_t)cut);
         buf[cut] = 0;
-        if (cut > lo && tg_ui_text_width(ui, font, buf) <= max_w) lo = cut;
-        else hi = mid - 1;
+        if (cut > lo && tg_ui_text_width(ui, font, buf) <= max_w)
+            lo = cut;
+        else
+            hi = mid - 1;
     }
     if (lo) return lo;
     int one = 1;
@@ -1024,8 +1141,7 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
     scrim(ui);
-    for (int r = 0; r < h; r++)
-        memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
+    for (int r = 0; r < h; r++) memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     uint32_t tc = level == 2 ? C_DANGER : level == 1 ? TG_UI_DOT_AMBER : C_TEXT;
     int first = 0;
     for (;;) {
@@ -1042,16 +1158,24 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
             tg_ui_text(ui, TG_FONT_MONO, x + pad, top + i * lh, buf, 0xffc9d4d5u);
         }
         char hint[96];
-        if (n > vis) snprintf(hint, sizeof hint, "UP/DOWN  scroll   ·   OK  close   ·   %d-%d of %d", first + 1,
-                              first + vis < n ? first + vis : n, n);
-        else snprintf(hint, sizeof hint, "OK  close");
+        if (n > vis)
+            snprintf(hint, sizeof hint, "UP/DOWN  scroll   ·   OK  close   ·   %d-%d of %d", first + 1,
+                     first + vis < n ? first + vis : n, n);
+        else
+            snprintf(hint, sizeof hint, "OK  close");
         tg_ui_text(ui, TG_FONT_SMALL, x + pad, hint_y, hint, C_MUTED);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_UP && first > 0) first--;
         if (k == TG_UI_DOWN && first + vis < n) first++;
-        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT) { free(base); return 0; }
-        if (k == TG_UI_EXIT) { free(base); return -1; }
+        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT) {
+            free(base);
+            return 0;
+        }
+        if (k == TG_UI_EXIT) {
+            free(base);
+            return -1;
+        }
     }
 }
 
@@ -1063,7 +1187,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
     int x = c.x + c.w - PAD - w, y = c.y + 214;
     int rx = 0, ry = 0, rw = 0, rh = 0;
     if (row_box(ui, &rx, &ry, &rw, &rh) == 0) {
-        x = rw < w ? rx : rx + rw - w;   /* a pill narrower than the list: under its left edge */
+        x = rw < w ? rx : rx + rw - w; /* a pill narrower than the list: under its left edge */
         if (x < c.x + PAD) x = c.x + PAD;
         if (x + w > c.x + c.w - PAD) x = c.x + c.w - PAD - w;
         y = ry + rh + 8;
@@ -1074,8 +1198,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
     uint32_t *base = malloc((size_t)w * (size_t)h * 4);
     if (!base) return -1;
     scrim(ui);
-    for (int r = 0; r < h; r++)
-        memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
+    for (int r = 0; r < h; r++) memcpy(base + (size_t)r * w, ui->px + (size_t)(y + r) * TG_UI_W + x, (size_t)w * 4);
     int sel = current >= 0 && current < n ? current : 0, start = 0;
     for (;;) {
         if (sel < start) start = sel;
@@ -1095,13 +1218,23 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
             if (i == current) dot(ui, x + w - 40, oy + (rowh - 6 - 14) / 2, C_ACCENT);
         }
         int hw = tg_ui_text_width(ui, TG_FONT_SMALL, "UP/DOWN  choose   ·   OK  pick   ·   Back");
-        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, y + h - 42, "UP/DOWN  choose   ·   OK  pick   ·   Back", C_MUTED);
+        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, y + h - 42, "UP/DOWN  choose   ·   OK  pick   ·   Back",
+                   C_MUTED);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
-        if (k == TG_UI_UP && sel > 0) sel--;
-        else if (k == TG_UI_DOWN && sel + 1 < n) sel++;
-        else if (k == TG_UI_OK || k == TG_UI_RIGHT) { free(base); return sel; }
-        else if (k == TG_UI_BACK || k == TG_UI_LEFT) { free(base); return -1; }
-        else if (k == TG_UI_EXIT) { free(base); return -2; }
+        if (k == TG_UI_UP && sel > 0)
+            sel--;
+        else if (k == TG_UI_DOWN && sel + 1 < n)
+            sel++;
+        else if (k == TG_UI_OK || k == TG_UI_RIGHT) {
+            free(base);
+            return sel;
+        } else if (k == TG_UI_BACK || k == TG_UI_LEFT) {
+            free(base);
+            return -1;
+        } else if (k == TG_UI_EXIT) {
+            free(base);
+            return -2;
+        }
     }
 }
