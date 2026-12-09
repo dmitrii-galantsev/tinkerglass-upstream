@@ -94,17 +94,7 @@ export function genHeader(): string {
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_LIVEVIEW", device.liveview], ["TG_LIVEVIEW_CLEAN", device.liveview_clean]] as const) {
-    for (const [k, v] of Object.entries(block)) {
-      if (k.startsWith("$")) continue;
-      if (Array.isArray(v)) {
-        L.push(`#define ${prefix}_${up(k)}_COUNT ${v.length}`);
-        L.push(`#define ${prefix}_${up(k)} { ${v.map(str).join(", ")} }`);
-      } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
-    }
-  }
-  L.push("");
-  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_LEGACY", device.legacy]] as const) {
+  for (const [prefix, block] of [["TG_LEGACY", device.legacy]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (!k.startsWith("$")) L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }

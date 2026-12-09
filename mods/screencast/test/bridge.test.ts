@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 import { hello, Reader } from "../web/wire.ts";
-import { device } from "../../../host/core/src/contract.ts";
+import contract from "../contract.json" with { type: "json" };
 import { linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 
@@ -229,7 +229,7 @@ test("connections at any rate write at most the per-minute quota of log lines (I
     // A connection the listen backlog cannot hold loses its SYN, and the kernel retries it only after 1 s: a client
     // that gives up after 100 ms and connects again does not make the test wait for a loaded machine.
     const deadline = Date.now() + 15000;
-    for (let made = 0; made < 2 * device.screencast_net.log_lines_per_min;) {
+    for (let made = 0; made < 2 * contract.cast_net.log_lines_per_min;) {
       assert.ok(Date.now() < deadline, `${made} connections in 15 s: ${g.logText()}`);
       const c = connect(port, loop);
       try {
@@ -242,10 +242,10 @@ test("connections at any rate write at most the per-minute quota of log lines (I
       } finally { c.destroy(); }
     }
     const lines = () => g.logText().trim().split("\n").length;
-    await g.until("the quota reached", () => lines() >= device.screencast_net.log_lines_per_min);
+    await g.until("the quota reached", () => lines() >= contract.cast_net.log_lines_per_min);
     await pause(500);
     // each connection makes two or three lines: the quota, not the connections, sets how many reach the file
-    assert.equal(lines(), device.screencast_net.log_lines_per_min, g.logText());
+    assert.equal(lines(), contract.cast_net.log_lines_per_min, g.logText());
   } finally {
     bridge.kill();
     await exited;

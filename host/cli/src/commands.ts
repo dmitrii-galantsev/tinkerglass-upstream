@@ -32,6 +32,7 @@ import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
+import screencastContract from "../../../mods/screencast/contract.json" with { type: "json" };
 import { analogExport } from "./analog.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader } from "./mod-reader.ts";
@@ -796,7 +797,7 @@ register("screencast", {
       return n;
     };
     const scale = num("scale", (n) => device.limits.screencap_scales.includes(n), device.limits.screencap_scales.join(", ")) as 1 | 2 | 4 | undefined;
-    const fps = num("fps", (n) => n >= 1 && n <= device.limits.screencast_fps_max, `1..${device.limits.screencast_fps_max}`);
+    const fps = num("fps", (n) => n >= 1 && n <= screencastContract.limit.screencast_fps_max, `1..${screencastContract.limit.screencast_fps_max}`);
     // the liveview unless a drone option (size, rate) asks for the drone's picture
     const source = flagStr(a, "source") ?? (scale !== undefined || fps !== undefined ? "drone" : "liveview");
     if (source !== "liveview" && source !== "drone") throw new Error("--source must be liveview or drone");

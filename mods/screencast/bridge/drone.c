@@ -3,7 +3,7 @@
  * The drone source: the camera picture without OSD, menus or picture-in-picture, as the decoded
  * NV12 frames (duss_frame_buffer) of the media server's wireless-decoder channel, read as a
  * receiver of its media data channel (see mdc.h; registration values under "liveview_clean" in
- * contract/device.json).
+ * this mod's contract.json).
  *
  * Frames arrive on a binder thread through a callback and are released by the library when it
  * returns, so the callback copies the planes out (decimated by the requested scale, and at the
