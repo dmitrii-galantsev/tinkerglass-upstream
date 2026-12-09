@@ -49,6 +49,8 @@ static pthread_mutex_t stall = PTHREAD_MUTEX_INITIALIZER;
 static unsigned name_ms = TG_LIMIT_ANALOG_REC_NAME_WAIT_MS, growth_ms = TG_LIMIT_ANALOG_REC_GROWTH_MS;
 void fieldrec_test_stall(int on) { if (on) pthread_mutex_lock(&stall); else pthread_mutex_unlock(&stall); }
 void fieldrec_test_waits(unsigned name, unsigned growth) { name_ms = name; growth_ms = growth; }
+static off_t part_bytes = (off_t)TG_LIMIT_ANALOG_REC_PART_MB << 20;
+void fieldrec_test_part(long long bytes) { part_bytes = (off_t)bytes; }
 void fieldrec_stats(fieldrec_stats_t *s) {
     pthread_mutex_lock(&q.lock);
     *s = (fieldrec_stats_t){ .recording = q.accept, .written = q.tail - q.base, .dropped = q.dropped, .ring_max = q.peak };
@@ -57,6 +59,7 @@ void fieldrec_stats(fieldrec_stats_t *s) {
 #else
 #define name_ms TG_LIMIT_ANALOG_REC_NAME_WAIT_MS
 #define growth_ms TG_LIMIT_ANALOG_REC_GROWTH_MS
+#define part_bytes ((off_t)TG_LIMIT_ANALOG_REC_PART_MB << 20)
 #endif
 
 static uint64_t micros(clockid_t clock) {
@@ -344,6 +347,30 @@ static const char *standard(struct take *t, const fld_field_t *h) {
     return NULL;
 }
 
+/* FAT32 holds at most 4 GiB in a file, 5 min 11 s of NTSC fields: an own take goes on under the next number, whose
+ * sidecar names the part before */
+static const char *roll(struct take *t) {
+    char was[sizeof t->movie], iso[32];
+    snprintf(was, sizeof was, "%s", t->movie);
+    if (fdatasync(t->fd) < 0) return "field write failed";
+    close(t->fd);
+    t->fd = -1;
+    if (t->side >= 0) {
+        stamp(iso, sizeof iso, micros(CLOCK_REALTIME), "%Y-%m-%dT%H:%M:%SZ");
+        if (dprintf(t->side, "end=%s\n", iso) < 0 || fdatasync(t->side) < 0) perror("fields: end marker");
+        close(t->side);
+        t->side = -1;
+    }
+    t->at = t->flushed = 0;
+    t->wall = micros(CLOCK_REALTIME);
+    t->mono = micros(CLOCK_MONOTONIC);
+    if (own_file(t) < 0 || fields_file(t) < 0) return "the next part could not start";
+    marker(t);
+    if (t->side >= 0 && dprintf(t->side, "continues=%s\n", was) < 0) perror("fields: continues");
+    fprintf(stderr, "fields: %s goes on in %s\n", was, t->name);
+    return NULL;
+}
+
 static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
 #ifdef FIELD_REC_TEST
     pthread_mutex_lock(&stall); pthread_mutex_unlock(&stall);
@@ -353,6 +380,7 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
         const char *why = standard(t, h);
         if (why) return why;
         const size_t n = sizeof *h + FLD_W * h->lines * 3 / 2;
+        if (t->own && t->at + (off_t)n > part_bytes && (why = roll(t))) return why;
         if (put(t->fd, h, n) < 0 || behind(t, n) < 0) return "field write failed";
         pthread_mutex_lock(&q.lock);
         q.tail++;
