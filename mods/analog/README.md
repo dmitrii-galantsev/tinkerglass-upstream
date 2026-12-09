@@ -40,7 +40,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|
-| `antennas` | Best of 4 | `2 combined` tries coherent pairs at 10 MHz. It restarts the picture. This is a bench experiment, not validated for flight. Leave full-rate recording off for the first comparison. At 20 MHz this setting has no effect. |
+| `antennas` | Best of 4 | `2 combined` tries coherent pairs at 10 MHz. It restarts the picture. This is a bench experiment, not validated for flight. Leave full-rate recording off for the first comparison. At 20 MHz this setting has no effect: the radio picks the best of all four antennas there too (MacieGx #4; before it, the firmware allowed only two at 20 MHz). |
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
