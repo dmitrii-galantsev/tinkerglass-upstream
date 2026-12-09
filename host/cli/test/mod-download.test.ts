@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readBundle, sha256Hex, writeBundle } from "../../core/src/bundle.ts";
+import { BUNDLE_SCHEMA, readBundle, sha256Hex, writeBundle } from "../../core/src/bundle.ts";
 import { device } from "../../core/src/contract.ts";
 import type { GitHubRelease } from "../../core/src/github-mod.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
@@ -251,7 +251,7 @@ test("mod fetch uses environment credentials and validates the release archive",
       { path: device.files.boot_rc, mode: "0644" as const, label: "file" as const },
     ].map((entry) => ({ ...entry, size: data.length, sha256 }));
     const bundle = join(dir, "platform.zip");
-    writeFileSync(bundle, writeBundle({ schema: 1, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
+    writeFileSync(bundle, writeBundle({ schema: BUNDLE_SCHEMA, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
       runtime: { files: entries }, mods: [] }, new Map(entries.map((entry) => [entry.path, data]))));
     const adb = join(dir, "adb");
     writeFileSync(adb, `#!/bin/sh
@@ -302,7 +302,7 @@ test("mod plan previews a downloaded release against a read-only fake device", {
     ].map((entry) => ({ ...entry, size: data.length, sha256 }));
     const bundle = join(dir, "platform.zip");
     writeFileSync(bundle, writeBundle({
-      schema: 1, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
+      schema: BUNDLE_SCHEMA, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
       runtime: { files: entries }, mods: [],
     }, new Map(entries.map((entry) => [entry.path, data]))));
     const adb = join(dir, "adb");
@@ -383,7 +383,7 @@ test("mod plan --updates previews installed source's update without device write
       { path: device.files.boot_rc, mode: "0644" as const, label: "file" as const },
     ].map((entry) => ({ ...entry, size: data.length, sha256 }));
     const bundle = join(dir, "platform.zip");
-    const zip = writeBundle({ schema: 1, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
+    const zip = writeBundle({ schema: BUNDLE_SCHEMA, name: "tinkerglass", version: "0.1.1", sdk: device.sdk,
       runtime: { files: entries }, mods: [] }, new Map(entries.map((entry) => [entry.path, data])));
     writeFileSync(bundle, zip);
     const composed = await composeMods(await readBundle(zip, "local"), [installed]);
