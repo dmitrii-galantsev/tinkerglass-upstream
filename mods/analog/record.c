@@ -16,6 +16,8 @@
 #endif
 #include <dlfcn.h>
 #include <stdatomic.h>
+#include <stdio.h>
+#include <time.h>
 #include "files_lock.h"
 #include "tg_contract.h"
 
@@ -28,10 +30,31 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
 static atomic_uint generation;
+/* Our own take's request: "avc=1\n" or "raw=1\n". The writer holds flock on it while the take runs and drains, and
+ * answers in byte 4: 2 once it has a field, 0 when it refused or ended. A '!' after the line asks it to stop. */
 enum { MODE_DJI, MODE_AVC, MODE_RAW };
 enum { ENDING = -1 };
 static atomic_int own, confirmed, selected;
+static atomic_llong since_ms = -1;
 static int request_fd = -1;
+
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int record_own_seconds(void) {
+    const long long at = atomic_load(&since_ms);
+    return at < 0 || !atomic_load(&confirmed) ? -1 : (int)((now_ms() - at) / 1000);
+}
+
+/* As DJI's REC sign shows its time: minutes and seconds, hours in front from the first hour */
+void record_clock(char *out, size_t n, int seconds) {
+    if (seconds < 0) seconds = 0;
+    if (seconds >= 3600) snprintf(out, n, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else snprintf(out, n, "%02d:%02d", seconds / 60, seconds % 60);
+}
 
 static int mode(void) {
     static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate" };
@@ -55,7 +78,8 @@ int record_wanted(int trigger, int long_press, int running)
 }
 
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
-int record_runs(void) { int s = state(); return atomic_load(&confirmed) || s == STARTING || s == RECORDING; }
+int record_runs(void) { int s = state(); return (atomic_load(&own) > 0 && atomic_load(&confirmed)) || s == STARTING || s == RECORDING; }
+int record_requested(void) { int s = state(); return atomic_load(&own) > 0 || s == STARTING || s == RECORDING; }
 
 int record_press(int trigger, int long_press)
 {
@@ -66,7 +90,7 @@ int record_press(int trigger, int long_press)
     if (was || (s == IDLE && setting != MODE_DJI)) {
         const int want = record_wanted(trigger, long_press, was != 0);
         if (want < 0) return 1;
-        if (!R.get || !atomic_compare_exchange_strong(&own, &was, want ? 1 + setting : ENDING)) return 1;
+        if (!atomic_compare_exchange_strong(&own, &was, want ? 1 + setting : ENDING)) return 1;
         changed(want);
         TG_LOG(H, TG_INFO, "recording of our own: %s (trigger %d)", want ? "start" : "stop", trigger);
         return 1;
@@ -107,6 +131,7 @@ void record_step(int analog)
         if (unlink(TG_PATH_ANALOG_RECORD) < 0 && errno != ENOENT) return;
         if (request_fd >= 0) { close(request_fd); request_fd = -1; }
         atomic_store(&confirmed, 0);
+        atomic_store(&since_ms, -1);
         atomic_store(&own, 0);
     }
     if (request_fd >= 0 && (take & 1) && atomic_load(&own) > 0) {
@@ -117,7 +142,7 @@ void record_step(int analog)
             atomic_store(&confirmed, 0);
             return;
         }
-        atomic_store(&confirmed, c == '2');
+        if (c == '2' && !atomic_exchange(&confirmed, 1)) atomic_store(&since_ms, now_ms());
     }
     if (handled == take) return;
     handled = take;

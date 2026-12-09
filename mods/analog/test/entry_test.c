@@ -66,17 +66,21 @@ static void press_test(void) {
     record_press(BY_QUICK_BAR, 0); record_step(1);
     char request[16];
     CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "avc=1\n"), "H.264 suppresses the DJI DVR");
-    CHECK(!record_runs(), "no REC until the writer has a field");
+    CHECK(!record_runs() && record_requested() && record_own_seconds() < 0, "no REC and no time until the writer has a field");
     int writer = open(test_request, O_RDWR);
     CHECK(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB) == 0 && pwrite(writer, "2", 1, 4) == 1, "writer confirms start");
-    record_step(1); CHECK(record_runs(), "confirmed recording");
+    record_step(1); CHECK(record_runs() && record_own_seconds() == 0, "confirmed recording, its time from now");
+    usleep(1100000); record_step(1);
+    CHECK(record_own_seconds() == 1, "the time counts from the writer's first field, not from each step");
     setting = "DJI 30 fps"; record_step(1);
-    record_press(BY_RC, 0); record_step(1); record_press(BY_RC, 0);
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(!record_runs() && !record_requested(), "a stop takes REC and the shortcut's red away at once");
+    record_press(BY_RC, 0);
     CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 7 && request[6] == '!', "no DJI DVR while the encoder drains");
     analog_on = 0;
     CHECK(record_press(BY_RC, 0) == 1, "drain still owns Record when the picture goes digital");
     analog_on = 1;
-    close(writer); record_step(1); CHECK(!record_runs(), "end clears REC");
+    close(writer); record_step(1); CHECK(!record_runs() && record_own_seconds() < 0, "end clears REC and its time");
     setting = "Raw full rate"; record_step(1); record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "raw=1\n"), "raw suppresses the DJI DVR");
     writer = open(test_request, O_RDWR);
@@ -104,6 +108,10 @@ int main(void)
 {
     entry_run_paths(&(tg_host){ .path = fake_run_path }, "/data/test");
     CHECK(!strcmp(g_out, "/run/test/service.log"), "service output belongs to the session");
+    char clock[16];
+    record_clock(clock, sizeof clock, 0); CHECK(!strcmp(clock, "00:00"), "clock at the start");
+    record_clock(clock, sizeof clock, 754); CHECK(!strcmp(clock, "12:34"), "minutes and seconds");
+    record_clock(clock, sizeof clock, 3600 + 62); CHECK(!strcmp(clock, "1:01:02"), "hours from the first hour");
     /* ---- freshness: analog-enter qualifies the command ---- */
     CHECK(test_decide("", 0, 0) == E_SEARCH, "fresh, nothing remembered: search");
     CHECK(test_decide("", 0, ENTER_FRESH_MS) == E_SEARCH, "exactly 5 s is still fresh");
