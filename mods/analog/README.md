@@ -15,8 +15,10 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 
 1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 10 s with the
    radio's start) and shows the list, strongest first; later it goes straight to the remembered channel.
-2. Another channel, or a new search: **More > Tinkerglass > Apps > Analog FPV**. OK tunes a channel, remembers it and closes
-   the list. The console's Home shows whether analog is on, the channel and the picture's state.
+2. Another channel, or a new search: **More > Tinkerglass > Apps > Analog FPV**, or **Settings > Analog FPV > Channels**.
+   The page opens on **Search again**. Below it are the channels that had video in the last search, strongest first, and
+   the remembered one; **All channels** at the end adds the rest. OK on a channel tunes it, remembers it and closes the
+   page. The console's Home shows whether analog is on, the channel and the picture's state.
 3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
 
 | | |
@@ -32,7 +34,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 
 O4's link, battery and connection displays are hidden while analog is on.
 
-### Picture settings
+### Settings
 
 In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 
@@ -41,6 +43,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
+| `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
 the samples lost to the ring and to pauses, and each break of the stream with how long it was silent.
