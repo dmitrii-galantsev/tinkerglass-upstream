@@ -265,7 +265,7 @@ static int start(struct take *t, int stale) {
     }
     if (t->own) marker(t);
     pthread_mutex_lock(&q.lock);
-    q.since = t->mono;
+    q.since = micros(CLOCK_MONOTONIC);
     q.head = q.tail = q.seq = q.dropped = q.peak = 0;
     q.slots = slots;
     pthread_mutex_unlock(&q.lock);

@@ -50,9 +50,15 @@ viewer (2026-12-09):** the H.264 mode made playable MP4s without a DJI MOV, but 
 fields. The largest holes came after field 32. Raw kept all 662 fields in its take. The on-screen timer stayed at
 00:00 for both standalone modes; it advanced for DJI. The SD indicator returned after recording stopped. DJI's
 next MOV reused our MP4's number rather than skipping it. DJI recording remains the default. Playback in the
-goggles' Album, actual power loss and PAL recording have not been validated. Since then, host only and **not yet
-validated on hardware**: standalone takes are named `TGA_nnnn`, the encoder opens before the writer takes fields,
-the MP4 is written from its own thread, the woven `H.264 interlaced` mode, and our time in DJI's REC sign.
+goggles' Album, actual power loss and PAL recording have not been validated. **On Goggles 3, NTSC R2, live picture, 20 MHz,
+Wi-Fi joined, one network cast viewer (2026-12-09, later):** with `TGA_nnnn` names, the encoder opened before the
+writer takes fields and the MP4 written from its own thread, two H.264 takes kept every field (2130 and 1393
+pictures, ring peak 19 and 12 of 32, encoder 41% of a core, 75 MB/min), two `H.264 interlaced` takes every field
+(619 and 608 frames, 20% of a core, 37.5 MB/min), raw 1196 of 1196. Live view held 29.8 fps on average in every
+mode (2 s samples down to 28.9, raw too; 29.85 without recording), the cast viewer 29.6 to 29.9 fps. The REC
+sign's time ticked with our own take (00:03 at 5 s, 00:09 at 10 s, from the first field) through
+`DeviceMiscLiveviewRecordTime_Push`, and the shortcut's red went at the stop. DJI's next MOV after our `TGA_`
+files was `DJI_1763`. Album, power loss and PAL still not validated.
 
 ## Recovery ladder
 
