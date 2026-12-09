@@ -1,11 +1,82 @@
-# Fox Hunt (`foxhunt`), design and simulation
+# Fox Hunt (`foxhunt`)
 
-Status: **simulation and HUD prototype only.** Nothing here runs on the goggles yet and nothing has been tried on hardware.
-There is no `mod.json`, so the build and the bundle ignore this folder.
+Status: **alpha, host-tested only.** The app builds for the goggles (`./tg dev build --only=foxhunt --experimental`)
+and runs end to end on the host (simulated sessions, replays, scripted keys), but it has not run on the goggles yet:
+see "Not verified on hardware" below.
 
 Find where a transmitter is from the goggles' four receive antennas and the head tracker: tune the radio to a visible
 frequency, do not decode, read the four per-antenna power meters, and turn them with the head attitude into a direction, a
-distance band and a 360 degree heat map. A full-screen Tinkerglass app (console Apps and the More menu), not a Select Aircraft row.
+distance band and a 360 degree heat map. A full-screen Tinkerglass app (console Apps, "Fox Hunt").
+
+## Running it
+
+On the goggles: put Analog FPV on the transmitter's channel first (the app only reads the channel the radio is parked
+on), then open Apps, Fox Hunt, or `./tg dev open foxhunt`. Logs: `./tg logs --mod=foxhunt` (the app's own lines are in
+`run/foxhunt/foxhunt.log`). Settings are the `config` of `mod.json` (`./tg config foxhunt key=value`); the app re-reads
+them while it runs, except `profile`, `log` and `log_raw`, which apply from the next start.
+
+| Key | Hunt | Panel | Learn antennas |
+|---|---|---|---|
+| Up | mark (flashes "M 7") | row up | |
+| Down | re-zero yaw, clear the ring and the peak hold | row down | |
+| Left / Right | expert overlay off / on | change the row's value | |
+| OK | open the panel | run the row | first: confirm the aim at the beacon; then: end early |
+| Back | leave | close | cancel, nothing saved |
+| Back held | leave | leave | leave |
+
+Panel rows: Learn antennas, Sync wiggle, Lag check, Arrow, Minimap, Target, Logging, Close. Learn antennas uses a
+transmitter you can see as the beacon: aim at it, OK, then four slow body turns; a usable fit is saved to
+`data/foxhunt/cal-<profile>.txt` and the next start shows the 3D arrow.
+
+What it does while open (`app/foxhunt.c`): a tail thread reads DJI's `/blackbox/<flight>/sdrs/S2Whole-*.log` read-only
+every 20 ms; a hub thread takes the head attitude from `core.hub` (reconnects every second when it is gone); an engine
+thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at 30 Hz with
+`tg_ui_present_rects`; the recorder's thread writes the session. It writes `run/foxhunt/status` for Home. On leaving it
+stops the threads, closes the session (final `meta.txt`), gives the screen back and removes the status file. Without a
+radio log, a channel or the head tracker it keeps running and says which is missing.
+
+## Sessions
+
+Every run records to `<SD card>/tinkerglass/foxhunt/<YYYYMMDD-HHMMSS-xxxx>/` (without a card:
+`data/foxhunt/sessions/`, capped at 512 MB): `fh-NNN.fhl` record chunks, `raw-NNN.bin` (the radio log's bytes as read,
+while `log_raw` is on), `meta.txt` (key=value, rewritten every 10 s and at the end). Old sessions are pruned to
+`log_cap_gb`; a session holding a file named `keep` is never pruned. The record layouts are in `log/fh_rec.h`, their
+meaning in the data review. Two conventions of the app: a KEY record with bit 0x80 set is an engine command (`FH_CMD_*`)
+applied at that point of the inputs, the others are tg_ui keys with the UI mode before and after (0 hunt, 1 panel,
+2 Learn antennas); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
+
+```sh
+cc -O2 -o fhlog mods/foxhunt/tools/fhlog.c mods/foxhunt/log/fh_logread.c
+./fhlog check <session>; ./fhlog info <session>; ./fhlog csv EST <session> > est.csv
+adb pull /mnt/media_rw/sdcard0/tinkerglass/foxhunt/<session> .
+```
+
+Replay: `foxhunt --replay <session> [--fps N] [--out DIR]` (host build or on the goggles) feeds the recorded inputs
+through the same path as the live app, draws the HUD at N frames per second of session time (30; 0 for none), writes the
+replayed session under DIR and prints `replay: N blocks, M mismatches`: the BLK and EST records must match the
+recorded ones bit for bit. A session recorded while the disk was full (log level 3 drops CHAN and KEY) does not replay
+exactly. The host build also has `foxhunt --sim <hunt seconds> [seed]`: a simulated session (2 s still, Learn
+antennas, then the hunt with a mark every 5 s) written through the recorder.
+
+## Building and testing
+
+`pnpm test` (or `npx tsx --test mods/foxhunt/test/foxhunt.test.ts`, about 30 s) builds and runs every C test in
+`test/` and the app end to end: `--sim 20`, `fhlog check`, `--replay` with `TG_UI_CHECK_RECTS=1` and checks on a
+dumped frame, then a run with `TG_UI_KEYS=UP,OK,DOWN,OK,BACK`. `TG_ASAN=1` builds them under ASan and UBSan. A host
+build of the app by hand:
+
+```sh
+cc -O2 -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I device/runtime/common -pthread -o /tmp/foxhunt \
+  mods/foxhunt/{app/foxhunt.c,radio/*.c,log/*.c,engine/*.c,hud/*.c} device/lib/ui/{ui,draw}.c device/runtime/common/tgc.c -lm
+TG_ROOT=/tmp/fhroot TG_UI_FONTS=device/lib/ui/font TG_UI_DUMP=/tmp/f-%03d.ppm /tmp/foxhunt --sim 20
+```
+
+## Not verified on hardware
+
+Nothing of the app has run on the goggles. Open: whether the app's SELinux domain may read `/blackbox`; the radio log's
+write latency in use; whether the channel message repeats (the tail starts at the end of the newest file, so until one
+arrives the channel chip says "No channel" while levels still work); frame time and pixel counts on the A55 (HUD
+records); the estimator's cost per block (STAT); free space and the pruning on the real card; the tick to IMU offset.
 
 ## What the simulator says
 
@@ -39,7 +110,10 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | `core/fh_est.h` | grid filter over 1024 world directions with a level per hypothesis and a bank of three scatter ratios |
 | `core/fh_ring.h`, `fh_range.h` | the day-one yaw ring, and distance bands with an honest interval |
 | `sim/fh_sim.h` | the simulated world: antennas, head shadow, fading, gain steps, clipping, tracker drift |
-| `test/` | `foxhunt.test.ts` drives `fh_math_test.c` and `fh_eval.c`; `fh_trace.c` writes a hunt for the HUD |
+| `app/foxhunt.c` | the program: threads, keys, status file, replay, simulated sessions |
+| `radio/`, `log/`, `engine/`, `hud/` | radio log parser and tail; session recorder and reader; front end, engine, calibration file, settings; the HUD |
+| `tools/fhlog.c` | host tool for sessions |
+| `test/` | `foxhunt.test.ts` builds and runs every C test there and the app; `fh_trace.c` writes a hunt for the HUD prototype |
 | `hud/proto/` | the HUD in a browser: Underground 2 style arrow, minimap, bars, states, calibration screen; `README.md` there has the formulas the C port must follow |
 
 ## Measured on the goggles (2026-12-09, read-only, nothing installed)
@@ -80,10 +154,10 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 
 ## Plan
 
-0. Simulation, core, HUD prototype (done here).
-1. Hot/cold, drawn with a dirty-rectangle present (the toolkit's full-frame one is too slow): spectrum pick, level bar, antenna bars, yaw ring, trend, a recorder of raw blocks and head attitude. The first version needs no new hook command: it tails DJI's S2Whole log for the four levels (read-only, while analog's service has the radio parked on the channel), with the hook's own 1 kHz meters as a later, finer source. The log's write latency and the 1 dB step are the things to check.
-2. Learn antennas, the grid estimator, the arrow and minimap, range reference, antenna page.
+1. Hot/cold and the recorder (this version): level bar, antenna bars, yaw ring, trend, Learn antennas, the grid estimator
+   and arrow, the session log. The hook's own 1 kHz meters as a finer source than DJI's log, later.
+2. Range reference, antenna page, PICK spectrum page, More menu entry.
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
-First hour on hardware (read-only, the owner decides): meter linearity against gain steps, noise floors, whether the radio parks on a frequency with live meters,
-front-to-back ratio in one turn, a Learn-antennas run with a beacon, tracker drift over five still minutes.
+First hour on hardware (the owner decides): readability of the radio log from the app, then a hunt with analog parked,
+Learn antennas with a beacon, meter linearity, noise floors, tracker drift.
