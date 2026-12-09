@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { BUNDLE_SCHEMA, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { composeLocalMods, type LocalModRelease } from "../../core/src/mod-compose.ts";
-import { dirName, isCore, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
@@ -135,6 +135,17 @@ export function trackedBuildModDirs(root: string): string[] {
   return modDirsAt([dir], true);
 }
 
+/** The mods a bundle carries: experimental ones only when asked for (--experimental, or
+ * --only naming the mod), and --only leaves out every optional mod it does not name. */
+export function modsForBuild<T extends { manifest: Manifest }>(
+  mods: T[],
+  opts: { only?: string[]; experimental?: boolean } = {},
+): T[] {
+  return mods.filter(({ manifest }) =>
+    (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
+    (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
+}
+
 export function selectBuildMods(
   root: string, opts: { only?: string[]; externalMod?: string; coreOnly?: boolean },
 ): { dir: string; manifest: Manifest }[] {
@@ -171,10 +182,10 @@ export function buildVersion(root: string): string {
 
 export async function build(
   root: string,
-  opts: { out?: string; only?: string[]; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
+  opts: { out?: string; only?: string[]; experimental?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
-  const mods = selectBuildMods(root, opts);
+  const mods = opts.coreOnly ? selectBuildMods(root, opts) : modsForBuild(selectBuildMods(root, { ...opts, only: undefined }), opts);
   // Generated contract header and platform protobuf code must be current.
   for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
   const proto = protoStatus(root);
@@ -355,7 +366,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
-  const r = await build(root, { externalMod: modDir, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+  const r = await build(root, { externalMod: modDir, experimental: true, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
   const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
   const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
   if (!built) throw new Error(`build did not produce ${manifest.id}`);

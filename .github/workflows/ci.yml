@@ -58,7 +58,7 @@ jobs:
       - name: Tests (tgd state machine, install flow, planner, DUML)
         run: ./tg dev test --native
       - name: Build device code (compile check)
-        run: ./tg dev build
+        run: ./tg dev build --experimental
       - name: Build the release bundle
         run: ./tg dev build --core-only
       - name: Committed generated contract header is current

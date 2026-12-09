@@ -40,13 +40,13 @@ export function parseArgs(argv: string[]): Args {
 
 register(`${DEV}build`, {
   summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
-  usage: "tg dev build [--only=<id,...>|--core-only] [--out=<dir>]",
+  usage: "tg dev build [--only=<id,...>|--core-only] [--experimental] [--out=<dir>]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
     const output = a.flags.get("out");
     if (output === true || output === "") throw new Error("--out needs a directory");
     if (typeof a.flags.get("core-only") === "string") throw new Error("--core-only takes no value");
-    const r = await build(ROOT, { only, out: output, coreOnly: a.flags.has("core-only"), log: a.json ? undefined : (s) => out(s) });
+    const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), out: output, coreOnly: a.flags.has("core-only"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
     return 0;

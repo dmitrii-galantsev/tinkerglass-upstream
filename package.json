@@ -9,6 +9,7 @@
   },
   "imports": {
     "#core/*": "./host/core/src/*",
+    "#mods/*": "./mods/*",
     "#web/*": "./host/web/src/lib/*"
   },
   "packageManager": "pnpm@12.23.0",
