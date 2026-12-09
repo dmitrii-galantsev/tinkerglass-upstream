@@ -53,7 +53,10 @@ static int click(int on) {
 int main(void) {
     analog_settings_t s;
     settings_read("/nonexistent/analog.conf", &s);
-    CHECK(s.wide == 0 && s.click_filter == 1 && s.temporal == 1);
+    CHECK(s.wide == 0 && s.click_filter == 1 && s.temporal == 1 && s.recording == SETTINGS_REC_H264);
+    CHECK(from("recording=Raw full rate\n").recording == SETTINGS_REC_RAW);
+    CHECK(from("recording=DJI 30 fps\n").recording == SETTINGS_REC_DJI);
+    CHECK(from("recording=H.264 interlaced\n").recording == SETTINGS_REC_H264);
     CHECK(settings_flags(&s) == RADIO_FLAGS);
     s = from("antennas=2 combined\nbandwidth=10 MHz\n");
     CHECK(settings_flags(&s) == (RADIO_FLAGS | IQP_F_PAIR));

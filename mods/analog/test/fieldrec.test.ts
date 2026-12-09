@@ -42,6 +42,8 @@ const SCENARIOS: [string, string][] = [
   ["raw", "standalone raw takes the next TGA_ number, never one of DJI's, and needs no stock movie"],
   ["avc", "standalone MP4 owns its name, timer and end marker"],
   ["fallback", "an encoder that cannot start: the take records raw fields under the same number and says so"],
+  ["preroll", "raw selected: the take starts with the field after the press, also those before the writer saw it"],
+  ["standby", "H.264 selected: the encoder waits before the press, the take starts at the press, a new one waits after"],
   ["crash", "an encoder killed mid-take leaves the picture able to record again"],
   ["avc-backlog", "stopping drains every accepted field and reports those the ring rejected"],
 ];

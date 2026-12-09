@@ -754,6 +754,8 @@ int main(int argc, char **argv) {
     clock_read();
     if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, g_name, mhz) < 0)
         fprintf(stderr, "fields: no writer: recording without the fields file\n");
+    static const int armed[] = { [SETTINGS_REC_DJI] = FIELDREC_OFF, [SETTINGS_REC_H264] = FIELDREC_AVC, [SETTINGS_REC_RAW] = FIELDREC_RAW };
+    fieldrec_arm(armed[set.recording]);
     pace_init(&G.p, skew_now(&g_skew));
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
@@ -797,6 +799,7 @@ int main(int argc, char **argv) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &g_calm);
+                fieldrec_arm(armed[set.recording]);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && settings_flags(&set) != flags) { flight_log("receiver set to %s MHz, %s: the picture starts again", set.wide ? "20" : "10", settings_flags(&set) & IQP_F_PAIR ? "two combined" : "one antenna"); rc = VIEW_RESTART; break; }

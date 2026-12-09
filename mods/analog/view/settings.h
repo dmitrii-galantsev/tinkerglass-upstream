@@ -12,13 +12,16 @@ typedef struct {
     int combined;
     int click_filter;   /* replace single-sample clicks (fm_cvbs_demod's despike) */
     int temporal;       /* mix still parts of the picture with the frame before (field_calm) */
+    int recording;      /* what Record makes: SETTINGS_REC_* (record.c reads the same setting) */
 } analog_settings_t;
 
 static inline uint32_t settings_flags(const analog_settings_t *s) {
     return s->wide ? RADIO_FLAGS_20 : RADIO_FLAGS | (s->combined ? IQP_F_PAIR : 0u);
 }
 
-/* Defaults for what the file does not say, or when there is no file */
+enum { SETTINGS_REC_DJI, SETTINGS_REC_H264, SETTINGS_REC_RAW };
+
+/* Defaults for what the file does not say, or when there is no file (mod.json's) */
 void settings_read(const char *path, analog_settings_t *s);
 void settings_apply(const analog_settings_t *s, int *despike, int *calm);
 #endif

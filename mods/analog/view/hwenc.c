@@ -366,16 +366,21 @@ static int wait_state(int state) {
 }
 
 /* Observed: the encoder needs DJI's HAL initialized in the process (an empty device table is enough) */
-static int enc_open(unsigned kbps) {
+static int (*get_handle)(void **, const char *, void *, omx_callbacks_t *);
+
+static int enc_libs(void) {
     void *hal = dlopen("libduml_hal.so", RTLD_NOW), *core = dlopen("libOmxCore.so", RTLD_NOW);
     int (*hal_init)(void *) = hal ? (int (*)(void *))dlsym(hal, "duss_hal_initialize") : NULL;
     int (*init)(void) = core ? (int (*)(void))dlsym(core, "OMX_Init") : NULL;
-    int (*get)(void **, const char *, void *, omx_callbacks_t *) =
-        core ? (int (*)(void **, const char *, void *, omx_callbacks_t *))dlsym(core, "OMX_GetHandle") : NULL;
+    get_handle = core ? (int (*)(void **, const char *, void *, omx_callbacks_t *))dlsym(core, "OMX_GetHandle") : NULL;
     release_handle = core ? (int (*)(void *))dlsym(core, "OMX_FreeHandle") : NULL;
-    if (!hal_init || !init || !get || !release_handle) { fprintf(stderr, "encoder: DJI's OMX libraries are missing\n"); return -1; }
+    if (!hal_init || !init || !get_handle || !release_handle) { fprintf(stderr, "encoder: DJI's OMX libraries are missing\n"); return -1; }
     static uint64_t no_devices[8];
-    if (hal_init(no_devices) < 0 || init() != 0 || get((void **)&C, "OMX.dji.video_encoder.avc.vc8000e", NULL, &callbacks) != 0) return -1;
+    return hal_init(no_devices) < 0 || init() != 0 ? -1 : 0;
+}
+
+static int enc_open(unsigned kbps) {
+    if (get_handle((void **)&C, "OMX.dji.video_encoder.avc.vc8000e", NULL, &callbacks) != 0) return -1;
     omx_port_t p[2];
     for (uint32_t i = 0; i < 2; i++) {
         p[i] = (omx_port_t){ .nSize = sizeof p[i], .nVersion = OMX_VERSION_GOGGLES, .nPortIndex = i };
@@ -458,6 +463,7 @@ static uint8_t fixture[65536];
 static omx_buffer_t output;
 static unsigned fake_n;
 static int fake_eos;
+static int enc_libs(void) { return 0; }
 static int enc_open(unsigned kbps) {
     (void)kbps;
     if (getenv("TG_FAKE_ENC_FAIL")) return -1;
@@ -498,9 +504,6 @@ static int enc_drain(int *eos) { *eos = fake_eos; return 0; }
 static void enc_close(void) {}
 #endif
 
-/* ready: the encoder is open; the writer starts its ring only then, as opening it took seconds on a busy goggles */
-#define HWENC_READY 0xffffffffu
-
 static int give_back(uint32_t slot) { return write(E.sock, &slot, sizeof slot) == sizeof slot ? 0 : -1; }
 
 static int submit(const uint8_t *s) {
@@ -513,14 +516,30 @@ static int submit(const uint8_t *s) {
     return enc_submit(b, s, (int64_t)f->t_us) < 0 ? -1 : 0;
 }
 
+/* The take's file: HWENC_GO with the descriptor, or the end of the socket before any take */
+static int take_file(void) {
+    uint32_t go = 0;
+    char buf[CMSG_SPACE(sizeof(int))];
+    struct iovec v = { &go, sizeof go };
+    struct msghdr m = { .msg_iov = &v, .msg_iovlen = 1, .msg_control = buf, .msg_controllen = sizeof buf };
+    ssize_t n;
+    while ((n = recvmsg(E.sock, &m, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {}
+    struct cmsghdr *c = n == sizeof go && go == HWENC_GO ? CMSG_FIRSTHDR(&m) : NULL;
+    if (!c || c->cmsg_type != SCM_RIGHTS) return -1;
+    int fd;
+    memcpy(&fd, CMSG_DATA(c), sizeof fd);
+    return fd;
+}
+
+/* A process that waits for its take: started while H.264 is the selected recording, it has DJI's libraries loaded
+ * and (warm 2) the encoder open for the picture's standard before the press (fieldrec.c, standby) */
 int hwenc_main(int argc, char **argv) {
     if (argc != 8) return 2;
     const int ring = atoi(argv[2]);
     E.sock = atoi(argv[3]);
-    E.out = atoi(argv[4]);
-    E.slots = (unsigned)atoi(argv[5]);
-    const unsigned kbps = (unsigned)atoi(argv[6]);
-    const int lines = atoi(argv[7]);
+    E.slots = (unsigned)atoi(argv[4]);
+    const unsigned kbps = (unsigned)atoi(argv[5]);
+    const int lines = atoi(argv[6]), warm = atoi(argv[7]);
     if ((lines != 240 && lines != 288) || pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0 || !E.slots) return 1;
     E.ring = mmap(NULL, (size_t)E.slots * FLD_SLOT_BYTES, PROT_READ, MAP_SHARED, ring, 0);
     if (E.ring == MAP_FAILED) return 1;
@@ -528,9 +547,19 @@ int hwenc_main(int argc, char **argv) {
     E.width = FLD_W;
     E.height = 2 * lines;
     E.pal = lines == 288;
-    if (enc_open(kbps) < 0 || card_start() < 0) { fprintf(stderr, "encoder: could not start\n"); return 1; }
-    const uint32_t ready = HWENC_READY;
-    if (write(E.sock, &ready, sizeof ready) != sizeof ready) return 1;
+    const uint64_t t0 = now_ms();
+    if (enc_libs() < 0 || (warm >= 2 && enc_open(kbps) < 0)) { fprintf(stderr, "encoder: could not start\n"); return 1; }
+    const int opened = warm >= 2;
+    fprintf(stderr, "encoder: waiting, ready in %llu ms (%s)\n", (unsigned long long)(now_ms() - t0), opened ? "open" : "libraries");
+    E.out = take_file();
+    if (E.out < 0) {
+        if (opened) enc_close();
+        return 0;
+    }
+    const uint64_t t1 = now_ms();
+    if (!opened && enc_open(kbps) < 0) { fprintf(stderr, "encoder: could not start\n"); return 1; }
+    if (card_start() < 0) return 1;
+    fprintf(stderr, "encoder: take started, open in %llu ms\n", (unsigned long long)(now_ms() - t1));
     uint32_t queue[64];
     unsigned queued = 0;
     int ended = 0, eos = 0, eos_sent = 0;
@@ -539,9 +568,9 @@ int hwenc_main(int argc, char **argv) {
         struct pollfd p[2] = { { E.wake[0], POLLIN, 0 }, { E.sock, ended || queued == 64 ? 0 : POLLIN, 0 } };
         if (poll(p, 2, ended ? 100 : 1000) < 0 && errno != EINTR) return 1;
         if (p[0].revents & POLLIN) { char b[64]; if (read(E.wake[0], b, sizeof b) < 0) {} }
-        if (p[1].revents & (POLLIN | POLLHUP)) {
-            ssize_t n = read(E.sock, queue + queued, (64 - queued) * sizeof *queue);
-            if (n > 0) queued += (unsigned)n / sizeof *queue;
+        for (ssize_t n = 1; (p[1].revents & (POLLIN | POLLHUP)) && n > 0 && queued < 64;) {
+            n = recv(E.sock, queue + queued, sizeof *queue, MSG_DONTWAIT);
+            if (n == sizeof *queue) queued++;
             if (n == 0) ended = 1;
         }
         while (queued) {
