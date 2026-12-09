@@ -140,8 +140,9 @@ void record_step(int analog)
     if (!analog && (take & 1)) {
         if (!atomic_compare_exchange_strong(&generation, &take, take & ~1u)) return;
         take &= ~1u;
-        if (atomic_load(&own) > 0) atomic_store(&own, ENDING);
-        else if (record_runs() && !atomic_load(&own)) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+        const int ours = atomic_load(&own);
+        if (ours > 0) atomic_store(&own, ENDING);
+        if (!ours && record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
     }
     if (!(take & 1) && atomic_load(&own) == ENDING) {
         if (request_fd >= 0 && pwrite(request_fd, "!", 1, (off_t)request_len) != 1) return;
