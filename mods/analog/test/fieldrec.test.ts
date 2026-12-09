@@ -1,7 +1,7 @@
 // The fields writer on the host (fieldrec_test.c): the file's headers and planes, the chroma pairs, the counter,
 // the sidecar, and what ends a recording: the request file gone, DJI's clip gone, a full ring.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -61,6 +61,22 @@ for (const [scenario, what] of SCENARIOS) {
     }
   });
 }
+
+test("power lost mid-take: the MP4 plays up to its last synced fragment", { skip: !["ffprobe"].every(p => spawnSync(p, ["-version"], { stdio: "ignore" }).status === 0) }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-hold-"));
+  try {
+    const child = spawn(join(BIN, "fieldrec_test"), ["hold", dir], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    await new Promise<void>((ok, fail) => {
+      const timer = setTimeout(() => fail(new Error(`no hold: ${out}`)), 10000);
+      child.stdout.on("data", (b) => { out += b; if (out.includes("held")) { clearTimeout(timer); ok(); } });
+    });
+    child.kill("SIGKILL");
+    await new Promise((ok) => child.once("close", ok));
+    const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_packets", "-of", "json", join(dir, "TGA_0001.MP4")], { encoding: "utf8" }));
+    assert.ok(info.packets.length >= 60 && info.packets.length <= 100, `${info.packets.length} pictures`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 const codecs = ["ffmpeg", "ffprobe"].every(p => spawnSync(p, ["-version"], { stdio: "ignore" }).status === 0);
 for (const [scenario, count] of [["avc", 65], ["crash", 30], ["torn", 30]] as const) {

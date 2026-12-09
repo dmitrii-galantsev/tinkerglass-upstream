@@ -673,6 +673,21 @@ static void preroll_take(int avc) {
 static void scenario_preroll(void) { preroll_take(0); }
 static void scenario_standby(void) { preroll_take(1); }
 
+/* Power lost mid-take, as near as a host gets: the test kills this process after "held" (fieldrec.test.ts) */
+static void scenario_hold(void) {
+    char ctl[500];
+    path_of(ctl, sizeof ctl, "record");
+    put(ctl, "avc=1\n");
+    fieldrec_open(ctl, g_dir, "R2", 5695);
+    CHECK(wait_ms(recording, 750) == 0, "start");
+    field_t f;
+    for (int i = 0; i < 100; i++) live_field(&f, i);
+    usleep(300000);
+    printf("held\n");
+    fflush(stdout);
+    for (;;) pause();
+}
+
 static void scenario_avc_backlog(void) {
     char ctl[500]; path_of(ctl, sizeof ctl, "record");
     fieldrec_test_stall(1);
@@ -701,7 +716,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"standby", scenario_standby}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"hold", scenario_hold}, {"standby", scenario_standby}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
