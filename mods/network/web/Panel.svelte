@@ -1,14 +1,10 @@
-<script module lang="ts">
-  import { FIELDS } from "./settings.ts";
-  /** The settings this panel shows itself; the mod card's form leaves them out. */
-  export const handles: string[] = [...FIELDS];
-</script>
-
 <script lang="ts">
   // Each field is saved on its own once it passes the program's check (settings.ts); all are live.
-  import { app } from "#web/app.svelte.ts";
-  import Icon from "#web/components/Icon.svelte";
+  import { onDestroy } from "svelte";
+  import type { PanelClient } from "#tg/panel";
   import { AP_ADDRESS, BANDS, CHANNELS_5G, DEFAULTS, FALLBACK_COUNTRY, fromConfig, invalid, LIMITS, problems, pskState, toConfig, type Band, type Field, type Network } from "./settings.ts";
+
+  let { client }: { client: PanelClient } = $props();
 
   let stored = $state<Record<string, string>>({});
   /** Text being typed that is not saved (yet, or because the check refuses it). */
@@ -16,13 +12,16 @@
   /** Fields left with text the check refuses: their error shows, also while typing on. */
   let refused = $state<Partial<Record<Field, true>>>({});
   let showPsk = $state(false);
+  let saving = $state(0);
+  let loaded = $state(false);
+  let failure = $state("");
 
   const n = $derived(fromConfig(stored));
   const ap = $derived(n.mode === "ap");
   const sf = $derived(ap ? "ap_ssid" : "ssid");
   const pf = $derived(ap ? "ap_psk" : "psk");
   const psk = $derived(pskState(n[pf]));
-  const locked = $derived(!app.g || (!!app.busy && !app.finalCheck));
+  const locked = $derived(!loaded || saving > 0);
   const channels = Array.from({ length: LIMITS.channelMax - LIMITS.channelMin + 1 }, (_, i) => LIMITS.channelMin + i);
   const BAND_TEXT: Record<Band, string> = {
     both: "Both: 2.4 and 5 GHz, any channel",
@@ -31,57 +30,38 @@
     "24": "2.4 GHz only",
   };
   const refusals = $derived(problems(n));
+  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-  // read again when the settings changed anywhere (the goggles' settings app too); only the latest read
-  // of the current connection counts, not one that resolves after a reconnect or a newer read
-  let reads = 0;
-  function readConfig(g: NonNullable<typeof app.g>) {
+  // read again now and then: the goggles' settings app may change them too; a read that began before a
+  // save would bring back the value it replaced, so only the latest read counts
+  let reads = 0, alive = true;
+  function readConfig() {
     const read = ++reads;
-    g.getConfig("network").then((c) => { if (read === reads && app.g === g) stored = c; }, () => {});
+    client.getConfig().then((c) => { if (alive && read === reads) { stored = c; loaded = true; } },
+      (e) => { if (alive) failure = message(e); });
   }
-  $effect(() => {
-    const g = app.g;
-    void app.configTick;
-    void app.status;
-    if (g) readConfig(g);
-  });
-
-  // What was typed, shown or read belongs to the goggles it came from: other goggles attached (or restored)
-  // start clean. The same ones after a re-enumeration or a mode switch keep it: same USB serial, or without
-  // one the same USBDevice.
-  let owner: USBDevice | null = null;
-  $effect(() => {
-    const u = app.usb;
-    if (!u || u === owner) return;
-    const same = owner !== null && !!u.serialNumber && u.serialNumber === owner.serialNumber;
-    if (owner !== null && !same) {
-      typed = {};
-      refused = {};
-      stored = {};
-      showPsk = false;
-    }
-    owner = u;
-  });
+  readConfig();
+  const poll = setInterval(() => { if (!saving) readConfig(); }, 5000);
+  onDestroy(() => { alive = false; clearInterval(poll); });
 
   const shown = (f: Field) => typed[f] ?? String(n[f]);
   const error = (f: Field) => (refused[f] && typed[f] !== undefined ? invalid(f, typed[f]) : null);
 
   async function save(f: Field, v: Network[Field]) {
     const values = toConfig({ [f]: v });
-    const g = app.g;
-    await app.setConfig("network", values);
-    if (app.error) return;
-    // a save that waited for a reload may finish on a connection that is gone: the new one reads its own. A
-    // read that began before the save would bring back the value it replaced: a new read supersedes it.
-    if (app.g === g && g) {
+    saving++;
+    try {
+      await client.setConfig(values);
+      failure = "";
       stored = { ...stored, ...values };
-      readConfig(g);
-    }
-    // text typed while the save ran is a newer draft: keep it
-    if (typed[f] === undefined || typed[f] === String(v)) {
-      delete typed[f];
-      delete refused[f];
-    }
+      readConfig();
+      // text typed while the save ran is a newer draft: keep it
+      if (typed[f] === undefined || typed[f] === String(v)) {
+        delete typed[f];
+        delete refused[f];
+      }
+    } catch (e) { failure = message(e); }
+    finally { saving--; }
   }
   /** A text field: saved when it is left with text that passes the check, else kept with the reason. */
   function typing(f: "ssid" | "psk" | "ap_ssid" | "ap_psk" | "country", v: string, left: boolean) {
@@ -94,6 +74,7 @@
 
 <section class="stack net" aria-labelledby="network-settings">
   <h4 id="network-settings">Network</h4>
+  {#if failure}<p class="small err" role="alert">{failure}</p>{/if}
   <label class="small field mode">Mode
     <select id="network-mode" value={n.mode} disabled={locked} onchange={(e) => save("mode", e.currentTarget.value as Network["mode"])}>
       <option value="ap">Wi-Fi hotspot: the goggles host a network</option>
@@ -105,14 +86,12 @@
 
   {#if n.mode === "ap" && psk === "default"}
     <div class="note warn small" role="alert">
-      <Icon name="alert" size={18} />
-      <strong>The hotspot password is the public default, <code>{DEFAULTS.ap_psk}</code>.</strong>
+            <strong>The hotspot password is the public default, <code>{DEFAULTS.ap_psk}</code>.</strong>
       <span>Anyone nearby who knows it (it is in the README) can join the hotspot. Set your own below.</span>
     </div>
   {:else if psk === "open"}
     <div class="note warn small" role="alert">
-      <Icon name="alert" size={18} />
-      <strong>No password: {n.mode === "ap" ? "an open hotspot" : "an open network"}.</strong>
+            <strong>No password: {n.mode === "ap" ? "an open hotspot" : "an open network"}.</strong>
       <span>Anyone in range can join it.</span>
     </div>
   {/if}
@@ -188,6 +167,6 @@
   .field > span { font-weight: 400; }
   .nowrap { flex-wrap: nowrap; gap: 6px; min-width: 0; }
   .nowrap input { flex: 1; min-width: 0; }
-  input[aria-invalid="true"] { border-color: var(--bad); }
-  .err { color: var(--bad); }
+  input[aria-invalid="true"] { border-color: #c62828; }
+  .err { color: #c62828; }
 </style>
