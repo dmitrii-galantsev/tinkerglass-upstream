@@ -696,12 +696,20 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     const unsigned pairs = g_pairs, mixes = g_mixes;
     pthread_mutex_unlock(&C.mu);
     const double rate = RADIO_RATE * s;
+    static unsigned shown0, nobuf0, late0;
+    static uint64_t busy0, scale0;
+    const unsigned shown = __atomic_load_n(&g_out.shown, __ATOMIC_RELAXED), nobuf = __atomic_load_n(&g_out.no_buffer, __ATOMIC_RELAXED);
+    const unsigned late = __atomic_load_n(&g_out.late, __ATOMIC_RELAXED), sh = shown - shown0;
+    const uint64_t scale = __atomic_load_n(&g_out.scale_us, __ATOMIC_RELAXED);
     flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
-                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample | pair mixed %u/%u frames",
+                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample | pair mixed %u/%u frames | shown/s=%.1f no_buffer=%u "
+                "late=%u decode=%.2f scale=%.2f ms/field",
                (t - start) / 1e6, mhz, (g_flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", f / s, f ? (V.synced - synced0) * 100 / f : 0,
                g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, (int)lrint(20 * log10((pk < 1 ? 1 : pk) / 2047.0)) - g_gain - 30, g_gain,
                (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
-                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0, mixes-mixes0, pairs-pairs0);
+                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0, mixes-mixes0, pairs-pairs0,
+               sh / s, nobuf - nobuf0, late - late0, f ? (V.busy - busy0) / 1e3 / f : 0, sh ? (scale - scale0) / 1e3 / sh : 0);
+    shown0 = shown; nobuf0 = nobuf; late0 = late; busy0 = V.busy; scale0 = scale;
     pairs0 = pairs; mixes0 = mixes;
     if (!pair_stopped && r.pair.magic == IQP_PAIR_TRACE_MAGIC && !r.pair.reason) flight_pair(&r.pair);
     last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
