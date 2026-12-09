@@ -210,6 +210,13 @@ the browser asks for consent. Only open panels from publishers you trust.
 Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
 therefore requires a supported browser.
 
+**App panels.** A panel the sandbox cannot carry (Screen Cast: it claims the goggles' USB
+video interface and a control link with a role itself) lives in this repository as
+`mods/<id>/web/AppPanel.svelte` and is compiled into the site. It takes `{ manifest }`, may import
+`#web/*` and `#core/*`, and its optional `export const handles: string[]` lists the settings it
+shows itself, which the generic form leaves out. Such a mod declares no `web.panel`, so its release
+archive carries no panel; the site shows the app panel for it whichever way it was installed.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
