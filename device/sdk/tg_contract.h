@@ -26,15 +26,29 @@
 #define TG_PATH_STAGE "/data/tinkerglass/stage"
 #define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
+#define TG_PATH_DJI_LIB_DIR "/system/lib64"
 #define TG_PATH_SHELL "/system/bin/sh"
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
+#define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
+#define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
+#define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
+#define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
+#define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
+#define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
+#define TG_PATH_RADIO_CONSOLE "/dev/ttyS1"
+#define TG_PATH_RADIO_FIRMWARE "/vendor/modem_firmware/sparrow2"
+#define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
+#define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
+#define TG_PATH_USB_NODES "/dev/bus/usb"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
 #define TG_FILE_SETTINGS "settings"
+#define TG_FILE_MOD_RELEASE "release.json"
+#define TG_FILE_MOD_PANEL "panel"
 #define TG_FILE_UI_FONTS "lib/ui"
 #define TG_FILE_TGD "bin/tgd"
 #define TG_FILE_USBD "bin/tg-usbd"
@@ -69,6 +83,9 @@
 #define TG_FILE_LAUNCH "menu/launch-"
 #define TG_FILE_LAUNCH_AFTER "launch.after-"
 #define TG_FILE_SETTINGS_REMEMBER "settings.remember"
+#define TG_FILE_VIDEO_LOCK "video.lock"
+#define TG_FILE_BRIDGE_LOG "bridge.log"
+#define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
@@ -126,6 +143,16 @@
 #define TG_LIMIT_RAM_BYTES 33554432
 #define TG_LIMIT_SCREENCAP_SCALES_COUNT 3
 #define TG_LIMIT_SCREENCAP_SCALES { 1, 2, 4 }
+#define TG_LIMIT_SCREENCAST_FPS_MAX 30
+#define TG_LIMIT_SCREENCAST_FIRST_CLIENT_S 30
+#define TG_LIMIT_SCREENCAST_TAKEOVER_S 5
+#define TG_LIMIT_SCREENCAST_SEND_STALL_MS 2000
+#define TG_LIMIT_SCREENCAST_RECORD_MAX 16777216
+#define TG_LIMIT_LIVEVIEW_QUEUE_MAX 64
+#define TG_LIMIT_LIVEVIEW_QUEUE_BYTES 8388608
+#define TG_LIMIT_LIVEVIEW_AU_MAX 4194304
+#define TG_LIMIT_LIVEVIEW_EXTRA_MAX 256
+#define TG_LIMIT_LIVEVIEW_CLEAN_DIM_MAX 4096
 #define TG_LIMIT_HUB_CLIENTS_MAX 16
 #define TG_LIMIT_HUB_RESTART_MIN_MS 1000
 #define TG_LIMIT_HUB_RESTART_MAX_MS 60000
@@ -133,8 +160,15 @@
 #define TG_LIMIT_HUB_STOPPER_MS 3000
 #define TG_LIMIT_LINK_PAYLOAD_MAX 16384
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
-#define TG_LIMIT_LINK_READY_MAX_MS 15000
+#define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_MENU_ENTRIES 32
+#define TG_LIMIT_ANALOG_REC_RING 32
+#define TG_LIMIT_ANALOG_REC_SYNC_S 2
+#define TG_LIMIT_ANALOG_REC_FLUSH_LAG_MB 4
+#define TG_LIMIT_ANALOG_REC_NAME_WAIT_MS 10000
+#define TG_LIMIT_ANALOG_REC_GROWTH_MS 3000
+#define TG_LIMIT_ANALOG_REC_MIN_FREE_MB 2048
+#define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158
@@ -197,5 +231,52 @@
 #define TG_STATUS_BADGE_H 40
 #define TG_STATUS_BADGE_MAX 4
 #define TG_STATUS_BADGE_POLL_MS 1000
+
+#define TG_LIVEVIEW_CHANNEL "zv900_app_liveview_chn"
+#define TG_LIVEVIEW_DEVICE "local_mdc"
+#define TG_LIVEVIEW_CHANNEL_ID 1
+#define TG_LIVEVIEW_PRI 2
+#define TG_LIVEVIEW_PERIODIC 10
+#define TG_LIVEVIEW_BUFFER_TYPE 1
+#define TG_LIVEVIEW_BUFFER_SIZE 816
+#define TG_LIVEVIEW_BUFFER_SIZE2 16384
+#define TG_LIVEVIEW_MAX_BUFFER_COUNT 4
+#define TG_LIVEVIEW_ASYNC_RECEIVE 1
+#define TG_LIVEVIEW_RECEIVER_NAME "tinkerglass_screencast"
+#define TG_LIVEVIEW_FPS_HINT 60
+#define TG_LIVEVIEW_LIBS_COUNT 3
+#define TG_LIVEVIEW_LIBS { "libmdcbuffer.so", "libmdcclient.so", "libduml_hal.so" }
+#define TG_LIVEVIEW_CLEAN_CHANNEL "liveview_wlvdec_chn"
+#define TG_LIVEVIEW_CLEAN_CHANNEL_ID 10
+#define TG_LIVEVIEW_CLEAN_FALLBACK_CHANNEL "zv900_liveview_pigeon_chn"
+#define TG_LIVEVIEW_CLEAN_FALLBACK_CHANNEL_ID 1
+#define TG_LIVEVIEW_CLEAN_DEVICE "local_mdc"
+#define TG_LIVEVIEW_CLEAN_PRI 2
+#define TG_LIVEVIEW_CLEAN_PERIODIC 10
+#define TG_LIVEVIEW_CLEAN_BUFFER_TYPE 0
+#define TG_LIVEVIEW_CLEAN_BUFFER_SIZE 816
+#define TG_LIVEVIEW_CLEAN_BUFFER_SIZE2 16384
+#define TG_LIVEVIEW_CLEAN_MAX_BUFFER_COUNT 4
+#define TG_LIVEVIEW_CLEAN_ASYNC_RECEIVE 1
+#define TG_LIVEVIEW_CLEAN_RECEIVER_NAME "tinkerglass_screencast"
+#define TG_LIVEVIEW_CLEAN_FIRST_FRAME_MS 3000
+#define TG_LIVEVIEW_CLEAN_QUEUE_FRAMES 1
+#define TG_LIVEVIEW_CLEAN_FRAME_MAX 8388608
+
+#define TG_CAST_NET_PORT 47800
+#define TG_CAST_NET_DISCOVERY_PORT 47801
+#define TG_CAST_NET_HELLO_S 5
+#define TG_CAST_NET_IDLE_S 1800
+#define TG_CAST_NET_CLIENT_SLOTS 4
+#define TG_CAST_NET_LISTEN_BACKLOG 16
+#define TG_CAST_NET_STOP_MS 2000
+#define TG_CAST_NET_SENDBUF_BYTES 262144
+#define TG_CAST_NET_KEEPIDLE_S 10
+#define TG_CAST_NET_KEEPINTVL_S 3
+#define TG_CAST_NET_KEEPCNT 3
+#define TG_CAST_NET_DISCOVERY_PER_S 16
+#define TG_CAST_NET_DISCOVERY_BATCH 32
+#define TG_CAST_NET_LOG_LINES_PER_MIN 60
+#define TG_LEGACY_NETWORK_MOD "network"
 
 #endif /* TG_CONTRACT_H */

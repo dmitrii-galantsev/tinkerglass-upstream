@@ -92,7 +92,7 @@ receiver. The default 5 GHz hotspot stays clear of both 2.4 GHz and the 5.725 to
   centre implies 80+80 MHz. Without either hint only the primary's 20 MHz can be checked. When
   the firmware roams outside the band the holder takes the link down.
 - **5 GHz hotspot**: with no override, hostapd uses `US` (`wifi.fallback_country` in
-  `contract/device.json`). US/channel 36 is a known working combination on these goggles,
+  this mod's `contract.json`). US/channel 36 is a known working combination on these goggles,
   **not a worldwide regulatory domain**. There is no country detection or setup step. The CLI
   and panel show the configured country; `network status --json` reports the live link's `country`.
 - **Local rules:** channels 36 to 48 are low-power, indoor-only in some regions. You are responsible
@@ -122,7 +122,7 @@ another mod sets these two for the child.
 `changed=0` (a different requested mode fails: `network down` first). A caller behind another
 `up` shares its result: if that attempt fails, the caller fails rather than starting a second
 cold join. Behind a `down` it waits, then makes one attempt. Budget `network.up_ms` (90 s in
-`contract/device.json`) for that wait and one cold join (driver load, interface, association
+this mod's `contract.json`) for that wait and one cold join (driver load, interface, association
 and DHCP). On success the interface has an address and one process named `network` stays behind,
 the **holder**, whose pid and start time are in the state file. The holder takes the link down on
 SIGTERM (`network down`, or `tgd` stopping the session, which stops every program of the install
@@ -201,9 +201,10 @@ holder lives.
 
 ### Asking for a link from another mod
 
-Add `"requires": ["network"]` and run `TG_PATH_CURRENT "/" TG_NETWORK_BIN` (the SDK's macros from
-`tg_contract.h`; no shell, so nothing is expanded) with fork/exec and the two variables above,
-argv `network up`, and allow it `TG_NETWORK_UP_MS` (SIGTERM on your own stop undoes the bring-up).
+Add `"requires": {"network": "^0.3.0"}`, copy `network.mod`, `bin`, `hold_poll_ms`, `stop_wait_ms` and `up_ms`
+into your own `contract.json` (Screen Cast's `net_client` block does), and run `TG_PATH_CURRENT "/"` plus the
+`bin` value (no shell, so nothing is expanded) with fork/exec and the two variables above,
+argv `network up`, and allow it `up_ms` (SIGTERM on your own stop undoes the bring-up).
 Read stdout. With `changed=1` the link is yours: keep `pid` and `start` and release it with argv
 `network down --holder=<pid>:<start>`, which leaves a link that someone else has brought up since
 (after a `network down` by the user) alone. With `changed=0` you did not bring it up: do not take
@@ -230,7 +231,7 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 
 ## Wi-Fi bring-up
 
-`src/wifi*.c`; paths, tools and timeouts under `wifi` in `contract/device.json`.
+`src/wifi*.c`; paths, tools and timeouts under `wifi` in this mod's `contract.json`.
 
 - When no `wlan*` interface exists it makes sure `/data/misc/wifi/wifi_board_config.ini` exists
   (the driver reads it at load; copied once from `/vendor/firmware/wifi_board_ww.ini`, as DJI's
