@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
-import { status, tgdOk } from "../src/tgd.ts";
+import { isHealthy, status, tgdOk } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
 import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
@@ -433,6 +433,18 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.ok(!dev.commands.some((c) => /mount -t tmpfs|mkdir -p '?\/vendor/.test(c)), "host code mounts nothing on /vendor");
   await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
+});
+
+test("a quick RAM try is done when the mods run; tgd's check still follows; a real install cannot skip it", async () => {
+  const dev = await goggles();
+  const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "ram", log: quiet, untilRunning: true });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.unchecked, true);
+  assert.ok(isRunning(res.status) && !isHealthy(res.status), "returned before tgd's check");
+  for (let i = 0; i < 50 && !isHealthy(await status(dev)); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(isHealthy(await status(dev)), "the session became healthy on its own");
+  await assert.rejects(install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet, untilRunning: true }),
+    /only a RAM try/);
 });
 
 test("RAM try over an installed version does not remount vendor or change boot start", async () => {
