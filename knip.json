@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": ["**/gen/**"],
+  "ignoreBinaries": ["cc", "gcc", "flock", "adb", "pre-commit"],
+  "ignoreDependencies": ["@bufbuild/buf", "ts-proto"],
+  "ignoreUnresolved": ["\\$app/.+"],
+  "entry": [
+    "host/cli/test/*.ts",
+    "host/core/src/index.ts",
+    "host/core/src/mod/release.ts",
+    "host/core/src/mod/source.ts",
+    "host/core/test/*.ts",
+    "host/web/test/*.ts",
+    "host/web/vite.config.ts",
+    "host/web/src/routes/**/*.{ts,svelte}",
+    "host/web/src/service-worker/index.ts",
+    "host/release/serve.mjs",
+    "host/testing.ts",
+    "mods/*/web/Panel.svelte",
+    "mods/*/test/*.ts",
+    "device/**/test/*.ts"
+  ],
+  "project": ["host/**/*.{ts,svelte,mjs}", "mods/**/*.{ts,svelte}", "device/**/*.ts"]
+}

@@ -270,6 +270,19 @@ not formatted. Editors that read the same configs format identically.
   The NDK additionally checks qualifier drops, conditional initialisation, unused macros,
   casts of function results and implicit 64-to-32-bit conversions.
 - ShellCheck checks shell scripts; actionlint also checks the shell fragments in workflows.
+- ESLint (`eslint.config.mjs`, typescript-eslint 8.75.0 with its recommended type-checked set and
+  eslint-plugin-svelte 3.24.1) checks TypeScript and Svelte with the type information of the
+  project's tsconfigs: floating and misused promises, unsafe `any`, exhaustive switches, template
+  and `+` operands, dead bindings. It forbids `$lib` imports and `resolve()` with a trailing slash
+  (AGENTS.md). `require-await` is off: removing `async` from a function that throws changes a
+  rejection into a synchronous throw. Test registration calls from `node:test` are runner-owned;
+  other promises in tests are checked. Svelte bindings need `let`, and external link targets
+  supplied by manifests must not go through SvelteKit route resolution. Run `pnpm lint`.
+- knip (`knip.json`) reports files nothing imports, exports and types used nowhere, unused and
+  unlisted dependencies. Dependencies used only by a generator (`buf`, `ts-proto`) and the system
+  tools the tests call (`cc`, `gcc`, `flock`, `adb`) are listed there. The host core entry point,
+  standalone mod release and repository APIs, and panels discovered by `import.meta.glob` are
+  entry points, not dead files. `pnpm knip` generates SvelteKit's route types before checking.
 - ast-grep checks discarded results of selected file, config and network helpers, `system()`
   in C tests, and awaited work inside an optional `onLog` call. The existing bridge USB test
   with a fixed fixture directory is the exception to the shell rule. New fixtures should use

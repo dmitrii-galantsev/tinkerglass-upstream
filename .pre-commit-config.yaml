@@ -78,6 +78,19 @@ repos:
         additional_dependencies: [markdownlint-cli2@0.24.2]
         entry: markdownlint-cli2
         types: [markdown]
+      - id: eslint
+        name: Lint TypeScript and Svelte (type-aware)
+        language: system
+        entry: node ./node_modules/eslint/bin/eslint.js
+        files: '^((host|mods|device)/.*\.(ts|svelte)|eslint\.config\.mjs)$'
+        exclude: '(/gen/|/validators\.|^device/lib/nanopb/)'
+        require_serial: true
+      - id: knip
+        name: Check for unused files, exports and dependencies
+        language: system
+        entry: npm run --silent knip
+        pass_filenames: false
+        files: '^((host|mods|device)/.*\.(ts|svelte|mjs)|package\.json|knip\.json)$'
       - id: commit-message
         name: Check commit message
         language: system
