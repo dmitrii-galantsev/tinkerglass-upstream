@@ -597,6 +597,82 @@ static void scenario_fallback(void) { setenv("TG_FAKE_ENC_FAIL", "1", 1); own_ta
 static void scenario_crash(void) { setenv("TG_FAKE_ENC_CRASH", "45", 1); own_take(1, 1); }
 static void scenario_torn(void) { setenv("TG_FAKE_ENC_TORN", "1", 1); own_take(1, 1); }
 
+static uint64_t micros_wall(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000;
+}
+
+static uint64_t mono_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000;
+}
+
+static void live_field(field_t *f, int i) { field_fill(f, i, 240); f->t_us = mono_us(); fieldrec_offer(f, 1); usleep(16683); }
+
+static int standby_pid(void) { fieldrec_stats_t s; fieldrec_stats(&s); return s.standby; }
+static int standby_up(void) { return standby_pid() != 0; }
+
+/* Our own recording selected: the press, not the writer's next look at the request, is where the take begins.
+ * Three fields before the press stay out; five after it, before the writer sees the request, are in. */
+static void preroll_take(int avc) {
+    char ctl[500], path[500], text[48];
+    path_of(ctl, sizeof ctl, "record");
+    fieldrec_open(ctl, g_dir, "R2", 5695);
+    fieldrec_arm(avc ? FIELDREC_AVC : FIELDREC_RAW);
+    usleep(100000);
+    if (avc) CHECK(wait_ms(standby_up, 2000) == 0, "no encoder waiting before the press");
+    const int waiting = standby_pid();
+    field_t f;
+    int i = 0;
+    for (; i < 3; i++) live_field(&f, i);
+    const uint64_t press = mono_us();
+    for (; i < 8; i++) live_field(&f, i);
+    snprintf(text, sizeof text, "%s=1 %llu\n", avc ? "avc" : "raw", (unsigned long long)press);
+    put(ctl, text);
+    CHECK(wait_ms(recording, 750) == 0, "the request did not start a take");
+    for (; i < 28; i++) live_field(&f, i);
+    usleep(200000);
+    fieldrec_stats_t st;
+    fieldrec_stats(&st);
+    CHECK(st.written == 25 && st.dropped == 0, "from the press: written %u, dropped %u", st.written, st.dropped);
+    unlink(ctl);
+    CHECK(wait_ms(stopped, 3000) == 0, "the take did not end");
+    if (avc) {
+        CHECK(wait_ms(standby_up, 2000) == 0 && standby_pid() != waiting, "no new encoder waiting after the take");
+        path_of(path, sizeof path, "TGA_0001.MP4");
+        struct stat sb;
+        CHECK(stat(path, &sb) == 0 && sb.st_size > 512, "no MP4");
+    }
+    if (!avc) {
+        path_of(path, sizeof path, "TGA_0001.TG.FLD");
+        size_t n = 0;
+        char *b = slurp(path, &n);
+        const fld_file_t *h = (const fld_file_t *)b;
+        const fld_field_t *first = b && n > sizeof *h + sizeof *first ? (const fld_field_t *)(b + sizeof *h) : NULL;
+        CHECK(first && first->seq == 3 && first->t_us >= press, "the first field is not the one after the press: %u", first ? first->seq : 0);
+        CHECK(h && h->start_mono_us == press, "the file's start is not the press");
+        free(b);
+    }
+    path_of(path, sizeof path, "TGA_0001.TG.TXT");
+    size_t n = 0;
+    char *side = slurp(path, &n), iso[32];
+    const time_t at = (time_t)((micros_wall() - (mono_us() - press)) / 1000000);
+    struct tm tm;
+    gmtime_r(&at, &tm);
+    strftime(iso, sizeof iso, "start=%Y-%m-%dT%H:%M:%S", &tm);
+    CHECK(side && strstr(side, iso), "the sidecar's start is not the press: %s", side ? side : "missing");
+    free(side);
+    fieldrec_arm(FIELDREC_OFF);
+    usleep(100000);
+    if (avc) CHECK(!standby_pid(), "the encoder still waits with H.264 no longer selected");
+    fieldrec_close();
+}
+
+static void scenario_preroll(void) { preroll_take(0); }
+static void scenario_standby(void) { preroll_take(1); }
+
 static void scenario_avc_backlog(void) {
     char ctl[500]; path_of(ctl, sizeof ctl, "record");
     fieldrec_test_stall(1);
@@ -625,7 +701,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"standby", scenario_standby}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
