@@ -46,6 +46,7 @@ const SCENARIOS: [string, string][] = [
   ["reclaim", "keep_raw off: fields of a converted take whose MP4 checks out are removed, others kept"],
   ["logcap", "service.log is cut at its limit when the service does not run"],
   ["cache", "the MP4's pages are dropped behind the writer and the read-back"],
+  ["drain", "the converter reads what the preload sent before it ends, so its last lines arrive"],
   ["full", "too little space: no part file, raw kept, not a failure"],
 ];
 
