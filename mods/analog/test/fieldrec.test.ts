@@ -18,7 +18,7 @@ before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-DFIELD_REC_TEST",
     "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../view"),
-    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write,--wrap=sync_file_range,--wrap=posix_fadvise",
+    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write,--wrap=sync_file_range,--wrap=posix_fadvise,--wrap=fdatasync",
     "-o", join(BIN, "fieldrec_test"), join(DIR, "fieldrec_test.c"), resolve(DIR, "../view/fieldrec.c"), "-lpthread",
   ], { stdio: "inherit" });
 });

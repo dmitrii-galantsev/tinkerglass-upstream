@@ -157,6 +157,8 @@ static void marker(struct take *t) {
                      q.channel, q.mhz, iso, t->paired && t->spare >= 0 ? q.from_media : "", t->name, t->convert ? "convert=1\n" : "");
     if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
     if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
+    /* a take cut by power loss still asks for its conversion */
+    if (fdatasync(t->side) < 0) perror("fields: sync marker");
 }
 
 static int newest(int dir, char name[16], struct stat *st) {
