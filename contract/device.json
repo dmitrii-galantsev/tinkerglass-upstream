@@ -217,7 +217,7 @@
   },
   "home": {
     "$comment": "What a mod's mod.json `home` declares and the status file it writes (docs/mods.md, Home): core.settings' Home, its rail's LIVE footer and Logs, and core.display's pills. glyphs: the names a mod may use (device/lib/ui and core.display draw them); status: the default status file name in the mod's run dir; status_max: the bytes of it a reader takes; order: the Home order of a mod that declares none. cards: cards at the top of Home; mods: mod rows before `N more mods in Settings`; devices: DEVICES & VIEWERS rows; errors: RECENT ERRORS rows; footer: lines in the LIVE footer; logs: log sources one mod declares; sources: the Logs screen's sources in all, tinkerglass.log first; pills: pills one mod declares; peers: device and viewer lines a reader takes from one status file.",
-    "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings"],
+    "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film"],
     "status": "status",
     "status_max": 2048,
     "order": 500,
