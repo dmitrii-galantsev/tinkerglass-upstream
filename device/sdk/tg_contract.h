@@ -47,6 +47,8 @@
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
 #define TG_FILE_SETTINGS "settings"
+#define TG_FILE_MOD_RELEASE "release.json"
+#define TG_FILE_MOD_PANEL "panel"
 #define TG_FILE_UI_FONTS "lib/ui"
 #define TG_FILE_TGD "bin/tgd"
 #define TG_FILE_USBD "bin/tg-usbd"
