@@ -24,7 +24,7 @@ import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
-import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
+import { BUNDLE_PATH, BUNDLE_SHA256, IS_STACK, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice } from "./webadb.ts";
 
@@ -82,7 +82,7 @@ class App {
   op = $state<{ kind: OpKind; title: string } | null>(null);
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
-  devMode = $state(stored("tg.dev", false));
+  devMode = $state(stored("tg.dev", IS_STACK));
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */

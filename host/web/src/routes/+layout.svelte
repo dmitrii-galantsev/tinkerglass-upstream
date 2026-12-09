@@ -53,6 +53,12 @@
             of the stack branch. <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener">Latest stack release</a>,
             <a href="{SOURCE_URL}/releases/download/stack-latest/STACK.txt" target="_blank" rel="noopener">what it contains</a>.</span>
         {/if}
+        {#if IS_STACK}
+          <label class="switch pv-dev" data-testid="dev-switch">
+            <input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} />
+            <span title="On: the alpha mods (Network, Screen Cast, Analog FPV) are listed, and the app gets a terminal and the remote screen">Developer mode: <strong>{app.devMode ? "on" : "off"}</strong> ({app.devMode ? "alpha mods listed" : "alpha mods hidden"})</span>
+          </label>
+        {/if}
       </div>
     </div>
   {/if}
@@ -138,6 +144,7 @@
   .preview span { display: block; padding-bottom: 4px; }
   /* always shown (the banner does not collapse), lined up with the text next to the icon */
   .preview .pv-body { padding-left: 26px; }
+  .preview .pv-dev { margin: 4px 0 4px 26px; gap: 10px; min-height: 0; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
   .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

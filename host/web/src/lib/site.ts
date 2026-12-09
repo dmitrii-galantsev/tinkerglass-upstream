@@ -1,7 +1,6 @@
 // What this build of the site is, fixed at build time: where it comes from (CI sets the VITE_TG_*
 // variables) and which mod bundle belongs to it (vite.config.ts hashes static/bundle/).
 import type { Source } from "#core/bundle.ts";
-import type { Manifest } from "#core/mod/manifest.ts";
 import packageInfo from "../../../../package.json";
 
 export const VERSION = packageInfo.version;
@@ -13,8 +12,6 @@ export const IS_DEV = SOURCE === "preview" && import.meta.env.VITE_TG_DEV === "1
 export const IS_STACK = SOURCE === "preview" && import.meta.env.VITE_TG_STACK === "1";
 /** the `stack` commit this site was built from (the workflow's github.sha; the bundle version ends in its first 7 characters) */
 export const STACK_SHA: string | undefined = /^[0-9a-f]{40}$/.test(import.meta.env.VITE_TG_STACK_SHA ?? "") ? import.meta.env.VITE_TG_STACK_SHA : undefined;
-/** The stack site lists the alpha mods without Developer mode (they are what the stack is for), but not the test mods. */
-export const stackListed = (m: Pick<Manifest, "id">): boolean => IS_STACK && !["crashtest", "template"].includes(m.id);
 export const PREVIEW_PR: string | undefined = import.meta.env.VITE_TG_PR || undefined;
 /** the pull request's title when the preview was built (shown in the preview banner) */
 export const PREVIEW_TITLE: string | undefined = import.meta.env.VITE_TG_PR_TITLE?.trim() || undefined;
