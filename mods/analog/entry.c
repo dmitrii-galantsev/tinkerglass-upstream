@@ -500,7 +500,7 @@ static void stock_ui_step(void)
 
 /* ---- the converter: our H.264 takes become MP4s after the take ---------- */
 
-static long long mono_ms(void)
+static long long conv_mono_ms(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -557,7 +557,7 @@ static int convert_paced(int viewing) { return viewing || !TG_LIMIT_ANALOG_CONVE
 
 void convert_hold(void)
 {
-    atomic_store(&g_conv_hold, mono_ms());
+    atomic_store(&g_conv_hold, conv_mono_ms());
     pthread_mutex_lock(&g_conv_lock);
     if (g_conv_fd >= 0 && send(g_conv_fd, "S", 1, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {}
     pthread_mutex_unlock(&g_conv_lock);
@@ -684,7 +684,7 @@ static int convert_start(int keep)
 
 static void convert_step(void)
 {
-    const long long now = mono_ms();
+    const long long now = conv_mono_ms();
     struct stat st;
     const int card = stat(TG_PATH_SD_ANALOG_DIR, &st) == 0 && S_ISDIR(st.st_mode);
     const int quiet = record_quiet(), flying = stock_ui_flying(), blocked = !quiet || flying || !card;
@@ -745,7 +745,7 @@ static void home_step(void)
     conv_view_t still = CV.view;
     still.percent = 0;
     /* run/ is on flash: progress alone rewrites it at most every analog_convert_status_s */
-    const long long now = mono_ms();
+    const long long now = conv_mono_ms();
     if (home_text(text, sizeof text, (long)getpid(), conf, running ? status : "", running, g_coming > 0,
                   stock_ui_flying(), failed, &CV.view) < 0 || !strcmp(text, last)) return;
     home_text(key, sizeof key, (long)getpid(), conf, running ? status : "", running, g_coming > 0, stock_ui_flying(), failed, &still);
