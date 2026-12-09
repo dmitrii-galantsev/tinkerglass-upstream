@@ -28,11 +28,22 @@
 #define FH_RANGE_HI_DBM (-30)
 #define FH_HUD_BOXES 64
 
-/* the elements; fixed ones do not overlap, the stage (y 150 to 600) is one */
-enum { FH_EL_CHAN, FH_EL_STATE, FH_EL_STAGE, FH_EL_DIST, FH_EL_LEVEL, FH_EL_MAP, FH_EL_BARS, FH_EL_LADDER,
-       FH_EL_MARK, FH_EL_PANEL, FH_EL_CAL, FH_EL_COUNT };
+/* the elements; their pixel boxes never overlap, the stage (arrow, horizon, reticle, hints) is one */
+enum { FH_EL_CHAN, FH_EL_STATE, FH_EL_NOTES, FH_EL_STAGE, FH_EL_MSG, FH_EL_DIST, FH_EL_LEVEL, FH_EL_MAP, FH_EL_BARS,
+       FH_EL_LVLTXT, FH_EL_LADDER, FH_EL_EXPERT, FH_EL_PANEL, FH_EL_CAL, FH_EL_COUNT };
 
-typedef struct { uint32_t key; fh_dirty last; double t_drawn; } fh_hud_el;
+#define FH_EL_RECTS 16
+#define FH_EL_TEXTS 12
+/* what an element drew last: its pixel boxes (erased exactly before it draws again) and its text boxes */
+typedef struct {
+    uint32_t key;
+    int valid;
+    double t_drawn;
+    int nrect, ntext;
+    tg_ui_box rect[FH_EL_RECTS], text[FH_EL_TEXTS];
+} fh_hud_el;
+
+#define FH_ICON_BUF 192
 
 typedef struct {
     tg_ui *ui;
@@ -45,19 +56,33 @@ typedef struct {
     fh_panel panel;
     uint32_t heat_ramp[256];
     float u_s[3], u_last[3];                /* smoothed and last good target direction, world */
-    float ant_s[4], level_s, peak_db, peak_t;
+    float ant_s[4], level_s, peak_db, conf_last;
     float colour[2][3], fade;
-    int state, prev_state;
-    float zero_yaw_deg;
-    double t_last, t_state, t_target;
+    int state, prev_state;                  /* the HUD's state (BEHIND, NEAR derived) and the engine's last */
+    int behind, on_target, started, full, send_all, screen, panel_was_open, anim_ok;
+    float zero_yaw_deg, yaw_deg, pitch_deg, rel_az, rel_el;
+    double t_last, t_state, t_target, t_mark, peak_t;
+    uint16_t mark_prev;
+    uint8_t flash_prev;
     uint32_t frame_no;
+    int cur;                                /* the element being drawn */
+    uint8_t icon[FH_ICON_BUF * FH_ICON_BUF];
+    uint32_t shadow[TG_UI_W * TG_UI_H];     /* what was last presented, to push only tiles that differ */
 } fh_hud;
 
 typedef struct { uint32_t draw_us, px; int nboxes; tg_ui_box boxes[FH_HUD_BOXES]; } fh_hud_out;   /* nboxes -1: full */
 
 void fh_hud_init(fh_hud *h, tg_ui *ui, const fh_cfg *c);
-void fh_hud_config(fh_hud *h, const fh_cfg *c);
+void fh_hud_config(fh_hud *h, const fh_cfg *c);                       /* live settings; redraws what they change */
 void fh_hud_rezero(fh_hud *h, const float q_now[4]);
+/* Draws what changed since the last frame and returns the boxes to present (nboxes 0: nothing changed). q_now is
+ * (w, x, y, z), head to world, the hub's unit quaternion. */
 void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t_s, fh_hud_out *out);
+/* The next frame erases and draws everything (after a popup, a cfg change from outside, a lost present). */
+void fh_hud_invalidate(fh_hud *h);
+/* A tg_ui key while the panel is open: the panel's result (FH_PANEL_*), and cfg changes are applied. */
+int fh_hud_panel_key(fh_hud *h, int key, int *row);
+/* The text boxes drawn now, for layout tests. Returns the count. */
+int fh_hud_text_boxes(const fh_hud *h, tg_ui_box *out, int max);
 
 #endif

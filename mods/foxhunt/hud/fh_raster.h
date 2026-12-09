@@ -10,7 +10,7 @@
 #define FH_Q4 16
 #define FH_ANG_TURN 1024
 
-/* A canvas: ARGB pixels (px) or, for the arrow's layers, coverage bytes (a8: argb's alpha sets the coverage, the
+/* The ARGB canvas is opaque (the HUD owns a black background). A canvas: ARGB pixels (px) or, for the arrow's layers, coverage bytes (a8: argb's alpha sets the coverage, the
  * colour is ignored). ox, oy: the screen position of the buffer's first pixel. */
 typedef struct {
     uint32_t *px;
@@ -30,6 +30,7 @@ void fh_cv_clear(fh_canvas *c, int x, int y, int w, int h, uint32_t argb);   /* 
 void fh_blend_px(fh_canvas *c, int x, int y, uint32_t argb);
 void fh_fill_rect(fh_canvas *c, int x, int y, int w, int h, uint32_t argb);
 void fh_fill_rrect(fh_canvas *c, int x, int y, int w, int h, int r, uint32_t argb);
+void fh_stroke_rrect(fh_canvas *c, int x, int y, int w, int h, int r, int t, uint32_t argb);   /* inside the box */
 void fh_hline(fh_canvas *c, int x, int y, int w, uint32_t argb);
 void fh_vline(fh_canvas *c, int x, int y, int h, uint32_t argb);
 void fh_line_aa(fh_canvas *c, int x0_q4, int y0_q4, int x1_q4, int y1_q4, int width_q4, uint32_t argb);
