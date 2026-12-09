@@ -1,0 +1,32 @@
+id: no-raw-key-code
+language: C
+severity: error
+message: "Name key codes (contract/device.json, KEY_*/TG_KEY_*), never numbers: the axes are mirrored and the map moves."
+files: ["device/**/*.c", "mods/**/*.c"]
+rule:
+  kind: binary_expression
+  all:
+    - has:
+        field: operator
+        regex: ^(==|!=)$
+    - any:
+        - all:
+            - has:
+                field: left
+                kind: field_expression
+                has:
+                  field: field
+                  regex: ^code$
+            - has:
+                field: right
+                kind: number_literal
+        - all:
+            - has:
+                field: right
+                kind: field_expression
+                has:
+                  field: field
+                  regex: ^code$
+            - has:
+                field: left
+                kind: number_literal

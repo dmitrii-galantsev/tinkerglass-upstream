@@ -1,0 +1,11 @@
+id: exec-without-preload-unset
+valid:
+  - 'void f(void) { unsetenv("LD_PRELOAD"); execl("/x", "x", NULL); }'
+  - 'void f(void) { execve("/x", argv, clean_env); }'
+invalid:
+  - 'void f(void) { execl("/x", "x", NULL); }'
+  - 'void f(void) { unsetenv("HOME"); execl("/x", "x", NULL); }'
+  - 'void f(void) { execl("/x", "x", NULL); unsetenv("LD_PRELOAD"); }'
+  - 'void f(int flag) { if (flag) unsetenv("LD_PRELOAD"); execl("/x", "x", NULL); }'
+  - 'void f(void) { execve("/x", argv, environ); }'
+  - 'void f(void) { posix_spawn(&pid, "/x", NULL, NULL, argv, environ); }'

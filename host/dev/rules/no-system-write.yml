@@ -1,0 +1,46 @@
+id: no-system-write
+language: C
+severity: error
+message: "Never write /system: dm-verity checks it and there is no recovery."
+files: ["device/**/*.{c,h}", "mods/**/*.{c,h}"]
+utils:
+  system-path:
+    kind: string_literal
+    regex: '^"/system(/|")'
+  first-path:
+    has:
+      field: arguments
+      has: { nthChild: 1, matches: system-path }
+  second-path:
+    has:
+      field: arguments
+      has: { nthChild: 2, matches: system-path }
+  write-mode:
+    has:
+      field: arguments
+      has:
+        any:
+          - { kind: string_literal, regex: '^"([wa]|r[^"/]*\+)' }
+          - { kind: identifier, regex: "^(O_WRONLY|O_RDWR|O_CREAT|O_TRUNC)$" }
+        stopBy: end
+rule:
+  kind: call_expression
+  any:
+    - all:
+        - has:
+            {
+              field: function,
+              regex: "^(mkdir|unlink|rename|truncate|chmod|tgc_write_atomic|tgc_write_str|tgc_write_long)$",
+            }
+        - matches: first-path
+    - all:
+        - has: { field: function, regex: "^(rename|tgc_copy_file)$" }
+        - matches: second-path
+    - all:
+        - has: { field: function, regex: "^(open|fopen)$" }
+        - matches: first-path
+        - matches: write-mode
+    - all:
+        - has: { field: function, regex: "^openat$" }
+        - matches: second-path
+        - matches: write-mode

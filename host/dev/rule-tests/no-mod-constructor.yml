@@ -1,0 +1,3 @@
+id: no-mod-constructor
+valid: ["__attribute__((unused)) static int x;", "void tg_mod_init(const tg_host *h) { (void)h; }"]
+invalid: ["__attribute__((constructor)) static void setup(void) { }"]

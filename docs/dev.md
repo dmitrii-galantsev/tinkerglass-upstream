@@ -274,6 +274,12 @@ not formatted. Editors that read the same configs format identically.
   in C tests, and awaited work inside an optional `onLog` call. The existing bridge USB test
   with a fixed fixture directory is the exception to the shell rule. New fixtures should use
   their own directory and filesystem calls. Rule examples live in `host/dev/rule-tests`.
+- Four ast-grep rules keep the hazards of this device code out: no `__attribute__((constructor))`
+  in a mod or core module (initialise in `tg_mod_init`), no write opened on a `/system` path,
+  no comparison of a key code with a number (use the contract's `KEY_*`/`TG_KEY_*`), and no
+  inherited-environment exec in a mod without a preceding `unsetenv("LD_PRELOAD")` statement.
+  This is a syntax check: review control flow and explicit child environments separately.
+  Clear the variable in the child, not the multithreaded UI process.
   Device path helper arguments are checked against `contract/device.json`; use its generated
   macros instead of repeating literal paths or ready-marker names.
   Bare calls to atomic-write and remount helpers are reported only when the file makes more of

@@ -118,6 +118,9 @@ stay short and verified.
 
 ## Validated vs. not yet validated
 
+Host tests cover two control interfaces observing one launch, the bridge stopper's child
+environment and font composition with a synthetic padded atlas. These changes have not been tested on goggles.
+
 Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
 01.00.1500 as untested: the ADB and SELinux values (one set for every firmware) are reported
 working there; nothing of tinkerglass is validated on them and boot start is off.

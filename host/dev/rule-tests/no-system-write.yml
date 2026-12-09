@@ -1,0 +1,16 @@
+id: no-system-write
+valid:
+  - 'int fd = open("/system/bin/x", O_RDONLY); (void)fd;'
+  - 'int fd = open("/systematic", O_WRONLY); (void)fd;'
+  - 'int r = tgc_copy_file("/system/bin/x", "/data/x", 0644); (void)r;'
+  - 'int r = tgc_write_str("/data/note", "/system/bin/x"); (void)r;'
+  - "int fd = open(TG_PATH_UI_BINARY, O_RDONLY); (void)fd;"
+  - 'int fd = open("/vendor/thing", O_WRONLY); (void)fd;'
+invalid:
+  - 'FILE *f = fopen("/system/etc/y", "rb+"); (void)f;'
+  - 'int r = tgc_copy_file("/data/x", "/system/bin/x", 0644); (void)r;'
+  - 'int r = unlink("/system/x"); (void)r;'
+  - 'int fd = openat(dir, "/system/x", O_CREAT | O_WRONLY, 0644); (void)fd;'
+  - 'int fd = open("/system/bin/x", O_WRONLY); (void)fd;'
+  - 'FILE *f = fopen("/system/etc/y", "w"); (void)f;'
+  - 'int r = mkdir("/system/dir", 0755); (void)r;'

@@ -1,0 +1,9 @@
+id: no-mod-constructor
+language: C
+severity: error
+message: "Initialise in tg_mod_init, not a constructor (its order relative to the loader is not defined)."
+files: ["mods/**/*.c", "device/core/**/*.c"]
+rule:
+  any:
+    - pattern: __attribute__((constructor))
+    - pattern: __attribute__((constructor($$$)))

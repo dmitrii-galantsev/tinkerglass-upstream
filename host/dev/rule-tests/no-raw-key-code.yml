@@ -1,0 +1,3 @@
+id: no-raw-key-code
+valid: ["if (ev.code == KEY_BACK) return 1;", "if (code == 0) return 1;"]
+invalid: ["if (ev.code == 103) return 1;", "if (158 != ev.code) return 1;"]

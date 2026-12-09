@@ -1,0 +1,24 @@
+id: exec-without-preload-unset
+language: C
+severity: error
+message: "Use a clean child environment, or unset LD_PRELOAD in the child before exec."
+files: ["mods/**/*.{c,h}"]
+ignores: ["**/test/**", "**/tests/**"]
+rule:
+  kind: call_expression
+  any:
+    - has:
+        field: function
+        regex: ^(execl|execlp|execv|execvp|system|popen)$
+    - pattern: execve($FILE, $ARGS, environ)
+    - pattern: execvpe($FILE, $ARGS, environ)
+    - pattern: $SPAWN($PID, $FILE, $ACTIONS, $ATTR, $ARGS, environ)
+  not:
+    inside:
+      follows:
+        pattern: unsetenv("LD_PRELOAD");
+        stopBy: end
+      stopBy: end
+constraints:
+  SPAWN:
+    regex: ^(posix_spawn|posix_spawnp)$
