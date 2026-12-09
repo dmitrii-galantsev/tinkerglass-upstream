@@ -15,6 +15,9 @@ export interface Device {
   /** Run a command in the root shell. Never throws for a non-zero exit. */
   sh(cmd: string): Promise<ShellResult>;
   push(path: string, data: Uint8Array, mode?: number): Promise<void>;
+  /** Several files into directories that exist, as `push` would write them one by one; for a
+   *  transport where each push costs a round trip of its own. */
+  pushMany?(files: { path: string; data: Uint8Array; mode: number }[]): Promise<void>;
   pull(path: string): Promise<Uint8Array>;
   /** Recorded by selinux.ts `connected`; `permissive` absent (never connected) counts as true,
    *  false without `firmware` means not known (a reconnect that did not finish). */

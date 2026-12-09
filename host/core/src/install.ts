@@ -75,12 +75,18 @@ async function upload(dev: Device, stage: string, plan: Plan, opts: InstallOpts)
   await shOk(dev, `umask 022; mkdir -p ${[...dirs].map(shq).join(" ")}`);
   let done = 0;
   const total = plan.files.reduce((s, f) => s + f.data.length, 0);
-  for (const f of plan.files) {
-    await dev.push(`${stage}/files/${f.path}`, f.data, Number.parseInt(f.entry.mode, 8));
-    done += f.data.length;
-    opts.progress?.(done, total);
+  const index = { path: `${stage}/${device.files.index}`, data: new TextEncoder().encode(plan.index), mode: 0o644 };
+  if (dev.pushMany) {
+    await dev.pushMany([...plan.files.map((f) => ({ path: `${stage}/files/${f.path}`, data: f.data, mode: Number.parseInt(f.entry.mode, 8) })), index]);
+    opts.progress?.(total, total);
+  } else {
+    for (const f of plan.files) {
+      await dev.push(`${stage}/files/${f.path}`, f.data, Number.parseInt(f.entry.mode, 8));
+      done += f.data.length;
+      opts.progress?.(done, total);
+    }
+    await dev.push(index.path, index.data, index.mode);
   }
-  await dev.push(`${stage}/${device.files.index}`, new TextEncoder().encode(plan.index), 0o644);
   await shOk(dev, `chmod 755 ${shq(`${stage}/files/${device.files.tgd}`)}`);
 }
 
