@@ -61,7 +61,7 @@
 #define FRAME_HDR 8
 #define PAYLOAD_MAX TG_LIMIT_LINK_PAYLOAD_MAX
 #define PACKET 512 /* high-speed bulk packets; a multiple of it gets a ZLP */
-#define BUF_CAP (((FRAME_HDR + PAYLOAD_MAX + PACKET - 1) / PACKET + 1) * PACKET)
+#define BUF_CAP (((FRAME_HDR + PAYLOAD_MAX + PACKET - 1) / PACKET + 1) * (size_t)PACKET)
 #define MAX_ENTRIES 32
 #define MAX_ARGS_TOTAL 12
 
@@ -118,6 +118,8 @@ typedef struct entry {
     char run[TGC_PATH_MAX]; /* the program's real path */
 } entry;
 
+static __thread entry menu_entries[MAX_ENTRIES];
+
 /* App entries of the running version's menu file (the format core.menu reads:
  * <id>\t<priority>\t<label>\t<subtitle>\t<icon>\t<run>\t<args>). */
 static int load_entries(entry *e, int max) {
@@ -128,7 +130,8 @@ static int load_entries(entry *e, int max) {
     char line[1024];
     int n = 0;
     while (n < max && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = 0;
+        size_t end = strcspn(line, "\r\n");
+        if (end < sizeof line) line[end] = 0;
         char *field[7], *p = line;
         int nf = 0;
         while (nf < 7 && (field[nf] = strsep(&p, "\t"))) nf++;
@@ -159,7 +162,7 @@ static int runs(pid_t pid, const char *run) {
     char p[64], exe[TGC_PATH_MAX];
     snprintf(p, sizeof p, "/proc/%d/exe", (int)pid);
     ssize_t k = readlink(p, exe, sizeof exe - 1);
-    if (k <= 0) return 0;
+    if (k <= 0 || (size_t)k >= sizeof exe) return 0;
     exe[k] = 0;
     return !strcmp(exe, run);
 }
@@ -218,10 +221,9 @@ static void do_launch(const tinkerglass_control_v1_Launch *l, response *r) {
         alen += snprintf(args + alen, sizeof args - (size_t)alen, " %s", l->args[i]);
     }
 
+    int n = load_entries(menu_entries, MAX_ENTRIES);
     pthread_mutex_lock(&g_launch_mu);
-    static entry e[MAX_ENTRIES]; /* only under g_launch_mu */
-    int n = load_entries(e, MAX_ENTRIES);
-    const entry *x = find_entry(e, n, l->entry);
+    const entry *x = find_entry(menu_entries, n, l->entry);
     if (!x) {
         set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_INSTALLED,
                 "no app \"%s\" in the installed tinkerglass version (is its mod installed?)", l->entry);
@@ -329,9 +331,9 @@ static void do_status(response *r) {
         s->healthy = session_field(info, "healthy", NULL, 0) == 1;
     }
     tgd_status(s->tgd, sizeof s->tgd);
-    pthread_mutex_lock(&g_launch_mu);
-    static entry e[MAX_ENTRIES]; /* only under g_launch_mu */
+    entry *e = menu_entries;
     int n = load_entries(e, MAX_ENTRIES);
+    pthread_mutex_lock(&g_launch_mu);
     for (int i = 0; i < n && s->apps_count < sizeof s->apps / sizeof s->apps[0]; i++) {
         tinkerglass_control_v1_App *a = &s->apps[s->apps_count++];
         snprintf(a->entry, sizeof a->entry, "%s", e[i].id);
@@ -395,7 +397,8 @@ static void tgd_status(char *out, size_t n) {
     else
         snprintf(tgd, sizeof tgd, "%s/%s", g_version_dir, TG_FILE_TGD);
     static __thread char buf[16384];
-    char *argv[] = { tgd, "status", NULL };
+    char status[] = "status";
+    char *argv[] = { tgd, status, NULL };
     out[0] = 0;
     if (run_capture(argv, buf, sizeof buf) < 0) return;
     char *line = NULL;

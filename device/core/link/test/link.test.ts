@@ -274,6 +274,26 @@ describe("core.link", { timeout: 60_000 }, () => {
     }
   });
 
+  test("status on the other interface does not sample a half-finished launch", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const launch = await connect(r, 0);
+    const observe = await connect(r, 1);
+    try {
+      await Promise.all([launch.hello(Role.PC_APP, "launch", 4000), observe.hello(Role.CLI, "status", 4000)]);
+      const taken = playMenu(r, { readyMs: 700 });
+      const started = launch.launch({ entry: "demo", readyTimeoutMs: 5000 });
+      await until(() => taken.length === 1);
+      const [status, app] = await Promise.all([observe.status(), started]);
+      assert.equal(app.ready, true);
+      assert.equal(status.apps[0].pid, app.pid);
+      assert.equal(status.apps[0].ready, true);
+    } finally {
+      cleanup(r);
+      await Promise.all([launch.close(), observe.close()]);
+    }
+  });
+
   test("launch errors: unknown entry, bad argument, no menu, exits at start, never ready", async () => {
     const r = makeRoot();
     startLink(r);
