@@ -656,12 +656,24 @@ static void flight_log(const char *f, ...) {
 }
 
 static uint32_t g_flags;
+static void flight_pair(const struct iqp_pair_trace *p) {
+    static const char *const reasons[] = {"active", "packing deadline", "missing lane", "ring backlog"};
+    const char *why = p->reason < sizeof reasons / sizeof *reasons ? reasons[p->reason] : "unknown";
+    flight_log("pair %s: %u frames, %u fits | pack last %.1f mean %.1f peak %.1f limit %.1f cycles/sample | last fit %.1f span %.1f | backlog %u B, startup overrun backlog %u B | DMA %.1f MB/s, duplicate tuples even %u/%u odd %u/%u",
+               why,p->frames,p->fits,p->pack16/16.,p->mean16/16.,p->peak16/16.,p->limit16/16.,p->fit16/16.,p->span16/16.,
+               p->backlog,p->startup_skip,p->dma_cycles ? (double)p->dma_bytes*p->clock/(1000.*p->dma_cycles) : 0.,
+               p->dup0,p->even,p->dup1,64u-p->even);
+}
 static void flight_report(int mhz, uint64_t t, uint64_t start) {
     static uint64_t last, lost0, jumps0, steps0;
     static unsigned fields0, synced0, pairs0, mixes0;
     static radio_stats_t r0;
     radio_stats_t r;
     radio_stats(&r);
+    static unsigned last_pair_reason;
+    const int pair_stopped = r.pair.magic == IQP_PAIR_TRACE_MAGIC && r.pair.reason && r.pair.reason != last_pair_reason;
+    if (pair_stopped) flight_pair(&r.pair);
+    last_pair_reason = r.pair.reason;
     if (r.restarts != r0.restarts || r.failed != r0.failed)
         flight_log("stream broke after %u ms without the radio's reports%s", r.silent_ms, r.failed ? ", given up" : ", starting it again");
     if (!last) last = t;
@@ -680,6 +692,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
                (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
                 r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0, mixes-mixes0, pairs-pairs0);
     pairs0 = pairs; mixes0 = mixes;
+    if (!pair_stopped && r.pair.magic == IQP_PAIR_TRACE_MAGIC && !r.pair.reason) flight_pair(&r.pair);
     last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
 }
 

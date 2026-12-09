@@ -10,7 +10,7 @@
 #define PAIR_COLD __attribute__((noinline))
 #endif
 
-typedef struct { int primary, c, s, di, dq, gain; unsigned shift, peak, missing; } pair_mix_t;
+typedef struct { int primary, c, s, di, dq, gain; unsigned shift, peak, missing, even, dup0, dup1; } pair_mix_t;
 
 static inline void pair_zero(void *p, unsigned n) { for (unsigned i = 0; i < n; i++) ((volatile unsigned char *)p)[i] = 0; }
 
@@ -66,7 +66,11 @@ static PAIR_COLD pair_mix_t pair_fit(const uint32_t *src, unsigned n, pair_meter
     int cr = 0, ci = 0;
     for (unsigned k = 0; k < PAIR_PROBES; ++k) {
         const unsigned start = k*(n-1)/PAIR_PROBES, end = (k+1)*(n-1)/PAIR_PROBES;
-        const uint32_t *v = src + 2*(start + ((end-start)*((k*37u)&63u) >> 6));
+        const unsigned index = start + ((end-start)*((k*37u)&63u) >> 6);
+        const uint32_t *v = src + 2*index;
+        const unsigned same = (v[0] || v[1]) && v[0] == v[2] && v[1] == v[3];
+        if (index & 1) p.dup1 += same;
+        else { p.even++; p.dup0 += same; }
         const int x = pair_adc(pair_i(v[0])), y = pair_adc(pair_q(v[0]));
         const int i = pair_adc(pair_i(v[1])), q = pair_adc(pair_q(v[1]));
         pair_observe(&m[0], x, y, v[2]); pair_observe(&m[1], i, q, v[3]);
@@ -116,20 +120,46 @@ static __attribute__((noinline)) void pair_span(const uint32_t *src, unsigned n,
     const int gain = p.gain;
     const int c = p.c*gain/256, s = p.s*gain/256;
     const int di = p.di/256, dq = p.dq/256;
+    unsigned j = 0;
 #if defined(__ARM_FEATURE_DSP)
-    const int re = (uint16_t)c | (uint32_t)(uint16_t)-s << 16;
-    const int im = (uint16_t)s | (uint32_t)(uint16_t)c << 16;
+    const int cs = (uint16_t)c | (uint32_t)(uint16_t)s << 16;
     const int dc = (uint16_t)di | (uint32_t)(uint16_t)dq << 16;
+    if (n >= 2 && !((uintptr_t)dst & 1)) {
+        uint8_t *out = dst;
+        const uint32_t *aa = a, *bb = b;
+        uint32_t u,v,r,x,y;
+        j = n & ~1u;
+        __asm__ volatile(
+            "1:\n\t"
+            "ldr %[u],[%[a]],#8\n\tldr %[v],[%[b]],#8\n\t"
+            "qsub16 %[u],%[u],%[dc]\n\tldr %[x],[%[a]],#8\n\t"
+            "smulbb %[r],%[u],%[g]\n\tsmultb %[u],%[u],%[g]\n\t"
+            "qsub16 %[x],%[x],%[dc]\n\tsmlsd %[r],%[v],%[cs],%[r]\n\t"
+            "smladx %[u],%[v],%[cs],%[u]\n\tldr %[v],[%[b]],#8\n\t"
+            "smulbb %[y],%[x],%[g]\n\tsmultb %[x],%[x],%[g]\n\t"
+            "ssat %[r],#5,%[r],asr #14\n\tssat %[u],#5,%[u],asr #14\n\t"
+            "smlsd %[y],%[v],%[cs],%[y]\n\tsmladx %[x],%[v],%[cs],%[x]\n\t"
+            "and %[u],%[u],#31\n\tbfi %[u],%[r],#5,#5\n\t"
+            "ssat %[y],#5,%[y],asr #14\n\tssat %[x],#5,%[x],asr #14\n\t"
+            "ldrb %[u],[%[lut],%[u]]\n\tand %[x],%[x],#31\n\t"
+            "bfi %[x],%[y],#5,#5\n\tpld [%[a],#64]\n\tldrb %[x],[%[lut],%[x]]\n\t"
+            "orr %[u],%[u],%[x],lsl #8\n\tstrh %[u],[%[o]],#2\n\t"
+            "cmp %[o],%[end]\n\tbne 1b"
+            : [a] "+&r"(aa), [b] "+&r"(bb), [o] "+&r"(out), [u] "=&r"(u), [v] "=&r"(v),
+              [r] "=&r"(r), [x] "=&r"(x), [y] "=&r"(y)
+            : [end] "r"(dst+j), [g] "r"(gain), [cs] "r"(cs), [dc] "r"(dc), [lut] "r"(pair_lut)
+            : "cc", "memory");
+    }
 #endif
 #if defined(__clang__)
 #pragma clang loop unroll(disable)
 #endif
-    for (unsigned j = 0; j < n; j++) {
+    for (; j < n; j++) {
         const uint32_t u = a[2*j], v = b[2*j];
 #if defined(__ARM_FEATURE_DSP)
         const int z = __builtin_arm_qsub16(u, dc);
-        const int x = __builtin_arm_smlad(v, re, __builtin_arm_smulbb(z, gain));
-        const int y = __builtin_arm_smlad(v, im, __builtin_arm_smultb(z, gain));
+        const int x = __builtin_arm_smlsd(v, cs, __builtin_arm_smulbb(z, gain));
+        const int y = __builtin_arm_smladx(v, cs, __builtin_arm_smultb(z, gain));
 #else
         const int x = (pair_i(u)-di)*gain + c*pair_i(v) - s*pair_q(v);
         const int y = (pair_q(u)-dq)*gain + s*pair_i(v) + c*pair_q(v);
@@ -147,11 +177,29 @@ static inline int pair_enabled(uint32_t mask, uint32_t flags)
 
 typedef struct { unsigned avoid[2], strikes[2], divide; } pair_scout_t;
 
-typedef struct { unsigned late, dead, stop, switching; } pair_guard_t;
+typedef struct { pair_mix_t mix; unsigned reuse; } pair_cache_t;
+static inline int pair_refit(pair_cache_t *cache, unsigned n, int continuous) {
+    if (!continuous || n < 4096 || n > 8192) { cache->reuse = 0; return 1; }
+    if (cache->reuse && (cache->mix.c || cache->mix.s)) { cache->reuse = 0; return 0; }
+    cache->reuse = 1;
+    return 1;
+}
+
+typedef struct { unsigned late, dead, stop, switching, prev_cost, prev_budget; } pair_guard_t;
+static inline void pair_overrun(pair_guard_t *g, struct iqp_pair_trace *d, unsigned backlog) {
+    if (!d->frames && !d->startup_skip) { d->startup_skip = backlog; return; }
+    if (!g->stop) { g->stop = IQP_PAIR_RING; d->backlog = backlog; }
+}
 static inline void pair_guard(pair_guard_t *g, unsigned slow, unsigned missing) {
+    if (g->stop) return;
     g->late = slow ? g->late+1 : 0;
     g->dead = missing ? g->dead+1 : 0;
-    if (g->late >= 4 || g->dead >= 12) g->stop = 1;
+    if (g->late >= 4) { g->stop = IQP_PAIR_DEADLINE; return; }
+    if (g->dead >= 12) g->stop = IQP_PAIR_LANE;
+}
+static inline void pair_timing(pair_guard_t *g, unsigned cycles, unsigned budget, unsigned missing) {
+    pair_guard(g, cycles+g->prev_cost > budget+g->prev_budget, missing);
+    g->prev_cost = cycles; g->prev_budget = budget;
 }
 
 static PAIR_COLD int pair_bad_picture(const uint8_t *v, unsigned n)

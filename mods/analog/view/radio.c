@@ -328,7 +328,11 @@ static int chunk(const req_t *q, const req_t *next) {
     if (bytes > RADIO_FRAME || (next && ask(next) < 0)) return -1;
     for (uint32_t i = 0; i < q->a[0]; i++) if (take_frame(bytes) < 0) return -1;
     if (read_exact(&st, sizeof st) < 0 || st.magic != IQP_STATS_MAGIC) return -1;
+    struct iqp_pair_trace trace;
+    const int have_pair = !!(r.status & IQP_STATUS_PAIR_TRACE);
+    if (have_pair && (read_exact(&trace, sizeof trace) < 0 || trace.magic != IQP_PAIR_TRACE_MAGIC)) return -1;
     pthread_mutex_lock(&R.mu);
+    if (have_pair) R.st.pair = trace;
     R.st.ring_lost += st.lost; R.st.paused += st.paused; R.st.pauses += st.pauses;
     R.st.pack_cycles += (uint64_t)st.pack_cycles_hi << 32 | st.pack_cycles_lo; R.st.packed += st.samples;
     pthread_mutex_unlock(&R.mu);
@@ -499,6 +503,7 @@ static void *reader(void *arg) {
 }
 
 int radio_start(int antennas, uint32_t flags) {
+    if (flags & IQP_F_PAIR) flags |= IQP_F_PAIR_TRACE;
     R.first = (req_t){ MAGIC, CMD_IQ_STREAM_PACKED, { CHUNK, (uint32_t)antennas, RADIO_FRAME - (unsigned)sizeof(struct iqp_frame_hdr), flags | IQP_F_KEEP } };
     __atomic_store_n(&R.stop, 0, __ATOMIC_RELEASE); R.wr = R.rd = 0; R.carry = 0;
     memset(&R.st, 0, sizeof R.st);
