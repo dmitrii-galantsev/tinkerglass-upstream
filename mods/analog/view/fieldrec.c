@@ -519,6 +519,12 @@ static void finish(struct take *t, const char *why, int flush) {
     pthread_mutex_lock(&q.lock);
     fprintf(stderr, "fields: %s: %s, %u written, %u dropped, ring peak %u of %d\n", t->name, why, slots ? q.tail - q.base : 0,
             slots ? q.dropped : 0, slots ? q.peak : 0, TG_LIMIT_ANALOG_REC_RING);
+    if (slots && q.tail != q.base) {
+        const fld_field_t *first = (void *)(slots + (q.base % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
+        const fld_field_t *last = (void *)(slots + ((q.tail - 1) % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
+        fprintf(stderr, "fields: %s: from the press, the first field at %.1f ms, the last at %.3f s\n", t->name,
+                (double)(first->t_us - t->mono) / 1000, (double)(last->t_us - t->mono) / 1e6);
+    }
     q.tail = q.head;
     q.preroll = q.armed && q.slots;
     pthread_mutex_unlock(&q.lock);
