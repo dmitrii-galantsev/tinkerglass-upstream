@@ -7,7 +7,7 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { firmwareInfo } from "../src/contract.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import { status, tgdOk } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
 import { isRunning, kv, sessionView } from "../src/session.ts";
@@ -43,7 +43,7 @@ async function bundle(version: string) {
   };
   const txt = (s: string) => new TextEncoder().encode(s);
   const meta: BundleMeta = {
-    schema: 2, name: "tinkerglass", version, sdk: "1.0.0",
+    schema: 2, name: "tinkerglass", version, sdk: device.sdk,
     runtime: {
       files: [
         await entry("bin/tgd", new Uint8Array(readFileSync(TGD)), "exec", "0755"),   // the host build runs "on the device"

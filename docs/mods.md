@@ -67,8 +67,19 @@ the loader's. For example, a loader built with SDK `1.2.3` accepts `1.1.9` and `
 `1.2.4` and `2.0.0`. This is independent of the manifest range and the planner checks.
 
 The build currently validates the `sdk` range's syntax but does not check the build SDK against it.
-Standalone release archives currently require their recorded SDK version to exactly match the
-current SDK when read.
+A standalone release archive records the SDK it was built with; the reader accepts it under the
+loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
+from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
+
+What each version adds, so a mod can require it in `sdk` and `requires`:
+
+| Version | Adds |
+|---|---|
+| SDK 1.1.0 | [tg_request.h](../device/sdk/tg_request.h) (launch requests, one file each), [tg_status.h](../device/sdk/tg_status.h) (a mod's status file), the manifest's `home` block and the `menu` entry's `kind` and `state`; the UI toolkit's console panes, icons and mono font. The toolkit dropped `tg_ui_list`, `tg_ui_note` and `TG_ITEM_LINK` (now `TG_ITEM_SUBMENU`): a mod that used them builds again only after porting |
+| core.settings 1.3.0 | the console: Home with rows, cards and pills from `home`, Apps with `app`, `toggle`, `action` and `hidden` entries, Logs |
+| core.menu 1.1.0 | launch requests through tg_request.h (several at once, none replacing another); the More menu lists only core entries |
+| core.display 1.1.0 | status pills by DJI's readouts from `home.pills`, the `status_icons` setting |
+| core.link 1.1.1 | `Launch` writes its request through tg_request.h |
 
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
