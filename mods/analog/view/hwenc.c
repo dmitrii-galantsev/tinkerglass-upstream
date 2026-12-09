@@ -167,6 +167,8 @@ static void *card(void *unused) {
         const off_t type = (off_t)E.at + 4;
         ok = ok && put(j.head.b, j.head.n) == 0 && put(j.media.b, j.media.n) == 0 && fdatasync(E.out) == 0 &&
              pwrite(E.out, "moof", 4, type) == 4;
+        /* synced and published: these pages need not stay in the goggles' small page cache */
+        if (ok) posix_fadvise(E.out, 0, (off_t)E.at, POSIX_FADV_DONTNEED);
         free(j.head.b);
         free(j.media.b);
         pthread_mutex_lock(&W.mu);
@@ -468,7 +470,10 @@ static uint8_t fixture[65536];
 static omx_buffer_t output;
 static unsigned fake_n;
 static int fake_eos;
-static int enc_libs(void) { return 0; }
+static int enc_libs(void) {
+    if (getenv("TG_FAKE_LIBS_MARK")) close(open(getenv("TG_FAKE_LIBS_MARK"), O_WRONLY | O_CREAT, 0644));
+    return 0;
+}
 static int enc_open(unsigned kbps) {
     (void)kbps;
     if (getenv("TG_FAKE_ENC_FAIL")) return -1;
@@ -492,6 +497,8 @@ static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
         const int key = fake_n % 30 == 0;
         fake_n++;
         if (getenv("TG_FAKE_ENC_CRASH") && fake_n == (unsigned)atoi(getenv("TG_FAKE_ENC_CRASH"))) raise(SIGKILL);
+        if (getenv("TG_FAKE_ENC_FAIL_AT") && fake_n == (unsigned)atoi(getenv("TG_FAKE_ENC_FAIL_AT"))) { usleep(300000); return -1; }
+        if (getenv("TG_FAKE_ENC_STALL_AT") && fake_n == (unsigned)atoi(getenv("TG_FAKE_ENC_STALL_AT"))) usleep(500000);
         uint8_t nal[96] = { 0, 0, 0, 1, key ? 0x65 : 0x41 };
         for (int i = 0; i < 16; i++) nal[5 + i] = pic[2 * FLD_W + i] | 0x80;
         const uint32_t sps[] = {32, 1, 1, OMX_EXTRA_CODEC_CONFIG, 9}, pps[] = {28, 1, 1, OMX_EXTRA_CODEC_CONFIG, 5};

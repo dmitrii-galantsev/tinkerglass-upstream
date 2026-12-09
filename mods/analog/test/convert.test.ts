@@ -19,7 +19,7 @@ before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-DFIELD_REC_TEST",
     "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../view"),
-    "-Wl,--wrap=fstatvfs,--wrap=fdatasync,--wrap=unlinkat,--wrap=openat",
+    "-Wl,--wrap=fstatvfs,--wrap=fdatasync,--wrap=unlinkat,--wrap=openat,--wrap=posix_fadvise",
     "-o", join(BIN, "convert_test"), join(DIR, "convert_test.c"), resolve(DIR, "../view/convert.c"), resolve(DIR, "../view/hwenc.c"), "-lpthread",
   ], { stdio: "inherit" });
 });
@@ -37,6 +37,15 @@ const SCENARIOS: [string, string][] = [
   ["stop", "a stop: out within 300 ms, a consistent part, no failure, resumed and finished by the next start"],
   ["params", "a resumed encoder with other parameters: the take is converted again from the start"],
   ["closed", "the preload gone: the converter ends"],
+  ["tries", "three tries that ended in a crash: the take is given up and reported"],
+  ["failstop", "an encoder failure while a stop comes: a stop, no failure line"],
+  ["checkstop", "a stop during the check keeps the part; the next start only checks it"],
+  ["noencoder", "an encoder that cannot start: a failure of the take, given up after three"],
+  ["early", "a stop before the libraries load: they are not loaded"],
+  ["pace", "after a stall the pace starts again"],
+  ["reclaim", "keep_raw off: fields of a converted take whose MP4 checks out are removed, others kept"],
+  ["logcap", "service.log is cut at its limit when the service does not run"],
+  ["cache", "the MP4's pages are dropped behind the writer and the read-back"],
   ["full", "too little space: no part file, raw kept, not a failure"],
 ];
 

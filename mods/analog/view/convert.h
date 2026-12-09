@@ -16,7 +16,7 @@ enum { CONVERT_DONE = 0, CONVERT_STOPPED = 3, CONVERT_FAILED = 4 };
 #define CONVERT_FAST 'U'        /* unpaced */
 
 /* What a finished MP4 must be before the raw fields may go: structure, counts and durations */
-typedef struct { uint64_t samples, units; const char *why; } convert_check_t;
+typedef struct { uint64_t samples, units; const char *why; int stoppable; } convert_check_t;
 int convert_verify(int fd, convert_check_t *c);
 
 int hwenc_libs(void);
