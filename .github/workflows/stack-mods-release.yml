@@ -1,0 +1,93 @@
+# Rolling build of the mods stack (STACK-MODS.md) on dmitrii-galantsev/tinkerglass-upstream: every push to
+# users/dgalants/stack-mods builds the core-only platform bundle and packs each mod into its own release archive,
+# then moves the one prerelease, tagged "stack-mods-latest", to that commit and replaces its assets.
+# Does nothing anywhere else (tinkerglass-org, other forks).
+name: Mods stack release
+run-name: "Mods stack release · ${{ github.sha }}"
+on:
+  push:
+    branches: [users/dgalants/stack-mods]
+permissions:
+  contents: write
+concurrency:
+  group: stack-mods-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'dmitrii-galantsev/tinkerglass-upstream'
+    runs-on: ubuntu-latest
+    env:
+      TAG: stack-mods-latest
+      MODS: network screencast analog background pcdisplay sounds
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Pack every mod from a copy outside the checkout
+        run: |
+          mkdir -p dist "$RUNNER_TEMP/mods"
+          for id in $MODS; do
+            src="$RUNNER_TEMP/mods/$id"
+            cp -r "mods/$id" "$src"
+            rm -rf "$src/gen"
+            version=$(jq -r .version "$src/mod.json")
+            if jq -e '.web.panel' "$src/mod.json" >/dev/null; then
+              ./tg dev panel --dir="$src"
+              ./tg dev pack --dir="$src" --panel="$PWD/out/panels/$id"
+            else
+              ./tg dev pack --dir="$src"
+            fi
+            mv out/tinkerglass-mod.zip "dist/$id-$version.zip"
+          done
+      - name: Build the core-only platform bundle
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          TG_VERSION_SUFFIX="mods-${SHA::7}" ./tg dev build --core-only
+          zip=$(ls out/tinkerglass-*.zip)
+          test "$(echo "$zip" | wc -l)" = 1
+          cp "$zip" "dist/$(basename "$zip" .zip | sed 's/^tinkerglass-/tinkerglass-core-/').zip"
+      - name: Describe the mods stack
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          git fetch --quiet https://github.com/tinkerglass-org/tinkerglass main:refs/remotes/official/main
+          base=$(git merge-base HEAD official/main)
+          {
+            echo "tinkerglass mods stack at ${SHA}"
+            echo "built $(date -u +%Y-%m-%dT%H:%MZ) from tinkerglass-org/tinkerglass main ${base:0:8} plus, merged in this order:"
+            git log --first-parent --merges --reverse --format='  %p  %s' "$base..HEAD" |
+              awk '{ printf "  %s  ", $2; for (i = 3; i <= NF; i++) printf "%s ", $i; print "" }'
+            echo
+            echo "commits of the stack itself, oldest first (first parent, no merges):"
+            git log --first-parent --no-merges --reverse --format='  %h %s' "$base..HEAD"
+            echo
+            echo "assets:"
+            (cd dist && sha256sum ./*.zip | sed 's#\./##; s/^/  /')
+          } > dist/STACK-MODS.txt
+          cat dist/STACK-MODS.txt
+      - name: Move the release to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          notes="Rolling build of users/dgalants/stack-mods at ${SHA:0:8}: the core-only platform bundle and each mod as its own archive. Install: STACK-MODS.md in the branch. Contents: STACK-MODS.txt."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" -f sha="$SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --prerelease --target "$SHA" --title "tinkerglass mods stack" --notes "$notes"
+          else
+            gh release create "$TAG" --prerelease --target "$SHA" --title "tinkerglass mods stack" --notes "$notes"
+          fi
+          gh release upload "$TAG" dist/* --clobber
+          keep=$(cd dist && ls)
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while read -r name; do
+            echo "$keep" | grep -qxF "$name" || gh release delete-asset "$TAG" "$name" --yes
+          done
+          gh release view "$TAG" --json tagName,targetCommitish,assets --jq '[.tagName, .targetCommitish, ([.assets[].name] | join(" "))] | @tsv'
