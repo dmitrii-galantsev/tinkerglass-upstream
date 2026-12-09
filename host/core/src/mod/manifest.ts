@@ -14,6 +14,7 @@ export interface MenuEntry {
   priority?: number;
   kind?: "app" | "toggle" | "action" | "hidden";
   state?: string;
+  in_settings?: string;   // a row with this label on the mod's Settings page that starts the app (kind app)
 }
 
 export interface ConfigField {
@@ -173,7 +174,9 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   for (const e of x.menu ?? []) {
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
     if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
+    if (e.in_settings !== undefined && e.kind !== undefined && e.kind !== "app") fail(`menu entry ${e.label}: in_settings starts an app`);
   }
+  if ((x.menu ?? []).filter((e) => e.in_settings !== undefined).length > 1) fail("only one menu entry can have in_settings");
   for (const [k, f] of Object.entries(x.config ?? {})) {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
     const text = /^[^\t\r\n|\0]{1,60}$/;
