@@ -81,7 +81,7 @@ static int busy(void) {
 }
 
 /* Paced while a picture is viewed: DJI's live-view encoder shares the engine, and at 60 pictures a second ours left
- * live view at 29.8-30 fps (rec-holes round 5) */
+ * live view at 29.8-30 fps (mods/analog/README.md) */
 static void pace(void) {
     if (!K.paced) return;
     const uint64_t now = micros();
@@ -673,7 +673,7 @@ int convert_main(int argc, char **argv) {
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) < 0) return finish(CONVERT_STOPPED);
     if (ftruncate(lock, 0) < 0 || dprintf(lock, "%d\n", (int)getpid()) < 0) perror("convert: lock");
     /* Before DJI's libraries start their threads, which inherit it; not idle: a starved thread of ours could hold
-     * the encoder core while DJI's live view waits (rec-plan.md) */
+     * the encoder core while DJI's live view waits (the VC8000E reference driver reserves the core from user space) */
     if (setpriority(PRIO_PROCESS, 0, TG_LIMIT_ANALOG_CONVERT_NICE) < 0) perror("convert: priority");
     const int dir = open(argv[2], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     queue_t *q = calloc(1, sizeof *q);
