@@ -444,10 +444,11 @@ static void scenario_params(void) {
     free(b);
 }
 
-/* A crash or a power cut leaves a try without its end: three of them and the take is given up, and reported */
+/* A crash before anything was published leaves a try without its end: three of them and the take is given up, and
+ * reported */
 static void scenario_tries(void) {
     make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
-    setenv("TG_FAKE_ENC_CRASH", "45", 1);
+    setenv("TG_FAKE_ENC_CRASH", "10", 1);
     for (int i = 0; i < 3; i++) CHECK(run(1, "U", 0, 0).signal == SIGKILL, "run %d not killed", i);
     unsetenv("TG_FAKE_ENC_CRASH");
     char *s = slurp("TAKE-0001.TG.TXT", NULL);
@@ -456,6 +457,39 @@ static void scenario_tries(void) {
     const run_t r = run(1, "U", 0, 0);
     CHECK(r.status == CONVERT_DONE && strstr(r.said, "g 1\n") && !strstr(r.said, "p TAKE"), "given up: %d %s", r.status, r.said);
     CHECK(!exists("TAKE-0001.MP4"), "converted anyway");
+}
+
+/* Tries cut after they published fragments (the goggles switched off during a long take) are not failures: the take
+ * is converted however many sessions it needs */
+static void scenario_cut(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_CRASH", "45", 1);
+    for (int i = 0; i < 5; i++) CHECK(run(1, "U", 0, 0).signal == SIGKILL, "run %d not killed", i);
+    unsetenv("TG_FAKE_ENC_CRASH");
+    char *s = slurp("TAKE-0001.TG.TXT", NULL);
+    CHECK(s && count_of(s, "convert_try=") == 5 && count_of(s, "convert_stopped=") == 4 && strstr(s, " cut\n"), "%s", s ? s : "");
+    free(s);
+    const run_t r = run(1, "U", 0, 0);
+    CHECK(r.status == CONVERT_DONE && !strstr(r.said, "g 1\n") && exists("TAKE-0001.MP4"), "after five cuts: %d %s", r.status, r.said);
+}
+
+/* A stop while the part of a long take is read back: the part is kept as it is, and no try is counted */
+static void scenario_readstop(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 90, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_CRASH", "45", 1);
+    CHECK(run(1, "U", 0, 0).signal == SIGKILL, "not killed");
+    unsetenv("TG_FAKE_ENC_CRASH");
+    size_t before = 0, after = 0;
+    free(slurp("TAKE-0001.MP4.part", &before));
+    setenv("TG_FAKE_STOP_READING", "1", 1);
+    const run_t r = run(1, "U", 0, 0);
+    unsetenv("TG_FAKE_STOP_READING");
+    free(slurp("TAKE-0001.MP4.part", &after));
+    char *s = slurp("TAKE-0001.TG.TXT", NULL);
+    CHECK(r.status == CONVERT_STOPPED && before && after == before, "exit %d, part %zu then %zu", r.status, before, after);
+    CHECK(s && count_of(s, "convert_try=") == 1, "%s", s ? s : "");
+    free(s);
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE && exists("TAKE-0001.MP4"), "not finished after the stop");
 }
 
 /* The encoder fails while a stop is on its way: a stop, not a failure */
@@ -615,7 +649,7 @@ int main(int argc, char **argv) {
     const struct { const char *name; void (*run)(void); } scenarios[] = {
         {"queue", scenario_queue}, {"holes", scenario_holes}, {"delete", scenario_delete}, {"keep", scenario_keep},
         {"syncfail", scenario_syncfail}, {"order", scenario_order}, {"verify", scenario_verify}, {"kill", scenario_kill},
-        {"stop", scenario_stop}, {"params", scenario_params}, {"tries", scenario_tries}, {"failstop", scenario_failstop},
+        {"stop", scenario_stop}, {"params", scenario_params}, {"tries", scenario_tries}, {"cut", scenario_cut}, {"readstop", scenario_readstop}, {"failstop", scenario_failstop},
         {"checkstop", scenario_checkstop}, {"noencoder", scenario_noencoder}, {"early", scenario_early}, {"pace", scenario_pace},
         {"reclaim", scenario_reclaim}, {"logcap", scenario_logcap}, {"cache", scenario_cache}, {"drain", scenario_drain}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
     };

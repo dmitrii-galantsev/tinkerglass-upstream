@@ -69,6 +69,17 @@ static void control(void) {
     }
 }
 
+/* In the long reads of a take of minutes (its headers, its part): the preload hears us, and a press is not kept
+ * waiting */
+static int busy(void) {
+#ifdef FIELD_REC_TEST
+    if (getenv("TG_FAKE_STOP_READING")) K.stop = 1;
+#endif
+    control();
+    alive();
+    return K.stop;
+}
+
 /* Paced while a picture is viewed: DJI's live-view encoder shares the engine, and at 60 pictures a second ours left
  * live view at 29.8-30 fps (rec-holes round 5) */
 static void pace(void) {
@@ -111,8 +122,8 @@ static long slurp(int dir, const char *name, char *text, size_t n) {
 }
 
 /* The card is the queue: a take waits while its sidecar asks for a conversion and has neither its result nor all
- * its tries. A try is written before the encoder opens; a try that ended in neither a stop nor a result (a crash, a
- * hang the preload killed, a power cut) counts as a failure. */
+ * its tries. A try is written before the encoder opens, with the field it starts at; a try that ended in neither a
+ * stop nor a result counts as a failure, unless the next one starts further on (close_cut_try). */
 enum { TAKE_NONE, TAKE_PENDING, TAKE_GIVEN_UP, TAKE_RECLAIM };
 
 static int classify(int dir, const char *side, take_t *t) {
@@ -222,6 +233,7 @@ static const char *source_expect(source_t *s) {
     fld_field_t h;
     uint64_t index;
     for (uint64_t i = 0; i < s->count; i++) {
+        if (i % 64 == 0 && busy()) return "stopped";
         if (pread(s->fd, &h, sizeof h, HEADER + (off_t)i * s->stride) != (ssize_t)sizeof h || h.magic != FLD_FIELD_MAGIC)
             return "a damaged field header";
         if (h.lines != s->lines) return "the video standard changed";
@@ -407,7 +419,7 @@ static void part_scan(int fd, resume_t *r) {
     w->fd = fd;
     for (off_t at = 0; at < st.st_size;) {
         const uint32_t size = pread(fd, h, 8, at) == 8 ? be32(h) : 0;
-        if (size < 8 || size > st.st_size - at || walk_box(w, at, size, h + 4)) break;
+        if (size < 8 || size > st.st_size - at || walk_box(w, at, size, h + 4) || busy()) break;
         at += size;
         if (w->stage != 2 || !w->samples) continue;
         r->cut = at;
@@ -428,6 +440,7 @@ static int source_resume(source_t *s, uint64_t from, uint64_t units) {
     fld_field_t h;
     uint64_t index = 0;
     for (uint64_t i = 0; i <= from; i++) {
+        if (i % 64 == 0 && busy()) return -1;
         if (pread(s->fd, &h, sizeof h, HEADER + (off_t)i * s->stride) != (ssize_t)sizeof h || h.magic != FLD_FIELD_MAGIC ||
             h.lines != s->lines)
             return -1;
@@ -510,6 +523,19 @@ static int side_line(int dir, const take_t *t, const char *key, const char *why)
     return ok ? 0 : -1;
 }
 
+/* A try without its end that the part has since grown past was cut by a power-off or a kill, not by the take: it is
+ * closed as stopped, so a long take converted across several sessions is not given up */
+static void close_cut_try(int dir, const take_t *t, uint64_t from) {
+    char side[48], text[SIDECAR_MAX];
+    snprintf(side, sizeof side, "%.31s.TG.TXT", t->stem);
+    if (slurp(dir, side, text, sizeof text) < 0) return;
+    const char *last = NULL;
+    for (const char *p = text; (p = line_of(p, "convert_try=")); last = p) {}
+    if (!last || line_of(last, "convert_stopped=") || line_of(last, "convert_failed=")) return;
+    const char *number = memchr(last, ' ', strcspn(last, "\n"));
+    if (from > (number ? strtoull(number, NULL, 10) : 0)) side_line(dir, t, "convert_stopped", "cut");
+}
+
 static int stopped(int dir, const take_t *t, int tried, source_t *s) {
     if (tried) side_line(dir, t, "convert_stopped", NULL);
     close(s->fd);
@@ -547,7 +573,16 @@ static int convert_take(int dir, const take_t *t, int keep, unsigned left, const
     if (!whole && !from) s.line = start;
     if (whole) fprintf(stderr, "convert: %s: the part holds every field, checking it\n", t->stem);
     if (from) fprintf(stderr, "convert: %s: resumed at field %llu\n", t->stem, (unsigned long long)from);
-    if (!whole && side_line(dir, t, "convert_try", NULL) < 0) *why = "the sidecar cannot be written";
+    /* a stop during those reads: nothing was learnt about the part, so it is not cut */
+    if (K.stop) {
+        resume_free(&r);
+        close(out);
+        return stopped(dir, t, 0, &s);
+    }
+    char at[24];
+    snprintf(at, sizeof at, "%llu", (unsigned long long)from);
+    if (!whole) close_cut_try(dir, t, from);
+    if (!whole && side_line(dir, t, "convert_try", at) < 0) *why = "the sidecar cannot be written";
     if (!whole && !*why) *why = encode(&s, t, out, from ? &r : NULL, from, left);
     if (from && *why && !K.stop && hwenc_mismatch()) {
         fprintf(stderr, "convert: %s: the encoder's parameters differ, from the start\n", t->stem);

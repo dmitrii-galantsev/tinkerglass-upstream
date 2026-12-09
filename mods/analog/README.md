@@ -95,9 +95,11 @@ battery shows the percent: blue while converting, amber while a recording waits,
 converted; Home says the same. Any press of Record stops the conversion within a picture and the next one goes on
 from where it stopped. The MP4 is checked on the card before it gets its name; `keep_raw` (on for now) decides
 whether the fields stay after that. The text file then has `video=`, `converted=` with the pictures and holes. Each run
-that starts encoding a take adds `convert_try=`, a stop adds `convert_stopped=`, a failure `convert_failed=`; three
-tries that ended in neither a stop nor a result (a failure, a crash, a hang, a power cut) and the take is left as raw
-fields, which Home keeps showing. Three runs in a row that crash, hang (nothing heard for 15 s) or fail hold the
+that starts encoding a take adds `convert_try=` with the field it starts at, a stop adds `convert_stopped=`, a
+failure `convert_failed=`; three tries that ended in neither a stop nor a result (a failure, a crash, a hang) and
+the take is left as raw fields, which Home keeps showing. A try that was cut after it had published part of the MP4
+(the goggles switched off) does not count: the next run starts further on and closes it as stopped, so a long take
+is converted over as many sessions as it needs. Three runs in a row that crash, hang (nothing heard for 15 s) or fail hold the
 conversion until the next take. With `keep_raw` off, fields left by a cut after a take's MP4 was made are removed
 once that MP4 checks out. The conversion is paced to 60 pictures a second, also with analog off, until the bench
 shows more is safe. `service.log` gets a line per take with its
