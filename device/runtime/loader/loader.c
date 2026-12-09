@@ -75,7 +75,9 @@ static int host_cfg_for(const char *mod_id, const char *mod, const char *key, ch
 }
 
 /* Per-module trampolines: tg_host has no context pointer, so each module's
- * table gets functions that know its index. */
+ * table gets functions that know its index. The packing below is deliberate:
+ * clang-format rewraps the macro and its calls without settling. */
+// clang-format off
 #define TRAMP(i) \
     static int path_##i(int k, const char *m, char *o, int n) { return host_path_for(g_ids[i], k, m, o, n); } \
     static int cfg_##i(const char *m, const char *key, char *o, int n) { return host_cfg_for(g_ids[i], m, key, o, n); }
@@ -88,6 +90,8 @@ static const struct { int (*path)(int, const char *, char *, int); int (*cfg)(co
     g_tramp[MAX_MODS] = { T(0), T(1), T(2), T(3), T(4), T(5), T(6), T(7), T(8), T(9), T(10), T(11), T(12), T(13),
                           T(14), T(15), T(16), T(17), T(18), T(19), T(20), T(21), T(22), T(23), T(24), T(25),
                           T(26), T(27), T(28), T(29), T(30), T(31) };
+
+// clang-format on
 
 static int svc_register(const char *name, int version, const void *api) {
     for (int i = 0; i < g_nsvc; i++)
