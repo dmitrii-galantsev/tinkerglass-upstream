@@ -152,16 +152,17 @@ static void convert_test(void) {
     char home[TG_HOME_STATUS_MAX];
     test_home_conv(home, sizeof home, "", &CV.view);
     CHECK(strstr(home, "detail=Converting 2 of 3  \xc2\xb7  42%\nshort=Conv 42%\ntag=42%\n"), "Home while converting");
+    CHECK(strstr(home, "pill=film blue 42\n"), "the film pill while converting");
     test_convert_line("p TAKE-0004 2 410 1000\n");
     CHECK(CV.view.percent == 42, "the percent never goes back");
     test_home_conv(home, sizeof home, "state=viewing\nvideo=1\nrecording_s=4\n", &CV.view);
     CHECK(strstr(home, "detail=Recording 4 s\n") && !strstr(home, "tag="), "a recording's line wins");
     conv_view_t v = { .state = CV_WAIT, .percent = 42, .why = "recording" };
     test_home_conv(home, sizeof home, "", &v);
-    CHECK(strstr(home, "detail=Waiting: recording\n") && strstr(home, "tag=42%\n"), "waiting");
+    CHECK(strstr(home, "detail=Waiting: recording\n") && strstr(home, "tag=42%\n") && strstr(home, "pill=film amber 42\n"), "waiting");
     v = (conv_view_t){ .state = CV_FAILED, .failed = 1 };
     test_home_conv(home, sizeof home, "", &v);
-    CHECK(strstr(home, "detail=1 take not converted, raw kept\n"), "a failed take");
+    CHECK(strstr(home, "detail=1 take not converted, raw kept\n") && strstr(home, "pill=film red -\n"), "a failed take");
     v = (conv_view_t){ .state = CV_FULL };
     test_home_conv(home, sizeof home, "", &v);
     CHECK(strstr(home, "detail=Card full: raw kept\n"), "card full");
@@ -378,7 +379,7 @@ int main(void)
     char home[TG_HOME_STATUS_MAX];
     const char *tuned = "mode=1\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n";
     CHECK(test_home(home, sizeof home, "", "", 0, 0, 0, 0) > 0 &&
-          !strcmp(home, "pid=7\ntone=grey\nvalue=Off\ndetail=No channel yet\nshort=Off\npill=picture grey -\n"), "off, nothing remembered");
+          !strcmp(home, "pid=7\ntone=grey\nvalue=Off\ndetail=No channel yet\nshort=Off\npill=picture grey -\npill=- grey -\n"), "off, nothing remembered");
     test_home(home, sizeof home, "mode=0\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n", "", 0, 0, 0, 0);
     CHECK(strstr(home, "tone=grey\nvalue=Off\ndetail=R5  \xc2\xb7  5806 MHz\n"), "off: the remembered channel");
     test_home(home, sizeof home, tuned, "", 0, 0, 1, 0);
