@@ -23,7 +23,7 @@ extern void fieldrec_test_stall(int on);
 extern void fieldrec_test_waits(unsigned name_ms, unsigned growth_ms);
 extern void fieldrec_test_part(long long bytes);
 
-static char g_card[300], g_dir[400], g_own[400];
+static char g_card[300], g_dcim[320], g_dir[400], g_own[400];
 static int g_failures;
 static int full, unmounted, short_write, fat32;
 
@@ -202,7 +202,7 @@ static void open_with_ctl(int fields) {
     char ctl[500];
     card_of(ctl, sizeof ctl, "record");
     put(ctl, fields ? "fields=1\n" : "fields=0\n");
-    if (fieldrec_open(ctl, g_dir, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
+    if (fieldrec_open(ctl, g_dcim, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
 }
 
 static void scenario_collision(void) {
@@ -456,7 +456,7 @@ static void scenario_stale(void) {
     card_of(ctl, sizeof ctl, "record");
     put(ctl, "fields=1\n");
     utimes(ctl, tv);
-    if (fieldrec_open(ctl, g_dir, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
+    if (fieldrec_open(ctl, g_dcim, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
     usleep(600000);
     char names[1][64];
     CHECK(listing(".FLD", names, 1) == 0 && listing_in(g_own, ".FLD", names, 1) == 0, "stale request created a recording");
@@ -527,7 +527,7 @@ static void scenario_restart(void) {
     put(ctl, "fields=1\n");
     utimes(ctl, tv);
     fieldrec_test_waits(2000, 5000);
-    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
+    fieldrec_open(ctl, g_dcim, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 2000) == 0, "no recording restarted");
     mov("DJI_1757.MOV", 16384, 0);
     CHECK(wait_ms(named, 3000) == 0, "the fields file did not join the clip that is being recorded");
@@ -552,7 +552,7 @@ static void own_take(int avc) {
     struct timeval old[2] = {{12345, 0}, {12345, 0}};
     utimes(ctl, old);
     fieldrec_test_waits(50, 50);
-    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
+    fieldrec_open(ctl, g_dcim, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 750) == 0, "standalone request did not start");
     if (!recording()) return;
     usleep(240000);
@@ -625,7 +625,7 @@ static void live_field(field_t *f, int i) { field_fill(f, i, 240); f->t_us = mon
 static void preroll_take(int avc) {
     char ctl[500], path[500], text[48];
     card_of(ctl, sizeof ctl, "record");
-    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
+    fieldrec_open(ctl, g_dcim, g_own, "R2", 5695);
     fieldrec_arm(avc ? FIELDREC_AVC : FIELDREC_RAW);
     usleep(100000);
     field_t f;
@@ -674,7 +674,7 @@ static void parts(int fat) {
     const long long field = (long long)sizeof(fld_field_t) + 640 * 240 * 3 / 2;
     fieldrec_test_part((long long)sizeof(fld_file_t) + 3 * field);
     card_of(ctl, sizeof ctl, "record");
-    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
+    fieldrec_open(ctl, g_dcim, g_own, "R2", 5695);
     fieldrec_arm(FIELDREC_AVC);
     usleep(100000);
     snprintf(text, sizeof text, "avc=1 %llu\n", (unsigned long long)mono_us());
@@ -707,6 +707,70 @@ static void parts(int fat) {
     own_of(path, sizeof path, fat ? "TAKE-0004.TG.FLD" : "TAKE-0002.TG.FLD");
     CHECK(access(path, F_OK) < 0, "a part too many");
 }
+/* DJI's folder is full and its next clip goes into 101MEDIA, made with it: the fields join that clip there */
+static void scenario_rollover(void) {
+    char ctl[500], p[500], d101[400], names[4][64];
+    mov("DJI_0999.MOV", 100, 60);
+    fieldrec_test_waits(3000, 5000);
+    open_with_ctl(1);
+    CHECK(wait_ms(recording, 2000) == 0, "no recording started");
+    usleep(300000);
+    snprintf(d101, sizeof d101, "%s/101MEDIA", g_dcim);
+    mkdir(d101, 0755);
+    snprintf(g_dir, sizeof g_dir, "%s", d101);
+    mov("DJI_1000.MOV", 1024, 0);
+    path_of(p, sizeof p, "DJI_1000.TG.FLD");
+    for (int i = 0; i < 300 && access(p, F_OK) != 0; i++) usleep(10000);
+    CHECK(access(p, F_OK) == 0, "the fields did not join DJI_1000 in 101MEDIA");
+    CHECK(recording(), "the recording ended");
+    path_of(p, sizeof p, "DJI_1000.TG.TXT");
+    size_t n = 0;
+    char *s = NULL;
+    for (int i = 0; i < 100 && !(s && strstr(s, "fields=")); i++) { free(s); usleep(10000); s = slurp(p, &n); }
+    char v[80];
+    CHECK(s && !strcmp(key(s, "fields", v, sizeof v), "DJI_1000.TG.FLD"), "sidecar in 101MEDIA: %s", s ? s : "missing");
+    free(s);
+    card_of(ctl, sizeof ctl, "record");
+    unlink(ctl);
+    CHECK(wait_ms(stopped, 3000) == 0, "still recording after the request went");
+    fieldrec_close();
+    CHECK(listing_in(g_own, ".FLD", names, 4) == 0, "a stray fields file of our own is left");
+    snprintf(p, sizeof p, "%s/100MEDIA", g_dcim);
+    CHECK(listing_in(p, ".FLD", names, 4) + listing_in(p, ".TXT", names, 4) == 0, "a file of ours in 100MEDIA");
+}
+
+/* 101MEDIA is the current folder before the take: the clip there is the one, not 100MEDIA's; its fields file is
+ * not left beside a stray own one */
+static void scenario_rollover_current(void) {
+    char ctl[500], p[500], names[4][64];
+    mov("DJI_0999.MOV", 100, 0);
+    snprintf(g_dir, sizeof g_dir, "%s/101MEDIA", g_dcim);
+    mkdir(g_dir, 0755);
+    mov("DJI_1000.MOV", 100, 60);
+    fieldrec_test_waits(3000, 5000);
+    open_with_ctl(1);
+    CHECK(wait_ms(recording, 2000) == 0, "no recording started");
+    usleep(300000);
+    mov("DJI_1001.MOV", 1024, 0);
+    path_of(p, sizeof p, "DJI_1001.TG.FLD");
+    for (int i = 0; i < 300 && access(p, F_OK) != 0; i++) usleep(10000);
+    CHECK(access(p, F_OK) == 0, "the fields did not join DJI_1001 in 101MEDIA");
+    path_of(p, sizeof p, "DJI_1001.TG.TXT");
+    size_t n = 0;
+    char *s = NULL;
+    for (int i = 0; i < 100 && !(s && strstr(s, "fields=")); i++) { free(s); usleep(10000); s = slurp(p, &n); }
+    char v[80];
+    CHECK(s && !strcmp(key(s, "fields", v, sizeof v), "DJI_1001.TG.FLD"), "sidecar: %s", s ? s : "missing");
+    free(s);
+    card_of(ctl, sizeof ctl, "record");
+    unlink(ctl);
+    CHECK(wait_ms(stopped, 3000) == 0, "still recording after the request went");
+    fieldrec_close();
+    CHECK(listing_in(g_own, ".FLD", names, 4) == 0, "a stray fields file of our own is left");
+    snprintf(p, sizeof p, "%s/100MEDIA", g_dcim);
+    CHECK(listing_in(p, ".FLD", names, 4) + listing_in(p, ".TXT", names, 4) == 0, "a file of ours in 100MEDIA");
+}
+
 static void scenario_parts(void) { fat32 = 1; parts(1); }
 static void scenario_parts_exfat(void) { parts(0); }
 
@@ -719,8 +783,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     snprintf(g_card, sizeof g_card, "%s", argv[2]);
-    snprintf(g_dir, sizeof g_dir, "%s/DCIM", g_card);
-    mkdir(g_dir, 0755);
+    snprintf(g_dcim, sizeof g_dcim, "%s/DCIM", g_card);
+    mkdir(g_dcim, 0755);
     snprintf(g_dir, sizeof g_dir, "%s/DCIM/100MEDIA", g_card);
     snprintf(g_own, sizeof g_own, "%s/TINKERGLASS/ANALOG", g_card);
     struct stat st;
@@ -733,6 +797,7 @@ int main(int argc, char **argv) {
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
         {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc}, {"parts", scenario_parts}, {"parts-exfat", scenario_parts_exfat},
+        {"rollover", scenario_rollover}, {"rollover-current", scenario_rollover_current},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
