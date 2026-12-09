@@ -21,7 +21,8 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/loader](device/runtime/loader) | the always-preloaded library |
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (control 0, control 1, video) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
-| External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
+| [mods](mods) | one folder per tracked mod: `mod.json`, optional `contract.json` (its own constants, generated into `gen/`), C, assets, optional `web/` panel |
+| External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`, same layout; `./tg dev pack --dir=<checkout>` builds its release |
 | [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, tgd client |
 | [host/cli](host/cli) | `./tg` |
 | [host/web](host/web) | SvelteKit static site |
@@ -34,7 +35,7 @@ one per line for `logs -f`). Exit code 0 = success.
 
 ```sh
 ./tg help                    # all commands
-./tg dev build               # NDK build → out/tinkerglass-<version>.zip
+./tg dev build [--experimental]  # NDK build → out/tinkerglass-<version>.zip
 ./tg web [--build]           # app with this tree's bundle (dev server or static build)
 pnpm test                    # host tests (~30 s); what needs Linux or a C compiler is skipped elsewhere
 ./tg dev test                # all of them: natively on Linux with cc, else in a container (host/dev)
@@ -56,8 +57,8 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 
 ## Dev loop for a mod
 
-1. Edit a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
-2. `./tg dev build`: compile errors, ELF dependency check, size budget.
+1. Edit `mods/<id>/…`, or a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
+2. `./tg dev build --only=<id>`: compile errors, ELF dependency check, size budget.
 3. `./tg dev push <id>`: RAM install with the same code path as a real install. It waits for
    the health check and reports a suspect if the start fails.
 4. `./tg logs --mod=<id>`, `./tg status --json`, `./tg dev snap`.
@@ -69,7 +70,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | Trap | What to do |
 |---|---|
 | Debian/Ubuntu `node` lacks TypeScript stripping | `./tg` falls back to `tsx`; run `pnpm install` first |
-| SvelteKit 3 | config goes into `sveltekit({...})` in `host/web/vite.config.ts`; no `$lib` (use `#web/*`, `#core/*` subpath imports); `resolve("/app")` without trailing slash |
+| SvelteKit 3 | config goes into `sveltekit({...})` in `host/web/vite.config.ts`; no `$lib` (use `#web/*`, `#core/*`, `#mods/*` subpath imports); `resolve("/app")` without trailing slash |
 | SvelteKit needs TypeScript 6 | don't upgrade `typescript` to 7 |
 | A mod interposing `open`/`openat` etc. | build it with `"cflags": ["-U_FORTIFY_SOURCE"]` (bionic's fortify overloads clash) |
 | `EP_VERSION` | is the PC Display wire protocol version; the build version is `TG_BUILD_VERSION` |
@@ -89,7 +90,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 
 ## Definition of done
 
-- `pnpm typecheck`, `pnpm test`, `./tg dev build`, `svelte-check` and the service
+- `pnpm typecheck`, `pnpm test`, `./tg dev build --experimental`, `svelte-check` and the service
   worker's `tsc` pass, and `device/sdk/tg_contract.h` and each `mods/<id>/gen/tg_<id>_contract.h` are committed as the build regenerated them (CI runs the same).
 - New device paths, labels or limits are in `contract/` (platform) or the mod's `contract.json` (one mod's), not in code.
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
