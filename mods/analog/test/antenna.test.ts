@@ -21,6 +21,12 @@ before(() => {
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
+test("the IQ pair rejects a dead or noisy lane and aligns the rest", () => {
+  const bin = join(BIN, "pair_test");
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", bin, join(DIR, "pair_test.c"), "-lm"]);
+  execFileSync(bin, { stdio: "inherit" });
+});
+
 test("the best of four antennas", () => {
   const r = spawnSync(join(BIN, "antenna_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);

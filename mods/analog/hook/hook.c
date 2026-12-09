@@ -16,6 +16,7 @@
 
 #include "../view/iq_pack.h"
 #include "../view/antenna.h"
+#include "pair.h"
 #include "iq_pack_lut.h"
 
 typedef int      (*omc_init_fn)(void);
@@ -289,6 +290,9 @@ static struct {
     uint32_t x[ANTENNAS];   /* the meters as read last */
     uint32_t full;          /* what a meter reads at a peak of ANT_FULL, learnt from the frames (0: not yet) */
 } g_pk_ant;
+static uint32_t g_pair, g_pair_request, g_pair_base;
+static pair_scout_t g_scout;
+static pair_guard_t g_guard;
 #define ANT_FULL 1650u      /* a peak 2 dB under full scale: 2 to 3 ms later it may clip */
 
 #define DUMP_CTL(mask) (1u | (1u << 8) | ((mask) << 16))
@@ -302,7 +306,13 @@ static uint32_t pk_antenna_best(void)
         g_pk_ant.ticks[i] = t;
         g_pk_ant.x[i] = x[i];
     }
-    return antenna_pick(&g_pk_ant.a, x);
+    if (!g_pair || g_guard.stop) return antenna_pick(&g_pk_ant.a, x);
+    return pair_choose(&g_scout, &g_pk_ant.a, x);
+}
+
+static uint32_t pk_mask(uint32_t choice)
+{
+    return g_pair ? 3u << (2u*choice) : 1u << choice;
 }
 
 /* A full frame of one antenna with this peak: what the meters read for a level, so that antenna_pick knows which
@@ -320,7 +330,7 @@ static void pk_antenna_scale(uint32_t peak)
 /* Before the ring is armed: the mask to arm it with */
 static uint32_t pk_antenna_start(void)
 {
-    g_pk_ant.a.started = 0u; g_pk_ant.a.now = 2u; g_pk_ant.a.stay = 0u; g_pk_ant.a.turns = 0u;
+    g_pk_ant.a.started = 0u; g_pk_ant.a.now = g_pair ? 1u : 2u; g_pk_ant.a.stay = 0u; g_pk_ant.a.turns = 0u;
     g_pk_ant.a.hi = g_pk_ant.a.lo = g_pk_ant.full = 0u;
     for (uint32_t i = 0; i < ANTENNAS; i++) g_pk_ant.a.last[i] = g_pk_ant.a.way[i] = g_pk_ant.a.fell[i] = g_pk_ant.a.over[i] = 0u;
     g_pk_ant.pending = 0u;
@@ -328,7 +338,7 @@ static uint32_t pk_antenna_start(void)
     for (uint32_t i = 0; i < ANTENNAS; i++) g_pk_ant.ticks[i] = REG32(RXDFE_TICKS(i));
     VTASK_DELAY(2);
     g_pk_ant.sent = pk_antenna_best();
-    return 1u << g_pk_ant.sent;
+    return pk_mask(g_pk_ant.sent);
 }
 
 /* wr: the write offset, sub: bytes of a subframe, len: of the ring */
@@ -339,16 +349,26 @@ static void pk_antenna_watch(uint32_t wr, uint32_t sub, uint32_t len)
     g_pk_ant.sub = k;
     const uint32_t was = g_pk_ant.a.now;
     if (g_pk_ant.pending) return;
+    const int rescue = g_pair && g_guard.stop;
+    if (rescue) pair_zero(&g_pk_ant.a, sizeof g_pk_ant.a);
     const uint32_t to = pk_antenna_best();
-    if (to == was) return;
-    REG32(L1C_RXDFE_DUMP_CTL) = DUMP_CTL(1u << to);
+    if (!rescue && to == was) return;
+    REG32(L1C_RXDFE_DUMP_CTL) = DUMP_CTL(rescue ? (1u << to) : pk_mask(to));
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     g_pk_ant.pending = 1u;
+    g_guard.switching = rescue;
     g_pk_ant.at = ((k + 2u) * sub) % len;
 }
 
+static void pk_antenna_arrived(void)
+{
+    g_pk_ant.sent = g_pk_ant.a.now;
+    g_pk_ant.pending = 0u;
+    if (g_guard.switching) { g_pair = 0; g_guard.switching = 0; }
+}
+
 /* One D-cache operation on every line of the cache, by set and way (DCISW or DCCISW) */
-static void pk_dcache_all(uint32_t reg)
+static __attribute__((noinline)) void pk_dcache_all(uint32_t reg)
 {
     REG32(SCB_CSSELR) = 0u;
     __asm__ volatile("dsb sy\n\t" ::: "memory");
@@ -548,7 +568,7 @@ static uint32_t pk_spanph_4(const uint32_t *src, uint32_t rounds, uint32_t shift
     return pk;
 }
 
-static uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32_t fmt,
+static __attribute__((noinline)) uint32_t pk_span(const uint32_t *src, uint32_t stride, uint32_t n, uint32_t fmt,
                         uint32_t shift, uint8_t *dst)
 {
     const uint32_t iq44 = (fmt == IQP_FMT_IQ44) ? 1u : 0u;
@@ -612,6 +632,26 @@ static uint32_t pk_level(uint32_t rd, uint32_t n, uint32_t stride)
         IQP_PEAK_UPDATE(pk, w);
     }
     return pk;
+}
+
+static __attribute__((noinline)) pair_mix_t pk_pack_pair(uint32_t *rd, unsigned n, uint8_t *dst)
+{
+    const uint32_t *ring = (const uint32_t *)(uintptr_t)PK_RING_BASE;
+    const uint32_t *src = ring + *rd/4;
+    unsigned first = (PK_RING_LEN - *rd)/8;
+    if (first > n) first = n;
+    pk_dcache_all(SCB_DCCISW);
+    pair_meter_t *meters = (pair_meter_t *)(void *)dst;
+    pair_mix_t p = first >= n-first ? pair_fit(src, first, meters) : pair_fit(ring, n-first, meters);
+    if (p.c || p.s) {
+        pair_span(src, first, dst, p);
+        if (n > first) pair_span(ring, n-first, dst+first, p);
+    } else {
+        (void)pk_span(src+p.primary, 2, first, IQP_FMT_PHASE8, p.shift, dst);
+        if (n > first) (void)pk_span(ring+p.primary, 2, n-first, IQP_FMT_PHASE8, p.shift, dst+first);
+    }
+    *rd = (*rd + n*8u) % PK_RING_LEN;
+    return p;
 }
 
 /* Decode the common arguments of the two packed commands */
@@ -742,7 +782,7 @@ static void pk_spin(uint32_t from, uint32_t cycles)
 static uint32_t g_pk_tick;      /* core cycles at a tick */
 #define PK_SPINS 4u             /* short waits for one frame, then a tick: the writer may have stopped */
 
-static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, uint32_t n,
+static __attribute__((noinline)) void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, uint32_t n,
                                  uint32_t flags)
 {
     const uint32_t base = get_live_dump_base();
@@ -755,7 +795,8 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
     const uint32_t need = n * 4u * stride;                          /* ring bytes per frame */
     const uint32_t frame_bytes = n + (uint32_t)sizeof(struct iqp_frame_hdr);
 
-    const uint32_t resumed = ((flags & IQP_F_CONTINUE) && g_pk_len == pk_ring_len(flags) &&
+    const uint32_t pair = (uint32_t)pair_enabled(ant_mask, flags);
+    const uint32_t resumed = ((flags & IQP_F_CONTINUE) && pair == g_pair_request && (!pair || g_pair_base == ant_mask) && g_pk_len == pk_ring_len(flags) &&
                               pk_ring_is_ours(base) && g_pk_stride == stride) ? 1u : 0u;
     pk_cycle_counter_start();
     if (g_pk_gw.cpt == 0u) {
@@ -769,7 +810,13 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         if (bw == 4u || bw == 5u || g_pk_sub == 0u) g_pk_sub = (bw == 5u) ? 2u * PK_SUBFRAME : PK_SUBFRAME;
         g_pk_gw.c4k = g_pk_gw.cpt / (g_pk_sub / 4096u);
         g_pk_len = pk_ring_len(flags);
+        g_pair = g_pair_request = pair;
+        g_pair_base = ant_mask;
+        pair_zero(&g_scout, sizeof g_scout);
+        pair_zero(&g_guard, sizeof g_guard);
         g_pk_ant.on = ant_mask == 0x0fu;
+        g_pk_ant.pending = 0u;
+        g_pk_ant.sent = ant_mask == 12;
         pk_start(base, g_pk_ant.on ? pk_antenna_start() : ant_mask, flags);
         g_pk_rd = 0u;
         g_pk_shift = 99u;
@@ -814,10 +861,10 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         if (avail > st.max_backlog) st.max_backlog = avail;
         /* The writer is about to lap the reader: skip ahead and tell the receiver how much */
         if (avail > (PK_RING_LEN * 3u) / 4u) {
+            if (g_pair) g_guard.stop = 1;
             const uint32_t keep = PK_RING_LEN / 4u;
             if (g_pk_ant.pending && (g_pk_ant.at + PK_RING_LEN - rd) % PK_RING_LEN <= avail - keep) {
-                g_pk_ant.sent = g_pk_ant.a.now;         /* it took effect in what is skipped */
-                g_pk_ant.pending = 0u;
+                pk_antenna_arrived();
                 other = 1u;
             }
             lost += (avail - keep) / (4u * stride);
@@ -826,7 +873,8 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         }
         /* Only now: a change takes effect up to 2 ms ahead of the writer, and with more than 6 ms unread that would be a
          * whole lap of the ring ahead of the reader */
-        if (g_pk_ant.on) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
+        if (g_pair && g_guard.stop) g_pk_ant.on = 1;
+        if (g_pk_ant.on && (!g_pair || avail + 2u*g_pk_sub <= PK_RING_LEN)) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
         /* A receiver pause lies ahead: the frame that reaches it ends there, and the next
          * one says how many samples the pause swallowed. While the pause is still being
          * measured, nothing past it is read. */
@@ -849,7 +897,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         }
         if (g_pk_ant.pending) {
             const uint32_t d = (g_pk_ant.at >= rd) ? g_pk_ant.at - rd : g_pk_ant.at + PK_RING_LEN - rd;
-            if (d == 0u) { g_pk_ant.sent = g_pk_ant.a.now; g_pk_ant.pending = 0u; other = 1u; }
+            if (d == 0u) { pk_antenna_arrived(); other = 1u; }
             else if (d / (4u * stride) < take) take = d / (4u * stride);
         }
         /* When the ring never runs dry (at bw=5 when the packer is behind) the task would never sleep, and about 5.4 s
@@ -884,11 +932,11 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         busy++;
 
         struct iqp_frame_hdr *fh = (struct iqp_frame_hdr *)buf;
-        if (shift > IQP_SHIFT_MAX_IQ44) {
+        if (!g_pair && shift > IQP_SHIFT_MAX_IQ44) {
             /* first frame after arming: no previous frame to take the level from */
             if (cached) pk_dcache_invalidate(PK_RING_BASE, PK_RING_LEN);
             shift = iqp_pick_shift(fmt, pk_level(rd, n, stride), shift);
-        } else if (other) {
+        } else if (!g_pair && other) {
             if (cached) {
                 const uint32_t bytes = take * 4u * stride, first = PK_RING_LEN - rd < bytes ? PK_RING_LEN - rd : bytes;
                 pk_dcache_invalidate(PK_RING_BASE + rd, first);
@@ -899,14 +947,25 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         const uint32_t whole = !other && take == n;
         other = 0u;
         const uint32_t c0 = REG32(DWT_CYCCNT);
-        uint32_t peak = pk_pack(&rd, take, stride, fmt, shift, cached, buf + sizeof(*fh));
+        uint32_t peak, mixed = 0, missing = 0, ant = g_pk_ant.on ? g_pk_ant.sent : 0u;
+        if (g_pair) {
+            const pair_mix_t p = pk_pack_pair(&rd, take, buf + sizeof(*fh));
+            ant = (g_pk_ant.on ? 2u*g_pk_ant.sent : (g_pair_base == 12 ? 2u : 0u)) + (unsigned)p.primary;
+            peak = p.peak;
+            shift = p.shift;
+            mixed = (p.c || p.s) ? IQP_SHIFT_MIXED : 0u;
+            missing = p.missing;
+            if (g_pk_ant.on && whole && !g_pk_ant.pending) pair_observed(&g_scout, g_pk_ant.sent, buf+sizeof(*fh), take);
+        } else {
+            peak = pk_pack(&rd, take, stride, fmt, shift, cached, buf + sizeof(*fh));
+        }
         if (take < 1024u) peak = g_pk_peak;     /* too few samples to judge the level by */
         g_pk_peak = peak;
-        if (g_pk_ant.on && whole && !g_pk_ant.pending) pk_antenna_scale(peak);
+        if (g_pk_ant.on && !g_pair && whole && !g_pk_ant.pending) pk_antenna_scale(peak);
         fh->magic = IQP_MAGIC;
         fh->seq   = g_pk_seq++;
-        fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_pk_ant.on ? g_pk_ant.sent << 4 : 0u));
-        fh->shift = (uint8_t)shift;
+        fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_pair ? IQP_FMT_PAIR : 0u) | ant << 4);
+        fh->shift = (uint8_t)(shift | mixed);
         fh->n     = (uint16_t)take;
         fh->peak  = (uint16_t)(peak > 0xffffu ? 0xffffu : peak);
         fh->lost  = lost + gap;
@@ -917,6 +976,7 @@ static void run_iq_stream_packed(void *dev, uint32_t frames, uint32_t ant_mask, 
         shift = iqp_pick_shift(fmt, peak, shift);
         if (buf_cached) pk_dcache_clean((uint32_t)(uintptr_t)buf, frame_bytes);
         const uint32_t c1 = REG32(DWT_CYCCNT);
+        if (g_pair && take >= 2048) pair_guard(&g_guard, c1-c0 > take*(g_pk_gw.cpt/spms)*11u/20u, missing);
         cycles += (uint32_t)(c1 - c0);
         const int sent = usb_send_all(dev, buf, frame_bytes);
         usb_cycles += (uint32_t)(REG32(DWT_CYCCNT) - c1);
@@ -980,7 +1040,7 @@ static void send_rsp(void *dev, uint32_t cmd, uint32_t status,
     }
 }
 
-static void odji_sdr_task(void *arg)
+static __attribute__((minsize)) void odji_sdr_task(void *arg)
 {
     (void)arg;
     VTASK_DELAY(300);

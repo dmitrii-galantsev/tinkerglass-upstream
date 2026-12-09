@@ -40,6 +40,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|
+| `antennas` | Best of 4 | `2 combined` tries coherent pairs at 10 MHz. It restarts the picture. This is a bench experiment, not validated for flight. Leave full-rate recording off for the first comparison. At 20 MHz this setting has no effect. |
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
@@ -94,6 +95,8 @@ channels. The search is moved off O4's channels before it starts, or the radio w
 **The antennas.** The search listens with all four receivers at once, and each has a power meter. The hook looks at them
 every millisecond and sends the samples of the strongest one that does not clip ([view/antenna.h](view/antenna.h)). A change takes effect at a
 millisecond's boundary; the samples before and after it are joined in phase, so it does not show.
+
+With `2 combined`, the radio chooses between pairs 0/1 and 2/3. It estimates relative carrier phase from the covariance of the two lanes in the buffered frame. Envelope movement and unusually large FM steps penalize a noisy lane; a clipped, silent or unrelated lane is not added. The weighted complex samples are added **before** FM detection. Three poor picture checks let a quieter pair challenge a loud one without a recurring sync tip. A sustained missing lane, repeated packing deadline misses or a ring overrun switches back to ordinary four-way selection at a sample boundary, without opening a gain window. It stays there until a fresh stream. `radio.log` counts mixed/pair frames: zero pair frames in the next full interval means ordinary selection is running. To turn the experiment off, select `Best of 4`. Gain changes can still interrupt samples; combining cannot make up missing time.
 
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.
