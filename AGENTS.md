@@ -62,8 +62,9 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 
 1. Edit `mods/<id>/…` (or copy `mods/template`).
 2. `./tg dev build --only=<id>`: compile errors, ELF dependency check, size budget.
-3. `./tg dev push <id>`: RAM install with the same code path as a real install. It waits for
-   the health check and reports a suspect if the start fails.
+3. `./tg dev push <id> --quick`: RAM install with the same code path as a real install; returns
+   once the mods run. `./tg status` shows tgd's health check after; without `--quick` it waits for
+   the check and reports a suspect if the start fails.
 4. `./tg logs --mod=<id>`, `./tg status --json`, `./tg dev snap`.
 5. UI changes: drive our console with `./tg ui go/set/expect` (or a `./tg ui run` script): every
    key is acknowledged by the goggles and every step checked against the state they report; add
