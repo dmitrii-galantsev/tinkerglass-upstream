@@ -14,8 +14,10 @@ const { after, before, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const CONTRACT = JSON.parse(readFileSync(join(REPO, "contract/device.json"), "utf8"));
-const { analog_dir: DATA, log: LOG, run: RUN, config: CONFIG } = CONTRACT.paths;
-const FRESH_MIN: number = CONTRACT.limits.analog_search_fresh_min;
+const OWN = JSON.parse(readFileSync(join(REPO, "mods/analog/contract.json"), "utf8"));
+const { log: LOG, run: RUN, config: CONFIG } = CONTRACT.paths;
+const DATA: string = OWN.path.analog_dir;
+const FRESH_MIN: number = OWN.limit.analog_search_fresh_min;
 const POPUP_DIR = dirname(CONTRACT.files.popup as string);
 const TMP = tmpDir("tg-channels-");
 const BIN = join(TMP, "channels");
@@ -23,7 +25,7 @@ const BIN = join(TMP, "channels");
 before(() => {
   execFileSync("cc", [
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
-    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-I", join(REPO, "device/sdk"), "-I", join(REPO, "mods/analog/gen"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
     "-Wl,--wrap=tgc_mono_ms", join(REPO, "mods/analog/test/late_clock.c"),
     "-o", BIN, join(REPO, "mods/analog/channels.c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",

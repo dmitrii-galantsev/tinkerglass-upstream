@@ -44,6 +44,7 @@
 #include "tg_ui.h"
 #include "files_lock.h"
 #include "tgc.h"
+#include "tg_analog_contract.h"
 
 #define SCAN_MAX 88
 #define SEARCH_WAIT_MS 40000   /* with the radio's start, and once more if that fails */

@@ -1,0 +1,25 @@
+{
+  "$schema": "../../contract/mod-contract.schema.json",
+  "path": {
+    "$comment": "Analog FPV's files in tinkerglass's data and run trees, the SD card it writes recordings beside, and the radio it restarts: GPIOs, console UART, DJI's radio firmware and calibration, and the USB nodes of its bulk interface.",
+    "analog_dir": "/data/tinkerglass/data/analog",
+    "analog_record": "/data/tinkerglass/run/analog/record",
+    "sd_media_dir": "/mnt/media_rw/sdcard0/DCIM/100MEDIA",
+    "radio_reset": "/sys/class/gpio/gpio0/value",
+    "radio_power_1": "/sys/class/gpio/gpio96/value",
+    "radio_power_2": "/sys/class/gpio/gpio99/value",
+    "radio_console": "/dev/ttyS1",
+    "radio_firmware": "/vendor/modem_firmware/sparrow2",
+    "radio_calibration": "/cali/sdr/nvram",
+    "usb_sysfs": "/sys/bus/usb/devices",
+    "usb_nodes": "/dev/bus/usb"
+  },
+  "limit": {
+    "analog_rec_ring": 32,
+    "analog_rec_sync_s": 2,
+    "analog_rec_name_wait_ms": 10000,
+    "analog_rec_growth_ms": 3000,
+    "analog_rec_min_free_mb": 2048,
+    "analog_search_fresh_min": 10
+  }
+}

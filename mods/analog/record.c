@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 #include "files_lock.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 #include "record.h"
 #include "stock_ui.h"

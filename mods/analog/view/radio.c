@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "radio.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>

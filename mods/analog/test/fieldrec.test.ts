@@ -17,7 +17,7 @@ const BIN = mkdtempSync(join(tmpdir(), "tg-fieldrec-"));
 before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-DFIELD_REC_TEST",
-    "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../view"),
+    "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../gen"), "-I", resolve(DIR, "../view"),
     "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write",
     "-o", join(BIN, "fieldrec_test"), join(DIR, "fieldrec_test.c"), resolve(DIR, "../view/fieldrec.c"), "-lpthread",
   ], { stdio: "inherit" });

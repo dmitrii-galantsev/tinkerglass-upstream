@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "tg_analog_contract.h"
 #include "entry.h"
 #include "playback.h"
 #include "record.h"

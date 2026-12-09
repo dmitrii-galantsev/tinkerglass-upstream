@@ -40,6 +40,7 @@
 #include "screen.h"
 #include "service.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 
 /* Ahead of the goggles' other programs, which keep all four cores busy: with normal priority half of a
