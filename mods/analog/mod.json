@@ -16,7 +16,7 @@
     "restarts the goggles' O4 radio with a small receive program in its RAM while analog is on, and with DJI's firmware afterwards",
     "adds an ANALOG row to the stock Select Aircraft menu",
     "records what the goggles show with their own recorder while analog is on",
-    "writes raw fields alongside the default recording, or records the analog picture alone as raw fields or hardware H.264 on the SD card",
+    "writes raw fields alongside the default recording, or records the analog picture alone as raw fields on the SD card and turns them into H.264 with the goggles' encoder after the take",
     "hides the O4 link, aircraft battery and connection messages while analog is on",
     "keeps the goggles awake while analog is on",
     "adds an Analog FPV entry to the Tinkerglass console's Apps with the channel list, and a row on its Home"
@@ -38,7 +38,7 @@
     "search_on_open": { "type": "bool", "label": "Search on open", "default": true, "live": true, "help": "Opening the channel list searches the band by itself when the last search is old or found no video. Never while a picture is on air, and a search stops the picture." },
     "recording": {
       "type": "enum", "label": "Recording", "default": "H.264 full rate", "options": ["H.264 full rate", "DJI 30 fps", "Raw full rate"], "live": true,
-      "help": "What Record makes while analog is on. DJI 30 fps: DJI's clip of the screen, with the fields beside it when Full-rate recording is on. H.264 full rate: our picture, one per field, as an MP4, and no DJI clip; raw fields when the encoder cannot start. Raw full rate: the fields alone. Applies to the next recording."
+      "help": "What Record makes while analog is on. H.264 full rate: records the fields (about 830 MB a minute) and turns them into an MP4 afterwards, about 75 MB a minute; an icon by the battery shows the progress. DJI 30 fps: DJI's clip of the screen, with the fields beside it when Full-rate recording is on. Raw full rate: the fields alone. Applies to the next recording."
     },
     "record_fields": {
       "type": "bool", "label": "Full-rate recording", "default": true, "live": true,

@@ -28,7 +28,7 @@ menu.
 
 A successful stock Record action changes a request in the session's run
 directory. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
-Only the writer thread and, in H.264 mode, its encoder child touch the card. The writer opens the existing media directory on FAT/exFAT, keeps its directory
+Only the writer thread touches the card during a take. The writer opens the existing media directory on FAT/exFAT, keeps its directory
 descriptor across writes and never opens a DJI movie for writing. The only directories it creates are
 `TINKERGLASS/ANALOG` and its parent at the card's root, after checking that the root is FAT/exFAT; nothing inside
 `DCIM`. Own takes and unpaired fields go there, with names that are not DCF-shaped. It creates its files
@@ -40,11 +40,10 @@ An I/O error ends the take; short final fields can be discarded during export. T
 on data loss after power failure. If a DJI clip does not appear within ten seconds or its size stops changing for
 three seconds, the fields recording ends without asking DJI to stop.
 
-In the experimental standalone modes, no DJI movie is expected. The Record button requests an MP4 or raw fields
-without starting DJI's DVR. The encoder child uses the system's OMX AVC component, not HEVC. It gets shared field
-buffers and the descriptor of an exclusively created MP4. An encoder failure does not end the picture process. The
-writer acknowledges the request after the first field and holds its lock until the child has stopped; a button press
-cannot switch to the DVR during that drain. A fragmented MP4 publishes each batch of samples after syncing its data.
+In the experimental standalone modes, no DJI movie is expected. The Record button requests raw fields without
+starting DJI's DVR; in `H.264 full rate` the sidecar asks for a conversion after the take. The writer acknowledges
+the request after the first field and holds its lock until the take has drained; a button press cannot switch to the
+DVR during that drain.
 
 **Validated on the host:** standalone naming and timing, isolation of a killed encoder, decoding the committed MP4
 prefix after encoder loss and a partial media write. **On Goggles 3, NTSC, 20 MHz, Wi-Fi joined, one network cast
