@@ -5,11 +5,11 @@
   import { app } from "#web/app.svelte.ts";
   import { isCore, isExperimental, modMaturity, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
-  import { IS_DEV } from "#web/site.ts";
+  import { IS_DEV, stackListed } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const mods = $derived(
-    (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (app.devMode || !isExperimental(m.manifest))),
+    (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (app.devMode || stackListed(m.manifest) || !isExperimental(m.manifest))),
   );
   let chosen = $state<string[]>(app.selection());
   const reinstall = $derived(!!app.status?.installed);

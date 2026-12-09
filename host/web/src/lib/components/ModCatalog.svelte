@@ -1,12 +1,13 @@
 <script lang="ts">
   import { isExperimental, validateManifest } from "#core/mod/manifest.ts";
+  import { stackListed } from "#web/site.ts";
 
   let { found }: { found: Record<string, unknown> } = $props();
   const catalog = $derived.by(() => {
     try {
       return {
         mods: Object.entries(found).map(([path, value]) => validateManifest(value, path))
-          .filter((m) => !isExperimental(m)).sort((a, b) => a.name.localeCompare(b.name)),
+          .filter((m) => stackListed(m) || !isExperimental(m)).sort((a, b) => a.name.localeCompare(b.name)),
         error: null,
       };
     } catch (error) {
