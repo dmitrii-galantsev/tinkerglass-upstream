@@ -30,10 +30,8 @@ static const char *const FONT_FILES[TG_FONT_COUNT] = { "body.tgf", "strong.tgf",
 static int load_font(ui_font *f, const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return -1;
-    fseek(fp, 0, SEEK_END);
-    long n = ftell(fp);
-    rewind(fp);
-    if (n < 16 || n > (4 << 20)) {
+    long n = fseek(fp, 0, SEEK_END) == 0 ? ftell(fp) : -1;
+    if (n < 16 || n > (4 << 20) || fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
         return -1;
     }
@@ -54,7 +52,7 @@ static int load_font(ui_font *f, const char *path) {
     f->line_h = b[6] | b[7] << 8;
     f->count = count;
     f->table = b + 16;
-    f->data = f->table + count * 20;
+    f->data = f->table + (size_t)count * 20;
     return 0;
 }
 
@@ -106,7 +104,7 @@ static int glyph(const ui_font *f, uint32_t cp, glyph_t *g) {
 }
 
 /* next code point of a UTF-8 string (invalid bytes count as '?') */
-static uint32_t utf8_next(const char **s) {
+static uint32_t utf8_next(const char **s, const char *end) {
     const uint8_t *p = (const uint8_t *)*s;
     uint32_t c = *p++;
     int more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
@@ -116,7 +114,7 @@ static uint32_t utf8_next(const char **s) {
     }
     if (more) c &= 0x3f >> more;
     while (more--) {
-        if ((*p & 0xc0) != 0x80) {
+        if ((const char *)p == end || (*p & 0xc0) != 0x80) {
             *s = (const char *)p;
             return '?';
         }
@@ -169,17 +167,17 @@ void tg_ui_gradient(tg_ui *ui, uint32_t top, uint32_t bottom) {
 
 /* coverage of pixel (px,py) by a rounded rect, 0..255 (only called near corners) */
 static unsigned corner_cov(int px, int py, int x, int y, int w, int h, int r) {
-    float cx = px + 0.5f, cy = py + 0.5f, ox, oy;
-    if (cx < x + r)
-        ox = x + r - cx;
-    else if (cx > x + w - r)
-        ox = cx - (x + w - r);
+    float cx = (float)px + 0.5f, cy = (float)py + 0.5f, ox, oy;
+    if (cx < (float)(x + r))
+        ox = (float)(x + r) - cx;
+    else if (cx > (float)(x + w - r))
+        ox = cx - (float)(x + w - r);
     else
         ox = 0;
-    if (cy < y + r)
-        oy = y + r - cy;
-    else if (cy > y + h - r)
-        oy = cy - (y + h - r);
+    if (cy < (float)(y + r))
+        oy = (float)(y + r) - cy;
+    else if (cy > (float)(y + h - r))
+        oy = cy - (float)(y + h - r);
     else
         oy = 0;
     if (ox <= 0 || oy <= 0) return 255;
@@ -231,8 +229,9 @@ int tg_ui_text_width(tg_ui *ui, int font, const char *s) {
     if (font < 0 || font >= TG_FONT_COUNT || !s) return 0;
     int w = 0;
     glyph_t g;
-    while (*s)
-        if (glyph(&ui->font[font], utf8_next(&s), &g) == 0) w += g.adv;
+    const char *end = s + strlen(s);
+    while (s < end)
+        if (glyph(&ui->font[font], utf8_next(&s, end), &g) == 0) w += g.adv;
     return w;
 }
 
@@ -241,8 +240,9 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     const ui_font *f = &ui->font[font];
     int pen = x;
     glyph_t g;
-    while (*s) {
-        if (glyph(f, utf8_next(&s), &g) < 0) continue;
+    const char *end = s + strlen(s);
+    while (s < end) {
+        if (glyph(f, utf8_next(&s, end), &g) < 0) continue;
         const uint8_t *a = f->data + g.off;
         for (int gy = 0; gy < g.h; gy++) {
             int py = y + g.yo + gy;
@@ -264,10 +264,10 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
 static int text_fit(tg_ui *ui, int font, int x, int y, const char *s, int max_w, uint32_t argb) {
     if (!s || !*s || max_w <= 0) return 0;
     int ellipsis = tg_ui_text_width(ui, font, "…"), w = 0;
-    const char *p = s, *fit = s;
-    while (*p) {
+    const char *p = s, *fit = s, *end = s + strlen(s);
+    while (p < end) {
         glyph_t g;
-        if (glyph(&ui->font[font], utf8_next(&p), &g) == 0) w += g.adv;
+        if (glyph(&ui->font[font], utf8_next(&p, end), &g) == 0) w += g.adv;
         if (w > max_w) break;
         if (w <= max_w - ellipsis) fit = p;
     }
@@ -293,7 +293,7 @@ static int text_fit(tg_ui *ui, int font, int x, int y, const char *s, int max_w,
 static uint32_t mark_color(float t) {
     uint32_t c = 0;
     for (int sh = 0; sh < 24; sh += 8) {
-        float a = (C_ACCENT >> sh) & 255, b = (C_MARK_END >> sh) & 255;
+        float a = (float)((C_ACCENT >> sh) & 255u), b = (float)((C_MARK_END >> sh) & 255u);
         c |= (uint32_t)(a + (b - a) * t + 0.5f) << sh;
     }
     return 0xff000000u | c;
@@ -308,7 +308,7 @@ static void mark_lens(tg_ui *ui, float cx, float cy, float u, int ring_only, uns
         if (py < 0 || py >= TG_UI_H) continue;
         for (int px = x0; px < x1; px++) {
             if (px < 0 || px >= TG_UI_W) continue;
-            float dx = px + 0.5f - cx, dy = py + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+            float dx = (float)px + 0.5f - cx, dy = (float)py + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
             float ring = clamp01(0.5f + 20 * u - fabsf(d - 104 * u));
             float t = clamp01(((dx + 104 * u) + (dy + 104 * u)) / (416 * u));
             if (ring > 0)
@@ -321,9 +321,10 @@ static void mark_lens(tg_ui *ui, float cx, float cy, float u, int ring_only, uns
 }
 
 static void brand_mark(tg_ui *ui, int x, int y, int size) {
-    float u = size / 248.0f, cy = y + size / 2.0f;
-    mark_lens(ui, x + size / 2.0f, cy, u, 0, 255);
-    mark_lens(ui, x + size / 2.0f + 132 * u, cy, u, 1, 115);
+    float u = (float)size / 248.0f, half = (float)size / 2.0f;
+    float cx = (float)x + half, cy = (float)y + half;
+    mark_lens(ui, cx, cy, u, 0, 255);
+    mark_lens(ui, cx + 132 * u, cy, u, 1, 115);
 }
 
 #define PANEL_X 400
@@ -407,9 +408,8 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define P_HERO 152
 #define P_HERO_GAP 12
 #define P_HEAD 40
-#define P_HEAD_GAP 6
+#define P_COMPACT_GAP 6
 #define P_LIVE 48
-#define P_LIVE_GAP 6
 #define P_SLIM 36
 #define P_SLIM_GAP 2
 #define P_ALERT 38
@@ -759,9 +759,9 @@ static int item_h(const tg_ui_item *it) {
 static int item_gap(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_FILTER: return P_STRIP_GAP;
-    case TG_ITEM_LOG: return 6;
-    case TG_ITEM_HEADER: return P_HEAD_GAP;
-    case TG_ITEM_LIVE: return P_LIVE_GAP;
+    case TG_ITEM_LOG:
+    case TG_ITEM_HEADER:
+    case TG_ITEM_LIVE: return P_COMPACT_GAP;
     case TG_ITEM_HERO: return P_HERO_GAP;
     case TG_ITEM_ROW: return P_SLIM_GAP;
     case TG_ITEM_ALERT: return P_ALERT_GAP;
@@ -1079,9 +1079,10 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
  * character at least, so a narrow box still advances */
 static int fit_bytes(tg_ui *ui, int font, const char *text, int len, int max_w) {
     char buf[256];
-    int lo = 0, hi = len < 255 ? len : 255;
+    if (len <= 0) return 0;
+    unsigned lo = 0, hi = len < 255 ? (unsigned)len : 255;
     while (lo < hi) {
-        int mid = (lo + hi + 1) / 2, cut = mid;
+        unsigned mid = (lo + hi + 1) / 2, cut = mid;
         while (cut > lo && ((unsigned char)text[cut] & 0xc0) == 0x80) cut--;
         memcpy(buf, text, (size_t)cut);
         buf[cut] = 0;
@@ -1090,7 +1091,7 @@ static int fit_bytes(tg_ui *ui, int font, const char *text, int len, int max_w) 
         else
             hi = mid - 1;
     }
-    if (lo) return lo;
+    if (lo) return (int)lo;
     int one = 1;
     while (one < len && ((unsigned char)text[one] & 0xc0) == 0x80) one++;
     return one;

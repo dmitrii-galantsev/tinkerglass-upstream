@@ -50,7 +50,7 @@ static inline int icon_box(float x, float y, float x0, float y0, float x1, float
     return x >= x0 && x < x1 && y >= y0 && y < y1;
 }
 
-static inline int icon_frame(float x, float y, int x0, int y0, int x1, int y1) {
+static inline int icon_frame(float x, float y, float x0, float y0, float x1, float y1) {
     return icon_box(x, y, x0, y0, x1, y1) && !icon_box(x, y, x0 + 2, y0 + 2, x1 - 2, y1 - 2);
 }
 
@@ -124,7 +124,7 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
 }
 
 static inline unsigned icon_coverage(int icon, int level, int x, int y, int size) {
-    float scale = 24.0f / (float)size, l = (x + 0.25f) * scale, t = (y + 0.25f) * scale;
+    float scale = 24.0f / (float)size, l = ((float)x + 0.25f) * scale, t = ((float)y + 0.25f) * scale;
     float r = l + 0.5f * scale, b = t + 0.5f * scale;
     return (icon_sample(icon, level, l, t) + icon_sample(icon, level, r, t) + icon_sample(icon, level, l, b) +
             icon_sample(icon, level, r, b) + 2) /

@@ -105,10 +105,10 @@ static inline void tg_status_parse(const char *text, tg_status *s) {
         const char *v = l + k + 1;
         size_t vn = len - k - 1;
         if (vn && v[vn - 1] == '\r') vn--;
-#define TG_KEY(name) (k == sizeof name - 1 && !strncmp(l, name, k))
+#define TG_KEY(name) (k == sizeof(name) - 1 && !strncmp(l, name, k))
         if (TG_KEY("pid") || TG_KEY("start") || TG_KEY("level")) {
             /* strtoull must not skip into the next line when this value is empty. */
-            char *end = (char *)v;
+            char *end = NULL;
             unsigned long long num = *v >= '0' && *v <= '9' ? strtoull(v, &end, 10) : 0;
             int valid = vn && end == v + vn;
             if (TG_KEY("pid"))

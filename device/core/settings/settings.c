@@ -224,7 +224,7 @@ static void uptime_text(char *out, size_t n) {
     char p[TGC_PATH_MAX], b[64];
     out[0] = 0;
     if (tgc_read(tgc_path(p, sizeof p, "/proc/uptime"), b, sizeof b) < 0) return;
-    long t = (long)atof(b), d = t / 86400, h = (t % 86400) / 3600, m = (t % 3600) / 60;
+    long t = strtol(b, NULL, 10), d = t / 86400, h = (t % 86400) / 3600, m = (t % 3600) / 60;
     if (d)
         snprintf(out, n, "Up %ldd %ldh", d, h);
     else if (h)
@@ -362,7 +362,7 @@ static void load_values(modset_t *m) {
         field_t *f = &m->f[i];
         if (tgc_cfg_get(m->id, f->key, f->value, sizeof f->value) < 0)
             snprintf(f->value, sizeof f->value, "%s", f->def);
-        strcpy(f->orig, f->value);
+        memcpy(f->orig, f->value, sizeof f->orig);
     }
 }
 
@@ -375,13 +375,14 @@ static int save_mod(modset_t *m, int *reload) {
             v[n++] = m->f[i].value;
         }
     if (!n || tgc_cfg_set(m->id, n, k, v, reload, NULL, 0) < 0) return n ? -1 : 0;
-    for (int i = 0; i < m->nf; i++) strcpy(m->f[i].orig, m->f[i].value);
+    for (int i = 0; i < m->nf; i++) memcpy(m->f[i].orig, m->f[i].value, sizeof m->f[i].orig);
     return 0;
 }
 
 static void change(field_t *f, int dir) {
     if (f->kind == TG_ITEM_TOGGLE) {
-        strcpy(f->value, f->value[0] == '1' ? "0" : "1");
+        f->value[0] = f->value[0] == '1' ? '0' : '1';
+        f->value[1] = 0;
     } else if (f->nopt) {
         int cur = 0;
         for (int i = 0; i < f->nopt; i++)
@@ -672,7 +673,7 @@ static int refresh_source(int src) {
         if (!*p) continue;
         log_line l = parse_line(src, p);
         if (src == 0 && *l.comp && g_ncomp < MAX_COMPONENTS && !component_index(l.comp))
-            strcpy(g_comp[g_ncomp++], l.comp);
+            snprintf(g_comp[g_ncomp++], sizeof g_comp[0], "%s", l.comp);
         if (l.level != 2) continue;
         s->errors++;
         s->last = l;
@@ -834,10 +835,10 @@ static int save_live(modset_t *m, field_t *fd) {
     const char *key = fd->key, *value = fd->value;
     if (tgc_cfg_set(m->id, 1, &key, &value, NULL, NULL, 0) < 0) {
         tgc_log('E', "settings", "cannot save %s %s: %s", m->id, fd->key, strerror(errno));
-        strcpy(fd->value, fd->orig);
+        memcpy(fd->value, fd->orig, sizeof fd->value);
         return -1;
     }
-    strcpy(fd->orig, fd->value);
+    memcpy(fd->orig, fd->value, sizeof fd->orig);
     return 0;
 }
 
@@ -866,8 +867,8 @@ static int refresh(console_t *c) {
     uptime_text(up, sizeof up);
     storage_text(data, sizeof data);
     changed |= strcmp(up, c->uptime) != 0 || strcmp(data, c->storage) != 0;
-    strcpy(c->uptime, up);
-    strcpy(c->storage, data);
+    snprintf(c->uptime, sizeof c->uptime, "%s", up);
+    snprintf(c->storage, sizeof c->storage, "%s", data);
     return changed;
 }
 
@@ -988,6 +989,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
             for (size_t i = 0; i < sizeof actions / sizeof actions[0]; i++)
                 add(f, (tg_ui_item){ .label = actions[i].label, .kind = TG_ITEM_ACTION, .danger = 1 });
             break;
+        default: break;
         }
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs,
@@ -1062,7 +1064,7 @@ static int logs_key(tg_ui *ui, int row) {
         int cur = component_index(g_filter);
         int to = tg_ui_dropdown(ui, "Mod", opts, g_ncomp + 1, cur);
         if (to < 0) return to == -2;
-        strcpy(g_filter, to ? opts[to] : "");
+        snprintf(g_filter, sizeof g_filter, "%s", to ? opts[to] : "");
     } else
         return 0;
     g_view_dirty = 1;
@@ -1178,6 +1180,7 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         load_values(&g_mods[*sel]);
         break;
     case TAB_SYSTEM: return system_key(ui, c, *sel);
+    default: break;
     }
     return 0;
 }

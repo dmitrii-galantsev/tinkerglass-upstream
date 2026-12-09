@@ -38,8 +38,8 @@ static inline int badge_declarations(char *text, badge_decl out[BADGE_SOURCES_MA
     for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char *cols[5];
         int k = 0;
-        do cols[k++] = strsep(&line, "\t");
-        while (line && k < 5);
+        while (line && k < 5) cols[k++] = strsep(&line, "\t");
+        if (!k || !cols[0]) continue;
         if (!strcmp(cols[0], "mod")) home.id = NULL;
         if (!strcmp(cols[0], "home") && k == 5)
             home = (badge_decl){ .id = cols[1], .order = atoi(cols[2]), .file = cols[4] };
