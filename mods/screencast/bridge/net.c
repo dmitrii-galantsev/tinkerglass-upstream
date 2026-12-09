@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "net.h"
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 
 #include <arpa/inet.h>
 #include <errno.h>

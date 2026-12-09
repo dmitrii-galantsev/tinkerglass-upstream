@@ -4,6 +4,7 @@
 
 #include "mdc.h"
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 
 struct mdc_api mdc;
 
