@@ -10,7 +10,7 @@ import { composeLocalMods, type LocalModRelease } from "../../core/src/mod-compo
 import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { gen } from "./gen.ts";
+import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 
 const API = 28;
@@ -191,6 +191,7 @@ export async function build(
   const proto = protoStatus(root);
   if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
+  for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -245,9 +246,11 @@ export async function build(
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
+  const contractInclude = (dir: string) => existsSync(join(dir, MOD_CONTRACT)) ? ["-I", join(dir, "gen")] : [];
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
+    cflags.push(...contractInclude(dir));
     const libs = [...(unit.libs ?? [])];
     const all = [...srcs];
     if (unit.use?.includes("ui")) {
@@ -272,7 +275,8 @@ export async function build(
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
       const [sources, unit] = withLibs(m.build.preload, expand(dir, m.build.preload.src), dir);
-      compile("lib", preloadPath(m.id), sources, { ...unit, libs: ["dl", ...(unit.libs ?? [])] });
+      compile("lib", preloadPath(m.id), sources, { ...unit,
+        cflags: [...(m.build.preload.cflags ?? []), ...contractInclude(dir)], libs: ["dl", ...(unit.libs ?? [])] });
     }
 
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))

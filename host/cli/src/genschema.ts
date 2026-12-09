@@ -9,12 +9,14 @@ export const VALIDATORS_PATH = "host/core/src/gen/validators.js";
 export function generateValidators(root: string): string {
   const mod = JSON.parse(readFileSync(join(root, "contract/mod.schema.json"), "utf8"));
   const release = JSON.parse(readFileSync(join(root, "contract/release.schema.json"), "utf8"));
+  const modContract = JSON.parse(readFileSync(join(root, "contract/mod-contract.schema.json"), "utf8"));
   // Conditional branches inherit types and property declarations from their enclosing schemas.
   const ajv = new Ajv2020({ strict: true, strictTypes: false, strictRequired: false, code: { source: true, esm: true } });
   addFormats.default(ajv, ["uri"]);
   ajv.addSchema(mod);
   ajv.addSchema(release);
-  const code = standaloneCode.default(ajv, { validateMod: mod.$id, validateRelease: release.$id })
+  ajv.addSchema(modContract);
+  const code = standaloneCode.default(ajv, { validateMod: mod.$id, validateRelease: release.$id, validateModContract: modContract.$id })
     .replaceAll('require("ajv-formats/dist/formats").fullFormats.uri', "uriFormats.fullFormats.uri")
     .replaceAll('require("ajv/dist/runtime/ucs2length").default', "ucs2length.default");
   if (code.includes("require(")) throw new Error("generated validators contain an unsupported CommonJS dependency");

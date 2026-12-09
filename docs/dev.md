@@ -62,7 +62,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 | Command | Does |
 |---|---|
-| `./tg dev build [--only=a,b]` | compile the platform, tracked mods and local mods under `./mods-external`, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
+| `./tg dev build [--only=a,b]` | compile the platform, tracked mods and local mods under `./mods-external`, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first) |
 | `./tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web [--bundle=zip] [--build] [--base=/x]` | start the app with the working tree's bundle (or build the static site) |
