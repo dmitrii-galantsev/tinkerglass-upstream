@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { validateManifest, configText, hiddenSettings, needsReload, parseConfig, type Manifest } from "../src/mod/manifest.ts";
-import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
+import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, settingsText, updateFor } from "../src/plan.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { device } from "../src/contract.ts";
 
@@ -105,6 +105,22 @@ test("menu file: a kind and its state follow the args; validation refuses bad on
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "app", state: "a/b" }] }), /only a toggle/);
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle", state: "../etc" }] }), /\/menu\/0\/state/);
   assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "menu" }] }), /\/menu\/0\/kind/);
+});
+
+test("in_settings: the settings file names the entry the page starts; validation refuses what the page cannot do", () => {
+  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } },
+    config: { k: { type: "bool", label: "K", default: true } } };
+  const m = validateManifest({ ...base, menu: [{ label: "Stop", run: "b", kind: "hidden" }, { label: "Tool", run: "b", in_settings: "Open it" }] });
+  assert.match(settingsText([{ manifest: m, files: [] }]), /^bool\ttool\tk\t1\tK\nopen\ttool\ttool\.1\tOpen it\n$/m);
+  const none = validateManifest({ ...base, menu: [{ label: "Tool", run: "b" }] });
+  assert.doesNotMatch(settingsText([{ manifest: none, files: [] }]), /^open\t/m);
+  const noFields = validateManifest({ ...base, config: undefined, home: { glyph: "cast" }, menu: [{ label: "Tool", run: "b", in_settings: "Open" }] });
+  assert.doesNotMatch(settingsText([{ manifest: noFields, files: [] }]), /^open\t/m, "a page exists only with settings");
+  for (const bad of ["", "a\tb", "a|b", "x".repeat(25)]) {
+    assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", in_settings: bad }] }), /in_settings must match pattern/);
+  }
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "action", in_settings: "Go" }] }), /starts an app/);
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", in_settings: "A" }, { label: "y", run: "b", in_settings: "B" }] }), /only one/);
 });
 
 test("home and config text the settings file carries: no tab, line break, | or NUL", () => {
