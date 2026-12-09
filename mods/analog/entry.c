@@ -178,7 +178,7 @@ static int home_text(char *out, size_t n, long pid, const char *conf, const char
     enum { GREY, GREEN, AMBER, RED, BLUE };
     econf_t c;
     conf_load(&c, conf);
-    char chan[40], tuned[40], name[8], detail[64];
+    char chan[40], tuned[40], name[16], detail[64];
     if (c.freq) snprintf(chan, sizeof chan, "%s%d  \xc2\xb7  %d MHz", BANDS[c.band], c.channel + 1, c.freq);
     else snprintf(chan, sizeof chan, "No channel yet");
     snprintf(name, sizeof name, "%s%d", BANDS[c.band], c.channel + 1);
@@ -222,14 +222,19 @@ static int home_text(char *out, size_t n, long pid, const char *conf, const char
         tone = AMBER; value = "Stopping\xe2\x80\xa6"; shortv = "Stopping";
         snprintf(detail, sizeof detail, "Back to O4");
     }
-    char conv_short[24], tag[16] = "";
+    char conv_short[24], tag[16] = "", film[24] = "- grey -";
     if (cv && cv->state != CV_NONE && kv_int(status, "recording_s", -1) < 0) {
         snprintf(conv_short, sizeof conv_short, "%s", shortv);
         convert_text(cv, detail, sizeof detail, conv_short, sizeof conv_short, tag, sizeof tag);
         shortv = conv_short;
     }
-    const int k = snprintf(out, n, "pid=%ld\ntone=%s\nvalue=%s\ndetail=%s\nshort=%s\n%s%s%spill=picture %s -\n", pid,
-                           tones[tone], value, detail, shortv, tag[0] ? "tag=" : "", tag, tag[0] ? "\n" : "", tones[tone]);
+    if (cv && cv->state != CV_NONE) {
+        static const char *const film_tones[] = { [CV_RUN] = "blue", [CV_WAIT] = "amber", [CV_FAILED] = "red", [CV_FULL] = "red" };
+        if (cv->state == CV_RUN || cv->state == CV_WAIT) snprintf(film, sizeof film, "film %s %u", film_tones[cv->state], cv->percent);
+        else snprintf(film, sizeof film, "film %s -", film_tones[cv->state]);
+    }
+    const int k = snprintf(out, n, "pid=%ld\ntone=%s\nvalue=%s\ndetail=%s\nshort=%s\n%s%s%spill=picture %s -\npill=%s\n", pid,
+                           tones[tone], value, detail, shortv, tag[0] ? "tag=" : "", tag, tag[0] ? "\n" : "", tones[tone], film);
     return k > 0 && (size_t)k < n ? k : -1;
 }
 

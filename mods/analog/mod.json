@@ -54,7 +54,7 @@
   ],
   "home": {
     "order": 25, "glyph": "picture", "idle": "Off", "hint": "In Select Aircraft, pick ANALOG", "card": true,
-    "footer": "Analog", "pills": ["picture"],
+    "footer": "Analog", "pills": ["picture", "film"],
     "logs": [{ "label": "Analog", "file": "service.log" }]
   }
 }
