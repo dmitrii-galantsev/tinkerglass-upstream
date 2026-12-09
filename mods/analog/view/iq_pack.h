@@ -87,6 +87,7 @@ struct iqp_frame_hdr {
 #define IQP_F_HOLD      0x0020u   /* hold the stock O4 search while the ring is armed: no receiver pauses
                                      (Goggles 3 only). Any tune, bw or restore command releases it. */
 #define IQP_F_PAIR      0x0040u
+#define IQP_F_PAIR_TRACE 0x0080u
 #define IQP_F_BW(code)      (((uint32_t)(code) & 15u) << 8)    /* set this bw code first (0 = keep) */
 #define IQP_F_STRIDE(words) (((uint32_t)(words) & 15u) << 12)  /* ring words per sample (0 = 2, as at bw=4) */
 #define IQP_F_RING_MS(ms)   (((uint32_t)(ms) & 15u) << 16)     /* ring length in 1 ms subframes of 122880 bytes
@@ -96,6 +97,15 @@ struct iqp_frame_hdr {
 #define IQP_STATUS_N(st)        ((st) & 0xffffu)
 #define IQP_STATUS_FMT(st)      (((st) >> 16) & 0xffu)
 #define IQP_STATUS_RESUMED(st)  (((st) >> 24) & 1u)
+#define IQP_STATUS_PAIR_TRACE (1u << 25)
+
+#define IQP_PAIR_TRACE_MAGIC 0x32524950u
+enum { IQP_PAIR_ACTIVE, IQP_PAIR_DEADLINE, IQP_PAIR_LANE, IQP_PAIR_RING };
+struct iqp_pair_trace {
+    uint32_t magic, reason, frames, fits, startup_skip, backlog;
+    uint32_t pack16, mean16, peak16, fit16, span16, limit16;
+    uint32_t dma_bytes, dma_cycles, clock, even, dup0, dup1;
+};
 
 #define IQP_STATS_MAGIC 0x53505149u   /* "IQPS" */
 struct iqp_stats {
