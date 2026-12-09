@@ -30,6 +30,6 @@ typedef struct {
 } fh_cfg;
 
 void fh_cfg_defaults(fh_cfg *out);
-int fh_cfg_parse(const char *text, fh_cfg *out);                          /* unknown keys ignored, bad values = default */
+int fh_cfg_parse(const char *text, fh_cfg *out);   /* unknown keys ignored, bad values = default; returns the known keys found */
 
 #endif
