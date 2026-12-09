@@ -503,6 +503,11 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
 }
 #endif
 
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (boxes && n <= 0) return 0;
+    return tg_ui_present(ui);
+}
+
 /* ---- open / close -------------------------------------------------------- */
 
 static tg_ui *open_common(const char *app, int popup) {

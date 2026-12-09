@@ -35,6 +35,8 @@
 #define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
 #define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
+#define TG_PATH_SD_ROOT "/mnt/media_rw/sdcard0"
+#define TG_PATH_BLACKBOX_ROOT "/blackbox"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
 #define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
 #define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
@@ -93,6 +95,9 @@
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
 #define TG_FILE_APP_READY "ready"
+#define TG_FILE_FOXHUNT_SDR_DIR "sdrs"
+#define TG_FILE_FOXHUNT_SDR_PREFIX "S2Whole-"
+#define TG_FILE_FOXHUNT_SESSIONS "tinkerglass/foxhunt"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
 #define TG_LABEL_LIB "u:object_r:vendor_file:s0"
@@ -170,6 +175,11 @@
 #define TG_LIMIT_ANALOG_REC_AVC_STOP_MS 2000
 #define TG_LIMIT_ANALOG_REC_AVC_START_MS 5000
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
+#define TG_LIMIT_FOXHUNT_CHUNK_MB 32
+#define TG_LIMIT_FOXHUNT_RAW_MAX_MB 2048
+#define TG_LIMIT_FOXHUNT_SESSION_MAX_MB 4096
+#define TG_LIMIT_FOXHUNT_MIN_FREE_MB 200
+#define TG_LIMIT_FOXHUNT_NOCARD_MAX_MB 512
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158

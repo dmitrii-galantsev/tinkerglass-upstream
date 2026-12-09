@@ -53,6 +53,11 @@ void tg_ui_close(tg_ui *ui);
 
 uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H */
 int tg_ui_present(tg_ui *ui);                     /* 0 ok */
+typedef struct { int16_t x, y, w, h; } tg_ui_box;
+/* Like tg_ui_present, converting only the canvas pixels inside `boxes` (clipped to the canvas, grown to even
+ * coordinates). The caller promises nothing else changed since the last present. n == 0 pushes nothing and returns 0;
+ * boxes == NULL converts the whole canvas. 0 ok. */
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n);
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 

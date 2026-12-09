@@ -31,6 +31,8 @@
     "analog_dir": "/data/tinkerglass/data/analog",
     "analog_record": "/data/tinkerglass/run/analog/record",
     "sd_media_dir": "/mnt/media_rw/sdcard0/DCIM/100MEDIA",
+    "sd_root": "/mnt/media_rw/sdcard0",
+    "blackbox_root": "/blackbox",
     "radio_reset": "/sys/class/gpio/gpio0/value",
     "radio_power_1": "/sys/class/gpio/gpio96/value",
     "radio_power_2": "/sys/class/gpio/gpio99/value",
@@ -90,7 +92,10 @@
     "hub_imu_on": "hub/imu_on",
     "link": "core/bin/tinkerglass_link",
     "link_lock": "link/link.lock",
-    "app_ready": "ready"
+    "app_ready": "ready",
+    "foxhunt_sdr_dir": "sdrs",
+    "foxhunt_sdr_prefix": "S2Whole-",
+    "foxhunt_sessions": "tinkerglass/foxhunt"
   },
   "labels": {
     "exec": "u:object_r:dji_services_exec:s0",
@@ -171,7 +176,12 @@
     "analog_rec_avc_kbps": 10000,
     "analog_rec_avc_stop_ms": 2000,
     "analog_rec_avc_start_ms": 5000,
-    "analog_search_fresh_min": 10
+    "analog_search_fresh_min": 10,
+    "foxhunt_chunk_mb": 32,
+    "foxhunt_raw_max_mb": 2048,
+    "foxhunt_session_max_mb": 4096,
+    "foxhunt_min_free_mb": 200,
+    "foxhunt_nocard_max_mb": 512
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {
