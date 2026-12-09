@@ -26,9 +26,6 @@ typedef struct __attribute__((packed)) {
 } fld_field_t;
 #define FLD_SLOT_BYTES (sizeof(fld_field_t) + FLD_W * FIELD_H * 3 / 2)
 
-/* The live encoder's process (hwenc.c), no longer started by the writer */
-int hwenc_main(int argc, char **argv);
-#define HWENC_GO 0x544f4721u
 int fieldrec_open(const char *ctl, const char *dir, const char *own, const char *channel, int mhz);
 void fieldrec_offer(const field_t *f, int clear);
 void fieldrec_close(void);
