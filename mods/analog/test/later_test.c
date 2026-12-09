@@ -6,7 +6,8 @@
 #include <time.h>
 #include <unistd.h>
 
-static int fails;
+static int fails, calls;
+static void count(void) { calls++; }
 #define CHECK(c) do { if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
@@ -68,5 +69,12 @@ int main(int argc, char **argv) {
     later_stop();
     CHECK(!strcmp(text(log), "fresh\n"));
     CHECK(access(old, F_OK) == 0);
+
+    /* a call runs on the writing thread, once per hand-over */
+    g_later.quit = 0;
+    CHECK(later_start() == 0);
+    CHECK(later_call(LATER_READ, count) == 1);
+    later_stop();
+    CHECK(calls == 1);
     return fails != 0;
 }
