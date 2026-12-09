@@ -26,12 +26,12 @@ typedef struct __attribute__((packed)) {
 } fld_field_t;
 #define FLD_SLOT_BYTES (sizeof(fld_field_t) + FLD_W * FIELD_H * 3 / 2)
 
-/* H.264 recording: the goggles' encoder turns each field, its lines interpolated to 480 (576 for PAL), into a picture
- * of an MP4 (hwenc.c) */
-int hwenc_main(int argc, char **argv);
-int fieldrec_open(const char *ctl, const char *dir, const char *channel, int mhz);
+int fieldrec_open(const char *ctl, const char *dir, const char *own, const char *channel, int mhz);
 void fieldrec_offer(const field_t *f, int clear);
 void fieldrec_close(void);
+/* Our own recording selected: the writer keeps the last fields before a press */
+enum { FIELDREC_OFF, FIELDREC_AVC, FIELDREC_RAW };
+void fieldrec_arm(int mode);
 int fieldrec_seconds(void);
 #ifdef FIELD_REC_TEST
 typedef struct { int recording; unsigned written, dropped, ring_max; } fieldrec_stats_t;

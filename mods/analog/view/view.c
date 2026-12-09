@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
+#include "convert.h"
 #include "fieldrec.h"
 #include "fm_cvbs_demod.h"
 #include "settings.h"
@@ -695,19 +696,27 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     const unsigned pairs = g_pairs, mixes = g_mixes;
     pthread_mutex_unlock(&C.mu);
     const double rate = RADIO_RATE * s;
+    static unsigned shown0, nobuf0, late0;
+    static uint64_t busy0, scale0;
+    const unsigned shown = __atomic_load_n(&g_out.shown, __ATOMIC_RELAXED), nobuf = __atomic_load_n(&g_out.no_buffer, __ATOMIC_RELAXED);
+    const unsigned late = __atomic_load_n(&g_out.late, __ATOMIC_RELAXED), sh = shown - shown0;
+    const uint64_t scale = __atomic_load_n(&g_out.scale_us, __ATOMIC_RELAXED);
     flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
-                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample | pair mixed %u/%u frames",
+                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample | pair mixed %u/%u frames | shown/s=%.1f no_buffer=%u "
+                "late=%u decode=%.2f scale=%.2f ms/field",
                (t - start) / 1e6, mhz, (g_flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", f / s, f ? (V.synced - synced0) * 100 / f : 0,
                g_steps - steps0 ? (g_jumps - jumps0) * 100.0 / (g_steps - steps0) : 0, (int)lrint(20 * log10((pk < 1 ? 1 : pk) / 2047.0)) - g_gain - 30, g_gain,
                (g_lost - lost0) * 100.0 / rate, (r.ring_lost - r0.ring_lost) * 100.0 / rate, r.pauses - r0.pauses, (r.paused - r0.paused) * 1000.0 / RADIO_RATE,
-                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0, mixes-mixes0, pairs-pairs0);
+                r.gains - r0.gains, r.restarts - r0.restarts, r.packed - r0.packed ? (double)(r.pack_cycles - r0.pack_cycles) / (r.packed - r0.packed) : 0, mixes-mixes0, pairs-pairs0,
+               sh / s, nobuf - nobuf0, late - late0, f ? (V.busy - busy0) / 1e3 / f : 0, sh ? (scale - scale0) / 1e3 / sh : 0);
+    shown0 = shown; nobuf0 = nobuf; late0 = late; busy0 = V.busy; scale0 = scale;
     pairs0 = pairs; mixes0 = mixes;
     if (!pair_stopped && r.pair.magic == IQP_PAIR_TRACE_MAGIC && !r.pair.reason) flight_pair(&r.pair);
     last = t; lost0 = g_lost; jumps0 = g_jumps; steps0 = g_steps; fields0 = V.fields; synced0 = V.synced; r0 = r;
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "encode")) return hwenc_main(argc, argv);
+    if (argc > 1 && !strcmp(argv[1], "convert")) return convert_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;
@@ -756,8 +765,10 @@ int main(int argc, char **argv) {
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
-    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, g_name, mhz) < 0)
+    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, TG_PATH_SD_ANALOG_DIR, g_name, mhz) < 0)
         fprintf(stderr, "fields: no writer: recording without the fields file\n");
+    static const int armed[] = { [SETTINGS_REC_DJI] = FIELDREC_OFF, [SETTINGS_REC_H264] = FIELDREC_AVC, [SETTINGS_REC_RAW] = FIELDREC_RAW };
+    fieldrec_arm(armed[set.recording]);
     pace_init(&G.p, skew_now(&g_skew));
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
@@ -801,6 +812,7 @@ int main(int argc, char **argv) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &g_calm);
+                fieldrec_arm(armed[set.recording]);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && settings_flags(&set) != flags) { flight_log("receiver set to %s MHz, %s: the picture starts again", set.wide ? "20" : "10", settings_flags(&set) & IQP_F_PAIR ? "two combined" : "one antenna"); rc = VIEW_RESTART; break; }

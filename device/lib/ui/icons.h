@@ -7,7 +7,7 @@
 enum tg_ui_icon {
     TG_ICON_NONE, TG_ICON_HOME, TG_ICON_APPS, TG_ICON_SETTINGS, TG_ICON_SYSTEM, TG_ICON_WIFI,
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
-    TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE,
+    TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_FILM,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -15,7 +15,7 @@ static inline int tg_ui_icon_named(const char *name) {
         { "signal", TG_ICON_SIGNAL }, { "router", TG_ICON_ROUTER }, { "wifi", TG_ICON_WIFI },
         { "cast", TG_ICON_CAST }, { "display", TG_ICON_DISPLAY }, { "picture", TG_ICON_PICTURE },
         { "person", TG_ICON_PERSON }, { "devices", TG_ICON_DEVICES }, { "fault", TG_ICON_FAULT },
-        { "settings", TG_ICON_SETTINGS },
+        { "settings", TG_ICON_SETTINGS }, { "film", TG_ICON_FILM },
     };
     for (size_t i = 0; i < sizeof glyphs / sizeof glyphs[0]; i++)
         if (name && !strcmp(name, glyphs[i].name)) return glyphs[i].icon;
@@ -101,6 +101,10 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
     case TG_ICON_PICTURE:
         on = FRAME(2, 3, 22, 21) || DISC(8, 8.5f, 1.6f) || LINE(4, 17, 9, 12) || LINE(9, 12, 12, 15) ||
              LINE(12, 15, 16, 10) || LINE(16, 10, 20, 14);
+        break;
+    case TG_ICON_FILM:
+        on = BOX(3, 2, 21, 22) && !BOX(9, 4, 15, 11) && !BOX(9, 13, 15, 20) &&
+             !((BOX(5, 4, 7, 20) || BOX(17, 4, 19, 20)) && (int)(y - 4) % 4 < 2);
         break;
     default: break;
     }

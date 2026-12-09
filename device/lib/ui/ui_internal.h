@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
 
 #include "tg_ui.h"
 
@@ -64,9 +65,24 @@ struct tg_ui {
     uint32_t chk_rng;
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
     int row_box_ok;
+    /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
+    char *st_view, *st_modal, *st_last, *st_out;
+    size_t st_view_n, st_modal_n, st_last_n;
+    unsigned st_seq, st_keys, st_dropped;
+    int st_live;
+    char st_token[64], st_written[64];  /* the host's request (files.ui_state_req) and the one last written for */
+    struct stat st_req;
 };
 
 void ui_log(tg_ui *ui, char level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+void ui_state_pane(tg_ui *ui, const tg_ui_screen *s);
+void ui_state_message(tg_ui *ui, const char *title, const char *text);
+void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel);
+void ui_state_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus);
+void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, int lines);
+void ui_state_modal_end(tg_ui *ui);
+void ui_state_flush(tg_ui *ui);
+void ui_state_poll(tg_ui *ui);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
 

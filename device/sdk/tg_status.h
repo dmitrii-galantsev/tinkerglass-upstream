@@ -16,7 +16,7 @@
  *   tag=<text>       a chip on the card
  *   glyph=<name>     instead of the declared glyph (contract home.glyphs)
  *   level=<0..4>     the signal glyph's bars
- *   pill=<glyph> <tone> <count|-> [<level>]   one per declared pill, in order
+ *   pill=<glyph> <tone> <count|-> [<level>]   one per declared pill, in order; glyph "-": not shown
  *   device=<address>\t<name>   a device on a network the mod runs
  *   viewer=<address>\t<what>   someone watching (what: e.g. "50 fps")
  *

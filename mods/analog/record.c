@@ -21,6 +21,7 @@
 #include "files_lock.h"
 #include "tg_contract.h"
 
+#include "entry.h"
 #include "record.h"
 #include "stock_ui.h"
 
@@ -30,13 +31,16 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
 static atomic_uint generation;
-/* Our own take's request: "avc=1\n", "avw=1\n" (woven frames) or "raw=1\n". The writer holds flock on it while the take runs and drains, and
- * answers in byte 4: 2 once it has a field, 0 when it refused or ended. A '!' after the line asks it to stop. */
-enum { MODE_DJI, MODE_AVC, MODE_RAW, MODE_AVW };
+/* Our own take's request: "avc=1 <press>\n" or "raw=1 <press>\n", the press in CLOCK_MONOTONIC microseconds: the
+ * writer keeps the fields before a press and starts with the one after it. It holds flock on the request while the
+ * take runs and drains, and answers in byte 4: 2 once it has a field, 0 when it refused or ended. A '!' appended
+ * asks it to stop. */
+enum { MODE_DJI, MODE_AVC, MODE_RAW };
 enum { ENDING = -1 };
 static atomic_int own, confirmed, selected;
-static atomic_llong since_ms = -1;
+static atomic_llong since_ms = -1;      /* the press of our own take */
 static int request_fd = -1;
+static size_t request_len;
 
 static long long now_ms(void) {
     struct timespec t;
@@ -44,9 +48,18 @@ static long long now_ms(void) {
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-int record_own_seconds(void) {
+/* Whole seconds of our own take at `now`, counted from the press, and how long until the next one; -1 without one */
+int record_tick(long long now, long long *wait_ms) {
     const long long at = atomic_load(&since_ms);
-    return at < 0 || !atomic_load(&confirmed) ? -1 : (int)((now_ms() - at) / 1000);
+    *wait_ms = 50;
+    if (at < 0 || !atomic_load(&confirmed) || now < at) return -1;
+    *wait_ms = 1000 - (now - at) % 1000;
+    return (int)((now - at) / 1000);
+}
+
+int record_own_seconds(void) {
+    long long wait;
+    return record_tick(now_ms(), &wait);
 }
 
 /* As DJI's REC sign shows its time: minutes and seconds, hours in front from the first hour */
@@ -57,11 +70,10 @@ void record_clock(char *out, size_t n, int seconds) {
 }
 
 static int mode(void) {
-    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate",
-                                         [MODE_AVW] = "H.264 interlaced" };
+    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate" };
     char value[24];
     if (!H || H->cfg_get(NULL, "recording", value, sizeof value) <= 0) return MODE_DJI;
-    for (int m = MODE_AVC; m <= MODE_AVW; m++) if (!strcmp(value, names[m])) return m;
+    for (int m = MODE_AVC; m <= MODE_RAW; m++) if (!strcmp(value, names[m])) return m;
     return MODE_DJI;
 }
 
@@ -81,9 +93,12 @@ int record_wanted(int trigger, int long_press, int running)
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
 int record_runs(void) { int s = state(); return (atomic_load(&own) > 0 && atomic_load(&confirmed)) || s == STARTING || s == RECORDING; }
 int record_requested(void) { int s = state(); return atomic_load(&own) > 0 || s == STARTING || s == RECORDING; }
+/* without DJI's recorder in sight, never quiet: the converter must not run beside a recording it cannot see */
+int record_quiet(void) { return R.get && !atomic_load(&own) && state() == IDLE; }
 
 int record_press(int trigger, int long_press)
 {
+    convert_hold();
     int was = atomic_load(&own);
     if (!stock_ui_analog()) return was != 0;
     int s = state(), setting = atomic_load(&selected);
@@ -91,7 +106,9 @@ int record_press(int trigger, int long_press)
     if (was || (s == IDLE && setting != MODE_DJI)) {
         const int want = record_wanted(trigger, long_press, was != 0);
         if (want < 0) return 1;
+        const long long press = now_ms();
         if (!atomic_compare_exchange_strong(&own, &was, want ? 1 + setting : ENDING)) return 1;
+        if (want) atomic_store(&since_ms, press);
         changed(want);
         TG_LOG(H, TG_INFO, "recording of our own: %s (trigger %d)", want ? "start" : "stop", trigger);
         return 1;
@@ -123,11 +140,12 @@ void record_step(int analog)
     if (!analog && (take & 1)) {
         if (!atomic_compare_exchange_strong(&generation, &take, take & ~1u)) return;
         take &= ~1u;
-        if (atomic_load(&own) > 0) atomic_store(&own, ENDING);
-        else if (record_runs() && !atomic_load(&own)) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
+        const int ours = atomic_load(&own);
+        if (ours > 0) atomic_store(&own, ENDING);
+        if (!ours && record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));
     }
     if (!(take & 1) && atomic_load(&own) == ENDING) {
-        if (request_fd >= 0 && pwrite(request_fd, "!", 1, 6) != 1) return;
+        if (request_fd >= 0 && pwrite(request_fd, "!", 1, (off_t)request_len) != 1) return;
         if (request_fd >= 0 && flock(request_fd, LOCK_EX | LOCK_NB) < 0) return;
         if (unlink(TG_PATH_ANALOG_RECORD) < 0 && errno != ENOENT) return;
         if (request_fd >= 0) { close(request_fd); request_fd = -1; }
@@ -143,12 +161,11 @@ void record_step(int analog)
             atomic_store(&confirmed, 0);
             return;
         }
-        if (c == '2' && !atomic_exchange(&confirmed, 1)) atomic_store(&since_ms, now_ms());
+        if (c == '2') atomic_store(&confirmed, 1);
     }
     if (handled == take) return;
     handled = take;
-    static const char *const requests[] = { [MODE_DJI] = "fields=1\n", [MODE_AVC] = "avc=1\n", [MODE_RAW] = "raw=1\n",
-                                            [MODE_AVW] = "avw=1\n" };
+    static const char *const requests[] = { [MODE_DJI] = "fields", [MODE_AVC] = "avc", [MODE_RAW] = "raw" };
     const int ours = atomic_load(&own);
     if (ours == ENDING) return;
     char value[8];
@@ -156,8 +173,12 @@ void record_step(int analog)
         unlink(TG_PATH_ANALOG_RECORD);
         return;
     }
-    const char *request = requests[ours ? ours - 1 : MODE_DJI];
-    if (files_replace(TG_PATH_ANALOG_RECORD, request, strlen(request)) < 0 ||
+    char request[48];
+    const long long press = atomic_load(&since_ms);
+    if (ours) snprintf(request, sizeof request, "%s=1 %lld\n", requests[ours - 1], press * 1000);
+    else snprintf(request, sizeof request, "%s=1\n", requests[MODE_DJI]);
+    request_len = strlen(request);
+    if (files_replace(TG_PATH_ANALOG_RECORD, request, request_len) < 0 ||
         (ours && (request_fd = open(TG_PATH_ANALOG_RECORD, O_RDWR | O_CLOEXEC | O_NOFOLLOW)) < 0)) {
         unlink(TG_PATH_ANALOG_RECORD);
         if (ours) { atomic_store(&own, ENDING); changed(0); }

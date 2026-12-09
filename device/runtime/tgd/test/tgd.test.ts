@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
+import { device } from "../../../../host/core/src/contract.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, fakeMem, makeFakeRoot, MEM_A, MEM_B } from "./hostbuild.ts";
 import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
@@ -101,7 +102,7 @@ function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; ex
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   for (const f of files) f.data = opts.binaries?.[f.path] ?? f.data;
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
-  lines.push(`id ${sha(files.map((f) => f.path + sha(f.data)).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? "1.0.0"}`);
+  lines.push(`id ${sha(files.map((f) => f.path + sha(f.data)).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? device.sdk}`);
   for (const f of files) {
     const p = join(st, "files", f.path);
     mkdirSync(dirname(p), { recursive: true });
@@ -448,9 +449,10 @@ describe("commit", () => {
 
   test("refuses an index built for a different SDK version", () => {
     const r = makeRoot();
-    const res = tgd(r, "commit", stage(r, { sdk: "1.1.0" }));
+    const other = `${device.sdk.split(".")[0]}.99.0`;
+    const res = tgd(r, "commit", stage(r, { sdk: other }));
     assert.equal(res.ok, false);
-    assert.match(String(res.error), /index SDK 1\.1\.0, runtime SDK 1\.0\.0/);
+    assert.ok(String(res.error).includes(`index SDK ${other}, runtime SDK ${device.sdk}`), String(res.error));
     assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
   });
 

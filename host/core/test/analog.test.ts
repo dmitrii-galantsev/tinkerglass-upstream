@@ -124,6 +124,33 @@ test("a gap is bounded by the number of missing frames", () => {
   assert.throws(() => at(5, 100_000_000n), /one minute/);
 });
 
+test("a field that arrives late before a ring drop leaves the drop its repeat", () => {
+  const t = new FieldTimeline(1, 1);
+  const gaps = [[0, 0n], [1, 31000n], [2, 40000n], [4, 80000n]].map(([seq, tUs]) =>
+    t.add({ seq: Number(seq), tUs: BigInt(tUs), lines: 288, flags: 0, torn: 0 }));
+  assert.deepEqual(gaps, [1, 1, 1, 2]);
+  assert.equal(t.info.frames, 5);
+  assert.equal(t.info.dropped, 1);
+});
+
+test("the reader holds back one repeat per hole in the sequence", () => {
+  const file = join(DIR, "jitter-drop.FLD"), b = fieldsBytes({ lines: 288, count: 4 }).bytes;
+  const at = (i: number) => 56 + (32 + frameBytes(288)) * i;
+  [[0, 0n], [1, 31000n], [2, 40000n], [4, 80000n]].forEach(([seq, tUs], i) => {
+    b.writeUInt32LE(Number(seq), at(i) + 4);
+    b.writeBigUInt64LE(BigInt(tUs), at(i) + 16);
+  });
+  writeFileSync(file, b);
+  const fd = openSync(file, "r");
+  try {
+    const r = new FieldsReader(fd, b.length), dst = Buffer.alloc(frameBytes(288));
+    let m = r.next(dst);
+    const t = r.timeline(m!), gaps: number[] = [];
+    for (; m; m = r.next(dst)) gaps.push(t.add(m));
+    assert.deepEqual(gaps, [1, 1, 1, 2]);
+  } finally { closeSync(fd); }
+});
+
 test("arrival jitter within a complete PAL take does not extend its duration", () => {
   const file = join(DIR, "jitter.FLD"), b = fieldsBytes({ lines: 288, count: 5 }).bytes;
   [0n, 31000n, 40000n, 71000n, 80000n].forEach((n, i) => b.writeBigUInt64LE(n, 56 + (32 + frameBytes(288)) * i + 16));

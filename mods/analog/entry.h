@@ -7,4 +7,7 @@
 /* Start the consumer thread (a detached worker). 0 = running. */
 int analog_entry_start(const tg_host *host);
 
+/* Any thread, before a press of Record is handled: the converter of our takes leaves the encoder to DJI */
+void convert_hold(void);
+
 #endif

@@ -28,8 +28,10 @@ menu.
 
 A successful stock Record action changes a request in the session's run
 directory. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
-Only the writer thread and, in H.264 mode, its encoder child touch the card. The writer opens the existing media directory on FAT/exFAT, keeps its directory
-descriptor across writes and never opens a DJI movie for writing or creates a directory. It creates its files
+Only the writer thread touches the card during a take. The writer opens the existing media directory on FAT/exFAT, keeps its directory
+descriptor across writes and never opens a DJI movie for writing. The only directories it creates are
+`TINKERGLASS/ANALOG` and its parent at the card's root, after checking that the root is FAT/exFAT; nothing inside
+`DCIM`. Own takes and unpaired fields go there, with names that are not DCF-shaped. It creates its files
 exclusively. If the filesystem cannot rename without replacing an existing file, the fields keep their standalone
 name. An existing sidecar is not changed.
 
@@ -38,27 +40,57 @@ An I/O error ends the take; short final fields can be discarded during export. T
 on data loss after power failure. If a DJI clip does not appear within ten seconds or its size stops changing for
 three seconds, the fields recording ends without asking DJI to stop.
 
-In the experimental standalone modes, no DJI movie is expected. The Record button requests an MP4 or raw fields
-without starting DJI's DVR. The encoder child uses the system's OMX AVC component, not HEVC. It gets shared field
-buffers and the descriptor of an exclusively created MP4. An encoder failure does not end the picture process. The
-writer acknowledges the request after the first field and holds its lock until the child has stopped; a button press
-cannot switch to the DVR during that drain. A fragmented MP4 publishes each batch of samples after syncing its data.
+In the experimental standalone modes, no DJI movie is expected. The Record button requests raw fields without
+starting DJI's DVR; in `H.264 full rate` the sidecar asks for a conversion after the take. The writer acknowledges
+the request after the first field and holds its lock until the take has drained; a button press cannot switch to the
+DVR during that drain. On FAT32 a take goes on under the next number before its file reaches 4 GiB
+(`analog_rec_part_mb`).
 
-**Validated on the host:** standalone naming and timing, isolation of a killed encoder, decoding the committed MP4
-prefix after encoder loss and a partial media write. **On Goggles 3, NTSC, 20 MHz, Wi-Fi joined, one network cast
-viewer (2026-12-09):** the H.264 mode made playable MP4s without a DJI MOV, but dropped 182 of 843 and 240 of 797
-fields. The largest holes came after field 32. Raw kept all 662 fields in its take. The on-screen timer stayed at
-00:00 for both standalone modes; it advanced for DJI. The SD indicator returned after recording stopped. DJI's
-next MOV reused our MP4's number rather than skipping it. DJI recording remains the default. Playback in the
-goggles' Album, actual power loss and PAL recording have not been validated. **On Goggles 3, NTSC R2, live picture, 20 MHz,
-Wi-Fi joined, one network cast viewer (2026-12-09, later):** with `TGA_nnnn` names, the encoder opened before the
-writer takes fields and the MP4 written from its own thread, two H.264 takes kept every field (2130 and 1393
-pictures, ring peak 19 and 12 of 32, encoder 41% of a core, 75 MB/min), two `H.264 interlaced` takes every field
-(619 and 608 frames, 20% of a core, 37.5 MB/min), raw 1196 of 1196. Live view held 29.8 fps on average in every
-mode (2 s samples down to 28.9, raw too; 29.85 without recording), the cast viewer 29.6 to 29.9 fps. The REC
-sign's time ticked with our own take (00:03 at 5 s, 00:09 at 10 s, from the first field) through
-`DeviceMiscLiveviewRecordTime_Push`, and the shortcut's red went at the stop. DJI's next MOV after our `TGA_`
-files was `DJI_1763`. Album, power loss and PAL still not validated.
+**Conversion after the take.** A separate process (`analog_view convert`, started by the analog preload) turns
+the takes whose sidecar says `convert=1` into MP4s, one at a time, with DJI's OMX AVC encoder. The card is its
+queue: no queue file is written to internal storage. It runs only while nothing records (DJI's DVR idle, no take of
+ours, draining included), no O4 aircraft is armed and the card folder is there; every Record press tells it to stop
+before DJI's handler runs, and it exits within a picture. Its socket to the UI closing ends it, so it never outlives
+the session. It writes `TAKE-nnnn.MP4.part`, syncs it, reads it back with its cached pages dropped and checks it box
+by box (one key-first fragment after another, the number of pictures and their total duration against the fields)
+before the rename to `.MP4`, then appends `video=` and `converted=` to the sidecar and syncs it. Only then, with
+`keep_raw` off, are the raw fields deleted. A failed check keeps the raw fields and adds a `convert_failed=` line;
+after three the take is left alone. A stopped or killed conversion goes on from the last fragment it published.
+Flash writes on internal storage: the converter's lock file once per start, `service.log` (the converter cuts it at
+`log_bytes` when the analog service does not run), and Home's status file, which progress
+alone rewrites at most every two seconds (`analog_convert_status_s`); a 30 s take is 10 to 20 rewrites.
+
+**Validated on the host:** standalone naming and timing, the folder outside `DCIM`, the parts of a long take, the
+conversion queue, tries and given-up takes, the hold after abnormal runs and the kill after 15 s of silence, the MP4's picture times against `tg analog-export`'s timeline (NTSC and PAL, with holes), the
+check before deletion (truncated file, unpublished fragment, wrong sample size, count or duration), the order of
+sidecar sync and deletion, a stop within 300 ms, a kill and the resume after it, a full card, the stop at a press
+before DJI's DVR starts, and Home's rewrite floor.
+
+**On Goggles 3, NTSC R2, live picture, 20 MHz, exFAT card (2026-12-09, RAM push, SELinux permissive):** six raw
+takes of about 38 s: 0 fields lost in five, 2 in the first (the one that made `TINKERGLASS/ANALOG`); ring peak
+16 to 27 of 32 once the sidecar's sync moved to the first periodic sync (28 to 32 while it was synced at the start);
+total CPU 90 to 92% with Wi-Fi joined and one cast viewer (85% idle), live view 29.9 fps on average, the viewer
+29.9. Two takes made with Record and converted after it: with the cast and a viewer, 2264 pictures in 88.6 s
+(0.43x real time), the converter 20 to 26% of a core, total CPU 94 to 95%, live view 30.0 (lowest 2 s sample
+29.76), viewer 29.9 to 30.0, memory available 66 to 72 MB; without the cast, 2156 pictures in 60.4 s (0.60x),
+converter 30 to 32%, CPU 90%, live view 29.98 (lowest 29.76). One of those MP4s checked on a PC: 2156 frames for
+2156 fields, 35.969 s (= 2156 x 1001/60000), `ffmpeg -xerror` clean, 640x480 4:3. The directory sync on exFAT worked
+(no take failed its first try). DJI's `dcf.file_no` stayed 1763 across eight `TAKE-` takes. The card reported
+exFAT (`f_type` 0x2011bab0), so no take is split. When the first conversion ended, the analog stream broke once for
+769 ms and the picture restarted (radio.log; such breaks also happen without us, 22 in its history, so the link to
+the converter is not proven). **Not validated on hardware:** DJI's DVR beside a conversion, a take started during a
+conversion and the resume, killing the converter or the writer, a real power loss (the card's write cache), PAL,
+SELinux enforcing, conversion with analog off, the film pill and Home lines on screen, FAT32 parts.
+
+**Earlier hardware runs (live H.264 during the take, since removed).** On Goggles 3, NTSC, 20 MHz, Wi-Fi joined,
+one network cast viewer (2026-12-09): the H.264 mode made playable MP4s but dropped 182 of 843 and 240 of 797 fields;
+raw kept all 662. Later the same day, with the encoder opened before the take and the MP4 written from its own
+thread, two H.264 takes kept every field (2130 and 1393 pictures, encoder 41% of a core, 75 MB/min), raw 1196 of
+1196, live view 29.8 fps on average. In round 5, under a cast with a viewer, H.264 takes lost 0 to 16 fields each
+while raw lost none: the reason live H.264 was removed. The REC sign's time ticks with our own take through
+`DeviceMiscLiveviewRecordTime_Push`. Our `TGA_nnnn` files in `DCIM/100MEDIA` made DJI set its clip counter
+(`dcf.file_no` in `/data/media_file2_setting.json`) to 1: the reason own takes moved to `TINKERGLASS/ANALOG`.
+Album playback, power loss and PAL have not been validated.
 
 ## Recovery ladder
 
@@ -225,6 +257,8 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: DJI's double tap for the camera view ignored while analog is on | host-tested (`mods/analog/test/entry_test.c`). The crash it prevents was seen on hardware twice (2026-12-09): a tap in analog left the corner grey, the next one aborted `dji_media_server`, which then aborted on every restart until a power cycle. **Validated on hardware** (2026-12-09): double taps in analog did nothing, DJI's camera view opened and worked in O4 mode, and was ignored again after switching back to analog. |
 | Analog: asked for while DJI's camera view is on | host-tested (`mods/analog/test/entry_test.c`). The bug was seen on hardware (2026-12-09): the view's pipeline holds the GUI's planes, the picture failed to start four times and the screen stayed black. Now the entry worker turns the view off with the double tap's own toggle, waits up to 8 s for VstManager's OFF and 1.5 s more, then starts the service; a view that stays on refuses analog with a message. **Validated on hardware** (2026-12-09): with the virtual liveview on in O4 mode, Select Aircraft > Analog turned it off in 0.3 s and the picture started 2 s later, no screen refusal, no `dji_media_server` abort; a double tap right after was ignored. The refusal path (a view that stays on) could not be forced: **not tested** |
 | Analog: full-rate fields recorder | Earlier recorder build, bench, one NTSC camera, permissive SELinux (2026-12-08): 16,387 fields in 274 s, zero drops reported by the ring, 13.78 MB/s. A 10.6 s slice exported at 60000/1001 fps with 637 distinct pictures in 637 frames. This PR's Record handoff, card checks, naming and export changes are host-tested only. Enforcing SELinux, PAL capture, CPU cost, a full card, removal and power loss have not been tested on goggles. |
+| Analog: H.264 takes converted after the take (`analog_view convert`), the film pill, own takes in `TINKERGLASS/ANALOG`, FAT32 parts | host-tested (`mods/analog/test/convert.test.ts`, `fieldrec.test.ts`, `entry.test.ts`, `device/core/display/test/badge.test.ts`). **validated on hardware** (2026-12-09, NTSC, exFAT): raw takes, two conversions with live view and a cast unaffected (0.43x and 0.60x real time), one MP4 checked frame for frame in count and duration, DJI's counter unchanged. **Not yet validated on hardware**: DJI's DVR or a new take during a conversion, kills, power loss, PAL, SELinux enforcing, the film pill on screen, FAT32 parts |
+| Analog: leaving analog for an aircraft in Select Aircraft without DJI's "switch aircraft?" dialog (the dialog's own commit, posted with a box that was never shown; between aircraft the dialog stays) | host-tested (`mods/analog/test/aircraft_switch_test.c`). **Validated on hardware** (2026-12-09, permissive session, analog camera on R2): ANALOG to O4 Air Unit Pro and ANALOG to O4 Air Unit went straight to DJI's "Switching..." with no dialog, the radio came back digital and DJI's switch followed, and the menus closed by themselves; O4 Air Unit to O4 Air Unit Pro without analog still asked (cancelled) |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Video-interface lock shared by PC Display and Screen Cast; a Screen Cast bridge signals the holder only when it is a live Screen Cast bridge (pid, start time and binary checked through a pidfd, then signalled through it; without a pidfd nothing is sent and the bridge says "close it first", the log naming the pidfd error) | host-tested (`device/lib/usbvideo/test`); **not yet validated** on hardware |
@@ -261,6 +295,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Screen Cast over the network mod, on the stack build v0.3.0-c02ab090 (permissive, #59; joined WPA2 home network, liveview, no drone linked) | **validated on hardware** (2026-12-07): a tap on Screen Cast in Apps started the bridge in network mode (TCP 47800, discovery UDP 47801); `tg screencast --discover --source=liveview` connected to it in 1.1 s at 44.7 fps, 442 frames decoded at 1920x1080. The UDP broadcast went unanswered on this Wi-Fi and the address scan (1022 addresses) found the goggles, so a broadcast answer is **not yet validated** here (AP broadcast filtering or the bridge's listener: not investigated). The cast must be started on the goggles first: before that `--discover` finds no bridge. The bridge logged the PC connecting and `session ended: the PC quit`, and kept listening until stopped |
 | `tg screencast --serve` and `--stop` (the bridge's `--network` and `--stop` launch arguments): a network cast started and ended from the PC, never falling back to USB without a link | **validated on hardware** (2026-12-09, RAM push of `screencast` and `network` on the stack build v0.3.0-e9acc3d3, joined WPA2 home network, liveview, no drone linked): with Network on, `--serve` started the bridge in network mode (TCP 47800, discovery UDP 47801) in 0.9 s; `tg screencast --discover` cast for 14 s at 48 fps, 606 frames decoded at 1920x1080; `--stop` ended the bridge (`stopped the Screen Cast bridge`), a second one said none was running; with Network off, `--serve` failed with `the network mod has no link to give` and left no bridge, status file or USB claim. The request path is host-tested too (`mods/screencast/test/bridge.test.ts`, `host/cli/test/serve.test.ts`) |
 | The same build: stop from the menu after a network cast | **validated on hardware** (2026-12-07): the tap on the running entry logged `stopping`, the toggle went off and no bridge process remained; the Apps toggle then took the network down |
+| `tg ui`: the state `tg_ui` writes (`run/ui.state`) only while a fresh host request (`run/ui.state.req`) exists, keys acknowledged one by one, no key while none of our apps has the screen or after a key that was not `tg ui`'s, OK refused on rows and dialogs marked dangerous, presses across a USB drop | host-tested against the console built for the host (`device/core/settings/test/uistate.test.ts`, `uidrive.test.ts`); **validated on hardware** (2026-12-09, permissive RAM session, before the request file existed): navigation, sliders, choices, a script with expects, the refusal on "Reboot goggles", close. The request file, pickers, the Logs pills, dialogs and a USB drop on hardware **not yet validated** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
 | Hub socket from the ADB shell (`su`) in a permissive session | **validated on hardware** (under enforcing `su` may not connect) |
 | PC Display head tracking through the hub | host-tested (`mods/pcdisplay/test`); **not yet validated** on hardware |

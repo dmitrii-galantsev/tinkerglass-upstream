@@ -45,8 +45,9 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
-| `recording` | DJI 30 fps | What the next press of Record starts. `H.264 full rate` writes an MP4 with a picture per field, `H.264 interlaced` one with woven frames, `Raw full rate` saves the fields for export. None of them starts DJI's DVR. |
+| `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` records the fields and turns them into an MP4 with a picture per field afterwards, `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
+| `keep_raw` | on | Keep an H.264 take's raw fields after its MP4 is made and checked. Off deletes them then. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
@@ -55,8 +56,9 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 ### Full-rate recording
 
 With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.
-Use the usual Record button or the shortcut bar. In `DJI 30 fps` mode, the default, **Full-rate recording** also
-saves the fields before they reach the panel. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
+Use the usual Record button or the shortcut bar. By default (`H.264 full rate`) it records our picture at the field
+rate, without DJI's clip, and makes an MP4 of it after the take. In `DJI 30 fps` mode, **Full-rate recording** also saves the fields before they
+reach the panel, beside DJI's clip. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
 Budget about **830 MB/minute** on the SD card for the fields alone.
 
 In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
@@ -66,26 +68,54 @@ The analog `service.log` ends each take with the fields written and dropped and 
 about half a second). The writer runs at nice -20 and sends each field to the card as it arrives: at nice 0 it
 waited for a core most of the time while a Screen Cast ran, and dropped up to 16 fields in 15 s.
 The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
-An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
+An interrupted or unpaired take keeps a standalone `TG_*.FLD` name in `TINKERGLASS/ANALOG` instead, and the text
+file names it there.
 
-With `Raw full rate` there is no MOV: the writer creates `TGA_nnnn.TG.FLD` and `TGA_nnnn.TG.TXT`, numbered after
-the largest `TGA_nnnn.*` on the card. `H.264 full rate` writes `TGA_nnnn.MP4` and `TGA_nnnn.TG.TXT`: the hardware
-AVC encoder gets a 640×480 NTSC or 640×576 PAL picture per field (lines interpolated, as `tg analog-export` scales
-both fields alike), with no goggles UI. `H.264 interlaced` weaves an upper field and the lower one after it into one
-frame at 29.97 (PAL 25), half the encoder's pictures; a field without its pair is a frame of its own. Playback is
-4:3; a missing field lengthens the preceding picture. A setting change does not switch recorders in the middle of a
-take. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
-an MP4 of ours.
+With `Raw full rate` there is no MOV: the writer creates `TAKE-nnnn.TG.FLD` and `TAKE-nnnn.TG.TXT` in
+`TINKERGLASS/ANALOG` on the card (it makes the two folders), numbered after the largest `TAKE-nnnn.*` there.
+`H.264 full rate` records the same raw fields and marks the take `convert=1` in its text file; the MP4
+(`TAKE-nnnn.MP4`) is made from them after the take (below). A setting change does not switch recorders in the middle of a
+take. Our takes stay out of `DCIM` and have no DCF-shaped name (four characters and four digits): DJI's
+scanner counted our `TGA_nnnn` files in `DCIM/100MEDIA` and set its next clip number to 1. DJI's Album does not list
+our takes.
 
-The encoder is opened before the first field is taken, so a take starts up to a few seconds after the press; the
-REC sign and its time appear with the first field. The REC sign's time is ours, pushed to DJI's UI as its
-recorder would. On the bench (NTSC, live cast) both H.264 modes kept every field: about 75 MB/min and 40% of a core
-for a picture per field, half of both interlaced. The MP4 goes to the card from a thread of its own, so a slow sync does not hold the
-encoder.
+While H.264 or raw is the selected recording, the picture keeps the last half second of fields: a take begins with
+the first field after the press, and the sidecar's `start=` is the press. The REC sign counts from the press too,
+pushed on each second to DJI's UI as its recorder would (DJI's own counter only runs with its recorder); Home shows
+the same seconds. Live H.264 encoding during the take was removed: under a live cast it lost 0 to 16 fields per take,
+raw lost none.
+
+#### H.264 after the take
+
+Once nothing records for 2 s (no DJI recording, no take of ours, no armed O4 aircraft) the goggles turn each take
+marked `convert=1` into `TAKE-nnnn.MP4`, oldest first, with their own AVC encoder: one picture per field, 640×480
+for NTSC or 640×576 for PAL (lines interpolated, as `tg analog-export` scales both fields alike), 10 Mbit/s, 4:3. A
+missing field lengthens the picture before it, at the same times `tg analog-export` gives. A film icon by DJI's
+battery shows the percent: blue while converting, amber while a recording waits, red when a take could not be
+converted; Home says the same. Any press of Record stops the conversion within a picture and the next one goes on
+from where it stopped. The MP4 is checked on the card before it gets its name; `keep_raw` (on for now) decides
+whether the fields stay after that. The text file then has `video=`, `converted=` with the pictures and holes. Each run
+that starts encoding a take adds `convert_try=` with the field it starts at, a stop adds `convert_stopped=`, a
+failure `convert_failed=`; three tries that ended in neither a stop nor a result (a failure, a crash, a hang) and
+the take is left as raw fields, which Home keeps showing. A try that was cut after it had published part of the MP4
+(the goggles switched off) does not count: the next run starts further on and closes it as stopped, so a long take
+is converted over as many sessions as it needs. Three runs in a row that crash, hang (nothing heard for 15 s) or fail hold the
+conversion until the next take. With `keep_raw` off, fields left by a cut after a take's MP4 was made are removed
+once that MP4 checks out. The conversion is paced to 60 pictures a second, also with analog off, until the bench
+shows more is safe. `service.log` gets a line per take with its
+time and speed.
+
+On the goggles a 36 s take took 60 s to convert with the picture on, 89 s with a Screen Cast and a viewer as well
+(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps.
+
+Budget about 830 MB a minute on the card until a take is converted, about 75 MB a minute after (with `keep_raw`
+off). The card must write 13.8 MB/s for raw: V30/U3 is fine, a U1 card may drop fields. On FAT32 (most cards up to
+32 GB) a file stops at 4 GiB, so a take longer than about 5 min goes on under the next number; that text file says
+`continues=TAKE-nnnn` and each part becomes its own MP4. exFAT cards have no such limit.
 
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
-its payload has been synced. An interrupted take can play through the last committed fragment; before the first
-fragment there is nothing to recover. Recovery assumes the card and its filesystem retain what they reported synced.
+its payload has been synced. A conversion cut by a power loss keeps its fragments in `TAKE-nnnn.MP4.part` and
+goes on from them at the next start; the raw fields are only deleted after the finished MP4 checked out. Recovery assumes the card and its filesystem retain what they reported synced.
 See [safety.md](../../docs/safety.md#analog-recording-and-flash-writes) for which paths have run on the goggles.
 
 ```sh

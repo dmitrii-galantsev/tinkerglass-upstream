@@ -1,7 +1,7 @@
 // Device over the system `adb` binary (platform-tools). Works next to a
 // running adb server and `adb shell` in another terminal.
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FirmwareInfo } from "../../core/src/contract.ts";
@@ -58,6 +58,41 @@ export class AdbDevice implements Device {
       const r = await adb([...this.sel, "push", f, path]);
       if (r.code !== 0) throw new Error(`adb push ${path}: ${r.err.trim() || r.out.toString().trim()}`);
       await this.sh(`chmod ${mode.toString(8)} ${shq(path)}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** One `adb push` per destination directory and one shell for the modes, instead of a push and
+   *  a chmod per file. */
+  async pushMany(files: { path: string; data: Uint8Array; mode: number }[]): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), "tg-push-"));
+    try {
+      const byDir = new Map<string, string[]>();
+      files.forEach((f, i) => {
+        const at = f.path.lastIndexOf("/");
+        const dest = f.path.slice(0, at + 1), name = f.path.slice(at + 1);
+        if (!name || at < 0) throw new Error(`adb push: ${f.path} is not a file path`);
+        const local = join(dir, String(i));
+        mkdirSync(local);
+        writeFileSync(join(local, name), f.data);
+        byDir.set(dest, [...(byDir.get(dest) ?? []), join(local, name)]);
+      });
+      for (const [dest, locals] of byDir) {
+        const r = await adb([...this.sel, "push", ...locals, dest]);
+        if (r.code !== 0) throw new Error(`adb push to ${dest}: ${r.err.trim() || r.out.toString().trim()}`);
+      }
+      // older adbd take shell commands of at most 4 KB
+      const cmds: string[] = [];
+      for (const f of files) {
+        const c = `chmod ${f.mode.toString(8)} ${shq(f.path)}`;
+        if (cmds.length && cmds[cmds.length - 1].length + c.length < 3000) cmds[cmds.length - 1] += ` && ${c}`;
+        else cmds.push(c);
+      }
+      for (const c of cmds) {
+        const r = await this.sh(c);
+        if (r.code !== 0) throw new Error(`chmod after adb push: ${r.out.trim() || `exit ${r.code}`}`);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

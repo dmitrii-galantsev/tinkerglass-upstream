@@ -65,8 +65,12 @@ the loader's. For example, a loader built with SDK `1.2.3` accepts `1.1.9` and `
 `1.2.4` and `2.0.0`. This is independent of the manifest range and the planner checks.
 
 The build currently validates the `sdk` range's syntax but does not check the build SDK against it.
-Standalone release archives currently require their recorded SDK version to exactly match the
-current SDK when read.
+A standalone release archive records the SDK it was built with; the reader accepts it under the
+loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
+from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
+
+What each SDK and core module version adds, so a mod can require it in `sdk` and `requires`, is in
+[CHANGELOG.md](../CHANGELOG.md).
 
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
@@ -245,7 +249,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts) |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;

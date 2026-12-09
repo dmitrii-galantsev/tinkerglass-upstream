@@ -42,7 +42,10 @@ static int fake_state = IDLE, fake_result, fake_fields = 1;
 static const char *setting = "DJI 30 fps";
 static void *fake_get(void) { return &fake_state; }
 static int get_state(void *p) { return *(int *)p; }
-static int fake_start(void *p) { if (!fake_result) *(int *)p = RECORDING; return fake_result; }
+static int conv_peer = -1, held_first = -1;
+/* Was the converter told to stop before DJI's recorder was asked to start? */
+static int held(void) { char c = 0; return conv_peer >= 0 && recv(conv_peer, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 1 && c == 'S'; }
+static int fake_start(void *p) { if (held_first < 0) held_first = held(); if (!fake_result) *(int *)p = RECORDING; return fake_result; }
 static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
 static int get_fields(const char *mod, const char *key, char *buf, int n) {
     if (!mod && !strcmp(key, "recording")) return snprintf(buf, n, "%s", setting);
@@ -56,12 +59,23 @@ static void press_test(void) {
     snprintf(test_request, sizeof test_request, "%s/record", dir);
     H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
     R.get = fake_get; R.state = get_state; R.start = fake_start; R.stop = fake_stop;
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0, "a socket pair");
+    g_conv_fd = sv[0]; conv_peer = sv[1];
+    CHECK(record_quiet(), "nothing records: quiet");
+    R.get = NULL;
+    CHECK(!record_quiet(), "without DJI's recorder in sight: never quiet");
+    R.get = fake_get;
     fake_result = -1;
     record_press(BY_QUICK_BAR, 0); record_step(1);
+    CHECK(held_first == 1, "the converter is told to stop before DJI's recorder starts");
     CHECK(access(test_request, F_OK) < 0, "a refused DJI start does not request fields");
+    char drain[16];
+    while (recv(conv_peer, drain, sizeof drain, MSG_DONTWAIT) > 0) {}
     fake_result = 0;
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && !access(test_request, F_OK), "successful press requests both recordings");
+    CHECK(!record_quiet(), "DJI records: not quiet");
     fake_result = -1;
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && !access(test_request, F_OK), "a refused DJI stop keeps the request");
@@ -74,34 +88,36 @@ static void press_test(void) {
     record_step(0);
     setting = "H.264 full rate"; record_step(1);
     record_press(BY_QUICK_BAR, 0); record_step(1);
-    char request[16];
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "avc=1\n"), "H.264 suppresses the DJI DVR");
+    char request[48], expect[48];
+    snprintf(expect, sizeof expect, "avc=1 %lld\n", atomic_load(&since_ms) * 1000);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strcmp(request, expect), "H.264 suppresses the DJI DVR and names the press");
     CHECK(!record_runs() && record_requested() && record_own_seconds() < 0, "no REC and no time until the writer has a field");
+    CHECK(!record_quiet() && held(), "our own take: not quiet, and the press stopped the converter");
+    while (recv(conv_peer, drain, sizeof drain, MSG_DONTWAIT) > 0) {}
     int writer = open(test_request, O_RDWR);
     CHECK(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB) == 0 && pwrite(writer, "2", 1, 4) == 1, "writer confirms start");
-    record_step(1); CHECK(record_runs() && record_own_seconds() == 0, "confirmed recording, its time from now");
-    usleep(1100000); record_step(1);
-    CHECK(record_own_seconds() == 1, "the time counts from the writer's first field, not from each step");
+    usleep(1100000);
+    record_step(1); CHECK(record_runs() && record_own_seconds() == 1, "the time counts from the press, not from the writer's answer");
+    long long wait, press = atomic_load(&since_ms);
+    CHECK(record_tick(press + 2300, &wait) == 2 && wait == 700, "the next second comes on the press's second boundary");
+    CHECK(record_tick(press - 5, &wait) == -1, "no time before the press");
     setting = "DJI 30 fps"; record_step(1);
     record_press(BY_RC, 0); record_step(1);
     CHECK(!record_runs() && !record_requested(), "a stop takes REC and the shortcut's red away at once");
     record_press(BY_RC, 0);
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 7 && request[6] == '!', "no DJI DVR while the encoder drains");
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == (int)strlen(expect) + 1 && request[strlen(expect)] == '!', "no DJI DVR while the take drains");
+    CHECK(!record_quiet(), "a draining take: not quiet");
     fake_analog = 0;
     CHECK(record_press(BY_RC, 0) == 1, "drain still owns Record when the picture goes digital");
     fake_analog = 1;
     close(writer); record_step(1); CHECK(!record_runs() && record_own_seconds() < 0, "end clears REC and its time");
+    CHECK(record_quiet(), "after the take: quiet again");
     setting = "Raw full rate"; record_step(1); record_press(BY_RC, 0); record_step(1);
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "raw=1\n"), "raw suppresses the DJI DVR");
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strncmp(request, "raw=1 ", 6), "raw suppresses the DJI DVR");
     writer = open(test_request, O_RDWR);
     CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses full card");
     close(writer); record_step(1); record_step(1);
     CHECK(!record_runs() && access(test_request, F_OK) < 0, "refusal cancels request and REC");
-    setting = "H.264 interlaced"; record_step(1); record_press(BY_RC, 0); record_step(1);
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "avw=1\n"), "interlaced H.264 asks for woven frames");
-    writer = open(test_request, O_RDWR);
-    CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses");
-    close(writer); record_step(1); record_step(1);
     setting = "DJI 30 fps"; record_step(1);
     files_replace(test_request, "avc=2\n!", 7);
     writer = open(test_request, O_RDWR);
@@ -116,11 +132,104 @@ static void press_test(void) {
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING, "an unwritable request does not cancel DJI");
     record_step(0);
+    g_conv_fd = -1;
+    close(sv[0]); close(sv[1]);
     H = NULL;
 }
 
 static int logged;
 static void count_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; logged++; }
+
+static void convert_test(void) {
+    CHECK(test_convert(0, 1, 0, 10000, 8000, 0) == C_START, "quiet for 2 s with work: start");
+    CHECK(test_convert(0, 1, 0, 10000, 8001, 0) == C_NOTHING, "quiet for less than 2 s: wait");
+    CHECK(test_convert(0, 1, 1, 10000, 0, 0) == C_NOTHING, "a recording, an armed aircraft or no card: no start");
+    CHECK(test_convert(0, 0, 0, 10000, 0, 0) == C_NOTHING, "nothing to convert: no start");
+    CHECK(test_convert(0, 1, 0, 10000, 0, 10001) == C_NOTHING && test_convert(0, 1, 0, 10001, 0, 10001) == C_START, "after a failure: its retry time");
+    CHECK(test_convert(1, 1, 1, 10000, 0, 0) == C_STOP && test_convert(1, 1, 0, 10000, 0, 0) == C_NOTHING, "running: stopped when blocked");
+    CHECK(test_convert_held(0) == C_START && test_convert_held(1) == C_NOTHING, "held: no start");
+
+    /* runs that end abnormally, three in a row, hold the converter until the next take */
+    H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
+    CV.abnormal = 0;
+    test_convert_gone(4, KILLED_NOT); test_convert_gone(-1, KILLED_SILENT);
+    CHECK(CV.abnormal == 2 && CV.view.state == CV_FAILED, "two abnormal runs");
+    test_convert_gone(3, KILLED_STOP);
+    CHECK(CV.abnormal == 0 && CV.view.state == CV_WAIT, "a kill asked for by a stop counts as stopped");
+    for (int i = 0; i < 3; i++) test_convert_gone(4, KILLED_NOT);
+    CHECK(CV.abnormal == 3, "three in a row");
+    CHECK(test_convert_silent(77, 1000, 1000 + TG_LIMIT_ANALOG_CONVERT_SILENT_S * 1000LL + 1), "silent too long: killed");
+    CHECK(!test_convert_silent(77, 1000, 1000 + TG_LIMIT_ANALOG_CONVERT_SILENT_S * 1000LL), "not yet");
+    CHECK(test_convert_paced(0) && test_convert_paced(1), "paced with analog off too, until the bench says otherwise");
+    CV.abnormal = 0;
+    CHECK(test_convert_full(0, 0) == 0 && test_convert_full(1ull << 30, (1ull << 30) + (1 << 20)) && !test_convert_full(1ull << 30, (1ull << 30) + (64 << 20)),
+          "card full: held until its free space changes");
+    CV.full_free = 0;
+    CV.abnormal = 0; CV.pid = 0;
+    CV.given_up = 2;
+    test_convert_gone(0, KILLED_NOT);
+    CHECK(CV.view.state == CV_FAILED && CV.view.failed == 2, "takes given up stay on Home after a clean run");
+    CV.given_up = 0;
+    /* the converter ended with our byte unread: the reset first, then its lines */
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0, "a pair");
+    send(pair[0], "P", 1, 0);
+    send(pair[1], "x 0\n", 4, 0);
+    close(pair[1]);
+    CV.code = 4; CV.maybe = 1;
+    test_convert_read(pair[0]);
+    CHECK(CV.code == 0 && !CV.maybe && g_conv_fd < 0, "its exit line is read after the reset");
+    char home2[TG_HOME_STATUS_MAX];
+    conv_view_t neutral = { .state = CV_WAIT, .percent = 5 };
+    test_home_conv(home2, sizeof home2, "", &neutral);
+    CHECK(strstr(home2, "detail=Waiting\n"), "nothing blocks: no reason given");
+
+    CV.view = (conv_view_t){ 0 };
+    test_convert_line("h 4242\n"); test_convert_line("p TAKE-0003 3 0 1000\n");
+    CHECK(CV.pid == 4242 && CV.view.state == CV_RUN && CV.view.take == 1 && CV.view.takes == 3, "progress: the first of three");
+    test_convert_line("p TAKE-0004 2 420 1000\n");
+    char home[TG_HOME_STATUS_MAX];
+    test_home_conv(home, sizeof home, "", &CV.view);
+    CHECK(strstr(home, "detail=Converting 2 of 3  \xc2\xb7  42%\nshort=Conv 42%\ntag=42%\n"), "Home while converting");
+    CHECK(strstr(home, "pill=film blue 42\n"), "the film pill while converting");
+    test_convert_line("p TAKE-0004 2 410 1000\n");
+    CHECK(CV.view.percent == 42, "the percent never goes back");
+    test_home_conv(home, sizeof home, "state=viewing\nvideo=1\nrecording_s=4\n", &CV.view);
+    CHECK(strstr(home, "detail=Recording 4 s\n") && !strstr(home, "tag="), "a recording's line wins");
+    conv_view_t v = { .state = CV_WAIT, .percent = 42, .why = "recording" };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=Waiting: recording\n") && strstr(home, "tag=42%\n") && strstr(home, "pill=film amber 42\n"), "waiting");
+    v = (conv_view_t){ .state = CV_FAILED, .failed = 1 };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=1 take not converted, raw kept\n") && strstr(home, "pill=film red -\n"), "a failed take");
+    v = (conv_view_t){ .state = CV_FULL };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=Card full: raw kept\n"), "card full");
+
+    /* Progress alone rewrites Home's file at most every 2 s; a change of state at once */
+    char dir[] = "/tmp/tg-home-XXXXXX", text[TG_HOME_STATUS_MAX];
+    CHECK(mkdtemp(dir) != NULL, "a directory");
+    snprintf(g_home, sizeof g_home, "%s/status", dir);
+    snprintf(g_lock, sizeof g_lock, "%s/none.lock", dir);
+    snprintf(g_conf, sizeof g_conf, "%s/none.conf", dir);
+    snprintf(g_status, sizeof g_status, "%s/none.status", dir);
+    CV.view = (conv_view_t){ .state = CV_RUN, .take = 1, .takes = 1, .percent = 10 };
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=10%"), "first write");
+    CV.view.percent = 11;
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=10%"), "progress alone within 2 s: no write");
+    CV.view.state = CV_WAIT;
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "Waiting"), "a change of state: at once");
+    CV.view.percent = 12;
+    usleep(2100000);
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=12%"), "progress after 2 s: written");
+    unlink(g_home); rmdir(dir);
+    g_home[0] = 0;
+    CV.view = (conv_view_t){ 0 };
+}
 
 int main(void)
 {
@@ -290,6 +399,7 @@ int main(void)
     CHECK(record_wanted(BY_QUICK_BAR, 1, 0) == -1, "a long press (photo or video) does nothing");
     CHECK(record_wanted(BY_MOTOR_UP, 0, 0) == -1 && record_wanted(BY_MOTOR_OFF, 0, 1) == -1, "no aircraft's motors");
     press_test();
+    convert_test();
 
     /* ---- what the message box says ---- */
     char msg[STOCK_UI_MESSAGE];
@@ -297,6 +407,8 @@ int main(void)
     CHECK(!strcmp(msg, "No video signal on R6 (5843 MHz). Check the video transmitter or select another channel in More > Tinkerglass > Apps > Analog FPV"), "no signal: says where");
     test_no_signal("state=viewing\nvideo=1\nchannel=R6\nfreq_mhz=5843\n", msg, sizeof msg);
     CHECK(!msg[0], "a picture: says nothing");
+    test_no_signal("state=viewing\nvideo=1\nrecording_s=3\n", msg, sizeof msg);
+    CHECK(!msg[0], "a take with a picture: says nothing");
     test_no_signal("state=paused\nvideo=0\n", msg, sizeof msg);
     CHECK(!msg[0], "the list is open: says nothing");
     test_no_signal("state=starting\n", msg, sizeof msg);
@@ -306,7 +418,7 @@ int main(void)
     char home[TG_HOME_STATUS_MAX];
     const char *tuned = "mode=1\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n";
     CHECK(test_home(home, sizeof home, "", "", 0, 0, 0, 0) > 0 &&
-          !strcmp(home, "pid=7\ntone=grey\nvalue=Off\ndetail=No channel yet\nshort=Off\npill=picture grey -\n"), "off, nothing remembered");
+          !strcmp(home, "pid=7\ntone=grey\nvalue=Off\ndetail=No channel yet\nshort=Off\npill=picture grey -\npill=- grey -\n"), "off, nothing remembered");
     test_home(home, sizeof home, "mode=0\nlocked=1\nband=R\nchannel=4\nfreq_mhz=5806\n", "", 0, 0, 0, 0);
     CHECK(strstr(home, "tone=grey\nvalue=Off\ndetail=R5  \xc2\xb7  5806 MHz\n"), "off: the remembered channel");
     test_home(home, sizeof home, tuned, "", 0, 0, 1, 0);
@@ -327,6 +439,8 @@ int main(void)
     CHECK(strstr(home, "tone=amber\nvalue=R5  \xc2\xb7  5806 MHz\ndetail=No video\n"), "no video");
     test_home(home, sizeof home, tuned, "state=viewing\nvideo=0\nrecording_s=12\n", 1, 0, 0, 0);
     CHECK(strstr(home, "detail=Recording 12 s  ·  No video\n"), "recording duration without hiding signal loss");
+    test_home(home, sizeof home, tuned, "state=viewing\nvideo=1\nrecording_s=4\n", 1, 0, 0, 0);
+    CHECK(strstr(home, "detail=Recording 4 s\n"), "Home counts a take");
     test_home(home, sizeof home, tuned, "state=digital\nlink=0\n", 1, 0, 0, 0);
     CHECK(strstr(home, "value=Stopping\xe2\x80\xa6\n"), "the service on its way out");
     test_home(home, sizeof home, tuned, "", 0, 0, 0, 1);

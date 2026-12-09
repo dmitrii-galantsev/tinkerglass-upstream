@@ -291,6 +291,7 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 #define C_CARD_EDGE  0xff1e3f3du
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
+    ui_state_message(ui, title, text);
     if (ui->popup) {
         memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
         tg_ui_rect(ui, POP_X, POP_Y, POP_W, POP_H, 40, C_CARD);
@@ -783,6 +784,7 @@ static void pane_text(const tg_ui_screen *s) {
 
 void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     pb c = cbox(ui);
+    ui_state_pane(ui, s);
 #ifdef TG_HOST
     pane_text(s);
 #endif
@@ -948,13 +950,16 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
                                : fill ? (danger ? 0xffffffffu : C_ACCENT_INK) : C_ACCENT;
             tg_ui_text(ui, TG_FONT_STRONG, bxx[i] + (bw - lw) / 2, by + (bh - 48) / 2 + 2, labels[i], ink);
         }
+        ui_state_dialog(ui, title, text, ok, alt, danger, focus);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_LEFT) focus = 0;
         if (k == TG_UI_RIGHT) focus = 1;
-        if (k == TG_UI_OK) { free(base); return focus == 0 ? 1 : 0; }
-        if (k == TG_UI_BACK) { free(base); return 0; }
-        if (k == TG_UI_EXIT) { free(base); return -1; }
+        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_EXIT) {
+            free(base);
+            ui_state_modal_end(ui);
+            return k == TG_UI_EXIT ? -1 : k == TG_UI_OK && focus == 0;
+        }
     }
 }
 
@@ -1046,12 +1051,16 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
                               first + vis < n ? first + vis : n, n);
         else snprintf(hint, sizeof hint, "OK  close");
         tg_ui_text(ui, TG_FONT_SMALL, x + pad, hint_y, hint, C_MUTED);
+        ui_state_detail(ui, title, text, first, n);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_UP && first > 0) first--;
         if (k == TG_UI_DOWN && first + vis < n) first++;
-        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT) { free(base); return 0; }
-        if (k == TG_UI_EXIT) { free(base); return -1; }
+        if (k == TG_UI_OK || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
+            free(base);
+            ui_state_modal_end(ui);
+            return k == TG_UI_EXIT ? -1 : 0;
+        }
     }
 }
 
@@ -1096,12 +1105,15 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
         }
         int hw = tg_ui_text_width(ui, TG_FONT_SMALL, "UP/DOWN  choose   ·   OK  pick   ·   Back");
         tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, y + h - 42, "UP/DOWN  choose   ·   OK  pick   ·   Back", C_MUTED);
+        ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
         if (k == TG_UI_UP && sel > 0) sel--;
         else if (k == TG_UI_DOWN && sel + 1 < n) sel++;
-        else if (k == TG_UI_OK || k == TG_UI_RIGHT) { free(base); return sel; }
-        else if (k == TG_UI_BACK || k == TG_UI_LEFT) { free(base); return -1; }
-        else if (k == TG_UI_EXIT) { free(base); return -2; }
+        else if (k == TG_UI_OK || k == TG_UI_RIGHT || k == TG_UI_BACK || k == TG_UI_LEFT || k == TG_UI_EXIT) {
+            free(base);
+            ui_state_modal_end(ui);
+            return k == TG_UI_EXIT ? -2 : k == TG_UI_OK || k == TG_UI_RIGHT ? sel : -1;
+        }
     }
 }

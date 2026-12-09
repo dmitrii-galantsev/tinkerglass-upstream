@@ -221,6 +221,7 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
+  if (a.flags.has("quick") && target !== "ram") throw new Error("--quick is for tg dev push: a real install always waits for the health check");
   const bundle = await loadBundle(a, out);
   const dev = await connectDevice(serial(a));
   const fw = deviceFirmware(dev);
@@ -239,13 +240,14 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
     replaceNatartos: a.flags.has("replace-natartos"),
+    untilRunning: target === "ram" && a.flags.has("quick"),
     usbSwitch: target === "vendor"
       ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
   out(res.ok
-    ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and healthy`
+    ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and ${res.unchecked ? "running; health check still to come (./tg status)" : "healthy"}`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
-  { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
+  { ok: res.ok, unchecked: !!res.unchecked, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
   if (res.ok && !a.json) await framesNote(live, out);
   return res.ok ? 0 : 1;
 }
@@ -257,8 +259,8 @@ register("install", {
 });
 
 register(`${DEV}push`, {
-  summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the RAM try now, as a restart would",
-  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] | tg dev push --undo",
+  summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --quick: done when the mods run, without waiting for tgd's health check; --undo: end the RAM try now, as a restart would",
+  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] [--quick] | tg dev push --undo",
   run: async (a, out) => {
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));

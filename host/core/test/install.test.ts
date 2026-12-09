@@ -7,16 +7,23 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { firmwareInfo } from "../src/contract.ts";
-import { status, tgdOk } from "../src/tgd.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
+import { isHealthy, status, tgdOk } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
-import { isRunning, kv, sessionView } from "../src/session.ts";
+import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
 
-const { after, before, test } = linuxC;
+const { after, before } = linuxC;
+// Each test has goggles of its own and mostly waits on tgd's timers: run them side by side.
+const cases: [string, () => Promise<void>][] = [];
+let sealed = false;
+const test = (name: string, fn: () => Promise<void>) => {
+  if (sealed) throw new Error(`install test "${name}" comes after the suite that runs them: move it above it`);
+  cases.push([name, fn]);
+};
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = tmpDir("install-");
@@ -27,6 +34,8 @@ after(() => {
   for (const r of roots) spawnSync(TGD, ["stop"], { env: fakeEnv(r) });
   rmSync(TMP, { recursive: true, force: true });
 });
+
+watchTiming.pollMs = 100;
 
 const fw = firmwareInfo("01.00.1600");
 const quiet = () => {};
@@ -39,7 +48,7 @@ async function bundle(version: string) {
   };
   const txt = (s: string) => new TextEncoder().encode(s);
   const meta: BundleMeta = {
-    schema: 2, name: "tinkerglass", version, sdk: "1.0.0",
+    schema: 2, name: "tinkerglass", version, sdk: device.sdk,
     runtime: {
       files: [
         await entry("bin/tgd", new Uint8Array(readFileSync(TGD)), "exec", "0755"),   // the host build runs "on the device"
@@ -426,6 +435,18 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
 });
 
+test("a quick RAM try is done when the mods run; tgd's check still follows; a real install cannot skip it", async () => {
+  const dev = await goggles();
+  const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "ram", log: quiet, untilRunning: true });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.unchecked, true);
+  assert.ok(isRunning(res.status) && !isHealthy(res.status), "returned before tgd's check");
+  for (let i = 0; i < 50 && !isHealthy(await status(dev)); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(isHealthy(await status(dev)), "the session became healthy on its own");
+  await assert.rejects(install(dev, await bundle("0.2.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet, untilRunning: true }),
+    /only a RAM try/);
+});
+
 test("RAM try over an installed version does not remount vendor or change boot start", async () => {
   const dev = await goggles();
   const first = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
@@ -552,3 +573,8 @@ test("a reconnect that did not finish leaves the SELinux mode unknown: refused a
   await assert.rejects(startSession(dev, { log: quiet }), /the SELinux mode is not known/);
   assert.deepEqual(dev.runconModes, [], "no runcon");
 });
+
+linuxC.describe("install", { concurrency: 8 }, () => {
+  for (const [name, fn] of cases) linuxC.test(name, fn);
+});
+sealed = true;

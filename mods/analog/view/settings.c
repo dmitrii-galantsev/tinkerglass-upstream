@@ -12,6 +12,7 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->combined = 0;
     s->click_filter = 1;
     s->temporal = 1;
+    s->recording = SETTINGS_REC_H264;
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[128];
@@ -24,6 +25,10 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "antennas")) s->combined = !strcmp(v, "2 combined");
         if (!strcmp(line, "click_filter")) s->click_filter = on(v, 1);
         if (!strcmp(line, "temporal_filter")) s->temporal = on(v, 1);
+        static const char *const recordings[] = { [SETTINGS_REC_DJI] = "DJI 30 fps", [SETTINGS_REC_H264] = "H.264 full rate",
+                                                  [SETTINGS_REC_RAW] = "Raw full rate" };
+        for (int r = 0; !strcmp(line, "recording") && r < (int)(sizeof recordings / sizeof *recordings); r++)
+            if (!strcmp(v, recordings[r])) s->recording = r;
     }
     fclose(f);
 }

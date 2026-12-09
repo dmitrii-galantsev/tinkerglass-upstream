@@ -47,10 +47,12 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ./tg adb                     # root ADB over USB (DUML); every ADB connection makes SELinux permissive
 ./tg status | ./tg doctor (tools + goggles) | ./tg dev snap [--scale=2]
 ./tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
-./tg dev key DOWN OK --snap=ui.png   # press buttons, then screenshot (look at it to see the UI)
+./tg ui go "Settings/Button sounds" && ./tg ui set Volume 30   # drive our console by meaning (docs/dev.md)
+./tg ui state | ./tg ui expect "row:Volume=30" | ./tg ui run steps.txt
+./tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 ./tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 ./tg dev shell <cmd>                 # stderr and exit code shown
-./tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
+./tg dev push [mod...] [--pr=<n>] [--quick] # RAM install of the working tree or a PR bundle (reboot undoes it); --quick: done when the mods run
 ./tg start [--full] | ./tg stop | ./tg config <mod> key=value | ./tg boot on|off|never | ./tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # permissive
@@ -60,11 +62,14 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 
 1. Edit `mods/<id>/…` (or copy `mods/template`).
 2. `./tg dev build --only=<id>`: compile errors, ELF dependency check, size budget.
-3. `./tg dev push <id>`: RAM install with the same code path as a real install. It waits for
-   the health check and reports a suspect if the start fails.
+3. `./tg dev push <id> --quick`: RAM install with the same code path as a real install; returns
+   once the mods run. `./tg status` shows tgd's health check after; without `--quick` it waits for
+   the check and reports a suspect if the start fails.
 4. `./tg logs --mod=<id>`, `./tg status --json`, `./tg dev snap`.
-5. UI changes: `./tg dev key … --snap=ui.png` and look at the picture; repeat. Don't press OK inside
-   DJI's own settings pages unless that is the task (it changes real settings).
+5. UI changes: drive our console with `./tg ui go/set/expect` (or a `./tg ui run` script): every
+   key is acknowledged by the goggles and every step checked against the state they report; add
+   `--snap=ui.png` only to judge the look. `./tg dev key` is for DJI's own UI; don't press OK
+   inside DJI's settings pages unless that is the task (it changes real settings).
 
 ## Traps
 
