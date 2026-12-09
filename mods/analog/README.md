@@ -45,7 +45,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
-| `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` writes an MP4 with a picture per field (raw fields when the encoder cannot start), `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
+| `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` records the fields and turns them into an MP4 with a picture per field afterwards, `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
@@ -72,21 +72,17 @@ file names it there.
 
 With `Raw full rate` there is no MOV: the writer creates `TAKE-nnnn.TG.FLD` and `TAKE-nnnn.TG.TXT` in
 `TINKERGLASS/ANALOG` on the card (it makes the two folders), numbered after the largest `TAKE-nnnn.*` there.
-`H.264 full rate` writes `TAKE-nnnn.MP4` and `TAKE-nnnn.TG.TXT` there: the hardware
-AVC encoder gets a 640×480 NTSC or 640×576 PAL picture per field (lines interpolated, as `tg analog-export` scales
-both fields alike), with no goggles UI. Playback is
-4:3; a missing field lengthens the preceding picture. A setting change does not switch recorders in the middle of a
-take. When the encoder cannot start, the take records raw fields instead (`TAKE-nnnn.TG.FLD`): DJI's message box and
-Home say so. Our takes stay out of `DCIM` and have no DCF-shaped name (four characters and four digits): DJI's
+`H.264 full rate` records the same raw fields and marks the take `convert=1` in its text file; the MP4
+(`TAKE-nnnn.MP4`) is made from them after the take. A setting change does not switch recorders in the middle of a
+take. Our takes stay out of `DCIM` and have no DCF-shaped name (four characters and four digits): DJI's
 scanner counted our `TGA_nnnn` files in `DCIM/100MEDIA` and set its next clip number to 1. DJI's Album does not list
 our takes.
 
-While H.264 or raw is the selected recording, the picture keeps the last half second of fields and, for H.264, a
-process with the encoder already open waits for the press: a take begins with the first field after the press, and
-the sidecar's `start=` is the press. The REC sign counts from the press too, pushed on each second to DJI's UI as its
-recorder would (DJI's own counter only runs with its recorder); Home shows the same seconds. On the bench (NTSC,
-live cast) H.264 kept every field: about 75 MB/min and 40% of a core. The MP4 goes to the card from a thread of its
-own, so a slow sync does not hold the encoder.
+While H.264 or raw is the selected recording, the picture keeps the last half second of fields: a take begins with
+the first field after the press, and the sidecar's `start=` is the press. The REC sign counts from the press too,
+pushed on each second to DJI's UI as its recorder would (DJI's own counter only runs with its recorder); Home shows
+the same seconds. Live H.264 encoding during the take was removed: under a live cast it lost 0 to 16 fields per take,
+raw lost none.
 
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
 its payload has been synced. An interrupted take can play through the last committed fragment; before the first

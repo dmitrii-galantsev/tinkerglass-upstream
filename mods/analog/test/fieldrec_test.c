@@ -40,10 +40,6 @@ int __wrap_fstatvfs(int fd, struct statvfs *v) {
 
 extern ssize_t __real_write(int, const void *, size_t);
 ssize_t __wrap_write(int fd, const void *p, size_t n) {
-    static int fragments, cut;
-    if (cut) { __real_write(fd, p, n / 2); _exit(90); }
-    if (getenv("TG_FAKE_ENC_TORN") && n > 8 && (!memcmp((const char *)p + 4, "free", 4) ||
-        !memcmp((const char *)p + 4, "moof", 4)) && ++fragments == 3) cut = 1;
     if (short_write == 1 && n > 200000) { short_write = 2; return __real_write(fd, p, 100); }
     if (short_write == 2) { short_write = 0; errno = EIO; return -1; }
     return __real_write(fd, p, n);
@@ -534,9 +530,8 @@ static void scenario_restart(void) {
     CHECK(wait_ms(stopped, 3000) == 0, "still recording");
 }
 
-static void own_take(int avc, int broken) {
+static void own_take(int avc) {
     char ctl[500], path[500], names[2][64];
-    const int mp4 = avc && !getenv("TG_FAKE_ENC_FAIL");
     mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
     mov("DJI_99999.MOV", 64, 20);
     mov("TGA_0006.TG.TXT", 8, 30); mov("+TAKE-0006.TG.TXT", 8, 30); mov("+take-0007.mp4", 8, 30); mov("+TAKE-00099.MP4", 8, 30);
@@ -559,26 +554,22 @@ static void own_take(int avc, int broken) {
         fieldrec_offer(&f, 1);
         usleep(6000);
     }
-    if (broken) CHECK(wait_ms(stopped, 2500) == 0, "encoder failure did not end the take");
-    if (!broken) {
-        CHECK(recording() && fieldrec_seconds() >= 0, "no active take timer");
-        CHECK(fieldrec_fallback() == (avc && !mp4), "fallback reported %d", fieldrec_fallback());
-        usleep(1000000);
-        CHECK(fieldrec_seconds() >= 1, "timer did not advance");
-    }
+    CHECK(recording() && fieldrec_seconds() >= 0, "no active take timer");
+    usleep(1000000);
+    CHECK(fieldrec_seconds() >= 1, "timer did not advance");
     fieldrec_stats_t stats;
     fieldrec_stats(&stats);
     size_t n = 0;
     char *s = slurp(ctl, &n);
-    CHECK(s && n == 6 && s[4] == (broken ? '0' : '2'), "request feedback: %s", s ? s : "missing");
+    CHECK(s && n == 6 && s[4] == '2', "request feedback: %s", s ? s : "missing");
     free(s);
     int owner = open(ctl, O_RDWR);
     CHECK(owner >= 0 && pwrite(owner, "!", 1, 6) == 1, "stop request");
-    CHECK(wait_ms(stopped, 1000) == 0, "stop without unlinking the draining encoder's lock");
+    CHECK(wait_ms(stopped, 1000) == 0, "stop without unlinking the request");
     close(owner);
     fieldrec_close(); unlink(ctl);
     CHECK(fieldrec_seconds() < 0, "timer after stop");
-    CHECK(stats.dropped == 0 && (broken || stats.written == 65), "written %u, dropped %u", stats.written, stats.dropped);
+    CHECK(stats.dropped == 0 && stats.written == 65, "written %u, dropped %u", stats.written, stats.dropped);
     CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
     char all[16][64];
     CHECK(listing("", all, 16) == 5, "%d files in DJI's folder", listing("", all, 16));
@@ -587,28 +578,20 @@ static void own_take(int avc, int broken) {
         CHECK(!strncmp(all[i], "TGA_", 4) || strspn(all[i] + 4, "0123456789") != 4 || all[i][8] != '.', "DCF-shaped own name %s", all[i]);
     path_of(path, sizeof path, "DJI_1761.TG.TXT");
     CHECK(access(path, F_OK) < 0, "an own take took a number of DJI's");
-    own_of(path, sizeof path, mp4 ? "TAKE-0008.MP4" : "TAKE-0008.TG.FLD");
+    own_of(path, sizeof path, "TAKE-0008.TG.FLD");
     struct stat st;
-    CHECK(stat(path, &st) == 0 && (mp4 ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
+    CHECK(stat(path, &st) == 0 && st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t))), "own file missing or incomplete");
+    own_of(path, sizeof path, "TAKE-0008.MP4");
+    CHECK(access(path, F_OK) < 0, "an MP4 at the take");
     own_of(path, sizeof path, "TAKE-0008.TG.TXT");
     s = slurp(path, &n);
-    own_of(path, sizeof path, "TAKE-0008.MP4");
-    CHECK(mp4 || access(path, F_OK) < 0, "an MP4 the encoder never wrote is left");
-    own_of(path, sizeof path, "TAKE-0008.TG.TXT");
-    CHECK(s && strstr(s, mp4 ? "video=TAKE-0008.MP4\n" : "fields=TAKE-0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    CHECK(s && strstr(s, "fields=TAKE-0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    CHECK(s && !strstr(s, "convert=1\n") == !avc, "H.264 asks for a conversion, raw does not: %s", s ? s : "");
     free(s);
-    if (broken) {
-        put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
-        CHECK(wait_ms(recording, 750) == 0, "raw take after child failure");
-        fieldrec_offer(&f, 1); fieldrec_close();
-    }
 }
 
-static void scenario_raw(void) { own_take(0, 0); }
-static void scenario_avc(void) { own_take(1, 0); }
-static void scenario_fallback(void) { setenv("TG_FAKE_ENC_FAIL", "1", 1); own_take(1, 0); }
-static void scenario_crash(void) { setenv("TG_FAKE_ENC_CRASH", "45", 1); own_take(1, 1); }
-static void scenario_torn(void) { setenv("TG_FAKE_ENC_TORN", "1", 1); own_take(1, 1); }
+static void scenario_raw(void) { own_take(0); }
+static void scenario_avc(void) { own_take(1); }
 
 static uint64_t micros_wall(void) {
     struct timespec t;
@@ -624,9 +607,6 @@ static uint64_t mono_us(void) {
 
 static void live_field(field_t *f, int i) { field_fill(f, i, 240); f->t_us = mono_us(); fieldrec_offer(f, 1); usleep(16683); }
 
-static int standby_pid(void) { fieldrec_stats_t s; fieldrec_stats(&s); return s.standby; }
-static int standby_up(void) { return standby_pid() != 0; }
-
 /* Our own recording selected: the press, not the writer's next look at the request, is where the take begins.
  * Three fields before the press stay out; five after it, before the writer sees the request, are in. */
 static void preroll_take(int avc) {
@@ -635,8 +615,6 @@ static void preroll_take(int avc) {
     fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     fieldrec_arm(avc ? FIELDREC_AVC : FIELDREC_RAW);
     usleep(100000);
-    if (avc) CHECK(wait_ms(standby_up, 2000) == 0, "no encoder waiting before the press");
-    const int waiting = standby_pid();
     field_t f;
     int i = 0;
     for (; i < 3; i++) live_field(&f, i);
@@ -652,13 +630,7 @@ static void preroll_take(int avc) {
     CHECK(st.written == 25 && st.dropped == 0, "from the press: written %u, dropped %u", st.written, st.dropped);
     unlink(ctl);
     CHECK(wait_ms(stopped, 3000) == 0, "the take did not end");
-    if (avc) {
-        CHECK(wait_ms(standby_up, 2000) == 0 && standby_pid() != waiting, "no new encoder waiting after the take");
-        own_of(path, sizeof path, "TAKE-0001.MP4");
-        struct stat sb;
-        CHECK(stat(path, &sb) == 0 && sb.st_size > 512, "no MP4");
-    }
-    if (!avc) {
+    {
         own_of(path, sizeof path, "TAKE-0001.TG.FLD");
         size_t n = 0;
         char *b = slurp(path, &n);
@@ -676,45 +648,16 @@ static void preroll_take(int avc) {
     gmtime_r(&at, &tm);
     strftime(iso, sizeof iso, "start=%Y-%m-%dT%H:%M:%S", &tm);
     CHECK(side && strstr(side, iso), "the sidecar's start is not the press: %s", side ? side : "missing");
+    CHECK(side && !strstr(side, "convert=1\n") == !avc, "convert=1 only for H.264: %s", side ? side : "missing");
     free(side);
     fieldrec_arm(FIELDREC_OFF);
-    usleep(100000);
-    if (avc) CHECK(!standby_pid(), "the encoder still waits with H.264 no longer selected");
     fieldrec_close();
 }
 
 static void scenario_preroll(void) { preroll_take(0); }
-static void scenario_standby(void) { preroll_take(1); }
-
-/* Power lost mid-take, as near as a host gets: the test kills this process after "held" (fieldrec.test.ts) */
-static void scenario_hold(void) {
-    char ctl[500];
-    card_of(ctl, sizeof ctl, "record");
-    put(ctl, "avc=1\n");
-    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
-    CHECK(wait_ms(recording, 750) == 0, "start");
-    field_t f;
-    for (int i = 0; i < 100; i++) live_field(&f, i);
-    usleep(300000);
-    printf("held\n");
-    fflush(stdout);
-    for (;;) pause();
-}
-
-static void scenario_avc_backlog(void) {
-    char ctl[500]; card_of(ctl, sizeof ctl, "record");
-    fieldrec_test_stall(1);
-    put(ctl, "avc=1\n"); fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
-    CHECK(wait_ms(recording, 750) == 0, "start");
-    field_t f;
-    for (int i = 0; i < TG_LIMIT_ANALOG_REC_RING + 8; i++) { field_fill(&f, i, 240); fieldrec_offer(&f, 1); }
-    unlink(ctl); fieldrec_test_stall(0); fieldrec_close();
-    fieldrec_stats_t s; fieldrec_stats(&s);
-    CHECK(s.written == TG_LIMIT_ANALOG_REC_RING && s.dropped == 8, "did not drain a full ring on stop");
-}
+static void scenario_preroll_avc(void) { preroll_take(1); }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "encode")) return hwenc_main(argc, argv);
     if (argc != 3) {
         printf("usage: %s <scenario> <dir>\n", argv[0]);
         return 2;
@@ -733,7 +676,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"hold", scenario_hold}, {"standby", scenario_standby}, {"fallback", scenario_fallback}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;

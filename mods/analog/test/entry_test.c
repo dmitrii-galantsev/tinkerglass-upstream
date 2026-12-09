@@ -295,8 +295,8 @@ int main(void)
     CHECK(!strcmp(msg, "No video signal on R6 (5843 MHz). Check the video transmitter or select another channel in More > Tinkerglass > Apps > Analog FPV"), "no signal: says where");
     test_no_signal("state=viewing\nvideo=1\nchannel=R6\nfreq_mhz=5843\n", msg, sizeof msg);
     CHECK(!msg[0], "a picture: says nothing");
-    test_no_signal("state=viewing\nvideo=1\nrecording_s=3\nrecording_fallback=raw\n", msg, sizeof msg);
-    CHECK(!strcmp(msg, "The H.264 encoder did not start: recording raw fields"), "a take that fell back to raw says so");
+    test_no_signal("state=viewing\nvideo=1\nrecording_s=3\n", msg, sizeof msg);
+    CHECK(!msg[0], "a take with a picture: says nothing");
     test_no_signal("state=paused\nvideo=0\n", msg, sizeof msg);
     CHECK(!msg[0], "the list is open: says nothing");
     test_no_signal("state=starting\n", msg, sizeof msg);
@@ -327,8 +327,8 @@ int main(void)
     CHECK(strstr(home, "tone=amber\nvalue=R5  \xc2\xb7  5806 MHz\ndetail=No video\n"), "no video");
     test_home(home, sizeof home, tuned, "state=viewing\nvideo=0\nrecording_s=12\n", 1, 0, 0, 0);
     CHECK(strstr(home, "detail=Recording 12 s  ·  No video\n"), "recording duration without hiding signal loss");
-    test_home(home, sizeof home, tuned, "state=viewing\nvideo=1\nrecording_s=4\nrecording_fallback=raw\n", 1, 0, 0, 0);
-    CHECK(strstr(home, "detail=Recording 4 s  ·  Raw, no H.264\n"), "Home names a raw fallback");
+    test_home(home, sizeof home, tuned, "state=viewing\nvideo=1\nrecording_s=4\n", 1, 0, 0, 0);
+    CHECK(strstr(home, "detail=Recording 4 s\n"), "Home counts a take");
     test_home(home, sizeof home, tuned, "state=digital\nlink=0\n", 1, 0, 0, 0);
     CHECK(strstr(home, "value=Stopping\xe2\x80\xa6\n"), "the service on its way out");
     test_home(home, sizeof home, tuned, "", 0, 0, 0, 1);

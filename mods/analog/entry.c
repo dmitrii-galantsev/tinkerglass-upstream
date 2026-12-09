@@ -194,8 +194,7 @@ static int home_text(char *out, size_t n, long pid, const char *conf, const char
             snprintf(detail, sizeof detail, "No video");
         }
         int seconds = kv_int(status, "recording_s", -1);
-        const char *kind = kv_find(status, "recording_fallback") ? "  ·  Raw, no H.264" : "";
-        if (seconds >= 0) snprintf(detail, sizeof detail, "Recording %d s%s", seconds, tone == AMBER ? "  ·  No video" : kind);
+        if (seconds >= 0) snprintf(detail, sizeof detail, "Recording %d s%s", seconds, tone == AMBER ? "  ·  No video" : "");
     } else {
         tone = AMBER; value = "Stopping\xe2\x80\xa6"; shortv = "Stopping";
         snprintf(detail, sizeof detail, "Back to O4");
@@ -436,10 +435,6 @@ static void no_signal(const char *status, char *out, size_t n)
 {
     const char *ch = kv_find(status, "channel");
     out[0] = 0;
-    if (!strncmp(status, "state=viewing\n", 14) && kv_int(status, "video", 1) && kv_find(status, "recording_fallback")) {
-        snprintf(out, n, "The H.264 encoder did not start: recording raw fields");
-        return;
-    }
     if (strncmp(status, "state=viewing\n", 14) || kv_int(status, "video", 1)) return;
     snprintf(out, n, "No video signal on %.*s (%d MHz). Check the video transmitter or select another channel in More > Tinkerglass > Apps > Analog FPV",
              ch ? (int)strcspn(ch, "\n") : 0, ch ? ch : "", kv_int(status, "freq_mhz", 0));
