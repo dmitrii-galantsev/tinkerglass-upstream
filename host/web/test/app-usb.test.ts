@@ -14,7 +14,7 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
   const hook = registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL === appUrl.href) {
-        if (specifier === "$app/paths") return moduleUrl("export const asset = (p) => p;");
+        if (specifier === "$app/paths") return moduleUrl("export const asset = (p) => p, resolve = (p) => p;");
         if (specifier === "./site.ts") return moduleUrl('export const SOURCE = "official", BUNDLE_PATH = "", BUNDLE_SHA256 = null, PREVIEW_PR = undefined;');
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
@@ -31,7 +31,7 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
       if (url !== appUrl.href) return next(url, context);
       const plain = ts.transpileModule(readFileSync(appUrl, "utf8"), {
         compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
-      }).outputText;
+      }).outputText.replaceAll("import.meta.env", "({})");
       return { source: compileModule(plain, { generate: "client" }).js.code, format: "module", shortCircuit: true };
     },
   });
