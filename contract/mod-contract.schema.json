@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tinkerglass.org/contract/mod-contract.schema.json",
+  "title": "Tinkerglass mod contract.json",
+  "description": "A mod's own device paths, file names and limits: blocks of named values. The build generates gen/tg_<id>_contract.h from it, one TG_<BLOCK>_<KEY> define per value; TypeScript imports the JSON. Keys starting with $ are comments.",
+  "type": "object",
+  "patternProperties": {
+    "^\\$": true,
+    "^[a-z][a-z0-9_]{0,31}$": {
+      "type": "object",
+      "patternProperties": {
+        "^\\$": true,
+        "^[a-z0-9][a-z0-9_]{0,47}$": {
+          "anyOf": [
+            { "type": "string" },
+            { "type": "number" },
+            { "type": "array", "items": { "type": "string" } },
+            { "type": "array", "items": { "type": "number" } }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

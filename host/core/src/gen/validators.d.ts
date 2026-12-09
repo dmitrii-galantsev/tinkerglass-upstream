@@ -7,3 +7,4 @@ interface Validator {
 
 export const validateMod: Validator;
 export const validateRelease: Validator;
+export const validateModContract: Validator;

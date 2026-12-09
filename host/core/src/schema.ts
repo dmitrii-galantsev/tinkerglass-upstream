@@ -1,4 +1,4 @@
-import { validateMod, validateRelease } from "./gen/validators.js";
+import { validateMod, validateModContract, validateRelease } from "./gen/validators.js";
 import type { Manifest } from "./mod/manifest.ts";
 import type { ModReleaseMeta } from "./mod/release.ts";
 
@@ -19,4 +19,12 @@ export function validateModSchema(value: unknown, where = "mod.json"): asserts v
 /** Validate release metadata structure; readModRelease also checks semantics and archive contents. */
 export function validateReleaseSchema(value: unknown, where = "release.json"): asserts value is ModReleaseMeta {
   validate(validateRelease, value, where);
+}
+
+/** A mod's own contract (mods/<id>/contract.json): blocks of named values. */
+export type ModContract = Record<string, Record<string, string | number | string[] | number[]>>;
+
+/** Validate a mod's contract.json structure; the generator also checks names against the platform's. */
+export function validateModContractSchema(value: unknown, where = "contract.json"): asserts value is ModContract {
+  validate(validateModContract as Validator, value, where);
 }
