@@ -73,6 +73,10 @@ and creates `DJI_nnnn.TG.FLD` and `DJI_nnnn.TG.TXT`. With `H.264 full rate` the 
 per field, with no goggles UI. Playback is 4:3; a missing field lengthens the preceding picture. Home shows how
 long the writer has been recording. A setting change does not switch recorders in the middle of a take.
 
+On the NTSC bench with a live network cast, the hardware MP4 dropped fields and the goggles' own timer stayed at
+00:00 in both standalone modes. Raw kept every field. DJI can reuse a standalone take's number for its next MOV,
+so do not identify independent recordings by their number alone.
+
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
 its payload has been synced. An interrupted take can play through the last committed fragment; before the first
 fragment there is nothing to recover. Recovery assumes the card and its filesystem retain what they reported synced.

@@ -45,10 +45,12 @@ writer acknowledges the request after the first field and holds its lock until t
 cannot switch to the DVR during that drain. A fragmented MP4 publishes each batch of samples after syncing its data.
 
 **Validated on the host:** standalone naming and timing, isolation of a killed encoder, decoding the committed MP4
-prefix after encoder loss and a partial media write. **Validated on hardware in a separate encoder probe:** AVC of
-prerecorded NTSC fields on Goggles 3. **Not validated on hardware:** both standalone Record modes, the stock REC
-timer and SD indicators, DJI album and numbering, actual power loss, PAL, and full-rate encoding alongside a live
-network cast. DJI recording remains the default.
+prefix after encoder loss and a partial media write. **On Goggles 3, NTSC, 20 MHz, Wi-Fi joined, one network cast
+viewer (2026-12-09):** the H.264 mode made playable MP4s without a DJI MOV, but dropped 182 of 843 and 240 of 797
+fields. The largest holes came after field 32. Raw kept all 662 fields in its take. The on-screen timer stayed at
+00:00 for both standalone modes; it advanced for DJI. The SD indicator returned after recording stopped. DJI's
+next MOV reused our MP4's number rather than skipping it. DJI recording remains the default. Playback in the
+goggles' Album, actual power loss and PAL recording have not been validated.
 
 ## Recovery ladder
 
