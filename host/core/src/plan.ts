@@ -128,6 +128,7 @@ export function menuText(mods: BundleMod[]): string {
  *   bool  <id> <key> <default 1|0> <label>
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
+ *   open  <id> <menu entry id> <label>   after the fields: a first row on the Settings page that starts that app
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
  *   string <id> <key> <default> <label>   (not shown on the goggles: no keyboard there)
  * Readers skip
@@ -159,6 +160,8 @@ export function settingsText(mods: BundleMod[]): string {
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
     }
+    const at = (m.manifest.menu ?? []).findIndex((e) => e.in_settings !== undefined);
+    if (fields.length && at >= 0) lines.push(["open", id, `${id}.${at}`, clean(m.manifest.menu![at].in_settings!)].join("\t"));
   }
   return lines.join("\n") + "\n";
 }
