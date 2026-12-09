@@ -229,19 +229,28 @@ export async function build(
   const LD = ["-Wl,--gc-sections", "-Wl,-z,max-page-size=4096", "-Wl,--build-id=none", "-Wl,-z,relro,-z,now"];
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
+  const commands: { directory: string; file: string; arguments: string[] }[] = [];
 
   const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const extra =
-      kind === "lib"
-        ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`]
-        : ["-fPIE", "-pie"];
-    run(tc.cc, [
-      tc.target,
+    const compileFlags = [
       ...COMMON,
       ...(unit.cflags ?? []),
-      ...extra,
+      ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"]),
+    ];
+    const linkFlags = kind === "lib" ? ["-shared", `-Wl,-soname,${basename(relOut)}`] : ["-pie"];
+    for (const src of srcs) {
+      commands.push({
+        directory: root,
+        file: src,
+        arguments: [tc.cc, tc.target, ...compileFlags, "-c", src],
+      });
+    }
+    run(tc.cc, [
+      tc.target,
+      ...compileFlags,
+      ...linkFlags,
       ...LD,
       "-o",
       dst,
@@ -355,6 +364,7 @@ export async function build(
   const zipPath = join(out, `tinkerglass-${version}.zip`);
   writeFileSync(zipPath, zip);
   writeFileSync(join(out, "bundle.json"), JSON.stringify(meta, null, 2) + "\n");
+  writeFileSync(join(out, "compile_commands.json"), JSON.stringify(commands, null, 1) + "\n");
   rmSync(objs, { recursive: true, force: true });
   return {
     version,

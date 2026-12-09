@@ -41,6 +41,8 @@ jobs:
       - name: Check tracked files and lint rules
         env:
           QUALITY_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          # clang-tidy needs the NDK; the build job runs it (with a pinned wheel) instead
+          SKIP: clang-tidy
         run: |
           python3 -m venv "$RUNNER_TEMP/quality"
           "$RUNNER_TEMP/quality/bin/pip" install pre-commit==4.7.0
@@ -114,6 +116,13 @@ jobs:
         run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
+      # the same NDK clang headers, a pinned analyzer (the pre-commit hook needs the NDK, so the
+      # quality job skips it; this job has one)
+      - name: Check the device C with clang-tidy
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tidy"
+          "$RUNNER_TEMP/tidy/bin/pip" install clang-tidy==21.1.6
+          CLANG_TIDY="$RUNNER_TEMP/tidy/bin/clang-tidy" python3 host/dev/check-c-tidy.py --build-dir out
       - name: Build the release bundle
         run: ./tg dev build
       - name: Committed generated contract header is current

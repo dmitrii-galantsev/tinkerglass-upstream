@@ -253,6 +253,22 @@ not formatted. Editors that read the same configs format identically.
   multiline construct allows one, no prose rewrap. Svelte markup needs
   `prettier-plugin-svelte`, which is a dev dependency and named in the config. Generated code,
   the vendored library and `pnpm-lock.yaml` are excluded.
+- clang-tidy 21.1.6 checks the NDK translation units and their project headers using
+  `.clang-tidy`. The hook builds all mods, including experimental ones, into a temporary
+  directory: a previous `--only` build must not hide files or have its bundle overwritten.
+  A header change checks all translation units. To reuse the compiler flags from a full
+  `./tg dev build --experimental`, run `python3 host/dev/check-c-tidy.py --build-dir out`.
+  CI does this in the NDK build job; the quality job skips this hook only.
+  The exclusions in `.clang-tidy` leave naming, header ownership, recursion and struct padding
+  to review. The code interposes vendor names, passes same-typed protocol fields, uses `strcmp`
+  for inequality and converts between mapped addresses and pointers. The broad insecure-buffer
+  check recommends APIs bionic does not provide; the specific bounds and unsafe-copy checks
+  stay on. The broad CERT return and conversion checks also flag deliberate best-effort I/O and
+  parsing of optional fields. The project rules below check the operations that must succeed.
+- The NDK and the TypeScript host test drivers share `host/c-warnings.ts`; every listed
+  warning is an error. Format checking allows a nonliteral format for the logging wrappers.
+  The NDK additionally checks qualifier drops, conditional initialisation, unused macros,
+  casts of function results and implicit 64-to-32-bit conversions.
 - ShellCheck checks shell scripts; actionlint also checks the shell fragments in workflows.
 - ast-grep checks discarded results of selected file, config and network helpers, `system()`
   in C tests, and awaited work inside an optional `onLog` call. The existing bridge USB test

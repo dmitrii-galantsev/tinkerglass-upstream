@@ -17,6 +17,14 @@ repos:
         types: [shell]
   - repo: local
     hooks:
+      - id: clang-tidy
+        name: Check the device C with clang-tidy (needs the NDK)
+        language: python
+        additional_dependencies: [clang-tidy==21.1.6]
+        entry: python host/dev/check-c-tidy.py
+        files: '^((device|mods)/.*\.(c|h)|(device/core|mods)/[^/]+/mod\.json|host/(cli/src/build|c-warnings)\.ts|host/dev/check-c-tidy\.py|\.clang-tidy)$'
+        exclude: "(/gen/|^device/lib/nanopb/)"
+        require_serial: true
       - id: prettier
         name: Format TypeScript, Svelte, JSON, YAML and Markdown
         language: system

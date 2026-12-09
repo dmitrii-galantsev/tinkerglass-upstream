@@ -92,9 +92,11 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ## Definition of done
 
 - `pnpm quality` passes (install pre-commit as described in [docs/dev.md](docs/dev.md)); it
-  reformats with clang-format, shfmt and Prettier and fails on a file they changed.
+  reformats with clang-format, shfmt and Prettier and fails on a file they changed, and runs
+  clang-tidy over the device C (needs the NDK).
   `HOST_CC=clang pnpm test:sanitized` passes on Linux.
-- `pnpm typecheck`, `pnpm test`, `./tg dev build --experimental`, `svelte-check` and the service
+- `pnpm typecheck`, `pnpm test`, `./tg dev build --experimental` (the device C compiles with
+  `-Werror` and the warning set of docs/dev.md), `svelte-check` and the service
   worker's `tsc` pass, and `device/sdk/tg_contract.h` is committed as the build regenerated it (CI runs the same).
 - New device paths, labels or limits are in `contract/`, not in code.
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
