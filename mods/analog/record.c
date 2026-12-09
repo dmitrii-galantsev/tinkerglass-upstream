@@ -30,9 +30,9 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
 static atomic_uint generation;
-/* Our own take's request: "avc=1\n" or "raw=1\n". The writer holds flock on it while the take runs and drains, and
+/* Our own take's request: "avc=1\n", "avw=1\n" (woven frames) or "raw=1\n". The writer holds flock on it while the take runs and drains, and
  * answers in byte 4: 2 once it has a field, 0 when it refused or ended. A '!' after the line asks it to stop. */
-enum { MODE_DJI, MODE_AVC, MODE_RAW };
+enum { MODE_DJI, MODE_AVC, MODE_RAW, MODE_AVW };
 enum { ENDING = -1 };
 static atomic_int own, confirmed, selected;
 static atomic_llong since_ms = -1;
@@ -57,10 +57,11 @@ void record_clock(char *out, size_t n, int seconds) {
 }
 
 static int mode(void) {
-    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate" };
+    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate",
+                                         [MODE_AVW] = "H.264 interlaced" };
     char value[24];
     if (!H || H->cfg_get(NULL, "recording", value, sizeof value) <= 0) return MODE_DJI;
-    for (int m = MODE_AVC; m <= MODE_RAW; m++) if (!strcmp(value, names[m])) return m;
+    for (int m = MODE_AVC; m <= MODE_AVW; m++) if (!strcmp(value, names[m])) return m;
     return MODE_DJI;
 }
 
@@ -146,7 +147,8 @@ void record_step(int analog)
     }
     if (handled == take) return;
     handled = take;
-    static const char *const requests[] = { [MODE_DJI] = "fields=1\n", [MODE_AVC] = "avc=1\n", [MODE_RAW] = "raw=1\n" };
+    static const char *const requests[] = { [MODE_DJI] = "fields=1\n", [MODE_AVC] = "avc=1\n", [MODE_RAW] = "raw=1\n",
+                                            [MODE_AVW] = "avw=1\n" };
     const int ours = atomic_load(&own);
     if (ours == ENDING) return;
     char value[8];

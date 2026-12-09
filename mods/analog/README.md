@@ -44,7 +44,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
-| `recording` | DJI 30 fps | What the next press of Record starts. `H.264 full rate` writes an MP4; `Raw full rate` saves the fields for export. Neither starts DJI's DVR. |
+| `recording` | DJI 30 fps | What the next press of Record starts. `H.264 full rate` writes an MP4 with a picture per field, `H.264 interlaced` one with woven frames, `Raw full rate` saves the fields for export. None of them starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
@@ -67,15 +67,19 @@ waited for a core most of the time while a Screen Cast ran, and dropped up to 16
 The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
 An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
 
-With `Raw full rate` there is no MOV. The writer takes the number after the largest `DJI_nnnn.*` already on the card
-and creates `DJI_nnnn.TG.FLD` and `DJI_nnnn.TG.TXT`. With `H.264 full rate` the same button writes
-`DJI_nnnn.MP4` and `DJI_nnnn.TG.TXT`. The hardware AVC encoder receives a 640×480 NTSC or 640×576 PAL picture
-per field, with no goggles UI. Playback is 4:3; a missing field lengthens the preceding picture. Home shows how
-long the writer has been recording. A setting change does not switch recorders in the middle of a take.
+With `Raw full rate` there is no MOV: the writer creates `TGA_nnnn.TG.FLD` and `TGA_nnnn.TG.TXT`, numbered after
+the largest `TGA_nnnn.*` on the card. `H.264 full rate` writes `TGA_nnnn.MP4` and `TGA_nnnn.TG.TXT`: the hardware
+AVC encoder gets a 640×480 NTSC or 640×576 PAL picture per field (lines interpolated, as `tg analog-export` scales
+both fields alike), with no goggles UI. `H.264 interlaced` weaves an upper field and the lower one after it into one
+frame at 29.97 (PAL 25), half the encoder's pictures; a field without its pair is a frame of its own. Playback is
+4:3; a missing field lengthens the preceding picture. A setting change does not switch recorders in the middle of a
+take. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
+an MP4 of ours.
 
-On the NTSC bench with a live network cast, the hardware MP4 dropped fields and the goggles' own timer stayed at
-00:00 in both standalone modes. Raw kept every field. DJI can reuse a standalone take's number for its next MOV,
-so do not identify independent recordings by their number alone.
+The encoder is opened before the first field is taken, so a take starts up to a few seconds after the press; the
+REC sign and its time appear with the first field. The time is ours, put into DJI's REC sign (DJI's own counter
+only runs with its recorder). The MP4 goes to the card from a thread of its own, so a slow sync does not hold the
+encoder.
 
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
 its payload has been synced. An interrupted take can play through the last committed fragment; before the first

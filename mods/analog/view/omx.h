@@ -3,7 +3,7 @@
  * The part of the OpenMAX IL 1.1.2 client interface (Khronos, public) that the recorder's encoder uses, declared
  * here for the goggles' 64-bit OMX core (libOmxCore.so). Layouts are the specification's on LP64; the sizes are
  * the ones the goggles' core checks (112-byte buffer headers and port definitions). The rest is what was observed
- * on the goggles, firmware 01.00.1600 (docs: mods/analog/README.md, "H.264 recording").
+ * on the goggles, firmware 01.00.1600 (mods/analog/README.md, "Full-rate recording").
  */
 #ifndef ANALOG_OMX_H
 #define ANALOG_OMX_H

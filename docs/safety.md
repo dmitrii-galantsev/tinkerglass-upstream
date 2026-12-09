@@ -50,7 +50,9 @@ viewer (2026-12-09):** the H.264 mode made playable MP4s without a DJI MOV, but 
 fields. The largest holes came after field 32. Raw kept all 662 fields in its take. The on-screen timer stayed at
 00:00 for both standalone modes; it advanced for DJI. The SD indicator returned after recording stopped. DJI's
 next MOV reused our MP4's number rather than skipping it. DJI recording remains the default. Playback in the
-goggles' Album, actual power loss and PAL recording have not been validated.
+goggles' Album, actual power loss and PAL recording have not been validated. Since then, host only and **not yet
+validated on hardware**: standalone takes are named `TGA_nnnn`, the encoder opens before the writer takes fields,
+the MP4 is written from its own thread, the woven `H.264 interlaced` mode, and our time in DJI's REC sign.
 
 ## Recovery ladder
 
