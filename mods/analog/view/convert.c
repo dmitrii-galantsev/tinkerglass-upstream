@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "convert.h"
 #include "fieldrec.h"
+#include "service.h"
 #include "tg_contract.h"
 #include <dirent.h>
 #include <errno.h>
@@ -23,7 +24,7 @@
 enum { TAKES = 256, SIDECAR_MAX = 4096, BOX_MAX = 1 << 20, TRUN_MAX = 1024, READ_BEHIND = 4 << 20 };
 #define HEADER ((off_t)sizeof(fld_file_t))
 
-static struct { int ctl, stop, paced; uint64_t pace_t0, pace_n, said; } K = { .ctl = -1, .paced = 1 };
+static struct { int ctl, stop, paced; uint64_t pace_t0, pace_n, said, alive; } K = { .ctl = -1, .paced = 1 };
 
 typedef struct { char stem[32], fields[64]; off_t size; } take_t;
 typedef struct { uint64_t first, last, frames, repeats; uint32_t seq; unsigned fields; } timeline_t;
@@ -47,6 +48,13 @@ static void say(const char *fmt, ...) {
     if (send(K.ctl, line, k + 1, MSG_DONTWAIT | MSG_NOSIGNAL) < 0) {}
 }
 
+/* The preload kills a converter it has not heard from for analog_convert_silent_s */
+static void alive(void) {
+    if (micros() - K.alive < 1000000) return;
+    K.alive = micros();
+    say("k");
+}
+
 static void control(void) {
     if (K.ctl < 0) return;
     char b[16];
@@ -66,8 +74,10 @@ static void control(void) {
 static void pace(void) {
     if (!K.paced) return;
     const uint64_t now = micros();
-    if (!K.pace_n) K.pace_t0 = now;
-    const uint64_t due = K.pace_t0 + K.pace_n++ * 1000000ull / TG_LIMIT_ANALOG_CONVERT_FPS_VIEWING;
+    const uint64_t period = 1000000ull / TG_LIMIT_ANALOG_CONVERT_FPS_VIEWING;
+    /* after a slow stretch the count starts again, so it does not run unpaced to catch up */
+    if (!K.pace_n || now > K.pace_t0 + (K.pace_n + 4) * period) { K.pace_t0 = now; K.pace_n = 0; }
+    const uint64_t due = K.pace_t0 + K.pace_n++ * period;
     if (due > now) usleep((useconds_t)(due - now));
 }
 
@@ -101,40 +111,48 @@ static long slurp(int dir, const char *name, char *text, size_t n) {
 }
 
 /* The card is the queue: a take waits while its sidecar asks for a conversion and has neither its result nor all
- * its tries */
-static int pending(int dir, const char *side, take_t *t) {
+ * its tries. A try is written before the encoder opens; a try that ended in neither a stop nor a result (a crash, a
+ * hang the preload killed, a power cut) counts as a failure. */
+enum { TAKE_NONE, TAKE_PENDING, TAKE_GIVEN_UP, TAKE_RECLAIM };
+
+static int classify(int dir, const char *side, take_t *t) {
     char text[SIDECAR_MAX];
     const size_t stem = strlen(side) - strlen(".TG.TXT");
-    if (stem >= sizeof t->stem || slurp(dir, side, text, sizeof text) < 0) return 0;
+    if (stem >= sizeof t->stem || slurp(dir, side, text, sizeof text) < 0) return TAKE_NONE;
     const char *fields = line_of(text, "fields=");
-    if (!line_of(text, "convert=1\n") || line_of(text, "converted=") || !fields ||
-        count_lines(text, "convert_failed=") >= TG_LIMIT_ANALOG_CONVERT_FAIL_MAX) return 0;
+    if (!line_of(text, "convert=1\n") || !fields) return TAKE_NONE;
     const size_t n = strcspn(fields, "\n");
-    if (!n || n >= sizeof t->fields || memchr(fields, '/', n)) return 0;
+    if (!n || n >= sizeof t->fields || memchr(fields, '/', n)) return TAKE_NONE;
     memcpy(t->stem, side, stem);
     t->stem[stem] = 0;
     memcpy(t->fields, fields, n);
     t->fields[n] = 0;
     struct stat st;
-    if (fstatat(dir, t->fields, &st, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISREG(st.st_mode)) return 0;
+    if (fstatat(dir, t->fields, &st, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISREG(st.st_mode)) return TAKE_NONE;
     t->size = st.st_size;
-    return 1;
+    if (line_of(text, "converted=")) return line_of(text, "video=") ? TAKE_RECLAIM : TAKE_NONE;
+    const int failed = count_lines(text, "convert_failed="), ended = count_lines(text, "convert_try=") - count_lines(text, "convert_stopped=");
+    return (failed > ended ? failed : ended) >= TG_LIMIT_ANALOG_CONVERT_FAIL_MAX ? TAKE_GIVEN_UP : TAKE_PENDING;
 }
 
 static int by_name(const void *a, const void *b) { return strcmp(((const take_t *)a)->stem, ((const take_t *)b)->stem); }
 
-static int scan(int dir, take_t *takes) {
+typedef struct { take_t pending[TAKES], reclaim[TAKES]; int n, reclaims, given_up; } queue_t;
+
+static void scan(int dir, queue_t *q) {
     const int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     DIR *d = fd >= 0 ? fdopendir(fd) : NULL;
-    if (!d) { if (fd >= 0) close(fd); return 0; }
-    int n = 0;
-    for (struct dirent *e; n < TAKES && (e = readdir(d));) {
+    if (!d) { if (fd >= 0) close(fd); return; }
+    for (struct dirent *e; (e = readdir(d));) {
         const size_t l = strlen(e->d_name);
-        if (l > 7 && !strcmp(e->d_name + l - 7, ".TG.TXT") && pending(dir, e->d_name, &takes[n])) n++;
+        take_t t;
+        const int kind = l > 7 && !strcmp(e->d_name + l - 7, ".TG.TXT") ? classify(dir, e->d_name, &t) : TAKE_NONE;
+        if (kind == TAKE_PENDING && q->n < TAKES) q->pending[q->n++] = t;
+        if (kind == TAKE_RECLAIM && q->reclaims < TAKES) q->reclaim[q->reclaims++] = t;
+        q->given_up += kind == TAKE_GIVEN_UP;
     }
     closedir(d);
-    qsort(takes, (size_t)n, sizeof *takes, by_name);
-    return n;
+    qsort(q->pending, (size_t)q->n, sizeof *q->pending, by_name);
 }
 
 static uint64_t periods(uint64_t us, unsigned lines) {
@@ -284,6 +302,16 @@ static const char *samples_tile(int fd, off_t at, const run_t *r, uint8_t **buf,
     return NULL;
 }
 
+/* The read-back of a long take takes seconds: a press must not wait for it */
+static const char *checking_stopped(void) {
+#ifdef FIELD_REC_TEST
+    if (getenv("TG_FAKE_STOP_CHECKING")) K.stop = 1;
+#endif
+    control();
+    alive();
+    return K.stop ? "stopped" : NULL;
+}
+
 typedef struct {
     int fd, stage;
     uint8_t *box, *pic;
@@ -318,7 +346,9 @@ static const char *walk_box(walk_t *w, off_t at, uint32_t size, const uint8_t *t
         uint64_t bytes = 8;
         for (uint32_t i = 0; i < w->run.n; i++) bytes += w->run.size[i];
         if (bytes != size) return "a fragment's data does not match its samples";
-        return samples_tile(w->fd, at + 8, &w->run, &w->pic, &w->cap);
+        const char *why = samples_tile(w->fd, at + 8, &w->run, &w->pic, &w->cap);
+        posix_fadvise(w->fd, at, size, POSIX_FADV_DONTNEED);
+        return why;
     }
     if (size > BOX_MAX || pread(w->fd, w->box, size - 8, at + 8) != (ssize_t)(size - 8)) return "a short read of the MP4";
     size_t len;
@@ -342,6 +372,7 @@ int convert_verify(int fd, convert_check_t *c) {
         const uint32_t size = pread(fd, h, 8, at) == 8 ? be32(h) : 0;
         c->why = size < 8 || size > st.st_size - at ? "a box runs past the end" : walk_box(w, at, size, h + 4);
         at += size;
+        if (c->stoppable && !c->why) c->why = checking_stopped();
     }
     if (!c->why && w->stage != 2) c->why = "the MP4 ends inside a fragment";
     if (!c->why && w->samples != c->samples) c->why = "the MP4 has another number of pictures";
@@ -411,7 +442,7 @@ static const char *verify_file(int dir, const char *name, const source_t *s) {
     const int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return "the MP4 cannot be read";
     posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-    convert_check_t c = { .samples = s->line.fields, .units = s->line.frames * (s->lines == 288 ? 1 : 1001) };
+    convert_check_t c = { .samples = s->line.fields, .units = s->line.frames * (s->lines == 288 ? 1 : 1001), .stoppable = 1 };
     convert_verify(fd, &c);
     close(fd);
     return c.why;
@@ -466,6 +497,25 @@ static const char *encode(source_t *s, const take_t *t, int out, const resume_t 
     return !why && !K.stop && !ended ? "the encoder did not finish" : why;
 }
 
+/* One line appended to the take's sidecar and synced: key=<time>, the reason after it */
+static int side_line(int dir, const take_t *t, const char *key, const char *why) {
+    char side[48], iso[32];
+    snprintf(side, sizeof side, "%.31s.TG.TXT", t->stem);
+    const int fd = openat(dir, side, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    stamp(iso, sizeof iso);
+    const int ok = dprintf(fd, "%s=%s%s%s\n", key, iso, why ? " " : "", why ? why : "") > 0 && fdatasync(fd) == 0;
+    close(fd);
+    if (!ok) perror("convert: sidecar");
+    return ok ? 0 : -1;
+}
+
+static int stopped(int dir, const take_t *t, int tried, source_t *s) {
+    if (tried) side_line(dir, t, "convert_stopped", NULL);
+    close(s->fd);
+    return CONVERT_STOPPED;
+}
+
 static int convert_take(int dir, const take_t *t, int keep, unsigned left, const char **why) {
     char mp4[48], part[56];
     snprintf(mp4, sizeof mp4, "%.31s.MP4", t->stem);
@@ -477,7 +527,9 @@ static int convert_take(int dir, const take_t *t, int keep, unsigned left, const
     if ((*why = source_open(dir, t, &s))) { if (s.fd >= 0) close(s.fd); return CONVERT_FAILED; }
     if (faccessat(dir, mp4, F_OK, AT_SYMLINK_NOFOLLOW) == 0) {
         *why = source_expect(&s);
-        if (!*why && verify_file(dir, mp4, &s)) *why = "an MP4 of this take is already there";
+        if (!*why) *why = verify_file(dir, mp4, &s);
+        if (*why && !strcmp(*why, "stopped")) return stopped(dir, t, 0, &s);
+        if (*why) *why = "an MP4 of this take is already there";
         if (!*why) *why = publish(dir, t, mp4, &s, keep);
         close(s.fd);
         return *why ? CONVERT_FAILED : CONVERT_DONE;
@@ -488,21 +540,33 @@ static int convert_take(int dir, const take_t *t, int keep, unsigned left, const
     const timeline_t start = s.line;
     resume_t r;
     part_scan(out, &r);
-    uint64_t from = r.samples && r.samples < s.count && source_resume(&s, r.samples, r.units) == 0 ? r.samples : 0;
-    if (!from) s.line = start;
+    /* a part that holds every field (a stop during its check) only needs the check */
+    const int whole = r.samples && r.samples == s.count && !source_expect(&s);
+    if (!whole) s.line = start;
+    const uint64_t from = !whole && r.samples && r.samples < s.count && source_resume(&s, r.samples, r.units) == 0 ? r.samples : 0;
+    if (!whole && !from) s.line = start;
+    if (whole) fprintf(stderr, "convert: %s: the part holds every field, checking it\n", t->stem);
     if (from) fprintf(stderr, "convert: %s: resumed at field %llu\n", t->stem, (unsigned long long)from);
-    *why = encode(&s, t, out, from ? &r : NULL, from, left);
+    if (!whole && side_line(dir, t, "convert_try", NULL) < 0) *why = "the sidecar cannot be written";
+    if (!whole && !*why) *why = encode(&s, t, out, from ? &r : NULL, from, left);
     if (from && *why && !K.stop && hwenc_mismatch()) {
         fprintf(stderr, "convert: %s: the encoder's parameters differ, from the start\n", t->stem);
         s.line = start;
         *why = encode(&s, t, out, NULL, 0, left);
     }
     resume_free(&r);
+    /* a stop that came while the encoder failed is a stop */
+    control();
+    if (K.stop) {
+        if (fdatasync(out) < 0) perror("convert: sync the part");
+        close(out);
+        return stopped(dir, t, !whole, &s);
+    }
     if (!*why && fdatasync(out) < 0) *why = "the MP4 could not be synced";
     close(out);
     if (*why && !strcmp(*why, "the encoder did not start")) { close(s.fd); return CONVERT_FAILED; }
-    if (K.stop && !*why) { close(s.fd); return CONVERT_STOPPED; }
     if (!*why) *why = verify_file(dir, part, &s);
+    if (*why && !strcmp(*why, "stopped")) return stopped(dir, t, !whole, &s);
     if (!*why && syscall(SYS_renameat2, dir, part, dir, mp4, RENAME_NOREPLACE) < 0) *why = "the MP4 cannot be named";
     if (!*why && dir_sync(dir) < 0) *why = "the MP4 cannot be named";
     if (*why) {
@@ -519,14 +583,38 @@ static int convert_take(int dir, const take_t *t, int keep, unsigned left, const
     return CONVERT_DONE;
 }
 
-static void mark_failed(int dir, const take_t *t, const char *why) {
-    char side[48], iso[32];
+/* keep_raw off: fields whose take says converted= and whose MP4 still checks out, left by a cut between the
+ * sidecar and the removal */
+static int reclaim(int dir, const take_t *t) {
+    char mp4[48];
+    snprintf(mp4, sizeof mp4, "%.31s.MP4", t->stem);
+    source_t s;
+    const char *why = source_open(dir, t, &s);
+    if (!why) why = source_expect(&s);
+    if (!why) why = verify_file(dir, mp4, &s);
+    if (s.fd >= 0) close(s.fd);
+    if (why) return !strcmp(why, "stopped") ? -1 : 0;
+    char side[48];
     snprintf(side, sizeof side, "%.31s.TG.TXT", t->stem);
-    const int fd = openat(dir, side, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return;
-    stamp(iso, sizeof iso);
-    if (dprintf(fd, "convert_failed=%s %s\n", iso, why) < 0 || fdatasync(fd) < 0) perror("convert: failure mark");
-    close(fd);
+    const int fd = openat(dir, side, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    const int synced = fd >= 0 && fdatasync(fd) == 0;
+    if (fd >= 0) close(fd);
+    if (!synced) return 0;
+    if (unlinkat(dir, t->fields, 0) < 0 || dir_sync(dir) < 0) perror("convert: removing the fields");
+    fprintf(stderr, "convert: %s: the fields of a converted take removed\n", t->stem);
+    return 0;
+}
+
+/* The service caps the log it shares with us; with analog off nothing else does */
+static char service_lock[TG_LIMIT_MAX_PATH];
+static void log_cap(void) {
+    const int fd = open(service_lock, O_RDWR | O_CLOEXEC);
+    const int running = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) != 0;
+    if (fd >= 0) close(fd);
+    struct stat st;
+    if (!running && fstat(STDERR_FILENO, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > TG_LIMIT_LOG_BYTES &&
+        ftruncate(STDERR_FILENO, 0) == 0)
+        lseek(STDERR_FILENO, 0, SEEK_SET);
 }
 
 static int finish(int code) {
@@ -540,6 +628,9 @@ int convert_main(int argc, char **argv) {
     const int keep = atoi(argv[5]) != 0;
     if (K.ctl >= 0) fcntl(K.ctl, F_SETFD, FD_CLOEXEC);
     say("h %d", (int)getpid());
+    const char *slash = strrchr(argv[3], '/');
+    snprintf(service_lock, sizeof service_lock, "%.*s/" SERVICE_LOCK, slash ? (int)(slash - argv[3]) : 1, slash ? argv[3] : ".");
+    log_cap();
     const int lock = open(argv[3], O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) < 0) return finish(CONVERT_STOPPED);
     if (ftruncate(lock, 0) < 0 || dprintf(lock, "%d\n", (int)getpid()) < 0) perror("convert: lock");
@@ -547,28 +638,39 @@ int convert_main(int argc, char **argv) {
      * the encoder core while DJI's live view waits (rec-plan.md) */
     if (setpriority(PRIO_PROCESS, 0, TG_LIMIT_ANALOG_CONVERT_NICE) < 0) perror("convert: priority");
     const int dir = open(argv[2], O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    static take_t takes[TAKES];
-    const int n = dir >= 0 ? scan(dir, takes) : 0;
+    queue_t *q = calloc(1, sizeof *q);
+    if (!q) return finish(CONVERT_FAILED);
+    if (dir >= 0) scan(dir, q);
+    if (q->given_up) say("g %d", q->given_up);
+    for (int i = 0; !keep && i < q->reclaims; i++) {
+        control();
+        if (K.stop || reclaim(dir, &q->reclaim[i]) < 0) return finish(CONVERT_STOPPED);
+    }
+    const int n = q->n;
     if (!n) return finish(CONVERT_DONE);
-    for (int i = 0; i < n; i++) total_bytes += (uint64_t)takes[i].size;
+    for (int i = 0; i < n; i++) total_bytes += (uint64_t)q->pending[i].size;
+    /* not even DJI's libraries for a card that cannot take the MP4 */
+    if (!enough_space(dir, q->pending[0].size)) { say("e full"); return finish(CONVERT_FAILED); }
+    control();
+    if (K.stop) return finish(CONVERT_STOPPED);
     if (hwenc_libs() < 0) { say("e encoder"); return finish(CONVERT_FAILED); }
     int code = CONVERT_DONE;
     for (int i = 0; i < n && code != CONVERT_STOPPED; i++) {
         control();
         if (K.stop) { code = CONVERT_STOPPED; break; }
         const char *why = NULL;
-        const int r = convert_take(dir, &takes[i], keep, (unsigned)(n - i), &why);
-        done_bytes += (uint64_t)takes[i].size;
+        const take_t *t = &q->pending[i];
+        const int r = convert_take(dir, t, keep, (unsigned)(n - i), &why);
+        done_bytes += (uint64_t)t->size;
+        log_cap();
         if (r == CONVERT_STOPPED) code = r;
         if (r != CONVERT_FAILED) continue;
-        fprintf(stderr, "convert: %s: %s\n", takes[i].stem, why);
+        fprintf(stderr, "convert: %s: %s\n", t->stem, why);
         code = CONVERT_FAILED;
-        if (!strcmp(why, "card full") || !strcmp(why, "the encoder did not start")) {
-            say("e %s", !strcmp(why, "card full") ? "full" : "encoder");
-            break;
-        }
+        if (!strcmp(why, "card full")) { say("e full"); break; }
+        side_line(dir, t, "convert_failed", why);
+        if (!strcmp(why, "the encoder did not start")) { say("e encoder"); break; }
         say("e failed");
-        mark_failed(dir, &takes[i], why);
     }
     say("p - 0 %llu %llu", (unsigned long long)done_bytes, (unsigned long long)total_bytes);
     return finish(code);

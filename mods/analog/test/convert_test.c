@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -19,7 +20,7 @@
 #include "fieldrec.h"
 #include "tg_contract.h"
 
-static char g_own[400], g_lock[450];
+static char g_own[400], g_lock[450], g_log[450];
 static int g_failures;
 
 #define CHECK(cond, ...)                                  \
@@ -35,6 +36,24 @@ static int g_failures;
 int __wrap_fstatvfs(int fd, struct statvfs *v) {
     (void)fd;
     *v = (struct statvfs){ .f_frsize = 4096, .f_bavail = getenv("TG_FAKE_FULL") ? 16 : 1000000 };
+    return 0;
+}
+
+/* The take of this sidecar already has its MP4: the window between the rename and the sidecar's lines */
+static int mp4_there(const char *side) {
+    char mp4[512];
+    const size_t n = strlen(side);
+    if (n < 7 || n + 1 > sizeof mp4) return 0;
+    snprintf(mp4, sizeof mp4, "%.*s.MP4", (int)(n - 7), side);
+    return access(mp4, F_OK) == 0;
+}
+
+static int fd_path(int fd, char *path, size_t n) {
+    char link[64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    const ssize_t k = readlink(link, path, n - 1);
+    if (k <= 0) return -1;
+    path[k] = 0;
     return 0;
 }
 
@@ -54,7 +73,8 @@ extern int __real_fdatasync(int);
 int __wrap_fdatasync(int fd) {
     if (getenv("TG_FAKE_PART_SYNC_FAIL") && path_ends(fd, ".MP4.part")) { errno = EIO; return -1; }
     if (path_ends(fd, ".TG.TXT")) {
-        if (getenv("TG_FAKE_SIDE_SYNC_FAIL")) { errno = EIO; return -1; }
+        char path[512];
+        if (getenv("TG_FAKE_SIDE_SYNC_FAIL") && fd_path(fd, path, sizeof path) == 0 && mp4_there(path)) { errno = EIO; return -1; }
         const int r = __real_fdatasync(fd);
         sidecar_synced |= r == 0;
         return r;
@@ -63,8 +83,21 @@ int __wrap_fdatasync(int fd) {
 }
 extern int __real_openat(int, const char *, int, ...);
 int __wrap_openat(int dir, const char *name, int flags, ...) {
-    if (getenv("TG_FAKE_SIDE_OPEN_FAIL") && (flags & O_APPEND)) { errno = EIO; return -1; }
+    char path[512];
+    if (getenv("TG_FAKE_SIDE_OPEN_FAIL") && (flags & O_APPEND)) {
+        snprintf(path, sizeof path, "%s/%s", g_own, name);
+        if (mp4_there(path)) { errno = EIO; return -1; }
+    }
     return __real_openat(dir, name, flags, 0644);
+}
+/* How far the MP4's pages were dropped: by the writer (read-write) and by the read-back (read-only) */
+static long long dropped[2];
+extern int __real_posix_fadvise(int, off_t, off_t, int);
+int __wrap_posix_fadvise(int fd, off_t at, off_t n, int advice) {
+    const int mode = fcntl(fd, F_GETFL) & O_ACCMODE;
+    if (advice == POSIX_FADV_DONTNEED && n > 0 && (path_ends(fd, ".MP4.part") || path_ends(fd, ".MP4")) && at + n > dropped[mode == O_RDONLY])
+        dropped[mode == O_RDONLY] = at + n;
+    return __real_posix_fadvise(fd, at, n, advice);
 }
 extern int __real_unlinkat(int, const char *, int);
 int __wrap_unlinkat(int dir, const char *name, int flags) {
@@ -155,7 +188,14 @@ static run_t run(int keep, const char *first, int stop_after_progress, int close
         snprintf(fd, sizeof fd, "%d", sv[1]);
         snprintf(k, sizeof k, "%d", keep);
         char *argv[] = { "analog_view", "convert", g_own, g_lock, fd, k, NULL };
-        _exit(convert_main(6, argv));
+        const int log = g_log[0] ? open(g_log, O_WRONLY | O_APPEND) : -1;
+        if (log >= 0) dup2(log, STDERR_FILENO);
+        const int code = convert_main(6, argv);
+        char p[500];
+        own_of(p, sizeof p, "cache");
+        FILE *f = fopen(p, "w");
+        if (f) { fprintf(f, "%lld %lld\n", dropped[0], dropped[1]); fclose(f); }
+        _exit(code);
     }
     close(sv[1]);
     if (first && send(sv[0], first, strlen(first), 0) < 0) {}
@@ -401,6 +441,136 @@ static void scenario_params(void) {
     free(b);
 }
 
+/* A crash or a power cut leaves a try without its end: three of them and the take is given up, and reported */
+static void scenario_tries(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_CRASH", "45", 1);
+    for (int i = 0; i < 3; i++) CHECK(run(1, "U", 0, 0).signal == SIGKILL, "run %d not killed", i);
+    unsetenv("TG_FAKE_ENC_CRASH");
+    char *s = slurp("TAKE-0001.TG.TXT", NULL);
+    CHECK(s && count_of(s, "convert_try=") == 3 && !strstr(s, "convert_failed="), "%s", s ? s : "");
+    free(s);
+    const run_t r = run(1, "U", 0, 0);
+    CHECK(r.status == CONVERT_DONE && strstr(r.said, "g 1\n") && !strstr(r.said, "p TAKE"), "given up: %d %s", r.status, r.said);
+    CHECK(!exists("TAKE-0001.MP4"), "converted anyway");
+}
+
+/* The encoder fails while a stop is on its way: a stop, not a failure */
+static void scenario_failstop(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_FAIL_AT", "3", 1);
+    const run_t r = run(1, NULL, 100, 0);
+    unsetenv("TG_FAKE_ENC_FAIL_AT");
+    CHECK(r.status == CONVERT_STOPPED, "exit %d: %s", r.status, r.said);
+    char *s = slurp("TAKE-0001.TG.TXT", NULL);
+    CHECK(s && !strstr(s, "convert_failed=") && strstr(s, "convert_stopped="), "%s", s ? s : "");
+    free(s);
+}
+
+/* A stop during the read-back keeps the whole part; the next start only checks it (an encoder would be killed) */
+static void scenario_checkstop(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 90, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_STOP_CHECKING", "1", 1);
+    run_t r = run(1, "U", 0, 0);
+    unsetenv("TG_FAKE_STOP_CHECKING");
+    CHECK(r.status == CONVERT_STOPPED && exists("TAKE-0001.MP4.part") && !exists("TAKE-0001.MP4"), "exit %d", r.status);
+    char *s = slurp("TAKE-0001.TG.TXT", NULL);
+    CHECK(s && !strstr(s, "convert_failed=") && count_of(s, "convert_try=") == count_of(s, "convert_stopped="), "%s", s ? s : "");
+    free(s);
+    setenv("TG_FAKE_ENC_CRASH", "1", 1);
+    r = run(1, "U", 0, 0);
+    unsetenv("TG_FAKE_ENC_CRASH");
+    CHECK(r.status == CONVERT_DONE && exists("TAKE-0001.MP4") && !exists("TAKE-0001.MP4.part"), "exit %d signal %d", r.status, r.signal);
+}
+
+/* An encoder that cannot start is a failure of the take too: after three the take is left alone */
+static void scenario_noencoder(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 40, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_FAIL", "1", 1);
+    for (int i = 0; i < 3; i++) {
+        const run_t r = run(1, "U", 0, 0);
+        CHECK(r.status == CONVERT_FAILED && strstr(r.said, "e encoder\n"), "run %d: %d %s", i, r.status, r.said);
+    }
+    const run_t r = run(1, "U", 0, 0);
+    unsetenv("TG_FAKE_ENC_FAIL");
+    CHECK(r.status == CONVERT_DONE && strstr(r.said, "g 1\n"), "after three: %d %s", r.status, r.said);
+}
+
+/* A stop already waiting when the converter starts: DJI's libraries are not loaded */
+static void scenario_early(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 40, .lines = 240, .convert = 1, .end = 1 });
+    char mark[500];
+    own_of(mark, sizeof mark, "libs-loaded");
+    setenv("TG_FAKE_LIBS_MARK", mark, 1);
+    const run_t r = run(1, "S", 0, 0);
+    unsetenv("TG_FAKE_LIBS_MARK");
+    CHECK(r.status == CONVERT_STOPPED && access(mark, F_OK) < 0, "exit %d, libraries %s", r.status, access(mark, F_OK) ? "not loaded" : "loaded");
+}
+
+/* After a stall the pace starts again instead of running unpaced to catch up */
+static void scenario_pace(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 120, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_STALL_AT", "10", 1);
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    const run_t r = run(1, NULL, 0, 0);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    unsetenv("TG_FAKE_ENC_STALL_AT");
+    const double s = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
+    CHECK(r.status == CONVERT_DONE && s >= 2.4, "exit %d after %.2f s: 120 fields at 60 a second and a 0.5 s stall", r.status, s);
+}
+
+/* keep_raw off: a converted take whose fields were left (a cut before their removal) loses them once its MP4 checks */
+static void scenario_reclaim(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 40, .lines = 240, .convert = 1, .end = 1 });
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE && exists("TAKE-0001.TG.FLD"), "kept with keep_raw on");
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE && exists("TAKE-0001.TG.FLD"), "keep_raw on: no reclaim");
+    CHECK(run(0, "U", 0, 0).status == CONVERT_DONE && !exists("TAKE-0001.TG.FLD") && exists("TAKE-0001.MP4"), "keep_raw off: reclaimed");
+    make_take(&(take_spec){ .number = 2, .fields = 40, .lines = 240, .convert = 1, .end = 1 });
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE, "second take");
+    own_of(g_log, sizeof g_log, "TAKE-0002.MP4");
+    if (truncate(g_log, 1000) < 0) CHECK(0, "truncate");
+    g_log[0] = 0;
+    CHECK(run(0, "U", 0, 0).status == CONVERT_DONE && exists("TAKE-0002.TG.FLD"), "fields of an MP4 that does not check out are kept");
+}
+
+/* With analog off nothing else caps service.log: the converter does, unless the service runs */
+static void scenario_logcap(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 20, .lines = 240, .convert = 1, .end = 1 });
+    own_of(g_log, sizeof g_log, "service.log");
+    FILE *f = fopen(g_log, "w");
+    for (long i = 0; i <= TG_LIMIT_LOG_BYTES / 64; i++) fputs("0123456789012345678901234567890123456789012345678901234567890123", f);
+    fclose(f);
+    char lock[500];
+    own_of(lock, sizeof lock, "service.lock");
+    const int held = open(lock, O_RDWR | O_CREAT, 0644);
+    flock(held, LOCK_EX);
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE, "with the service");
+    struct stat st;
+    CHECK(stat(g_log, &st) == 0 && st.st_size > TG_LIMIT_LOG_BYTES, "cut while the service runs: %lld", (long long)st.st_size);
+    close(held);
+    make_take(&(take_spec){ .number = 2, .fields = 20, .lines = 240, .convert = 1, .end = 1 });
+    CHECK(run(1, "U", 0, 0).status == CONVERT_DONE, "without the service");
+    CHECK(stat(g_log, &st) == 0 && st.st_size < 4096, "not cut: %lld", (long long)st.st_size);
+    g_log[0] = 0;
+}
+
+static void scenario_cache(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 90, .lines = 240, .convert = 1, .end = 1 });
+    const run_t r = run(1, "U", 0, 0);
+    size_t n = 0;
+    free(slurp("TAKE-0001.MP4", &n));
+    char p[500];
+    own_of(p, sizeof p, "cache");
+    CHECK(r.status == CONVERT_DONE && n > 0, "conversion");
+    /* the counts come back from the child through a file */
+    FILE *f = fopen(p, "r");
+    long long w = 0, rd = 0;
+    CHECK(f && fscanf(f, "%lld %lld", &w, &rd) == 2, "no counts");
+    if (f) fclose(f);
+    CHECK(w == (long long)n && rd == (long long)n, "dropped to %lld written, %lld read, of %zu", w, rd, n);
+}
+
 static void scenario_closed(void) {
     make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
     const run_t r = run(0, NULL, 0, 1);
@@ -411,7 +581,7 @@ static void scenario_full(void) {
     make_take(&(take_spec){ .number = 1, .fields = 40, .lines = 240, .convert = 1, .end = 1 });
     setenv("TG_FAKE_FULL", "1", 1);
     const run_t r = run(0, "U", 0, 0);
-    CHECK(r.status == CONVERT_FAILED && strstr(r.said, "e full\n"), "exit %d: %s", r.status, r.said);
+    CHECK(r.status == CONVERT_FAILED && strstr(r.said, "e full\n") && !strstr(r.said, "p TAKE"), "exit %d: %s", r.status, r.said);
     CHECK(!exists("TAKE-0001.MP4.part") && !exists("TAKE-0001.MP4") && exists("TAKE-0001.TG.FLD"), "files");
     char *s = slurp("TAKE-0001.TG.TXT", NULL);
     CHECK(s && !strstr(s, "convert_failed="), "a full card counted as a failure");
@@ -433,7 +603,9 @@ int main(int argc, char **argv) {
     const struct { const char *name; void (*run)(void); } scenarios[] = {
         {"queue", scenario_queue}, {"holes", scenario_holes}, {"delete", scenario_delete}, {"keep", scenario_keep},
         {"syncfail", scenario_syncfail}, {"order", scenario_order}, {"verify", scenario_verify}, {"kill", scenario_kill},
-        {"stop", scenario_stop}, {"params", scenario_params}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
+        {"stop", scenario_stop}, {"params", scenario_params}, {"tries", scenario_tries}, {"failstop", scenario_failstop},
+        {"checkstop", scenario_checkstop}, {"noencoder", scenario_noencoder}, {"early", scenario_early}, {"pace", scenario_pace},
+        {"reclaim", scenario_reclaim}, {"logcap", scenario_logcap}, {"cache", scenario_cache}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(argv[1], scenarios[i].name)) i++;
