@@ -2,7 +2,7 @@
   import { resolve } from "$app/paths";
   import ModCatalog from "#web/components/ModCatalog.svelte";
   import StackModCatalog from "#web/components/StackModCatalog.svelte";
-  import { IS_STACK } from "#web/site.ts";
+  import { IS_STACK } from "#web/stack.ts";
 
   const found = import.meta.glob("../../../../../mods/*/mod.json", { eager: true, import: "default" });
 </script>

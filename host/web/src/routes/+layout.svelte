@@ -9,7 +9,8 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, IS_STACK, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, SOURCE_URL, STACK_SHA, VERSION } from "#web/site.ts";
+  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, SOURCE_URL, VERSION } from "#web/site.ts";
+  import { IS_STACK, STACK_SHA } from "#web/stack.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 

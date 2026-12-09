@@ -12,7 +12,8 @@
   import Working from "./Working.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
-  import { IS_DEV, IS_STACK } from "#web/site.ts";
+  import { IS_DEV } from "#web/site.ts";
+  import { IS_STACK } from "#web/stack.ts";
 
   const s = $derived(app.status);
   // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going

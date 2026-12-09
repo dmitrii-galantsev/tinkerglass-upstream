@@ -2,7 +2,7 @@
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
-  import { IS_STACK } from "#web/site.ts";
+  import { IS_STACK } from "#web/stack.ts";
   import Icon from "./Icon.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";

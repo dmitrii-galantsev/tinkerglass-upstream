@@ -5,8 +5,8 @@
   import { app } from "#web/app.svelte.ts";
   import { isCore, isExperimental, modMaturity, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
-  import { IS_DEV, IS_STACK } from "#web/site.ts";
-  import { modIcon, tagline } from "#web/stack.ts";
+  import { IS_DEV } from "#web/site.ts";
+  import { IS_STACK, modIcon, tagline } from "#web/stack.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const mods = $derived(
