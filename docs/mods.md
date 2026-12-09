@@ -1,8 +1,11 @@
 # Writing a mod
 
-A mod is a folder `mods/<id>/` with a `mod.json` and its sources. Start from
-[mods/template](../mods/template). The build compiles it with the Android NDK (bionic, API 28)
-and puts it into the bundle; the app and `./tg` install it.
+A mod is a separate repository with a `mod.json` and its sources. The repository may have any
+name (`tinkerglass-mod-<id>` is only a convention); the mod ID comes from `mod.json` alone, and an
+install rejects two repositories with the same ID. Announce the repository to a proxy to add it
+to that proxy's catalog.
+The build compiles it with the Android NDK (bionic, API 28) into a standalone release;
+the app and `./tg` compose it with the platform bundle.
 
 ## What a mod can contain
 
@@ -18,7 +21,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| A web panel | `web.panel` | first-party only |
+| A web panel | `web.panel` | sandboxed browser iframe from its installed release or live-reload checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
 `core.` are first-party and always installed (display, menu, settings, hub); their run and data
@@ -86,6 +89,115 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+For a schema 3 mod in a separate checkout, build a release archive with:
+
+```sh
+./tg dev pack --dir=../tinkerglass-mod-my_mod
+```
+
+The artifact is `out/tinkerglass-mod.zip`, one archive carrying the release metadata
+(`release.json`) and every file. A mod with `web.panel` must also supply
+`--panel=<directory>` containing its prebuilt panel, with `index.html` as entry point.
+Publish it as the release's only mod asset and use the mod's version, optionally prefixed with
+`v`, as the release tag. Add the `tinkerglass-mod` topic in the GitHub repository's About settings;
+the proxy and direct CLI downloads reject repositories without it before fetching releases.
+The topic is not publisher verification. Hashes detect corruption; they do not prove
+who published a release. The mod repositories use the reusable `mod-release.yml` workflow:
+pushing a matching `v` tag builds and publishes the archive.
+After publication, it announces the release to `https://api.tinkerglass.org` by default.
+Override the `mod-proxy` input to use another proxy, or set it to `""` to disable announcements.
+The reusable workflow signs build provenance before publication; failure blocks the release.
+Its calling job must grant `contents: write`, `id-token: write` and `attestations: write`.
+Pin the reusable workflow to a platform commit SHA: it checks out that same commit for the
+toolchain and pins its actions. GitHub Enterprise Server does not provide the required reusable
+workflow identity context. Define supported SDK/app versions before publishing: archive readers require
+an exact SDK match, so an SDK bump can make existing mod releases incompatible with newer apps and
+new mod releases incompatible with older apps.
+For example, add `.github/workflows/release.yml` to the mod repository:
+
+```yaml
+name: Release mod
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    uses: tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml@<platform-commit-sha>
+```
+
+Public repositories support attestations; private/internal
+repositories require GitHub Enterprise Cloud. Verify a downloaded archive against its mod
+repository and the reusable builder:
+
+```sh
+gh attestation verify tinkerglass-mod.zip --repo <owner>/<mod-repo> \
+  --signer-workflow tinkerglass-org/tinkerglass/.github/workflows/mod-release.yml \
+  --source-digest <mod-commit-sha>
+```
+
+Verification checks the archive's digest, signing identity and source commit; the signed
+provenance also identifies the Actions run. The proxy itself does not verify signatures. The web app and
+the CLI do when they download a release through a proxy (`downloadProxiedMod`): the SHA-256 of the downloaded bytes must be
+attested by a Sigstore bundle whose certificate GitHub Actions issued for that repository and the release tag
+(`refs/tags/<tag>`), or the install is refused. Override with `--allow-unattested` (CLI) or the "Allow mods without a valid
+GitHub attestation" option (web). Downloads straight from GitHub (CLI without `--mod-proxy`), mod ZIPs and local checkouts are
+not attested; for GitHub they rely on the release asset digest. Any workflow in the repository can satisfy the check, so it
+proves where the archive was built, not that the workflow is trustworthy.
+The proxy caches GitHub provenance, SBOM and other attestation bundles by archive digest for later
+verification. It checks structure and subject digest only; see
+[GitHub attestations](mod-proxy.md#attestations).
+The web detail page loads a release's bundles and verifies each in the browser (`host/core/src/sigstore.ts`): the
+DSSE signature, the Fulcio certificate chain and the Rekor signed entry timestamp, against the pinned
+Sigstore public-good trust root. Build provenance is shown as readable rows. Bundles from other Sigstore
+instances (such as GitHub's own for private repositories) show as not verified. The cards' key counter is the cached
+bundle count, not a verification result. The detail page applies the same identity check as installs.
+
+## Web panels
+
+Schema 3 mods can declare `web: { "panel": "web/Panel.svelte" }`. `Panel.svelte` is a Svelte
+component that takes a `client: PanelClient` prop (`import type { PanelClient } from
+"#tg/panel"`). For the packaged panel, add `web/index.html` as the Vite entry point; its script
+calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
+may import shared styles from `#tg/panel.css`. Build and pack with:
+
+```sh
+./tg dev panel --dir=../tinkerglass-mod-my_mod
+./tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
+```
+
+The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
+`setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`,
+`restart()`, `launch(menuIndex, args)` and `video.open/send/recv/close`. All operations are
+asynchronous. `asset` reads panel files and declared `assets/` files from the installed mod;
+`restart()` asks the host to confirm before reloading the goggles' UI. A panel may call every operation;
+there are no per-panel permissions. Configuration keys, data slots and menu entries are limited to the mod's manifest;
+data and video payloads have size limits. Video is exclusive to one panel. Close
+the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+
+New installs store panel files on the goggles along with their indexed metadata.
+The app reads panel files from the goggles for both local and remote mods.
+Panels open automatically and replace generic settings and data uploads when available.
+Mod metadata uses the same card as the catalogue, above a divider, with the panel
+or generic settings below.
+Panels have no separate open/close controls. Device access
+closes when leaving the mod tab, reloading, navigating or disconnecting. Older installs without stored panels
+need a reinstall; panels are never downloaded from the marketplace.
+For local checkout development, put the checkout under `./mods-external` and run
+`./tg web --live-reload`. Web edits rebuild the panel and reload its sandboxed iframe without
+reinstalling the mod. Reloading resets panel state and closes its device session. The client
+is scoped to the installed manifest. In live-reload mode only the rebuilt `index.html` is
+available through `asset()`; other panel assets require an installed panel. The install bundle
+rebuilds separately before it can be previewed.
+Installed panels run in an opaque-origin iframe without direct WebUSB access, but **can
+access the network** and use every panel operation. All panels can request screen capture;
+the browser asks for consent. Only open panels from publishers you trust.
+Firefox does not permit screen capture from this opaque-origin iframe; PC Display capture
+therefore requires a supported browser.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
@@ -101,6 +213,91 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+End any temporary install before previewing or applying a persistent installation, so the
+preview includes the underlying persistent mod set.
+
+`./tg mod fetch <URL>` downloads and
+validates a repository's latest stable release without installing it, adding it to the same
+registry and content-addressed cache as `tg mod proxy` (default `$XDG_CACHE_HOME/tinkerglass/mods`,
+or `~/.cache/tinkerglass/mods` if XDG is unset or relative;
+`--proxy-dir` and `--proxy-config` select another cache/config). Credentials come from the
+environment. If that cache is in use, pass `--mod-proxy=<url>` to fetch through its running
+proxy instead. This registers the mod there.
+Proxy credentials come from its environment, not the client.
+
+The web app lists all mods known to its proxy and accepts GitHub repository URLs one at a time, including
+repositories not yet listed. Repositories must have the `tinkerglass-mod` topic; otherwise the API, CLI and app
+report how to add it. Adding an eligible repository fetches and selects its latest release.
+`./tg mod list` refreshes and lists the local proxy's catalog; use `--mod-proxy=<url>` for a running
+proxy, or `--proxy-dir` and `--proxy-config` for a different local cache and configuration. Sort
+the list with `--sort=downloads` or `--sort=stars`.
+The proxy fetches and caches each release; the app checks its identity and archive
+again before use. The catalogue supports metadata search, source and maturity filters, and
+an attestation filter, and sorting by name, downloads, stars, attestations or author. Download counts cover only archives
+served by that proxy, not GitHub or other proxies. Missing star counts are omitted. Remote cards link to
+the repository and listed release; select a mod's title for its full metadata and highlighted manifest.
+The catalog groups cached releases by repository and offers only non-yanked versions compatible with this site's
+tinkerglass bundle. The selected tag is pinned for the install preview; mod dependencies and conflicts are checked
+when preparing the plan. A proxy caches releases when they are requested or explicitly announced, not by enumerating
+GitHub releases.
+Remote detail URLs identify the release as `/mod/<host>/<owner>/<repo>/<tag>`; local checkout URLs
+use `/mod/local/<directory>` (or `/mod/local` for a checkout at `mods/`). Installed
+mod details require the goggles to remain connected in the app. The bundled proxy supports only github.com; the host-keyed
+proxy API can add other adapters later.
+On a local development server, select Marketplace to manage remote or ZIP mods, or Local
+development to try checkout mods. Marketplace plans use only the platform from the local bundle.
+The review
+shows the final mod changes and warns about experimental mods and third-party releases or ZIPs.
+`./tg web` starts a local proxy. Static sites default to `https://api.tinkerglass.org`.
+To use another proxy, pass `--mod-proxy=<url>` to `./tg web --build` or set `VITE_TG_MOD_PROXY`
+at build time. Relative URLs resolve under the site's base path; the site must route them to a proxy
+configured with the matching `--prefix`.
+Trust the proxy operator: the proxy supplies release identities and digests, so archive checks
+detect corruption but do not independently authenticate the publisher.
+
+Proxy credentials are configured on the proxy server, not in the browser. The proxy has no
+client authentication: anyone who can reach it can announce arbitrary repository paths, trigger metadata lookups and
+fetches for topic-tagged repositories using configured forge tokens, and list or download any cached private releases
+those tokens can read. Keep a token-enabled proxy on a trusted network; do not expose it publicly if
+private releases must remain private. See [proxy configuration](mod-proxy.md#configuration).
+
+`./tg mod installed` reads the current installed set and shows each mod's release source and
+digest, or marks it as legacy when no release metadata was indexed. Invalid or unreadable
+metadata is an error, not a legacy classification.
+
+Preview a complete marketplace selection without changing the goggles:
+
+```sh
+./tg dev build --core-only
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip https://github.com/owner/tinkerglass-mod-my_mod
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --remove=old_mod
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip ./tinkerglass-mod.zip
+./tg mod plan --bundle=out/tinkerglass-0.1.1.zip --updates --temporary
+```
+
+Replace the example bundle name with the build output. URL arguments select the latest release;
+without a URL an installed mod stays pinned to its exact release and is downloaded by tag.
+`--updates` checks the latest release
+for every installed repository-sourced mod; it cannot be combined with URL or ZIP arguments.
+An update fails if a repository's latest release changes its mod ID; select that repository explicitly instead.
+The web app also accepts ZIP files alongside repository URLs. ZIP mods are validated, and their
+unpacked device files, metadata and panel assets are installed on the goggles. Later plans and
+panels read those files from the goggles; no automatic update source is inferred. ZIPs may contain
+prereleases. Check the ZIP's origin: its contents are not publisher-authenticated.
+If a release
+is unavailable or incompatible, the preview fails rather than falling back to an older version.
+Each legacy mod must be explicitly
+removed or replaced by a repository URL or ZIP. The preview reports source changes, validates the whole
+selection and never installs it. To install, repeat the same arguments with `mod apply` and the full
+`--confirm=<digest>` printed by the preview. Add `--temporary` to both commands to try the
+selection until restart; temporary installs do not arm boot start. A changed installed set,
+platform, release, firmware, boot-start state or install target invalidates the confirmation.
+The web app downloads releases for its preview and
+requires a separate confirmation click. The new download path has not yet been validated on
+hardware or with a real private repository.
+The preview shows mod authors' declared behavior, not a sandbox or verified permissions list;
+device-native mod code runs with device privileges.
 
 ## mod.json
 
@@ -137,7 +334,7 @@ requires the same nanopb generator as `./tg dev proto`.
               "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
   "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" },  // see Home below
-  "web": { "panel": "web/Panel.svelte" } // first-party mods only
+  "web": { "panel": "web/Panel.svelte" }
 }
 ```
 
@@ -169,7 +366,7 @@ requires the same nanopb generator as `./tg dev proto`.
   non-live setting needs a UI reload. Export `void tg_mod_changed(int what)` to hear of changes: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
-  added, replaced or removed (`mods/sounds` and `mods/background` do).
+  added, replaced or removed (the Sounds and Background mods do).
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with

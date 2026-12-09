@@ -46,22 +46,21 @@ jobs:
         run: |
           if [ -n "$PR" ]; then suffix="pr-${PR}-${SHA::7}"; else suffix="dev-${SHA::7}"; fi
           echo "TG_VERSION_SUFFIX=$suffix" >> "$GITHUB_ENV"
-      # the schema is eyepiece-pc's; this repository keeps a copy and the nanopb code generated from
-      # it (./tg dev proto). The two repositories change one after the other: a difference is a warning
+      # The bridge's schema belongs to eyepiece-pc; a difference is a warning.
       - name: The schema is the one of eyepiece-pc
         run: |
           if git clone --quiet --depth 1 https://github.com/tinkerglass-org/eyepiece-pc "$RUNNER_TEMP/eyepiece-pc"; then
             diff -q "$RUNNER_TEMP/eyepiece-pc/contract/eyepiece-rpc.proto" mods/pcdisplay/eyepiece-rpc.proto ||
-              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: ./tg dev proto --from=<eyepiece-pc checkout>"
+              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: copy the schema and run ./tg dev proto-mod --dir=mods/pcdisplay"
           else echo "::warning::could not clone eyepiece-pc to compare the schema"; fi
       - name: Typecheck (host)
         run: pnpm typecheck
-      - name: Tests (tgd state machine, install flow, planner, DUML; the bridge's C tests)
+      - name: Tests (tgd state machine, install flow, planner, DUML)
         run: ./tg dev test --native
-      - name: Build device code, including experimental mods (compile check)
-        run: ./tg dev build --experimental
-      - name: Build the release bundle
+      - name: Build device code (compile check)
         run: ./tg dev build
+      - name: Build the release bundle
+        run: ./tg dev build --core-only
       - name: Committed generated contract header is current
         run: git diff --exit-code device/sdk/tg_contract.h
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
@@ -70,13 +69,16 @@ jobs:
           npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
       - name: Build the static site
-        run: ./tg web --build
+        run: |
+          bundle=(out/tinkerglass-*.zip)
+          ./tg web --build --bundle="${bundle[0]}"
         env:
           VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
           VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           VITE_TG_PR: ${{ github.event.pull_request.number }}
           VITE_TG_PR_TITLE: ${{ github.event.pull_request.title }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
+          VITE_TG_MOD_PROXY: ${{ vars.MOD_PROXY_URL }}
       - name: The built site works offline (service worker precaches all of it, manifest and icons)
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
         env:

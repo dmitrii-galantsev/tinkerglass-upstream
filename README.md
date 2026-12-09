@@ -44,22 +44,17 @@ are never modified, and one click puts the goggles back the way they were.
 - **Zero-install web app:** Connect via WebUSB, install in one click, and manage mods from an overview. Advanced tools (terminal, remote screen, raw status) live behind Developer mode. Works offline as an installable PWA.
 - **Scriptable CLI (`./tg`):** Build, push RAM-only tries, stream unified logs, inspect status, and test pull requests from the terminal. Every command supports `--json`.
 
-## Included mods
+## Mods
 
-| Mod | Description |
-|---|---|
-| [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
-| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
-| [OSD fonts](mods/osd_fonts) | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
-| [Button sounds](mods/sounds) | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact *(experimental)*. |
-| [template](mods/template) | Minimal starter template for authoring new mods. |
-| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, UI-hide lease, and health monitoring. |
+Mods live in separate forge repositories. The platform bundle contains only core services.
+Use a repository URL to download, preview and install its latest release; suggested repositories
+may not yet be published. See [Writing a mod](docs/mods.md).
 
 ## Quick start
 
 1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
 2. Open the [web app](https://tinkerglass.org/app/) (or run `./tg web` locally).
-3. Click **Connect**, then **Install** (or **Try** for a RAM-only session that resets on reboot).
+3. Click **Connect**, preview desired releases, then **Install** (or **Try** for a RAM-only session). The web app uses a configured mod proxy.
 
 On Windows, the goggles' *BULK Interface (Interface 4)* needs the WinUSB driver once ([Zadig](https://zadig.akeo.ie)).
 iPhone and iPad can't connect: iOS has no WebUSB.
@@ -75,7 +70,7 @@ iPhone and iPad can't connect: iOS has no WebUSB.
 ```sh
 pnpm install          # Requires Node.js >= 24
 ./tg doctor           # Check local tools (adb, Android NDK, gh); Windows: .\tg or pnpm tg
-./tg web              # Build mods and start the dev app at http://localhost:5173/app/
+./tg web              # Build platform and start the dev app at http://localhost:5173/app/
 ./tg dev push         # Build and push the working tree to RAM on the goggles
 ./tg logs -f          # Follow unified device, bridge, and kernel logs
 ./tg dev test         # Run host test suite (tgd safety, install flow, planner, DUML)
@@ -94,7 +89,6 @@ contract/        Single source of truth for device paths, labels, limits, and fi
 device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
 device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub
-mods/<id>/       Mod manifest (mod.json), C sources, assets, and optional web/Panel.svelte
 host/core/       Shared TypeScript core used by both the web app and CLI
 host/cli/        ./tg CLI
 host/web/        SvelteKit static web app

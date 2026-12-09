@@ -1,0 +1,7 @@
+{
+  "$comment": "Non-device mod proxy limits consumed by host/proxy.",
+  "limits": {
+    "attestation_bundles": 100,
+    "attestation_bundle_bytes": 1048576
+  }
+}

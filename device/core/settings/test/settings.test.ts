@@ -31,7 +31,6 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/background/mod.json"), "utf8")));
 // a mod with a normal setting (needs a reload) and a live one: background 3.x's two choices
 const background = validateManifest({
   schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
@@ -85,10 +84,6 @@ test("schema lines come from mod.json config (strings too, for the readers; the 
     config: { name: { type: "string", label: "Your name", default: "goggles" } },
   });
   assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
-  assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
-    "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
-    "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
