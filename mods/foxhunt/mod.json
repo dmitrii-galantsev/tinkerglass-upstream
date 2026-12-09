@@ -1,0 +1,49 @@
+{
+  "schema": 3,
+  "sdk": "^1.0.0",
+  "id": "foxhunt",
+  "name": "Fox Hunt",
+  "version": "0.1.0",
+  "summary": "Find a transmitter with the goggles' four antennas and the head tracker.",
+  "description": "A full-screen app that reads the four antenna levels of the analog channel the goggles are parked on, turns them with the head attitude into a direction, and records the hunt on the SD card. Pick the channel in Analog FPV first. Experimental: Goggles 3 with firmware 01.00.1600 only.",
+  "license": "AGPL-3.0-or-later",
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "alpha",
+  "capabilities": [
+    "reads the radio's level log under /blackbox, read-only",
+    "reads the head attitude through core.hub",
+    "shows its own full screen while open and gives it back on Back",
+    "records each hunt to the SD card (tinkerglass/foxhunt), within size limits"
+  ],
+  "build": {
+    "bins": {
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2"] }
+    }
+  },
+  "config": {
+    "arrow": { "type": "enum", "label": "Arrow", "default": "3D", "options": ["3D", "Flat", "Off"], "live": true },
+    "minimap": { "type": "enum", "label": "Minimap", "default": "Heading up", "options": ["Heading up", "North up", "Off"], "live": true },
+    "peak_hold": { "type": "enum", "label": "Peak hold", "default": "30 s", "options": ["Off", "5 s", "30 s", "60 s"], "live": true },
+    "bars": { "type": "bool", "label": "Antenna bars", "default": true, "live": true },
+    "target": { "type": "enum", "label": "Target", "default": "Still", "options": ["Still", "Moving"], "live": true },
+    "environment": { "type": "enum", "label": "Environment", "default": "Open", "options": ["Open", "Trees", "Indoor"], "live": true },
+    "tx_power": { "type": "enum", "label": "Transmitter power (mW)", "default": "?", "options": ["?", "25", "200", "400", "800", "1600"], "live": true },
+    "units": { "type": "enum", "label": "Units", "default": "m", "options": ["m", "ft"], "live": true },
+    "profile": { "type": "enum", "label": "Antenna profile", "default": "Default", "options": ["Default", "2", "3"], "live": true },
+    "expert": { "type": "bool", "label": "Expert overlay", "default": false, "live": true },
+    "log": { "type": "bool", "label": "Record hunts", "default": true, "live": true },
+    "log_raw": { "type": "bool", "label": "Keep the raw radio log", "default": true, "live": true },
+    "log_cap_gb": { "type": "int", "label": "Recording space", "default": 8, "min": 1, "max": 32, "unit": "GB", "live": true },
+    "align_ms": { "type": "int", "label": "Radio time offset", "default": 0, "min": -3000, "max": 3000, "step": 5, "unit": "ms", "live": true },
+    "noise_dbm": { "type": "int", "label": "Receiver noise", "default": -95, "min": -110, "max": -70, "unit": "dBm", "live": true },
+    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true }
+  },
+  "menu": [
+    { "label": "Fox Hunt", "subtitle": "Find a transmitter", "run": "foxhunt", "priority": 210, "in_settings": "Open" }
+  ],
+  "home": {
+    "order": 30, "glyph": "signal", "idle": "Off", "hint": "Analog on a channel, then Apps, Fox Hunt",
+    "logs": [{ "label": "Fox Hunt", "file": "foxhunt.log" }]
+  }
+}
