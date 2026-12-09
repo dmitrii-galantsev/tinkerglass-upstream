@@ -33,13 +33,28 @@
 </svelte:head>
 
 <div class="banners">
-  {#if SOURCE === "preview"}
+  {#if SOURCE === "preview" && IS_STACK}
+    <div class="preview" role="alert">
+      <div class="wrap pv-stack">
+        <Icon name="alert" size={18} />
+        <strong title="Open pull requests merged onto main, not a release. Unreviewed, and only partly validated on hardware: use it at your own risk. Try runs it until the goggles restart.">Stack build, unreviewed</strong>
+        {#if STACK_SHA && SOURCE_URL}
+          <span data-testid="stack-commit">
+            <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener" title="The stack commit this page was built from"><code>{STACK_SHA.slice(0, 7)}</code></a>
+            <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener" title="Latest stack release and its contents">release</a>
+          </span>
+        {/if}
+        <label class="switch pv-dev" data-testid="dev-switch" title="On: the alpha mods (Network, Screen Cast, Analog FPV) are listed, and the app gets a terminal and the remote screen">
+          <input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} />
+          <span>Developer</span>
+        </label>
+      </div>
+    </div>
+  {:else if SOURCE === "preview"}
     <div class="preview" role="alert">
       <div class="wrap">
         <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
-          {#if IS_STACK}
-            <strong>Stack build: open pull requests merged onto main, not a release.</strong>
-          {:else if IS_DEV}
+          {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
           {:else}
             <strong>Unchecked code: a preview of
@@ -47,18 +62,7 @@
             {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}
           {/if}
         </span></div>
-        <span class="pv-body">{IS_STACK ? "Unreviewed, and only partly validated on hardware. Use it at your own risk." : IS_DEV ? "This build may be unstable. Use it at your own risk." : "Nobody has reviewed it yet. Use it only if you trust the change."} "Try" runs it until the goggles restart.</span>
-        {#if IS_STACK && STACK_SHA && SOURCE_URL}
-          <span class="pv-body" data-testid="stack-commit">Built from commit <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener"><code>{STACK_SHA.slice(0, 7)}</code></a>
-            of the stack branch. <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener">Latest stack release</a>,
-            <a href="{SOURCE_URL}/releases/download/stack-latest/STACK.txt" target="_blank" rel="noopener">what it contains</a>.</span>
-        {/if}
-        {#if IS_STACK}
-          <label class="switch pv-dev" data-testid="dev-switch">
-            <input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} />
-            <span title="On: the alpha mods (Network, Screen Cast, Analog FPV) are listed, and the app gets a terminal and the remote screen">Developer mode: <strong>{app.devMode ? "on" : "off"}</strong> ({app.devMode ? "alpha mods listed" : "alpha mods hidden"})</span>
-          </label>
-        {/if}
+        <span class="pv-body">{IS_DEV ? "This build may be unstable. Use it at your own risk." : "Nobody has reviewed it yet. Use it only if you trust the change."} "Try" runs it until the goggles restart.</span>
       </div>
     </div>
   {/if}
@@ -144,7 +148,11 @@
   .preview span { display: block; padding-bottom: 4px; }
   /* always shown (the banner does not collapse), lined up with the text next to the icon */
   .preview .pv-body { padding-left: 26px; }
-  .preview .pv-dev { margin: 4px 0 4px 26px; gap: 10px; min-height: 0; }
+  .preview .pv-stack { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding-block: 2px; }
+  .preview .pv-stack :global(svg) { color: var(--warn); flex: none; }
+  .preview .pv-stack span, .preview .pv-stack label span { display: inline; padding: 0; }
+  .preview .pv-stack code { font-size: 0.95em; }
+  .preview .pv-dev { gap: 10px; min-height: 0; margin-left: auto; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
   .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
