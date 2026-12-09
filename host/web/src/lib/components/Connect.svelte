@@ -2,6 +2,7 @@
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { IS_STACK } from "#web/site.ts";
   import Icon from "./Icon.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -52,6 +53,9 @@
       <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
       <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
     </ol>
+    {#if IS_STACK && !mobile}
+      <p class="adb-hint small" data-testid="adb-hint"><Icon name="unlink" size={16} /> Close adb first: <code>adb kill-server</code></p>
+    {/if}
   {/if}
 
   <div class="row">
@@ -123,6 +127,7 @@ sudo udevadm control --reload</pre>
   .tight { gap: 4px; }
   .how { margin: 0; padding-left: 22px; display: grid; gap: 6px; color: var(--muted); }
   .how li::marker { color: var(--accent); font-weight: 700; }
+  .adb-hint { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--muted); }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
   .stages li { display: flex; gap: 12px; align-items: center; }
   .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
