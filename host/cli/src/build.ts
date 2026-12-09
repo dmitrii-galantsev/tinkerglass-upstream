@@ -68,7 +68,8 @@ function toolchain(ndk: string) {
   const bin = join(ndk, "toolchains/llvm/prebuilt", host, "bin");
   const exe = process.platform === "win32" ? ".exe" : "";
   return { cc: join(bin, `clang${exe}`), target: `--target=aarch64-linux-android${API}`,
-    strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`) };
+    strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`),
+    lld: join(bin, `ld.lld${exe}`), objcopy: join(bin, `llvm-objcopy${exe}`) };
 }
 
 function expand(base: string, globs: string[]): string[] {
@@ -243,6 +244,18 @@ export async function build(
     }
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
       compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
+    for (const [name, img] of Object.entries(m.build?.images ?? {})) {
+      const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
+      mkdirSync(dirname(join(stage, rel)), { recursive: true });
+      runTool(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "-o", obj, join(dir, img.src)]);
+      runTool(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
+      runTool(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
+      const size = statSync(join(stage, rel)).size;
+      if (size > img.max) throw new Error(`${rel}: ${size} bytes, ${img.max} at most`);
+      files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
+      log(`  ${rel} (${size} bytes)`);
+    }
     for (const a of m.assets ? expand(dir, m.assets) : []) {
       const rel = `${rootRel}/assets/${basename(a)}`;
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -298,4 +311,13 @@ export async function build(
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };
+}
+
+function runTool(cmd: string, args: string[]) {
+  try {
+    execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    const err = e as { stderr?: Buffer; stdout?: Buffer };
+    throw new Error(`${basename(cmd)} failed:\n${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}`);
+  }
 }

@@ -18,6 +18,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
 | A web panel | `web.panel` | first-party only |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -134,7 +135,8 @@ requires the same nanopb generator as `./tg dev proto`.
   "assets": ["assets/*"],               // installed to mods/<id>/assets/
   "menu": [{ "label": "My Tool", "subtitle": "…", "icon": "assets/icon.rgba",
              "run": "my_tool", "args": ["-x"], "priority": 300,
-             "kind": "app" }],             // app | toggle (+ "state") | action | hidden
+             "kind": "app", "in_settings": "Open" }],   // app | toggle (+ "state") | action | hidden;
+                                           // in_settings: a first row on the mod's Settings page that starts the app
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
@@ -242,7 +244,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts) |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
