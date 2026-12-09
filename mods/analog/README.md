@@ -59,6 +59,9 @@ Budget about **830 MB/minute** on the SD card for the fields alone.
 In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
 text files to the PC. The text file also marks the original MOV as analog for RotorCut. A slow card may drop
 fields; if there is too little space, only the fields recording stops. Neither condition stops DJI's recorder.
+The analog `service.log` ends each take with the fields written and dropped and the most the RAM queue held (of 32,
+about half a second). The writer runs at nice -20 and sends each field to the card as it arrives: at nice 0 it
+waited for a core most of the time while a Screen Cast ran, and dropped up to 16 fields in 15 s.
 The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
 An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
 
