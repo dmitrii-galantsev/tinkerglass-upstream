@@ -652,6 +652,13 @@ static int clean_env(char **env, int max)
 
 /* As the service starts: not our child, its own session, no preloads; it keeps its end of the socket as fd 3, and
  * when this UI goes the socket closes and the converter ends */
+/* Off unless asked for: the fields go only after the converter has checked the MP4 against them */
+static int keep_raw(void)
+{
+    char v[4];
+    return H && H->cfg_get(NULL, "keep_raw", v, sizeof v) > 0 && !strcmp(v, "1");
+}
+
 static int convert_start(int keep)
 {
     static char *env[256];
@@ -707,7 +714,6 @@ static void convert_step(void)
         CV.paced = paced;
         convert_send(paced ? 'P' : 'U');
     }
-    char keep[4];
     switch (convert_decide(running, CV.maybe, convert_held(CV.full_free ? card_free() : 0), blocked, now, CV.clear_since, CV.retry_at)) {
     case C_START:
         CV.code = 4;
@@ -715,7 +721,7 @@ static void convert_step(void)
         CV.full = CV.encoder = CV.given_up = 0;
         CV.paced = -1;
         CV.view = (conv_view_t){ .state = CV.view.state == CV_WAIT ? CV_WAIT : CV_NONE, .percent = 0 };
-        if (convert_start(!H || H->cfg_get(NULL, "keep_raw", keep, sizeof keep) <= 0 || strcmp(keep, "0")) == 0)
+        if (convert_start(keep_raw()) == 0)
             TG_LOG(H, TG_INFO, "converter started");
         break;
     case C_STOP:
@@ -878,4 +884,5 @@ int test_convert_paced(int viewing) { return convert_paced(viewing); }
 int test_convert_full(unsigned long long full_free, unsigned long long free_now) { CV.full_free = full_free; return convert_held(free_now); }
 void test_convert_line(const char *l) { convert_line(l); }
 void test_convert_read(int fd) { g_conv_fd = fd; convert_read(0); }
+int test_keep_raw(void) { return keep_raw(); }
 #endif
