@@ -4,9 +4,9 @@
 
 1. Open the link in Chrome or Edge (any Chromium browser with WebUSB; not Firefox or Safari), with the goggles
    switched on and plugged into the computer by USB-C.
-2. Connect, then choose the goggles in the list.
+2. Connect, then choose the goggles in the list. Connecting over ADB can enable root access and make SELinux permissive for this boot, before you install anything.
 3. Tick the mods you want (Network, Screen Cast and Analog FPV are listed unticked) and press **Try until restart**
-   (nothing stays on the goggles) or **Install**.
+   (the trial ends at restart; settings, logs and recordings can remain) or **Install**.
 
 It needs the goggles on firmware `01.00.1600`. On Windows the goggles' *BULK Interface (Interface 4)* needs the WinUSB
 driver once ([Zadig](https://zadig.akeo.ie); the page's Connect help says how). The page carries the stack's own bundle,
@@ -22,9 +22,8 @@ always holds the newest zip and `STACK.txt` (what it was built from).
 
 | Part | What it adds |
 |---|---|
-| [#79](https://github.com/tinkerglass-org/tinkerglass/pull/79) (rebased, `5b82c54e`) | Screen Cast over USB and Wi-Fi, and the Network mod (hotspot or join) |
-| glue (`users/dgalants/stack-home`) | #79 on the console (#76), with Home rows and status files for Network and Screen Cast and the Apps paths in their texts |
-| [#84](https://github.com/tinkerglass-org/tinkerglass/pull/84) (MacieGx) with `users/dgalants/stack-analog` | Analog FPV, merged onto the glue (its files under `/data/tinkerglass`, its radio image in the schema 3 manifest), then our analog work: see below |
+| [#79](https://github.com/tinkerglass-org/tinkerglass/pull/79) | Screen Cast over USB and Wi-Fi, Network (hotspot or join), and their Home status and Apps switches. `users/dgalants/stack-home` mirrors this input. |
+| [#84](https://github.com/tinkerglass-org/tinkerglass/pull/84) (MacieGx) with `users/dgalants/stack-analog` | Analog FPV, then the stack's analog changes listed below |
 | this commit | `STACK.md` and the workflow that builds the release |
 
 Each part is merged on `main` of [tinkerglass-org/tinkerglass](https://github.com/tinkerglass-org/tinkerglass) as it

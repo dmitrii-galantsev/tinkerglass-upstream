@@ -60,7 +60,7 @@
     </div>
     <p class="muted">
       {#if app.tryDefault}
-        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
+        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} A restart ends the trial. Settings, logs and recordings can remain.
       {:else if reinstall}
         The goggles' menu restarts once with the new choice. Your settings stay.
       {:else}
