@@ -37,7 +37,7 @@ static struct {
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 struct take {
-    int dir, spare, fd, side, lines, paired, own, convert;
+    int dir, spare, fd, side, lines, paired, own, convert, fat;
     uint64_t press, first_us;
     char name[64], movie[24];
     off_t size, at, flushed;
@@ -282,6 +282,8 @@ static int fields_file(struct take *t) {
 static int start(struct take *t, int stale) {
     t->dir = t->own ? own_dir() : open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (!on_card(t->dir) || !enough_space(t->dir)) return -1;
+    struct statfs fs;
+    t->fat = fstatfs(t->dir, &fs) == 0 && fs.f_type == 0x4d44;
     const uint64_t wall = micros(CLOCK_REALTIME), mono = micros(CLOCK_MONOTONIC);
     /* one moment on both clocks: the press, when the request names it */
     t->mono = t->press && t->press <= mono && mono - t->press < 10000000 ? t->press : mono;
@@ -382,7 +384,7 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
         const char *why = standard(t, h);
         if (why) return why;
         const size_t n = sizeof *h + FLD_W * h->lines * 3 / 2;
-        if (t->own && t->at + (off_t)n > part_bytes && (why = roll(t))) return why;
+        if (t->own && t->fat && t->at + (off_t)n > part_bytes && (why = roll(t))) return why;
         if (put(t->fd, h, n) < 0 || behind(t, n) < 0) return "field write failed";
         pthread_mutex_lock(&q.lock);
         q.tail++;

@@ -25,11 +25,11 @@ extern void fieldrec_test_part(long long bytes);
 
 static char g_card[300], g_dir[400], g_own[400];
 static int g_failures;
-static int full, unmounted, short_write;
+static int full, unmounted, short_write, fat32;
 
 int __wrap_fstatfs(int fd, struct statfs *fs) {
     (void)fd;
-    *fs = (struct statfs){ .f_type = unmounted ? 0xef53 : 0x2011bab0 };
+    *fs = (struct statfs){ .f_type = unmounted ? 0xef53 : fat32 ? 0x4d44 : 0x2011bab0 };
     return 0;
 }
 
@@ -666,8 +666,9 @@ static void preroll_take(int avc) {
     fieldrec_close();
 }
 
-/* A part of a take is at most analog_rec_part_mb: here three fields, so eight fields are TAKE-0001 to 0003 */
-static void scenario_parts(void) {
+/* On FAT32 a part of a take is at most analog_rec_part_mb: here three fields, so eight fields are TAKE-0001 to 0003.
+ * exFAT has no such limit: one file. */
+static void parts(int fat) {
     char ctl[500], text[48];
     const long long field = (long long)sizeof(fld_field_t) + 640 * 240 * 3 / 2;
     fieldrec_test_part((long long)sizeof(fld_file_t) + 3 * field);
@@ -684,13 +685,14 @@ static void scenario_parts(void) {
     unlink(ctl);
     CHECK(wait_ms(stopped, 3000) == 0, "the take did not end");
     fieldrec_close();
-    const int fields[] = { 3, 3, 2 };
-    for (int i = 0; i < 3; i++) {
+    const int fields[] = { 3, 3, 2 }, one[] = { 8 };
+    const int *expect = fat ? fields : one;
+    for (int i = 0; i < (fat ? 3 : 1); i++) {
         char name[32], path[500];
         snprintf(name, sizeof name, "TAKE-%04d.TG.FLD", i + 1);
         own_of(path, sizeof path, name);
         struct stat st;
-        CHECK(stat(path, &st) == 0 && st.st_size == (off_t)sizeof(fld_file_t) + fields[i] * field, "%s: %lld bytes", name, (long long)st.st_size);
+        CHECK(stat(path, &st) == 0 && st.st_size == (off_t)sizeof(fld_file_t) + expect[i] * field, "%s: %lld bytes", name, (long long)st.st_size);
         snprintf(name, sizeof name, "TAKE-%04d.TG.TXT", i + 1);
         own_of(path, sizeof path, name);
         size_t n = 0;
@@ -701,9 +703,11 @@ static void scenario_parts(void) {
         free(s);
     }
     char path[500];
-    own_of(path, sizeof path, "TAKE-0004.TG.FLD");
-    CHECK(access(path, F_OK) < 0, "a fourth part");
+    own_of(path, sizeof path, fat ? "TAKE-0004.TG.FLD" : "TAKE-0002.TG.FLD");
+    CHECK(access(path, F_OK) < 0, "a part too many");
 }
+static void scenario_parts(void) { fat32 = 1; parts(1); }
+static void scenario_parts_exfat(void) { parts(0); }
 
 static void scenario_preroll(void) { preroll_take(0); }
 static void scenario_preroll_avc(void) { preroll_take(1); }
@@ -727,7 +731,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc}, {"parts", scenario_parts},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc}, {"parts", scenario_parts}, {"parts-exfat", scenario_parts_exfat},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
