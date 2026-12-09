@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
+import { device } from "../../../../host/core/src/contract.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, buildHostHub, fakeEnv, makeFakeRoot } from "../../../runtime/tgd/test/hostbuild.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
@@ -330,7 +331,7 @@ describe("hub under tgd", () => {
       ["core/bin/tinkerglass_hub", readFileSync(HUB), "0755", "exec"],
     ];
     const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-    const lines = ["tinkerglass-index 1", "version 0.1.0", "id 0123abcd", "sdk 1.0.0"];
+    const lines = ["tinkerglass-index 1", "version 0.1.0", "id 0123abcd", `sdk ${device.sdk}`];
     for (const [path, data, mode, label] of files) {
       mkdirSync(dirname(join(st, "files", path)), { recursive: true });
       writeFileSync(join(st, "files", path), data);
