@@ -20,7 +20,7 @@ const PROGRAM = join(TMP, "network");
 before(() => {
   const flags = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", SDK];
   const own = ["-I", resolve(HERE, "../gen")];
-  execFileSync("cc", [...flags, "-DTG_WIFI_HOST_TEST", "-I", NET, "-o", PROGRAM, ...readdirSync(NET).filter((f) => f.endsWith(".c")).map((f) => join(NET, f))]);
+  execFileSync("cc", [...flags, "-DTG_WIFI_HOST_TEST", "-I", resolve(NET, "../gen"), "-I", NET, "-o", PROGRAM, ...readdirSync(NET).filter((f) => f.endsWith(".c")).map((f) => join(NET, f))]);
   execFileSync("cc", [...flags, ...own, "-I", resolve(HERE, "../bridge"), "-Wl,--wrap=kill,--wrap=waitpid", "-o", ASK, resolve(HERE, "../bridge/net_ask.c"), join(HERE, "net_ask_driver.c")]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
