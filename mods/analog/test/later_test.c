@@ -70,6 +70,12 @@ int main(int argc, char **argv) {
     CHECK(!strcmp(text(log), "fresh\n"));
     CHECK(access(old, F_OK) == 0);
 
+    CHECK(unlink(old) == 0 && mkdir(old, 0700) == 0);
+    CHECK(truncate(log, LATER_APPEND_MAX + 1) == 0);
+    later_write(log, "not until it rotates\n", 1);
+    struct stat st;
+    CHECK(stat(log, &st) == 0 && st.st_size == LATER_APPEND_MAX + 1);
+
     /* a call runs on the writing thread, once per hand-over */
     g_later.quit = 0;
     CHECK(later_start() == 0);

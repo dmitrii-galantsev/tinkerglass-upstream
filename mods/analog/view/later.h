@@ -6,6 +6,7 @@
  */
 #ifndef TG_ANALOG_LATER_H
 #define TG_ANALOG_LATER_H
+#include <errno.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -28,7 +29,12 @@ static void later_write(const char *path, const char *text, int append) {
     if (!path[0]) { fputs(text, stderr); return; }
     if (append) {
         struct stat st;
-        if (stat(path, &st) == 0 && st.st_size > LATER_APPEND_MAX) { snprintf(tmp, sizeof tmp, "%s.1", path); rename(path, tmp); }
+        int found = stat(path, &st);
+        if (found < 0 && errno != ENOENT) return;
+        if (found == 0 && st.st_size > LATER_APPEND_MAX) {
+            snprintf(tmp, sizeof tmp, "%s.1", path);
+            if (rename(path, tmp) < 0) return;
+        }
         FILE *f = fopen(path, "a");
         if (f) { fputs(text, f); fclose(f); }
         return;
