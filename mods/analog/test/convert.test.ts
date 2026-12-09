@@ -76,7 +76,8 @@ test("the MP4's picture times are tg analog-export's timeline, NTSC and PAL", { 
   const dir = mkdtempSync(join(tmpdir(), "tg-convert-timing-"));
   try {
     scenario("timing", dir);
-    for (const [take, lines, units] of [["TAKE-0001", FLD_LINES.ntsc, 1001], ["TAKE-0002", FLD_LINES.pal, 1]] as const) {
+    // TAKE-0003: a field that comes late just before a dropped one keeps its place; the repeat goes to the hole
+    for (const [take, lines, units] of [["TAKE-0001", FLD_LINES.ntsc, 1001], ["TAKE-0002", FLD_LINES.pal, 1], ["TAKE-0003", FLD_LINES.pal, 1]] as const) {
       const fd = openSync(join(dir, `${take}.TG.FLD`), "r");
       const expected: number[] = [];
       try {
@@ -90,6 +91,7 @@ test("the MP4's picture times are tg analog-export's timeline, NTSC and PAL", { 
       assert.equal(info.streams[0].time_base, lines === FLD_LINES.pal ? "1/50" : "1/60000");
       assert.deepEqual(info.packets.map((p: { pts: number }) => p.pts / units), expected, take);
       assert.ok(expected.at(-1)! > expected.length - 1, "the take has holes");
+      if (take === "TAKE-0003") assert.deepEqual(expected.slice(0, 4), [0, 1, 2, 4]);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

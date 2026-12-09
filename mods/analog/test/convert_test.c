@@ -135,8 +135,8 @@ static int count_of(const char *text, const char *needle) {
 }
 
 /* A take of `fields` fields; field k is at k periods plus its jitter, `skip` lists periods with no field. cut: the
- * last field is half written. */
-typedef struct { int number, fields, lines, cut, convert, end; const char *extra; const int *skip; int nskip; } take_spec;
+ * last field is half written. late: that period's field comes over half a period late. */
+typedef struct { int number, fields, lines, cut, convert, end; const char *extra; const int *skip; int nskip, late; } take_spec;
 
 static uint64_t at_period(int k, int lines) {
     const uint64_t base = 7000000;
@@ -156,7 +156,7 @@ static void make_take(const take_spec *s) {
     int k = 0;
     for (int i = 0; i < s->fields; i++, k++) {
         for (int j = 0; j < s->nskip; j++) if (s->skip[j] == k) k++;
-        fld_field_t fh = { .magic = FLD_FIELD_MAGIC, .seq = (uint32_t)k, .lines = (uint32_t)s->lines, .t_us = at_period(k, s->lines) };
+        fld_field_t fh = { .magic = FLD_FIELD_MAGIC, .seq = (uint32_t)k, .lines = (uint32_t)s->lines, .t_us = at_period(k, s->lines) + (s->late && k == s->late ? 11000 : 0) };
         for (size_t b = 0; b < sizeof pic; b++) pic[b] = (uint8_t)(b * 7 + (size_t)i * 13 + (b >> 9));
         const size_t n = (size_t)FLD_W * (size_t)s->lines * 3 / 2;
         fwrite(&fh, sizeof fh, 1, f);
@@ -638,6 +638,8 @@ static void scenario_full(void) {
 static void scenario_timing(void) {
     make_take(&(take_spec){ .number = 1, .fields = 70, .lines = 240, .convert = 1, .end = 1, .skip = SKIP, .nskip = 5 });
     make_take(&(take_spec){ .number = 2, .fields = 70, .lines = 288, .convert = 1, .end = 1, .skip = SKIP, .nskip = 5 });
+    static const int after_late[] = { 3 };
+    make_take(&(take_spec){ .number = 3, .fields = 40, .lines = 288, .convert = 1, .end = 1, .skip = after_late, .nskip = 1, .late = 1 });
     const run_t r = run(1, "U", 0, 0);
     CHECK(r.status == CONVERT_DONE, "exit %d: %s", r.status, r.said);
 }
