@@ -401,8 +401,22 @@ static void popup_close(tg_ui *ui) {
 
 /* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
  * area so core.display copies and redraws only that (tg_popup.h) */
-static int popup_present(tg_ui *ui) {
-    if (tg_popup_write(ui->popup_map, ui->px, TG_UI_W) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+/* Only the union of the boxes is compared and copied: a full card is about 50 ms on the goggles. */
+static int popup_present(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    tg_popup_hdr *h = ui->popup_map;
+    tg_popup_rect a = { 0, 0, h->w, h->h };
+    if (boxes) {
+        a = (tg_popup_rect){ h->w, h->h, 0, 0 };
+        for (int i = 0; i < n; i++) {
+            ui_rect r;
+            if (!rect_norm(boxes[i], &r)) continue;
+            if (r.x0 - h->x < a.x0) a.x0 = r.x0 - h->x;
+            if (r.y0 - h->y < a.y0) a.y0 = r.y0 - h->y;
+            if (r.x1 - h->x > a.x1) a.x1 = r.x1 - h->x;
+            if (r.y1 - h->y > a.y1) a.y1 = r.y1 - h->y;
+        }
+    }
+    if (tg_popup_write_area(h, ui->px, TG_UI_W, a) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
     return 0;
 }
 
@@ -551,7 +565,7 @@ static void screen_close(tg_ui *ui) {
 int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     ui_state_flush(ui);
     if (boxes && n <= 0) return 0;
-    if (ui->popup) return popup_present(ui);
+    if (ui->popup) return popup_present(ui, boxes, n);
     if (!ui->disp) return -1;
     if (!stage_boxes(ui, boxes, n)) return 0;
     int slot = -1;
@@ -670,14 +684,15 @@ static int held_key(tg_ui *ui, int64_t now) {
 static int key_next(tg_ui *ui, int timeout_ms) {
     int64_t end = timeout_ms < 0 ? -1 : tgc_mono_ms() + timeout_ms;
     const char *devs[2] = { TG_KEY_BACK_DEV, TG_KEY_UP_DEV };
-    while (!g_stop) {
+    /* the devices are read at least once: an app whose frames run late asks with 0 and must still get keys */
+    for (int first = 1; !g_stop; first = 0) {
         answer_screencap(ui);
         ui_state_poll(ui);
         int64_t now = tgc_mono_ms();
         if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return TG_UI_EXIT; }
-        if (end >= 0 && now >= end) return TG_UI_NONE;
+        if (end >= 0 && now >= end && !first) return TG_UI_NONE;
         int wait = ui->held && ui->held_next_ms - now < 100 ? (int)(ui->held_next_ms > now ? ui->held_next_ms - now : 0) : 100;
-        if (end >= 0 && end - now < wait) wait = (int)(end - now);
+        if (end >= 0 && end - now < wait) wait = end > now ? (int)(end - now) : 0;
         struct pollfd pf[2] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
         int r = poll(pf, 2, wait);
         if (r < 0 && errno != EINTR) return TG_UI_EXIT;
@@ -787,7 +802,7 @@ int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
         if (shown) check_slot(ui, boxes, n);
     }
     if (!shown) return 0;
-    if (ui->popup) popup_present(ui);
+    if (ui->popup) popup_present(ui, boxes, n);
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
     if (!pat) return 0;
@@ -892,7 +907,7 @@ static tg_ui *open_common(const char *app, int popup) {
             int ok = 1;
 #else
             int ok = 0;
-            for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
+            for (int i = 0; i < 150 && !(ok = popup_shown()); i++) usleep(20000);   /* seen at 0.9 s and more */
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");

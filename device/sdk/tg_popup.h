@@ -30,21 +30,27 @@ typedef struct { int x0, y0, x1, y1; } tg_popup_rect;
 
 static inline uint32_t *tg_popup_pixels(tg_popup_hdr *h) { return (uint32_t *)(h + 1); }
 
-/* Writer: copy the card (w x h at the header's place) out of a canvas of `stride` pixels per
- * line, premultiplied, and publish it. Only pixels that differ from the previous frame are
- * written; a frame without changes is not published. Returns 1 published, 0 nothing changed. */
-static inline int tg_popup_write(tg_popup_hdr *h, const uint32_t *canvas, int stride) {
+/* Writer: copy the part `a` of the card (card coordinates, x1/y1 exclusive; the whole card on the
+ * first frame) out of a canvas of `stride` pixels per line, premultiplied, and publish it. Only
+ * pixels that differ from the previous frame are written; a frame without changes is not
+ * published. Returns 1 published, 0 nothing changed. */
+static inline int tg_popup_write_area(tg_popup_hdr *h, const uint32_t *canvas, int stride, tg_popup_rect a) {
     uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
     int first = seq == 0;
+    if (first || a.x0 < 0) a.x0 = 0;
+    if (first || a.y0 < 0) a.y0 = 0;
+    if (first || a.x1 > h->w) a.x1 = h->w;
+    if (first || a.y1 > h->h) a.y1 = h->h;
+    if (a.x1 <= a.x0 || a.y1 <= a.y0) return 0;
     __atomic_store_n(&h->seq, seq + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     int x0 = h->w, y0 = h->h, x1 = 0, y1 = 0;
     uint32_t *o = tg_popup_pixels(h);
-    for (int y = 0; y < h->h; y++) {
+    for (int y = a.y0; y < a.y1; y++) {
         const uint32_t *s = canvas + (size_t)(h->y + y) * stride + h->x;
         uint32_t *d = o + (size_t)y * h->w;
         int lo = -1, hi = -1;
-        for (int x = 0; x < h->w; x++) {
+        for (int x = a.x0; x < a.x1; x++) {
             uint32_t p = s[x], a = p >> 24;
             if (a != 255) {
                 uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255,
@@ -71,6 +77,10 @@ static inline int tg_popup_write(tg_popup_hdr *h, const uint32_t *canvas, int st
     if (next == 0) next = 2;         /* 0 means "no frame" */
     __atomic_store_n(&h->seq, next, __ATOMIC_RELEASE);
     return 1;
+}
+
+static inline int tg_popup_write(tg_popup_hdr *h, const uint32_t *canvas, int stride) {
+    return tg_popup_write_area(h, canvas, stride, (tg_popup_rect){ 0, 0, h->w, h->h });
 }
 
 /* Reader, before copying: the frame's sequence number if a complete one is there (0 if not). */
