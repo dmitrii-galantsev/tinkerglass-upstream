@@ -2,11 +2,11 @@
   // Start: connect the goggles. One button; the stages show while it works, and a second
   // click is asked for only when the browser needs a fresh permission for the ADB device.
   import { app, type ConnectStage } from "#web/app.svelte.ts";
+  import { IS_STACK } from "#web/stack.ts";
   import Icon from "./Icon.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const mobile = /iPhone|iPad|iPod|Android/.test(ua);
-  const tap = mobile ? "tap" : "click";
   const stages: [ConnectStage, string][] = [
     ["usb", "Unlocking the goggles' USB access"],
     ["waiting", "Waiting for the goggles to reconnect"],
@@ -52,6 +52,12 @@
       <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
       <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
     </ol>
+    {#if IS_STACK}
+      <p class="small">Connecting over ADB can enable root access and put SELinux in permissive mode until the goggles restart. Connecting does not install mods.</p>
+    {/if}
+    {#if IS_STACK && !mobile}
+      <p class="adb-hint small" data-testid="adb-hint"><Icon name="unlink" size={16} /> If adb is using the goggles, <code>adb kill-server</code> releases them and disconnects other adb devices too.</p>
+    {/if}
   {/if}
 
   <div class="row">
@@ -105,8 +111,7 @@ sudo udevadm control --reload</pre>
       {/if}
       <details>
         <summary>What does connecting do?</summary>
-        <p class="small">It turns on the goggles' developer access over USB (ADB), the way DJI's own tools do, and reads what is
-          installed. Nothing on the goggles changes until you {tap} Install. A restart of the goggles turns the access off again.</p>
+        <p class="small">The page reads which mods are installed. When it connects over ADB, it can enable root access and put SELinux in permissive mode. Disconnecting the page does not undo those changes; restart the goggles to end the session.</p>
       </details>
     </div>
   {/if}
@@ -123,6 +128,7 @@ sudo udevadm control --reload</pre>
   .tight { gap: 4px; }
   .how { margin: 0; padding-left: 22px; display: grid; gap: 6px; color: var(--muted); }
   .how li::marker { color: var(--accent); font-weight: 700; }
+  .adb-hint { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--muted); }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
   .stages li { display: flex; gap: 12px; align-items: center; }
   .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
