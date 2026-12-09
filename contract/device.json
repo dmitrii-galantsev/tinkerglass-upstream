@@ -171,6 +171,7 @@
     "analog_rec_min_free_mb": 2048,
     "analog_rec_avc_kbps": 10000,
     "analog_rec_avc_stop_ms": 2000,
+    "analog_rec_part_mb": 3900,
     "analog_convert_nice": 10,
     "analog_convert_fps_viewing": 60,
     "analog_convert_status_s": 2,

@@ -43,6 +43,7 @@ const SCENARIOS: [string, string][] = [
   ["avc", "H.264 records raw fields under its own name and asks for a conversion in the sidecar"],
   ["preroll", "raw selected: the take starts with the field after the press, also those before the writer saw it"],
   ["preroll-avc", "H.264 selected: the same, and the sidecar asks for a conversion"],
+  ["parts", "a take past analog_rec_part_mb goes on under the next number, each part with continues= and its own end"],
 ];
 
 for (const [scenario, what] of SCENARIOS) {

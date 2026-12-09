@@ -21,6 +21,7 @@
 
 extern void fieldrec_test_stall(int on);
 extern void fieldrec_test_waits(unsigned name_ms, unsigned growth_ms);
+extern void fieldrec_test_part(long long bytes);
 
 static char g_card[300], g_dir[400], g_own[400];
 static int g_failures;
@@ -654,6 +655,45 @@ static void preroll_take(int avc) {
     fieldrec_close();
 }
 
+/* A part of a take is at most analog_rec_part_mb: here three fields, so eight fields are TAKE-0001 to 0003 */
+static void scenario_parts(void) {
+    char ctl[500], text[48];
+    const long long field = (long long)sizeof(fld_field_t) + 640 * 240 * 3 / 2;
+    fieldrec_test_part((long long)sizeof(fld_file_t) + 3 * field);
+    card_of(ctl, sizeof ctl, "record");
+    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
+    fieldrec_arm(FIELDREC_AVC);
+    usleep(100000);
+    snprintf(text, sizeof text, "avc=1 %llu\n", (unsigned long long)mono_us());
+    put(ctl, text);
+    CHECK(wait_ms(recording, 750) == 0, "the request did not start a take");
+    field_t f;
+    for (int i = 0; i < 8; i++) live_field(&f, i);
+    usleep(200000);
+    unlink(ctl);
+    CHECK(wait_ms(stopped, 3000) == 0, "the take did not end");
+    fieldrec_close();
+    const int fields[] = { 3, 3, 2 };
+    for (int i = 0; i < 3; i++) {
+        char name[32], path[500];
+        snprintf(name, sizeof name, "TAKE-%04d.TG.FLD", i + 1);
+        own_of(path, sizeof path, name);
+        struct stat st;
+        CHECK(stat(path, &st) == 0 && st.st_size == (off_t)sizeof(fld_file_t) + fields[i] * field, "%s: %lld bytes", name, (long long)st.st_size);
+        snprintf(name, sizeof name, "TAKE-%04d.TG.TXT", i + 1);
+        own_of(path, sizeof path, name);
+        size_t n = 0;
+        char *s = slurp(path, &n), want[48];
+        snprintf(want, sizeof want, "continues=TAKE-%04d\n", i);
+        CHECK(s && strstr(s, "convert=1\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n") && !strstr(s, "continues=") == !i &&
+              (!i || strstr(s, want)), "%s: %s", name, s ? s : "missing");
+        free(s);
+    }
+    char path[500];
+    own_of(path, sizeof path, "TAKE-0004.TG.FLD");
+    CHECK(access(path, F_OK) < 0, "a fourth part");
+}
+
 static void scenario_preroll(void) { preroll_take(0); }
 static void scenario_preroll_avc(void) { preroll_take(1); }
 
@@ -676,7 +716,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"preroll", scenario_preroll}, {"preroll-avc", scenario_preroll_avc}, {"parts", scenario_parts},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;
