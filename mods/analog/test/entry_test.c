@@ -63,6 +63,9 @@ static void press_test(void) {
     CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0, "a socket pair");
     g_conv_fd = sv[0]; conv_peer = sv[1];
     CHECK(record_quiet(), "nothing records: quiet");
+    R.get = NULL;
+    CHECK(!record_quiet(), "without DJI's recorder in sight: never quiet");
+    R.get = fake_get;
     fake_result = -1;
     record_press(BY_QUICK_BAR, 0); record_step(1);
     CHECK(held_first == 1, "the converter is told to stop before DJI's recorder starts");
@@ -144,6 +147,33 @@ static void convert_test(void) {
     CHECK(test_convert(0, 0, 0, 10000, 0, 0) == C_NOTHING, "nothing to convert: no start");
     CHECK(test_convert(0, 1, 0, 10000, 0, 10001) == C_NOTHING && test_convert(0, 1, 0, 10001, 0, 10001) == C_START, "after a failure: its retry time");
     CHECK(test_convert(1, 1, 1, 10000, 0, 0) == C_STOP && test_convert(1, 1, 0, 10000, 0, 0) == C_NOTHING, "running: stopped when blocked");
+    CHECK(test_convert_held(0) == C_START && test_convert_held(1) == C_NOTHING, "held: no start");
+
+    /* runs that end abnormally, three in a row, hold the converter until the next take */
+    H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
+    CV.abnormal = 0;
+    test_convert_gone(4, KILLED_NOT); test_convert_gone(-1, KILLED_SILENT);
+    CHECK(CV.abnormal == 2 && CV.view.state == CV_FAILED, "two abnormal runs");
+    test_convert_gone(3, KILLED_STOP);
+    CHECK(CV.abnormal == 0 && CV.view.state == CV_WAIT, "a kill asked for by a stop counts as stopped");
+    for (int i = 0; i < 3; i++) test_convert_gone(4, KILLED_NOT);
+    CHECK(CV.abnormal == 3, "three in a row");
+    CHECK(test_convert_silent(77, 1000, 1000 + TG_LIMIT_ANALOG_CONVERT_SILENT_S * 1000LL + 1), "silent too long: killed");
+    CHECK(!test_convert_silent(77, 1000, 1000 + TG_LIMIT_ANALOG_CONVERT_SILENT_S * 1000LL), "not yet");
+    CHECK(test_convert_paced(0) && test_convert_paced(1), "paced with analog off too, until the bench says otherwise");
+    CV.abnormal = 0;
+    CHECK(test_convert_full(0, 0) == 0 && test_convert_full(1ull << 30, (1ull << 30) + (1 << 20)) && !test_convert_full(1ull << 30, (1ull << 30) + (64 << 20)),
+          "card full: held until its free space changes");
+    CV.full_free = 0;
+    CV.abnormal = 0; CV.pid = 0;
+    CV.given_up = 2;
+    test_convert_gone(0, KILLED_NOT);
+    CHECK(CV.view.state == CV_FAILED && CV.view.failed == 2, "takes given up stay on Home after a clean run");
+    CV.given_up = 0;
+    char home2[TG_HOME_STATUS_MAX];
+    conv_view_t neutral = { .state = CV_WAIT, .percent = 5 };
+    test_home_conv(home2, sizeof home2, "", &neutral);
+    CHECK(strstr(home2, "detail=Waiting\n"), "nothing blocks: no reason given");
 
     CV.view = (conv_view_t){ 0 };
     test_convert_line("h 4242\n"); test_convert_line("p TAKE-0003 3 0 1000\n");
