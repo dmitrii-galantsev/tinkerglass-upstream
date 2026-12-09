@@ -318,15 +318,8 @@ static const char *standard(struct take *t, const fld_field_t *h) {
     return NULL;
 }
 
-static const char *hand_over(struct take *t, uint8_t *slots, unsigned end) {
-    for (; t->sent != end; t->sent++) {
-        const char *why = standard(t, (void *)(slots + (t->sent % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES));
-        if (why) return why;
-        const uint32_t slot = t->sent % TG_LIMIT_ANALOG_REC_RING;
-        const ssize_t n = send(t->sock, &slot, sizeof slot, MSG_NOSIGNAL);
-        if (n < 0 && errno == EAGAIN) break;
-        if (n != sizeof slot) return "encoder stopped";
-    }
+/* Slots come back in order once their field is in an encoder buffer */
+static const char *take_back(struct take *t) {
     uint32_t back;
     for (;;) {
         const ssize_t n = recv(t->sock, &back, sizeof back, 0);
@@ -336,6 +329,18 @@ static const char *hand_over(struct take *t, uint8_t *slots, unsigned end) {
         q.tail++;
         pthread_mutex_unlock(&q.lock);
     }
+}
+
+static const char *hand_over(struct take *t, uint8_t *slots, unsigned end) {
+    for (; t->sent != end; t->sent++) {
+        const char *why = standard(t, (void *)(slots + (t->sent % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES));
+        if (why) return why;
+        const uint32_t slot = t->sent % TG_LIMIT_ANALOG_REC_RING;
+        const ssize_t n = send(t->sock, &slot, sizeof slot, MSG_NOSIGNAL);
+        if (n < 0 && errno == EAGAIN) break;
+        if (n != sizeof slot) return "encoder stopped";
+    }
+    return take_back(t);
 }
 
 static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
@@ -359,10 +364,11 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
 static const char *stop_encoder(struct take *t, uint8_t *slots, unsigned end) {
     const char *why = NULL;
     const uint64_t until = micros(CLOCK_MONOTONIC) + (TG_LIMIT_ANALOG_REC_AVC_STOP_MS + 1000) * 1000ull;
-    while (!why && q.tail != end && micros(CLOCK_MONOTONIC) < until) {
+    /* all sent, then the end: a woven take's last upper field comes back only once the encoder knows no lower follows */
+    while (!why && t->sent != end && micros(CLOCK_MONOTONIC) < until) {
         why = hand_over(t, slots, end);
-        struct pollfd p = { t->sock, POLLIN, 0 };
-        if (!why && q.tail != end) poll(&p, 1, 20);
+        struct pollfd p = { t->sock, POLLIN | POLLOUT, 0 };
+        if (!why && t->sent != end) poll(&p, 1, 20);
     }
     shutdown(t->sock, SHUT_WR);
     int status = 0;
@@ -376,10 +382,10 @@ static const char *stop_encoder(struct take *t, uint8_t *slots, unsigned end) {
             waitpid(t->encoder, &status, 0);
             return "encoder did not stop";
         }
-        uint32_t back[TG_LIMIT_ANALOG_REC_RING];
-        if (recv(t->sock, back, sizeof back, 0) < 0 && errno != EAGAIN) {}
+        if (!why) take_back(t);
         usleep(10000);
     }
+    if (!why) take_back(t);
     t->encoder = 0;
     if (!WIFEXITED(status) || WEXITSTATUS(status)) return "encoder failed";
     return !why && q.tail != end ? "encoder did not drain" : why;
