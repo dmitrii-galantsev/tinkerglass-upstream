@@ -1,0 +1,59 @@
+// `tg ui`: drive the goggles' console by meaning, checked against the state the goggles report
+// (host/core/src/ui.ts).
+import { readFileSync, writeFileSync } from "node:fs";
+import type { Device } from "../../core/src/device.ts";
+import { encodePng } from "../../core/src/png.ts";
+import { screenshot } from "../../core/src/screen.ts";
+import { deviceTransport, runUiCommand, runUiScript, tokenize, UI_COMMANDS, UiDriver, UiError } from "../../core/src/ui.ts";
+import { connectDevice } from "./adb.ts";
+import { register, type Args } from "./registry.ts";
+
+const serial = (a: Args) => (typeof a.flags.get("serial") === "string" ? String(a.flags.get("serial")) : undefined);
+const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
+const allowList = (v: string | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+async function snapTo(dev: Device, file: string, scale = 2) {
+  const shot = await screenshot(dev, { scale });
+  writeFileSync(file, Buffer.from(encodePng(shot.w, shot.h, shot.rgba)));
+}
+
+register("ui", {
+  summary: "drive the goggles' console by meaning, each step checked against the state the goggles report (no screenshots): " +
+    "state, open, close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
+    "wait <predicate> [--timeout=ms], expect <predicate>, run <script|->. OK on a row or dialog marked dangerous needs --allow=<label>. docs/dev.md \"Driving the UI\"",
+  usage: "tg ui <command> [args] [--allow=label,...] [--snap=file.png] [--verbose]",
+  run: async (a, out) => {
+    const [sub, ...rest] = a.pos;
+    if (!sub) throw new Error(`usage: tg ui <command> (${UI_COMMANDS} run)`);
+    const dev = await connectDevice(serial(a));
+    const t0 = Date.now();
+    const log = a.flags.has("verbose") && !a.json ? (s: string) => out(s) : undefined;
+    const d = new UiDriver(deviceTransport(dev), { allow: allowList(flagStr(a, "allow")), log });
+    const snap = (file: string) => snapTo(dev, file, Number(flagStr(a, "scale") ?? 2));
+    try {
+      if (sub === "run") {
+        const file = rest[0];
+        if (!file) throw new Error("usage: tg ui run <script|->");
+        const text = file === "-" ? readFileSync(0, "utf8") : readFileSync(file, "utf8");
+        const steps = await runUiScript(d, text, a.json ? () => {} : (s) => out(s), { snap });
+        const ok = steps.every((s) => s.ok);
+        out(`${ok ? "ok" : "failed"}: ${steps.length} step(s) in ${Date.now() - t0} ms`, { ok, steps, state: d.state });
+        return ok ? 0 : 1;
+      }
+      const timeout = flagStr(a, "timeout");
+      // a predicate may come as one quoted argument with quoted terms inside
+      const args = sub === "expect" || sub === "wait" ? rest.flatMap(tokenize) : rest;
+      const human = await runUiCommand(d, [sub, ...args, ...(timeout ? [`--timeout=${timeout}`] : [])], { snap });
+      const file = flagStr(a, "snap");
+      if (file) await snap(file);
+      out(`${human}${a.flags.has("verbose") ? `\n(${Date.now() - t0} ms)` : ""}${file ? `\n${file}` : ""}`, { ok: true, state: d.state, ms: Date.now() - t0, snap: file });
+      return 0;
+    } catch (e) {
+      if (!(e instanceof UiError)) throw e;
+      out(`error: ${e.message}`, { ok: false, error: e.message, state: e.state });
+      return 1;
+    } finally {
+      await d.end();
+    }
+  },
+});

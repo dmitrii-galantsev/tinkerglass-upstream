@@ -5,6 +5,7 @@
 import { build } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
+import "./ui.ts";
 import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { alias, commands, DEV, register, ROOT, type Args, type Out } from "./registry.ts";
