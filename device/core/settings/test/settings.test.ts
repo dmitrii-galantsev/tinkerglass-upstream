@@ -86,10 +86,10 @@ test("the goggles' 5 GHz switch reads legacy off before saving the next press", 
   } });
   const r = root(undefined, bundle(network));
   writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
-  run(r, "OK,RIGHT,BACK,BACK");
+  run(r, `${RAIL},OK,RIGHT,BACK,BACK`);
   assert.equal(conf(r, "network"), "channel_5g=off\nhotspot_5g=1\n");
   writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
-  run(r, "OK,DOWN,RIGHT,BACK,BACK");
+  run(r, `${RAIL},OK,DOWN,RIGHT,BACK,BACK`);
   assert.match(conf(r, "network"), /^channel_5g=48$/m);
   assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
 });
