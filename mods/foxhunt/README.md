@@ -56,7 +56,17 @@ The goggles sat on a speaker, still, with the O4 stack running and analog off. A
 | Naive software HUD | minimap plus text 26 ms, plus the glowing arrow 113 ms: it must be rewritten with lookup tables and small rectangles |
 | GNSS | firmware loads at boot and the GNSS stack runs; no NMEA log exists, so a fix is untested |
 
-Not measured: the four power meters (the hook needs the analog radio mode, which the owner has not allowed), noise floors, linearity, retune time, the antenna patterns.
+DJI's own radio log already carries the per-antenna levels: `/blackbox/<flight>/sdrs/S2Whole-*.log`, one record per millisecond while the receiver listens, four int32 dBm values (1 dB steps), written live by the firmware at about 150 to 340 kB/s, readable without our hook. In analog mode on the owner's R2 VTX (5695 MHz, a metre or two away, Wi-Fi and a speaker in the room) three poses of the goggles gave:
+
+| Pose | yaw / pitch | antennas 0 to 3 (dBm) | sum (dBm) |
+|---|---|---|---|
+| on the speaker, still | 33 / 27 | -39.1 -42.4 -41.0 -39.1 | -34.2 |
+| held, pitched down 33 degrees | 48 / -6 | -46.7 -39.0 -44.0 -39.4 | -35.2 |
+| held, turned about 200 degrees away | -154 / 30 | -56.2 -50.6 -47.8 -57.3 | -45.3 |
+
+A still pose holds to 0.5 to 1.3 dB rms; turning away cost the sum 10 dB and reordered the antennas, which is the front-to-back shadow the simulator assumed (10 dB) and what the day-one ring needs. A person moving near the goggles swung single antennas by 5 to 20 dB. No full turn was recorded, so no pattern was fitted.
+
+Not measured: the radio's own four power meters (the S2Whole levels replace them for a first version), noise floors, linearity, retune time, the antenna patterns.
 
 ## Findings that shaped it
 
@@ -71,7 +81,7 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 ## Plan
 
 0. Simulation, core, HUD prototype (done here).
-1. Hot/cold, drawn with a dirty-rectangle present (the toolkit's full-frame one is too slow): spectrum pick, level bar, antenna bars, yaw ring, trend, a recorder of raw blocks and head attitude. Needs the radio to report the four meters (one new hook command, about 28 kB/s) as a mode inside analog's service.
+1. Hot/cold, drawn with a dirty-rectangle present (the toolkit's full-frame one is too slow): spectrum pick, level bar, antenna bars, yaw ring, trend, a recorder of raw blocks and head attitude. The first version needs no new hook command: it tails DJI's S2Whole log for the four levels (read-only, while analog's service has the radio parked on the channel), with the hook's own 1 kHz meters as a later, finer source. The log's write latency and the 1 dB step are the things to check.
 2. Learn antennas, the grid estimator, the arrow and minimap, range reference, antenna page.
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
