@@ -94,6 +94,7 @@ typedef struct {
     uint32_t dot;
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
+    int dim;              /* drawn dimmed: a weak row among strong ones (still selectable) */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
