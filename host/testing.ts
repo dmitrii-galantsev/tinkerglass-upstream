@@ -26,7 +26,7 @@ export function ccSanitized(bin: string, src: string, flags: string[]): void {
 
 type Gate = Pick<typeof node, "test" | "describe" | "before" | "after" | "beforeEach" | "afterEach">;
 
-function gate(ok: boolean, why: string): Gate {
+export function gate(ok: boolean, why: string): Gate {
   if (ok) return node;
   const skip = `${why}; ./tg dev test runs it`;
   const skipped = ((name: string) => node.test(name, { skip }, () => {})) as unknown as typeof node.test;
