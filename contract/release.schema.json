@@ -9,7 +9,7 @@
     "$schema": { "type": "string" },
     "schema": { "const": 1, "description": "Release metadata schema version, independent of the embedded manifest schema." },
     "sdk": {
-      "description": "SDK version used to build the release. The reader currently requires an exact match with its SDK version.",
+      "description": "SDK version used to build the release. The reader accepts the same major version, no newer than its own SDK.",
       "type": "string",
       "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
     },

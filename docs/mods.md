@@ -68,8 +68,9 @@ the loader's. For example, a loader built with SDK `1.2.3` accepts `1.1.9` and `
 `1.2.4` and `2.0.0`. This is independent of the manifest range and the planner checks.
 
 The build currently validates the `sdk` range's syntax but does not check the build SDK against it.
-Standalone release archives currently require their recorded SDK version to exactly match the
-current SDK when read.
+A standalone release archive records the SDK it was built with; the reader accepts it under the
+loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
+from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
 
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
@@ -111,9 +112,9 @@ The reusable workflow signs build provenance before publication; failure blocks 
 Its calling job must grant `contents: write`, `id-token: write` and `attestations: write`.
 Pin the reusable workflow to a platform commit SHA: it checks out that same commit for the
 toolchain and pins its actions. GitHub Enterprise Server does not provide the required reusable
-workflow identity context. Define supported SDK/app versions before publishing: archive readers require
-an exact SDK match, so an SDK bump can make existing mod releases incompatible with newer apps and
-new mod releases incompatible with older apps.
+workflow identity context. Archive readers accept a release built with the same SDK major and no
+newer SDK than theirs, so a minor SDK bump keeps existing releases installable from newer apps, while
+a release built against the newer SDK needs an app that has it.
 For example, add `.github/workflows/release.yml` to the mod repository:
 
 ```yaml

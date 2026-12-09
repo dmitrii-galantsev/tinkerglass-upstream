@@ -1,3 +1,4 @@
+import { lte, major, valid } from "semver";
 import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device } from "../contract.ts";
@@ -104,6 +105,12 @@ function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, 
   return { raw, names };
 }
 
+/** Whether a release built with SDK `release` loads with this app's SDK `app`: the loader's rule, same
+ *  major and no newer than the app (docs/mods.md, "Version compatibility"). */
+export function sdkCompatible(release: string, app: string = device.sdk): boolean {
+  return valid(release) === release && valid(app) === app && major(release) === major(app) && lte(release, app);
+}
+
 /** Unpack untrusted release data with bounded sizes before validating every listed file. */
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
   const maxBytes = device.limits.ram_bytes;
@@ -112,8 +119,8 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
   validateReleaseSchema(value);
-  if (value.sdk !== device.sdk)
-    throw new Error(`release.json: SDK ${value.sdk} does not match ${device.sdk}`);
+  if (!sdkCompatible(value.sdk))
+    throw new Error(`release.json: SDK ${value.sdk} is not compatible with ${device.sdk} (same major, not newer)`);
   const manifest = validateManifest(value.manifest, "release manifest");
   if (manifest.schema !== 3) throw new Error("standalone mod requires a schema 3 manifest");
   if (tag !== undefined && tag !== manifest.version && tag !== `v${manifest.version}`)
@@ -165,5 +172,5 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   }
   const expected = new Set(["release.json", ...entries.map((f) => `files/${f.path}`), ...[...panel.keys()].map((p) => `panel/${p}`)]);
   for (const name of names) if (!expected.has(name)) throw new Error(`unlisted archive entry ${name}`);
-  return { meta: { schema: 1, sdk: device.sdk, manifest, files: entries, ...(panelMeta ? { panel: panelMeta } : {}) }, files, panel };
+  return { meta: { schema: 1, sdk: value.sdk, manifest, files: entries, ...(panelMeta ? { panel: panelMeta } : {}) }, files, panel };
 }

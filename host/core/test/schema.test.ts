@@ -12,7 +12,7 @@ import { readBundle, sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import { validateMod, validateRelease } from "../src/gen/validators.js";
 import { validateManifest } from "../src/mod/manifest.ts";
-import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
+import { readModRelease, sdkCompatible, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { validateModSchema, validateReleaseSchema } from "../src/schema.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -119,7 +119,7 @@ test("release schema and semantic archive checks both apply", async () => {
   await assert.rejects(read(invalidMode), /release\.json.*\/files\/0/);
   const wrongSdk = { ...meta, sdk: "99.0.0" };
   assert.equal(validateRelease(wrongSdk), true);
-  await assert.rejects(read(wrongSdk), /release\.json: SDK 99\.0\.0 does not match/);
+  await assert.rejects(read(wrongSdk), /release\.json: SDK 99\.0\.0 is not compatible/);
   const missingEntry = { ...meta, panel: { ...meta.panel!, entry: "missing.html" } };
   assert.equal(validateRelease(missingEntry), true);
   await assert.rejects(read(missingEntry), /panel entry missing/);
@@ -129,6 +129,25 @@ test("release schema and semantic archive checks both apply", async () => {
   assert.equal(validateRelease(noPanel), false);
   const unexpectedPanel = { ...meta, manifest };
   assert.throws(() => validateReleaseSchema(unexpectedPanel), /release\.json: \/panel is not allowed/);
+});
+
+test("a release loads with the same SDK major, no newer than the app's", async () => {
+  assert.ok(sdkCompatible("1.0.0", "1.1.0"));
+  assert.ok(sdkCompatible("1.1.0", "1.1.0"));
+  assert.ok(sdkCompatible("1.0.9", "1.1.0"));
+  assert.ok(!sdkCompatible("1.2.0", "1.1.0"));
+  assert.ok(!sdkCompatible("1.1.1", "1.1.0"));
+  assert.ok(sdkCompatible("2.0.0", "2.1.0"));
+  assert.ok(!sdkCompatible("1.1.0", "2.1.0"));
+  assert.ok(!sdkCompatible("0.9.0", "1.1.0"));
+  assert.ok(!sdkCompatible("1.0", "1.1.0"));
+  const { meta, files, panel } = await releaseFixture();
+  const older = `${device.sdk.split(".")[0]}.0.0`;
+  const r = await readModRelease(writeModRelease({ ...meta, sdk: older }, files, panel), "v1.0.0");
+  assert.equal(r.meta.sdk, older);
+  const [ma, mi] = device.sdk.split(".").map(Number);
+  await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: `${ma}.${mi + 1}.0` }, files, panel)), /is not compatible/);
+  await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: `${ma + 1}.0.0` }, files, panel)), /is not compatible/);
 });
 
 test("release inflation enforces decoded size even when ZIP metadata lies", async () => {
