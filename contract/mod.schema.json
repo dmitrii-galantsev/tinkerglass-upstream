@@ -167,7 +167,7 @@
         "libs": { "$ref": "#/$defs/strings" },
         "cflags": { "$ref": "#/$defs/strings" },
         "include": { "$ref": "#/$defs/strings" },
-        "use": { "type": "array", "items": { "enum": ["ui", "nanopb"] } }
+        "use": { "type": "array", "items": { "enum": ["ui", "nanopb", "usbvideo"] } }
       }
     },
     "buildProto": {
@@ -236,6 +236,7 @@
         "step": { "type": "integer", "minimum": 1, "default": 1 },
         "unit": { "type": "string", "pattern": "^[^\\t\\r\\n|\\u0000]{1,8}$" },
         "live": { "type": "boolean" },
+        "secret": { "type": "boolean", "description": "A password: tg config and the app's form hide it. Strings only; checked at runtime." },
         "help": { "type": "string" }
       },
       "allOf": [
