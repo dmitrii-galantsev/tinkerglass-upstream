@@ -260,9 +260,11 @@ not formatted. Editors that read the same configs format identically.
   their own directory and filesystem calls. Rule examples live in `host/dev/rule-tests`.
   Device path helper arguments are checked against `contract/device.json`; use its generated
   macros instead of repeating literal paths or ready-marker names.
-  Bare calls to atomic-write and remount helpers are checked on added lines only: a cleanup
-  that must continue despite a failure can explicitly discard the result. This check compares
-  the index locally, or the CI checkout against `QUALITY_DIFF_BASE` (the PR base on a PR).
+  Bare calls to atomic-write and remount helpers are reported only when the file makes more of
+  them than the base revision does: a cleanup that must continue despite a failure can
+  explicitly discard the result. Each call is compared with `QUALITY_DIFF_BASE` (the PR base on
+  a PR) or the checked-out `HEAD`, whitespace-insensitively, so moving or reformatting a call
+  does not report it.
 - Markdown checks empty links, fragment links and link references, not wrapping or table style.
 - The commit-msg hook checks subject length, trailing periods and co-author trailers. CI checks
   non-merge commits in a PR; imperative mood and body wording still need a reader.
