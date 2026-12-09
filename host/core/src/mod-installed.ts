@@ -5,7 +5,7 @@ import type { GitHubRelease } from "./github-mod.ts";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
 import { modReleaseIdentity, verifyModReleaseIdentity, type ModReleaseIdentity } from "./mod-identity.ts";
 import { modSource, type ModSource } from "./mod/source.ts";
-import { readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "./mod/release.ts";
+import { readModRelease, sdkCompatible, writeModRelease, type ModReleaseMeta, type PanelFile } from "./mod/release.ts";
 import type { LocalModRelease } from "./mod-compose.ts";
 import { status, type TgdStatus } from "./tgd.ts";
 
@@ -129,7 +129,7 @@ export async function readInstalledModsFrom(
           !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
         throw new Error(`invalid local metadata for ${mod.id}`);
       const meta = data.mod as Record<string, unknown>;
-      if (meta.schema !== 1 || meta.sdk !== device.sdk || !Array.isArray(meta.files))
+      if (meta.schema !== 1 || typeof meta.sdk !== "string" || !sdkCompatible(meta.sdk) || !Array.isArray(meta.files))
         throw new Error(`invalid local release for ${mod.id}`);
       const manifest = validateManifest(meta.manifest, `installed ${mod.id}`);
       if (manifest.schema !== 3 || manifest.id !== mod.id || manifest.version !== mod.version)
@@ -158,7 +158,7 @@ export async function readInstalledModsFrom(
           [...files.keys()].some((p) => p.startsWith(`mods/${mod.id}/`) && p !== path && !paths.has(p)))
         throw new Error(`unlisted local file or panel mismatch for ${mod.id}`);
       mods.push({ id: mod.id, version: mod.version, release: null,
-        local: { sha256: data.sha256, meta: { schema: 1, sdk: device.sdk, manifest, files: localFiles, ...(panel ? { panel } : {}) } } });
+        local: { sha256: data.sha256, meta: { schema: 1, sdk: meta.sdk, manifest, files: localFiles, ...(panel ? { panel } : {}) } } });
       continue;
     }
     if (typeof data.source !== "string" || !data.mod || typeof data.mod !== "object" || Array.isArray(data.mod))
@@ -166,7 +166,7 @@ export async function readInstalledModsFrom(
     const source = modSource(data.source);
     const identity = modReleaseIdentity(data, source);
     const meta = data.mod as Record<string, unknown>;
-    if (meta.schema !== 1 || meta.sdk !== device.sdk || !Array.isArray(meta.files))
+    if (meta.schema !== 1 || typeof meta.sdk !== "string" || !sdkCompatible(meta.sdk) || !Array.isArray(meta.files))
       throw new Error(`invalid installed release for ${mod.id}`);
     const manifest = validateManifest(meta.manifest, `installed ${mod.id}`);
     if (manifest.schema !== 3) throw new Error("external mods require manifest schema 3");

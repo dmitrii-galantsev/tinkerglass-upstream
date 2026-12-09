@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { device } from "../src/contract.ts";
 import { sha256Hex, type Bundle } from "../src/bundle.ts";
 import { fetchPublicMod } from "../src/github-mod.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
@@ -44,7 +45,7 @@ test("downloads and verifies the latest public GitHub release", async () => {
   assert.equal(result.assetId, 42);
   assert.equal(result.mod.meta.manifest.id, "alpha");
   const platform: Bundle = {
-    meta: { schema: 1, name: "tinkerglass", version: "0.1.1", sdk: "1.0.0", runtime: { files: [] }, mods: [] },
+    meta: { schema: 1, name: "tinkerglass", version: "0.1.1", sdk: device.sdk, runtime: { files: [] }, mods: [] },
     files: new Map(), source: "official",
   };
   const composed = await composeMods(platform, [result]);

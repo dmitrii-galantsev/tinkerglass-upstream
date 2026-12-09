@@ -25,7 +25,7 @@ async function fixture(id: string, owner = "owner", version = "1.0.0", extra: Re
   const path = `mods/${id}/${id}.so`;
   const data = new TextEncoder().encode(`${id} ${version}`);
   const meta: ModReleaseMeta = {
-    schema: 1, sdk: "1.0.0",
+    schema: 1, sdk: device.sdk,
     manifest: validateManifest({
       schema: 3, id, name: id, version, summary: "test", sdk: "^1.0.0",
       platforms: { zv902: "1.0.1600" },
@@ -50,7 +50,7 @@ async function platformFixture(): Promise<Bundle> {
   ].map((file) => ({ ...file, size: data.length, sha256 }));
   return {
     source: "local", files: new Map(files.map((file) => [file.path, data])),
-    meta: { schema: 1, name: "tinkerglass", version: "0.1.1", sdk: "1.0.0", runtime: { files }, mods: [] },
+    meta: { schema: 1, name: "tinkerglass", version: "0.1.1", sdk: device.sdk, runtime: { files }, mods: [] },
   };
 }
 

@@ -163,11 +163,11 @@ test("marketplace install, local RAM composition and removal preserve provenance
   assert.equal((await readInstalledMods(localDev))?.ram, true);
   assert.deepEqual((await readInstalledMods(localDev))?.mods.map((mod) => mod.id).sort(), ["alpha", "beta"]);
   assert.ok(!localDev.commands.slice(priorCommands).some((cmd) => cmd.includes("mount -o remount,rw /vendor")));
-  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/alpha.conf"), "value=kept\n");
+  writeFileSync(join(dev.root, "data/tinkerglass/config/alpha.conf"), "value=kept\n");
   const removal = await planMarketplace(platform, snapshot, [], ["alpha"], fw.version, async () => release, async () => release);
   const second = await install(dev, removal.bundle, { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(second.ok, true, second.error);
-  assert.equal(readFileSync(join(dev.root, "data/vendor/tinkerglass/config/alpha.conf"), "utf8"), "value=kept\n");
+  assert.equal(readFileSync(join(dev.root, "data/tinkerglass/config/alpha.conf"), "utf8"), "value=kept\n");
   assert.deepEqual((await readInstalledMods(dev))?.mods, []);
 });
 
