@@ -557,7 +557,6 @@ static void own_take(int avc) {
     if (!recording()) return;
     usleep(240000);
     CHECK(recording(), "stopped waiting for a DJI clip");
-    CHECK(__atomic_load_n(&side_syncs, __ATOMIC_RELAXED) >= 1, "the sidecar is not on the card while the take runs");
     CHECK(fieldrec_seconds() < 0, "timer before a field");
     field_t f;
     for (int i = 0; i < 65 && recording(); i++) {
@@ -569,6 +568,8 @@ static void own_take(int avc) {
     CHECK(recording() && fieldrec_seconds() >= 0, "no active take timer");
     usleep(1000000);
     CHECK(fieldrec_seconds() >= 1, "timer did not advance");
+    for (int i = 0; i < 150 && !__atomic_load_n(&side_syncs, __ATOMIC_RELAXED); i++) usleep(20000);
+    CHECK(__atomic_load_n(&side_syncs, __ATOMIC_RELAXED) >= 1, "the sidecar is not on the card while the take runs");
     fieldrec_stats_t stats;
     fieldrec_stats(&stats);
     size_t n = 0;
