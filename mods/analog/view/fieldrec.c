@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
 #include <sys/syscall.h>
@@ -20,6 +21,7 @@
 enum { POLL_MS = 100 };
 static struct {
     pthread_mutex_t lock;
+    pthread_cond_t more;
     pthread_t thread;
     int started, quit;
     char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], channel[16];
@@ -31,7 +33,7 @@ static struct {
 struct take {
     int dir, fd, side, lines, paired;
     char name[64], movie[16];
-    off_t size;
+    off_t size, at, flushed;
     uint64_t wall, mono, growth, synced;
 };
 
@@ -150,6 +152,7 @@ static int start(struct take *t, int stale) {
                      .chroma_vsub = FLD_CHROMA_VSUB, .start_wall_us = t->wall, .start_mono_us = t->mono };
     memcpy(h.magic, FLD_MAGIC, sizeof h.magic);
     if (put(t->fd, &h, sizeof h) < 0) return -1;
+    t->at = sizeof h;
     uint8_t *slots = malloc((size_t)TG_LIMIT_ANALOG_REC_RING * FLD_SLOT_BYTES);
     if (!slots) return -1;
     pthread_mutex_lock(&q.lock);
@@ -180,6 +183,22 @@ static const char *check_card(struct take *t) {
     return !t->paired && now - t->mono > name_ms * 1000 ? "no active DJI clip" : NULL;
 }
 
+/* Writeback starts as each field is written and the file's pages leave the cache a few MB later: with up to two
+ * seconds of fields dirty, the periodic sync and the kernel's dirty limit (about 19 MB) held the writer for over
+ * 100 ms at a time, and the fields evicted DJI's pages. */
+#define FLUSH_LAG ((off_t)TG_LIMIT_ANALOG_REC_FLUSH_LAG_MB << 20)
+static int behind(struct take *t, size_t n) {
+    if (sync_file_range(t->fd, t->at, (off_t)n, SYNC_FILE_RANGE_WRITE) < 0) return -1;
+    t->at += (off_t)n;
+    if (t->at - t->flushed <= FLUSH_LAG) return 0;
+    const off_t len = t->at - FLUSH_LAG - t->flushed;
+    if (sync_file_range(t->fd, t->flushed, len, SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER) < 0)
+        return -1;
+    posix_fadvise(t->fd, t->flushed, len, POSIX_FADV_DONTNEED);
+    t->flushed += len;
+    return 0;
+}
+
 static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
 #ifdef FIELD_REC_TEST
     pthread_mutex_lock(&stall); pthread_mutex_unlock(&stall);
@@ -190,7 +209,8 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
         if (!t->lines && t->side >= 0 && dprintf(t->side, "standard=%s\n", h->lines == 288 ? "PAL" : "NTSC") < 0)
             perror("fields: standard");
         t->lines = h->lines;
-        if (put(t->fd, h, sizeof *h + FLD_W * h->lines * 3 / 2) < 0) return "field write failed";
+        const size_t n = sizeof *h + FLD_W * h->lines * 3 / 2;
+        if (put(t->fd, h, n) < 0 || behind(t, n) < 0) return "field write failed";
         pthread_mutex_lock(&q.lock);
         q.tail++;
         pthread_mutex_unlock(&q.lock);
@@ -218,7 +238,8 @@ static void finish(struct take *t, const char *why, int flush) {
         close(t->side);
     }
     if (t->dir >= 0) close(t->dir);
-    fprintf(stderr, "fields: %s: %s, %u written, %u dropped\n", t->name, why, slots ? q.tail : 0, slots ? q.dropped : 0);
+    fprintf(stderr, "fields: %s: %s, %u written, %u dropped, ring peak %u of %d\n", t->name, why, slots ? q.tail : 0,
+            slots ? q.dropped : 0, slots ? q.peak : 0, TG_LIMIT_ANALOG_REC_RING);
     free(slots);
 }
 
@@ -227,34 +248,49 @@ static void *writer(void *unused) {
     struct take t;
     int active = 0, request = -1;
     struct stat current = {0};
+    uint64_t polled = 0;
+    /* At nice 0 among DJI's threads it waited for a core for most of each second and the ring overflowed while a
+     * Screen Cast ran (docs: mods/analog/README.md, Full-rate recording) */
+    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -20) < 0) perror("fields: writer priority");
     for (;;) {
         pthread_mutex_lock(&q.lock);
+        if (active && q.head == q.tail && !q.quit) {
+            const uint64_t at = polled + POLL_MS * 1000;
+            const struct timespec ts = { (time_t)(at / 1000000), (long)(at % 1000000) * 1000 };
+            pthread_cond_timedwait(&q.more, &q.lock, &ts);
+        }
         const int quit = q.quit;
         const unsigned end = q.head;
         pthread_mutex_unlock(&q.lock);
-        struct stat st;
-        int want = !quit && stat(q.request, &st) == 0 && S_ISREG(st.st_mode);
-        if (request >= 0 && (!want || current.st_ino != st.st_ino || current.st_dev != st.st_dev)) {
-            if (active) finish(&t, "request ended", 1);
-            close(request);
-            request = -1;
-            active = 0;
-        }
-        if (quit) break;
-        if (want && request < 0) {
-            request = open(q.request, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-            char text[10];
-            if (request >= 0 && fstat(request, &current) == 0 && read(request, text, sizeof text) == 9 && !memcmp(text, "fields=1\n", 9)) {
-                t = (struct take){ .dir = -1, .fd = -1, .side = -1 };
-                active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
-                if (!active) finish(&t, "could not start", 0);
+        const uint64_t now = micros(CLOCK_MONOTONIC);
+        const int poll = quit || now - polled >= POLL_MS * 1000;
+        if (poll) {
+            polled = now;
+            struct stat st;
+            int want = !quit && stat(q.request, &st) == 0 && S_ISREG(st.st_mode);
+            if (request >= 0 && (!want || current.st_ino != st.st_ino || current.st_dev != st.st_dev)) {
+                if (active) finish(&t, "request ended", 1);
+                close(request);
+                request = -1;
+                active = 0;
             }
-        } else if (active) {
-            const char *why = drain(&t, q.slots, end);
-            if (!why) why = check_card(&t);
-            if (why) { finish(&t, why, 0); active = 0; }
+            if (quit) break;
+            if (want && request < 0) {
+                request = open(q.request, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+                char text[10];
+                if (request >= 0 && fstat(request, &current) == 0 && read(request, text, sizeof text) == 9 && !memcmp(text, "fields=1\n", 9)) {
+                    t = (struct take){ .dir = -1, .fd = -1, .side = -1 };
+                    active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
+                    if (!active) finish(&t, "could not start", 0);
+                }
+                continue;
+            }
         }
-        usleep(POLL_MS * 1000);
+        if (active) {
+            const char *why = drain(&t, q.slots, end);
+            if (!why && poll) why = check_card(&t);
+            if (why) { finish(&t, why, 0); active = 0; }
+        } else usleep(POLL_MS * 1000);
     }
     return NULL;
 }
@@ -278,6 +314,7 @@ void fieldrec_offer(const field_t *f, int clear) {
                 *p++ = (f->c[plane][l][x] + f->c[plane][l+1][x] + 1) >> 1;
     q.head++;
     if (q.head - q.tail > q.peak) q.peak = q.head - q.tail;
+    pthread_cond_signal(&q.more);
     pthread_mutex_unlock(&q.lock);
 }
 
@@ -286,6 +323,11 @@ int fieldrec_open(const char *ctl, const char *dir, const char *channel, int mhz
     strcpy(q.request, ctl); strcpy(q.path, dir);
     snprintf(q.channel, sizeof q.channel, "%s", channel);
     q.mhz = mhz; q.quit = 0;
+    pthread_condattr_t a;
+    pthread_condattr_init(&a);
+    pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+    pthread_cond_init(&q.more, &a);
+    pthread_condattr_destroy(&a);
     q.started = pthread_create(&q.thread, NULL, writer, NULL) == 0;
     return q.started ? 0 : -1;
 }
@@ -294,6 +336,7 @@ void fieldrec_close(void) {
     if (!q.started) return;
     pthread_mutex_lock(&q.lock);
     q.quit = 1;
+    pthread_cond_signal(&q.more);
     pthread_mutex_unlock(&q.lock);
     pthread_join(q.thread, NULL);
     q.started = 0;

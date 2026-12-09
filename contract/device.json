@@ -164,6 +164,7 @@
     "menu_entries": 32,
     "analog_rec_ring": 32,
     "analog_rec_sync_s": 2,
+    "analog_rec_flush_lag_mb": 4,
     "analog_rec_name_wait_ms": 10000,
     "analog_rec_growth_ms": 3000,
     "analog_rec_min_free_mb": 2048,

@@ -45,6 +45,18 @@ ssize_t __wrap_write(int fd, const void *p, size_t n) {
     return __real_write(fd, p, n);
 }
 
+static long long waited_to, dropped_to;
+extern int __real_sync_file_range(int, off_t, off_t, unsigned);
+int __wrap_sync_file_range(int fd, off_t at, off_t n, unsigned flags) {
+    if (flags & SYNC_FILE_RANGE_WAIT_AFTER && at + n > waited_to) waited_to = at + n;
+    return __real_sync_file_range(fd, at, n, flags);
+}
+extern int __real_posix_fadvise(int, off_t, off_t, int);
+int __wrap_posix_fadvise(int fd, off_t at, off_t n, int advice) {
+    if (advice == POSIX_FADV_DONTNEED && at + n > dropped_to) dropped_to = at + n;
+    return __real_posix_fadvise(fd, at, n, advice);
+}
+
 #define CHECK(cond, ...)                                  \
     do {                                                  \
         if (!(cond)) {                                    \
@@ -370,6 +382,53 @@ static void scenario_drops(void) {
     if (fd >= 0) close(fd);
 }
 
+static uint64_t now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+/* A field is on its way to the card as soon as it arrives, not at the writer's next poll */
+static void scenario_prompt(void) {
+    mov("DJI_1757.MOV", 4096, 0);
+    open_with_ctl(1);
+    CHECK(wait_ms(recording, 2000) == 0, "no recording started");
+    field_t f;
+    field_fill(&f, 0, 240);
+    int quick = 0;
+    for (int i = 0; i < 10; i++) {
+        usleep(30000);
+        fieldrec_stats_t s;
+        fieldrec_stats(&s);
+        const unsigned before = s.written;
+        const uint64_t t0 = now_us();
+        fieldrec_offer(&f, 1);
+        while (s.written == before && now_us() - t0 < 500000) { usleep(500); fieldrec_stats(&s); }
+        quick += now_us() - t0 < 25000;
+    }
+    CHECK(quick >= 8, "%d of 10 fields written within 25 ms", quick);
+}
+
+/* Written fields reach the card and leave the page cache a few MB behind the newest */
+static void scenario_behind(void) {
+    mov("DJI_1757.MOV", 4096, 0);
+    open_with_ctl(1);
+    CHECK(wait_ms(recording, 2000) == 0, "no recording started");
+    field_t f;
+    field_fill(&f, 0, 240);
+    fieldrec_stats_t s = {0};
+    for (int i = 0; i < 40; i++) {
+        fieldrec_offer(&f, 1);
+        usleep(5000);
+    }
+    for (int i = 0; i < 300 && s.written < 40; i++) { usleep(10000); fieldrec_stats(&s); }
+    CHECK(s.written == 40 && s.dropped == 0, "written %u, dropped %u", s.written, s.dropped);
+    const long long end = (long long)sizeof(fld_file_t) + 40LL * (long long)(sizeof(fld_field_t) + 640 * 240 * 3 / 2);
+    const long long lag = (long long)TG_LIMIT_ANALOG_REC_FLUSH_LAG_MB << 20;
+    CHECK(waited_to == end - lag, "synced to %lld of %lld", waited_to, end);
+    CHECK(dropped_to == waited_to, "dropped from the cache to %lld, synced to %lld", dropped_to, waited_to);
+}
+
 static void scenario_stale(void) {
     char ctl[500];
     struct timeval tv[2];
@@ -478,7 +537,7 @@ int main(int argc, char **argv) {
         {"collision", scenario_collision}, {"layout", scenario_layout}, {"record", scenario_record}, {"drops", scenario_drops},
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
-        {"taken", scenario_taken},
+        {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;

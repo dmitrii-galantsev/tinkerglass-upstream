@@ -18,7 +18,7 @@ before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-DFIELD_REC_TEST",
     "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../view"),
-    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write",
+    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write,--wrap=sync_file_range,--wrap=posix_fadvise",
     "-o", join(BIN, "fieldrec_test"), join(DIR, "fieldrec_test.c"), resolve(DIR, "../view/fieldrec.c"), "-lpthread",
   ], { stdio: "inherit" });
 });
@@ -33,6 +33,8 @@ const SCENARIOS: [string, string][] = [
   ["ioerror", "a partial failed write is the final field, never followed by a retry"],
   ["record", "DJI_nnnn pairing, headers and planes, the chroma pairs, the sidecar, the stop"],
   ["drops", "a stalled card: the ring fills, 8 of 40 fields dropped, every held field written after"],
+  ["prompt", "a field goes to the card when it arrives, not at the next poll"],
+  ["behind", "written fields are synced and leave the page cache a few MB behind the newest"],
   ["stale", "an old request with no recent movie creates no files"],
   ["restart", "a request older than that while DJI's clip grows: kept, and the fields file joins the clip"],
   ["noname", "DJI's clip never appears: the recording ends by itself, no sidecar"],
