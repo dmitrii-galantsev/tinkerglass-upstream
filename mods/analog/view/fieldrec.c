@@ -37,7 +37,7 @@ static struct {
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 struct take {
-    int dir, spare, fd, side, lines, paired, own, convert, fat;
+    int dir, spare, fd, side, side_synced, lines, paired, own, convert, fat;
     uint64_t press, first_us;
     char name[64], movie[24];
     off_t size, at, flushed;
@@ -157,8 +157,7 @@ static void marker(struct take *t) {
                      q.channel, q.mhz, iso, t->paired && t->spare >= 0 ? q.from_media : "", t->name, t->convert ? "convert=1\n" : "");
     if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
     if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
-    /* a take cut by power loss still asks for its conversion */
-    if (fdatasync(t->side) < 0) perror("fields: sync marker");
+    t->side_synced = 0;
 }
 
 static int newest(int dir, char name[16], struct stat *st) {
@@ -309,6 +308,8 @@ static const char *check_card(struct take *t) {
     const uint64_t now = micros(CLOCK_MONOTONIC);
     if (now - t->synced >= TG_LIMIT_ANALOG_REC_SYNC_S * 1000000) {
         if (fdatasync(t->fd) < 0 || !enough_space(t->dir)) return "card full or inaccessible";
+        /* a take cut by power loss still asks for its conversion; at the take's start this sync filled the ring */
+        if (t->side >= 0 && !t->side_synced) t->side_synced = fdatasync(t->side) == 0;
         t->synced = now;
     }
     if (t->own) return NULL;
