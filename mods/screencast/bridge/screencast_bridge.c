@@ -48,6 +48,7 @@
 #include "net.h"
 #include "net_ask.h"
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 #include "tg_status.h"
 
 #define FIRST_CLIENT_S TG_LIMIT_SCREENCAST_FIRST_CLIENT_S      /* a PC says HELO within this, else the interface goes back */
@@ -56,7 +57,7 @@
 #define DRONE_DEFAULT_SCALE 2
 #define DRONE_DEFAULT_FPS 30
 #define CONFIG_MAX 4096
-#define NET_EXIT_MS (TG_NETWORK_HOLD_POLL_MS + TG_NETWORK_STOP_WAIT_MS)
+#define NET_EXIT_MS (TG_NET_CLIENT_HOLD_POLL_MS + TG_NET_CLIENT_STOP_WAIT_MS)
 _Static_assert(NET_EXIT_MS + TG_LIMIT_SCREENCAST_TAKEOVER_S * 1000 <= TG_LIMIT_LINK_READY_MAX_MS, "a USB launch outwaits a network bridge");
 #define CLOSE_MS (TG_CAST_NET_STOP_MS / 4)       /* a stopped session's DONE: within the stop's grace, with close_stream */
 #define MAX_KIDS TG_CAST_NET_CLIENT_SLOTS
@@ -1028,7 +1029,7 @@ static int serve_net(net_link_t link) {
                 vlog("cannot run the network program: stopping");
                 break;
             }
-            check = now + TG_NETWORK_HOLD_POLL_MS * 1000ull;
+            check = now + TG_NET_CLIENT_HOLD_POLL_MS * 1000ull;
         }
         status_net(link.ip, l.port);
         /* before the reap: a session that cast and ended since the last pass still counts */

@@ -20,6 +20,7 @@
 #include "bridge.h"
 #include "mdc.h"
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 
 /* duss_frame_buffer fields (as hwdec.c in pcdisplay) */
 #define FB_MEM_HANDLE 0x20      /* u64: mapped with duss_hal_mem_map */

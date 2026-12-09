@@ -22,7 +22,7 @@ const BIN = join(TMP, "bridge");
 const DRONE = join(TMP, "drone");
 before(() => {
   const cc = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", resolve(HERE, "../bridge"),
-    "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk")];
+    "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk"), "-I", resolve(HERE, "../gen")];
   execFileSync("cc", [...cc, "-o", BIN, resolve(HERE, "bridge_test.c"), resolve(HERE, "../bridge/net.c"), resolve(HERE, "../bridge/net_ask.c")]);
   execFileSync("cc", [...cc, "-o", DRONE, resolve(HERE, "drone_test.c")]);
 });

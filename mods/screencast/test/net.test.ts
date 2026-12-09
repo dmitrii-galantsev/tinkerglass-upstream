@@ -14,7 +14,7 @@ const BIN = join(TMP, "net_driver");
 
 let out: string[] = [];
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", resolve(HERE, "../../../device/sdk"), "-o", BIN,
+  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", resolve(HERE, "../../../device/sdk"), "-I", resolve(HERE, "../gen"), "-o", BIN,
     resolve(HERE, "net_driver.c"), resolve(HERE, "../bridge/net.c")], { stdio: "inherit" });
   out = execFileSync(BIN, { timeout: 30000 }).toString().trim().split("\n");
 });

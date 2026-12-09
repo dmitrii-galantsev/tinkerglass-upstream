@@ -1,0 +1,11 @@
+{
+  "$schema": "../../contract/mod-contract.schema.json",
+  "net_client": {
+    "$comment": "The Network 0.3 client protocol Screen Cast speaks (mods/network/README.md): the program it runs with the network mod's run dir and config, the holder's polling interval, the teardown grace and the budget for one bring-up. Copied from the network mod's contract.json; requires.network pins the version that matches.",
+    "mod": "network",
+    "bin": "mods/network/bin/network",
+    "hold_poll_ms": 1000,
+    "stop_wait_ms": 6000,
+    "up_ms": 90000
+  }
+}

@@ -47,6 +47,7 @@
 #include <stdint.h>
 
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 #include "tg_usbvideo.h"
 
 #define SCREENCAST_VERSION      5u
