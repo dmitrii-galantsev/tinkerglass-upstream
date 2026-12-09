@@ -42,6 +42,22 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | `test/` | `foxhunt.test.ts` drives `fh_math_test.c` and `fh_eval.c`; `fh_trace.c` writes a hunt for the HUD |
 | `hud/proto/` | the HUD in a browser: Underground 2 style arrow, minimap, bars, states, calibration screen; `README.md` there has the formulas the C port must follow |
 
+## Measured on the goggles (2026-12-09, read-only, nothing installed)
+
+The goggles sat on a speaker, still, with the O4 stack running and analog off. A hub client and a render benchmark were run from `/data/local/tmp` and removed afterwards.
+
+| What | Result |
+|---|---|
+| Head tracker rate | exactly 100.000 Hz on the MCU clock, 29,978 samples in 300 s, none lost; host arrival jitter 9.3 to 10.6 ms |
+| Tracker noise while still | 0.001 degree rms in yaw over 1 s, pitch and roll within 0.12 degree over 5 minutes |
+| Yaw drift while still | -0.02 degrees a minute over 5 minutes (the design assumed 1 to 3), so drift is not a problem for a still head; moving drift is not measured |
+| Full-screen present (`tg_ui_present`) | 29 ms a frame, all of it the scalar BGRA to NV12 conversion (14 ns a pixel): 33 fps at most, 85 to 93 % of one core even paced to 30 fps |
+| Dirty rectangle | the same conversion on 640x400 pixels takes 3.9 ms, so converting only what changed fits 60 fps |
+| Naive software HUD | minimap plus text 26 ms, plus the glowing arrow 113 ms: it must be rewritten with lookup tables and small rectangles |
+| GNSS | firmware loads at boot and the GNSS stack runs; no NMEA log exists, so a fix is untested |
+
+Not measured: the four power meters (the hook needs the analog radio mode, which the owner has not allowed), noise floors, linearity, retune time, the antenna patterns.
+
 ## Findings that shaped it
 
 - The radio gives four 24-bit mean-power meters at 1 kHz on one clock and one common gain, so a nearby transmitter clips all four together. Meters are not calibrated to dBm.
@@ -55,7 +71,7 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 ## Plan
 
 0. Simulation, core, HUD prototype (done here).
-1. Hot/cold: spectrum pick, level bar, antenna bars, yaw ring, trend, a recorder of raw blocks and head attitude. Needs the radio to report the four meters (one new hook command, about 28 kB/s) as a mode inside analog's service.
+1. Hot/cold, drawn with a dirty-rectangle present (the toolkit's full-frame one is too slow): spectrum pick, level bar, antenna bars, yaw ring, trend, a recorder of raw blocks and head attitude. Needs the radio to report the four meters (one new hook command, about 28 kB/s) as a mode inside analog's service.
 2. Learn antennas, the grid estimator, the arrow and minimap, range reference, antenna page.
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
