@@ -14,7 +14,7 @@ export TG_RUN_DIR="$OUT/run"
 mkdir -p "$TG_RUN_DIR"
 CC="${HOST_CC:-gcc}"
 CC_ARGS=("$CC" -std=gnu11 -Wall -Wextra -Wno-unused-parameter -pthread -g
-         "-I$SRC" "-I$SRC/gen" "-I$ROOT/device/lib/nanopb" "-I$ROOT/device/sdk")
+  "-I$SRC" "-I$SRC/gen" "-I$ROOT/device/lib/nanopb" "-I$ROOT/device/sdk")
 PB=("$SRC/gen/eyepiece-rpc.pb.c" "$ROOT"/device/lib/nanopb/{pb_common,pb_encode,pb_decode}.c)
 
 # unit tests: each includes the source under test
@@ -40,13 +40,22 @@ for test in reconfig before-configure wrong-codec; do
     kill -0 "$pid"
     sleep 0.1
   done
-  grep -q 'listening on' "$OUT/bridge.log" || { cat "$OUT/bridge.log"; exit 1; }
-  port="$(sed -n 's/.*listening on [0-9.]*:\([0-9]*\).*/\1/p' "$OUT/bridge.log")"   # -p 0: the kernel's pick
+  grep -q 'listening on' "$OUT/bridge.log" || {
+    cat "$OUT/bridge.log"
+    exit 1
+  }
+  port="$(sed -n 's/.*listening on [0-9.]*:\([0-9]*\).*/\1/p' "$OUT/bridge.log")" # -p 0: the kernel's pick
   # serving: its pid in the run dir's ready marker (core.link's Launch waits for it)
-  [ "$(cat "$TG_RUN_DIR/ready" 2>/dev/null)" = "$pid" ] || { echo "no ready marker with pid $pid" >&2; exit 1; }
+  [ "$(cat "$TG_RUN_DIR/ready" 2>/dev/null)" = "$pid" ] || {
+    echo "no ready marker with pid $pid" >&2
+    exit 1
+  }
   if [ "$test" = reconfig ]; then "$OUT/reconfig-test" "$port"; else "$OUT/stream-test" "$port" "$test"; fi
   wait "$pid"
-  [ ! -e "$TG_RUN_DIR/ready" ] || { echo "ready marker left after exit" >&2; exit 1; }
+  [ ! -e "$TG_RUN_DIR/ready" ] || {
+    echo "ready marker left after exit" >&2
+    exit 1
+  }
   trap - EXIT
 done
 

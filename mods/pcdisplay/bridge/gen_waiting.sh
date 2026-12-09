@@ -7,7 +7,8 @@
 # so normal builds (build.sh) don't need any of them.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
 gcc -O2 -o "$T/gen" "$HERE/gen_waiting.c" "$HERE/fbtext.c"
 out="$HERE/waiting_h264.h"
 {
@@ -18,5 +19,5 @@ out="$HERE/waiting_h264.h"
       -x264-params keyint=1:repeat-headers=1 -bsf:v h264_metadata=aud=remove -f h264 "$T/w$v.h264"
     (cd "$T" && xxd -i -n "waiting_h264_back$v" "w$v.h264")
   done
-} > "$out"
+} >"$out"
 grep -E "_len =" "$out"
