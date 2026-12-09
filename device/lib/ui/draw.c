@@ -292,7 +292,10 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
-    if (ui->popup) {
+    if (ui->overlay) {
+        memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
+        tg_ui_rect(ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff000000u);
+    } else if (ui->popup) {
         memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
         tg_ui_rect(ui, POP_X, POP_Y, POP_W, POP_H, 40, C_CARD);
         tg_ui_outline(ui, POP_X, POP_Y, POP_W, POP_H, 40, 2, C_CARD_EDGE);
@@ -384,7 +387,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 typedef struct { int x, y, w, h; } pb;
 
 static pb cbox(tg_ui *ui) {
-    return ui->popup ? (pb){ POP_X, POP_Y, POP_W, POP_H } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
+    return ui->popup && !ui->overlay ? (pb){ POP_X, POP_Y, POP_W, POP_H } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
 }
 
 static void tg_icon(tg_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {

@@ -48,6 +48,10 @@ tg_ui *tg_ui_open(const char *app);
  * canvas starts transparent; tg_ui_pane and tg_ui_message draw the card). Falls back to
  * tg_ui_open's full screen when core.display can't show popups. */
 tg_ui *tg_ui_open_popup(const char *app);
+/* A popup that is the whole screen, opaque, drawn by the UI over whatever is on the video plane (an app that
+ * cannot take the plane, e.g. while ANALOG shows its picture). Same drawing calls; the canvas starts black.
+ * Falls back to tg_ui_open's full screen when core.display can't show popups. */
+tg_ui *tg_ui_open_overlay(const char *app);
 /* Give everything back; the stock GUI shows again. */
 void tg_ui_close(tg_ui *ui);
 

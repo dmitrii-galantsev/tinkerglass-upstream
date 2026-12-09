@@ -45,6 +45,7 @@ struct tg_ui {
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
     int popup, popup_fd, popup_lock;
+    int overlay;                 /* popup mode whose card is the whole canvas, opaque (tg_ui_open_overlay) */
     tg_popup_hdr *popup_map;
     size_t popup_len;
     /* display */

@@ -641,6 +641,8 @@ static void cal_path_of(char *out, size_t n, const char *data_dir, int profile) 
     tgc_join(out, n, data_dir, name);
 }
 
+static int g_overlay;
+
 static int run_live(void) {
     static app_t a;
     static cfg_watch cw;
@@ -664,7 +666,8 @@ static int run_live(void) {
     no_levels_yet(&a.in);
     a.in.src_state = FH_SRC_ST_NOFILE;
 
-    tg_ui *ui = tg_ui_open("foxhunt");
+    tg_ui *ui = g_overlay ? NULL : tg_ui_open("foxhunt");
+    if (!ui) ui = tg_ui_open_overlay("foxhunt");     /* analog's picture holds the video plane */
     if (!ui) {
         say('E', "cannot take the screen");
         fh_log_close(a.log);
@@ -1080,8 +1083,9 @@ int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--sim"))
         return run_sim(atof(argv[2]), argc >= 4 ? strtoull(argv[3], NULL, 10) : 500);
 #endif
+    if (argc == 2 && !strcmp(argv[1], "--overlay")) { g_overlay = 1; return run_live(); }
     if (argc > 1) {
-        fprintf(stderr, "usage: foxhunt [--replay <session dir> [--fps N] [--out DIR]]"
+        fprintf(stderr, "usage: foxhunt [--overlay] [--replay <session dir> [--fps N] [--out DIR]]"
 #ifdef TG_HOST
                         " | --sim <hunt seconds> [seed]"
 #endif

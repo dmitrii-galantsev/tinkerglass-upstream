@@ -368,7 +368,8 @@ static int popup_open(tg_ui *ui) {
         ui->popup_lock = -1;
         return -2;
     }
-    ui->popup_len = sizeof(tg_popup_hdr) + (size_t)POP_W * POP_H * 4;
+    const int px = ui->overlay ? 0 : POP_X, py = ui->overlay ? 0 : POP_Y, pw = ui->overlay ? TG_UI_W : POP_W, ph = ui->overlay ? TG_UI_H : POP_H;
+    ui->popup_len = sizeof(tg_popup_hdr) + (size_t)pw * ph * 4;
     /* A crashed holder can leave both its mapping and its acknowledgement behind. */
     char ack[TGC_PATH_MAX];
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_POPUP ".shown");
@@ -379,7 +380,7 @@ static int popup_open(tg_ui *ui) {
     void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
     if (m == MAP_FAILED) return -1;
     ui->popup_map = m;
-    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = POP_X, .y = POP_Y, .w = POP_W, .h = POP_H };
+    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = px, .y = py, .w = pw, .h = ph };
     ui->popup = 1;
     return 0;
 }
@@ -855,6 +856,7 @@ int tg_ui_present(tg_ui *ui) { return tg_ui_present_rects(ui, NULL, 0); }
 static tg_ui *open_common(const char *app, int popup) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
+    ui->overlay = popup == 2;
     snprintf(ui->app, sizeof ui->app, "%s", app ? app : "ui");
     ui->lease_fd = ui->key_fd[0] = ui->key_fd[1] = ui->popup_fd = ui->popup_lock = -1;
     pthread_mutex_init(&ui->mu, NULL);
@@ -924,6 +926,7 @@ fail:
 
 tg_ui *tg_ui_open(const char *app) { return open_common(app, 0); }
 tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1); }
+tg_ui *tg_ui_open_overlay(const char *app) { return open_common(app, 2); }
 
 void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
