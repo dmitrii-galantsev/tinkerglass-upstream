@@ -20,7 +20,7 @@ repos:
       - id: prettier
         name: Format TypeScript, Svelte, JSON, YAML and Markdown
         language: system
-        entry: ./node_modules/.bin/prettier --write
+        entry: node ./node_modules/prettier/bin/prettier.cjs --write
         files: '\.(ts|mjs|cjs|js|svelte|json|jsonc|ya?ml|md)$'
         exclude: '(/gen/|^device/lib/nanopb/|^pnpm-lock\.yaml$|^mods/pcdisplay/bridge/waiting_h264\.|validators\.(js|d\.ts)$|^device/sdk/tg_contract\.h$)'
       - id: project-checks

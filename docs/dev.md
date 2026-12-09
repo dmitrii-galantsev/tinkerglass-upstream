@@ -235,7 +235,8 @@ The same calls drive the app's Remote panel (Developer mode).
 With Node and Python available, install `pre-commit` (`pipx install pre-commit==4.7.0` or
 `python -m pip install pre-commit==4.7.0` in a virtual environment). Run `pre-commit install`
 once per clone. The first run downloads pinned tools; later commits check just the staged files.
-`pnpm quality` runs the same file checks over the whole checkout, as CI does.
+`pnpm quality` runs the same file checks over the whole checkout, as CI does (run
+`pnpm install` first: the Prettier hook uses the repository's installed prettier).
 
 The formatter hooks rewrite the files they are given and fail the run when they changed
 something, so a local `pre-commit run --all-files` reformats and CI rejects a commit that is
@@ -243,14 +244,14 @@ not formatted. Editors that read the same configs format identically.
 
 - clang-format formats C and headers (`.clang-format`): 4-space indent, same-line braces,
   120 columns, no include sorting. The header the build generates, the vendored nanopb
-  sources, the two generated directories (`gen/`) and the generated waiting-image header are
-  left to their generators.
+  sources, the `gen/` directories and the generated waiting-image header are left to their
+  generators.
 - shfmt formats shell scripts with 2-space indent, including `./tg` (recognised by its
   interpreter line).
 - Prettier formats TypeScript, Svelte, JSON, JSONC, YAML and Markdown (`.prettierrc.json`,
   `.prettierignore`): 120 columns, double quotes, semicolons, trailing commas where a
   multiline construct allows one, no prose rewrap. Svelte markup needs
-  `prettier-plugin-svelte`; the hook installs it in its own environment. Generated code,
+  `prettier-plugin-svelte`, which is a dev dependency and named in the config. Generated code,
   the vendored library and `pnpm-lock.yaml` are excluded.
 - ShellCheck checks shell scripts; actionlint also checks the shell fragments in workflows.
 - ast-grep checks discarded results of selected file, config and network helpers, `system()`
