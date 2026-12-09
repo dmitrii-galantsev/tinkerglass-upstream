@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "core.display",
   "name": "Display",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "summary": "Counts the UI's frames for the health check, lets apps hide the UI plane and keep the buttons while they show their own picture, takes screenshots.",
   "license": "AGPL-3.0-or-later",
   "build": { "preload": { "src": ["display.c"], "cflags": ["-U_FORTIFY_SOURCE"] } },
