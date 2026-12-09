@@ -18,6 +18,7 @@
 
 #include "fieldrec.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 extern void fieldrec_test_stall(int on);
 extern void fieldrec_test_waits(unsigned name_ms, unsigned growth_ms);

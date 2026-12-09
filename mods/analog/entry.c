@@ -38,6 +38,7 @@
 
 #include "files_lock.h"
 #include "tg.h"
+#include "tg_analog_contract.h"
 #include "tg_request.h"
 #include "tg_status.h"
 #include "entry.h"

@@ -16,7 +16,7 @@ const BIN = tmpDir("tg-analog-service-");
 
 before(() => {
   execFileSync("cc", [
-    "-O1", "-Wall", "-Wextra", "-std=gnu11", "-D_GNU_SOURCE", "-I", join(DIR, "../../../device/sdk"),
+    "-O1", "-Wall", "-Wextra", "-std=gnu11", "-D_GNU_SOURCE", "-I", join(DIR, "../../../device/sdk"), "-I", join(DIR, "../gen"),
     "-o", join(BIN, "service_test"), join(DIR, "service_test.c"), "-lpthread",
   ], { stdio: "inherit" });
 });

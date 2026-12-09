@@ -18,7 +18,7 @@ const BIN = tmpDir("tg-analog-");
 before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-std=gnu11",
-    "-I", join(DIR, "../../../device/sdk"),
+    "-I", join(DIR, "../../../device/sdk"), "-I", join(DIR, "../gen"),
     "-o", join(BIN, "aircraft_switch_test"), join(DIR, "aircraft_switch_test.c"),
   ]);
 });

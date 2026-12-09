@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "fieldrec.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>

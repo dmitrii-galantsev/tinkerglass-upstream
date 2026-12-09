@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include "radio.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 #define AGENT     "dji.sdrs_agent_service"      /* 1 / 0: init starts / stops the radio's stock service */
 #define AGENT_SVC "init.svc.dji_sdrs_agent"

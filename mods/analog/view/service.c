@@ -18,6 +18,7 @@
 #include "load.h"
 #include "radio.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 #ifndef SERVICE_MS                      /* the host test runs on a faster clock */
 #define SERVICE_MS(x) (x)

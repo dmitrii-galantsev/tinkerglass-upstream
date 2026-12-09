@@ -14,6 +14,7 @@
 #include <math.h>
 #include <unistd.h>
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
 
 #define PANEL_W 1920
 #define PANEL_H 1080
