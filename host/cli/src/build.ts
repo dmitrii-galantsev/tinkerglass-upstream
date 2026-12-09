@@ -394,7 +394,7 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   if (manifest.schema !== 3) throw new Error("standalone mods require manifest schema 3");
   if (!!manifest.web?.panel !== !!panelDir) throw new Error("provide --panel=<built panel directory> exactly when the manifest declares a panel");
 
-  const r = await build(root, { externalMod: modDir, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
+  const r = await build(root, { externalMod: modDir, experimental: true, out: join(root, "out", "mod-pack", manifest.id), includeLocalReleases: false, log });
   const bundle = await readBundle(new Uint8Array(readFileSync(join(root, r.zip))), "local");
   const built = bundle.meta.mods.find((m) => m.manifest.id === manifest.id);
   if (!built) throw new Error(`build did not produce ${manifest.id}`);
