@@ -745,6 +745,7 @@ int main(int argc, char **argv) {
     picture_init();
     fm_cvbs_init(&D, RADIO_RATE, 1);
     settings_apply(&set, &D.despike, &g_calm);
+    radio_gain_mode(set.gain_direct);
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
     int h, v;
@@ -795,6 +796,7 @@ int main(int argc, char **argv) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &g_calm);
+                radio_gain_mode(set.gain_direct);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && settings_flags(&set) != flags) { flight_log("receiver set to %s MHz, %s: the picture starts again", set.wide ? "20" : "10", settings_flags(&set) & IQP_F_PAIR ? "two combined" : "one antenna"); rc = VIEW_RESTART; break; }

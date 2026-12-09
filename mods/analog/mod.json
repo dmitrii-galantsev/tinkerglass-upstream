@@ -35,6 +35,7 @@
     "bandwidth": { "type": "enum", "label": "Bandwidth", "default": "10 MHz", "options": ["10 MHz", "20 MHz"], "live": true, "help": "20 MHz keeps more colour and less grain on a weak link, but a gain change can freeze the picture for about half a second. The picture starts again within a second." },
     "click_filter": { "type": "bool", "label": "Click filter", "default": true, "live": true, "help": "Replaces single-sample clicks of a weak signal (white and black dots). Applies at once." },
     "temporal_filter": { "type": "bool", "label": "Temporal filter", "default": true, "live": true, "help": "Mixes still parts of the picture with the frame before: less grain. Applies at once." },
+    "gain_mode": { "type": "enum", "label": "Gain changes", "default": "Window", "options": ["Window", "Direct"], "live": true, "help": "Direct writes the gain into the radio chip at 20 MHz, without a receive window: a bench experiment. At 10 MHz the chip does not take it and changes use a window." },
     "search_on_open": { "type": "bool", "label": "Search on open", "default": true, "live": true, "help": "Opening the channel list searches the band by itself when the last search is old or found no video. Never while a picture is on air, and a search stops the picture." },
     "record_fields": {
       "type": "bool", "label": "Full-rate recording", "default": true, "live": true,

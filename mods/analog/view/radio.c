@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "radio.h"
+#include "rfic.h"
 #include "tg_contract.h"
 #include <dirent.h>
 #include <errno.h>
@@ -45,6 +46,12 @@ static struct {
     pthread_mutex_t mu; pthread_cond_t cv;
     radio_frame_t *ring; unsigned wr, rd;
     int gain_want, gain_now, gain_ok;
+    int gain_direct;                    /* atomic: the setting gain_mode=direct */
+    int gain_failed;                    /* this stream: the chip did not take a code, back to windows */
+    int gain_written;                   /* the chips hold a code of ours, which a new stream's window may undo */
+    uint32_t gain_base[2][2];           /* r25 and r2d of each chip as a window left them, at gain_base_db */
+    int gain_base_db;
+    int gain_have;                      /* gain_base is read */
     int hasty;                          /* only looking: the stock firmware never answers */
     uint32_t carry;                     /* samples dropped here, owed to the next frame's `lost` */
     uint64_t good_us;                   /* when the radio's last report came */
@@ -334,8 +341,100 @@ static int chunk(const req_t *q, const req_t *next) {
     return 0;
 }
 
-/* ---- gain ----
- * The O4 search listens with three gains in turn, taken from its gain-control tables when it opens
+
+/* ---- gain through the radio chip's own SPI ----
+ * Under the hold the search opens no window, so its gain tables are never read: gain_mode=direct writes
+ * the code into the chip between two requests instead, and the hold stays. Addresses, registers and
+ * sequence are AnalG3N's for this radio at fw 01.00.1600 (rfic.h). Every write is read back; a chip that
+ * does not take it sends the rest of the stream back to windows. */
+#define PAIRS 16u
+typedef struct { req_t q; uint32_t w[PAIRS][2]; } pairs_t;
+
+static int rfic_pairs(const rfic_w_t *w, unsigned n) {
+    static pairs_t m;
+    rsp_t r;
+    if (!n || n > PAIRS || R.out_busy) return -1;
+    for (unsigned i = 0; i < n; i++) { m.w[i][0] = w[i].addr; m.w[i][1] = w[i].val; }
+    m.q = (req_t){ MAGIC, CMD_WRITE, { n, 0, 0, 0 } };
+    if (submit(&g_out, R.ep_out, &m, (int)(sizeof m.q + n * sizeof m.w[0])) < 0) return -1;
+    R.out_busy = 1;
+    return read_exact(&r, sizeof r) < 0 || r.magic != MAGIC || r.cmd != CMD_WRITE || r.status != n || r.len ? -1 : 0;
+}
+
+/* read_word() for a stream: its URBs are queued on the IN endpoint */
+static int rfic_word(uint32_t addr, uint32_t *v) {
+    const req_t q = { MAGIC, CMD_READ, { addr, 4, 0, 0 } };
+    rsp_t r;
+    if (ask(&q) < 0 || read_exact(&r, sizeof r) < 0 || r.magic != MAGIC || r.cmd != CMD_READ || r.len != 4) return -1;
+    return read_exact(v, 4);
+}
+
+static int rfic_is_trg(uint32_t a) { return a == rfic_base(0u) + RFIC_TRG || a == rfic_base(1u) + RFIC_TRG; }
+
+/* Sends the words up to each trigger, then waits for that chip's status bit */
+static int rfic_run(const rfic_w_t *w, unsigned n, unsigned bit) {
+    for (unsigned i = 0; i < n;) {
+        unsigned j = i;
+        while (j < n && !rfic_is_trg(w[j++].addr)) { }
+        if (rfic_pairs(w + i, j - i) < 0) return -1;
+        const uint32_t last = w[j - 1].addr;
+        i = j;
+        if (!bit || !rfic_is_trg(last)) continue;
+        const uint32_t st = last - RFIC_TRG + RFIC_ST;
+        uint32_t v = 0;
+        unsigned tries = 0;
+        while (tries++ < 50u && rfic_word(st, &v) == 0 && !(v & bit)) { }
+        if (!(v & bit)) { fprintf(stderr, "radio: the radio chip's SPI did not finish (0x%08x)\n", (unsigned)v); return -1; }
+    }
+    return 0;
+}
+
+static int rfic_reg(unsigned ch, unsigned reg, uint32_t *v) {
+    rfic_w_t w[RFIC_WORDS_MAX];
+    if (rfic_run(w, rfic_seq_read(ch, reg, w, RFIC_WORDS_MAX), RFIC_ST_READ) < 0 || rfic_word(rfic_base(ch) + RFIC_RDAT, v) < 0) return -1;
+    unsigned n = rfic_seq_clear(ch, RFIC_ST_READ, w, RFIC_WORDS_MAX);
+    n += rfic_seq_idle(ch, w + n, RFIC_WORDS_MAX - n);
+    return rfic_run(w, n, 0u);
+}
+
+/* Once a radio session, before our first write: the codes a window left, which every change steps from */
+static int rfic_start(void) {
+    if (R.gain_have) return 0;
+    for (unsigned ch = 0; ch < 2u; ch++)
+        if (rfic_reg(ch, RFIC_REG_GAIN, &R.gain_base[ch][0]) < 0 || rfic_reg(ch, RFIC_REG_GAIN2, &R.gain_base[ch][1]) < 0) {
+            fprintf(stderr, "radio: the radio chip did not answer over SPI: gain changes open a window\n");
+            return -1;
+        }
+    R.gain_base_db = R.gain_now;
+    R.gain_have = 1;
+    fprintf(stderr, "radio: at gain %d the chips' gain reads 0x%02x 0x%02x / 0x%02x 0x%02x\n", R.gain_now,
+            (unsigned)(R.gain_base[0][0] & 0xffu), (unsigned)(R.gain_base[0][1] & 0xffu),
+            (unsigned)(R.gain_base[1][0] & 0xffu), (unsigned)(R.gain_base[1][1] & 0xffu));
+    return 0;
+}
+
+/* Both chips, then the read-back: 0 if both hold their codes */
+static int rfic_apply(int db) {
+    const int steps = rfic_steps(db - R.gain_base_db);
+    rfic_w_t w[RFIC_WRITES];
+    uint32_t want[2];
+    R.gain_written = 1;
+    for (unsigned ch = 0; ch < 2u; ch++) {
+        want[ch] = rfic_code(R.gain_base[ch][0], steps);
+        if (rfic_run(w, rfic_plan_apply(ch, want[ch], rfic_code(R.gain_base[ch][1], steps), w, RFIC_WRITES), RFIC_ST_WRITE) < 0) return -1;
+    }
+    uint32_t a = 0, b = 0;
+    if (rfic_reg(0u, RFIC_REG_GAIN, &a) < 0 || rfic_reg(1u, RFIC_REG_GAIN, &b) < 0) return -1;
+    if ((a & 0xffu) == want[0] && (b & 0xffu) == want[1]) return 0;
+    fprintf(stderr, "radio: gain codes 0x%02x/0x%02x did not take (the chips read 0x%02x/0x%02x)\n",
+            (unsigned)want[0], (unsigned)want[1], (unsigned)(a & 0xffu), (unsigned)(b & 0xffu));
+    return -1;
+}
+
+void radio_gain_mode(int direct) { __atomic_store_n(&R.gain_direct, !!direct, __ATOMIC_RELAXED); }
+
+/* ---- gain ---- */
+/* The O4 search listens with three gains in turn, taken from its gain-control tables when it opens
  * a receive window; holding the search keeps the window and with it the gain. So all three become
  * the gain we want, and a change needs a new window: the search runs for one request, then it is
  * held again. All of it is the radio's RAM; radio_close() puts the stock values back. */
@@ -424,6 +523,8 @@ static int stream(void) {
     R.head = R.pos = R.len = 0; R.have = R.queued = R.out_busy = 0;
     for (unsigned i = 0; i < URBS; i++) if (submit_in(i) < 0) return -1;
     req_t q = R.first, more = R.first, last = R.first;
+    R.gain_failed = 0;
+    if (R.gain_written) R.gain_now = RADIO_GAIN_NONE;      /* a new stream may open a window with the tables' gain */
     more.a[3] |= IQP_F_CONTINUE;
     last.a[0] = 1; last.a[3] = (last.a[3] | IQP_F_CONTINUE) & ~IQP_F_KEEP;
     if (ask(&q) < 0) return -1;
@@ -434,10 +535,23 @@ static int stream(void) {
             q = more;
             continue;
         }
+        if (chunk(&q, NULL) < 0) return -1;
+        if (__atomic_load_n(&R.gain_direct, __ATOMIC_RELAXED) && !R.gain_failed && rfic_start() == 0) {
+            if (rfic_apply(want) == 0) {
+                R.gain_now = want;
+                pthread_mutex_lock(&R.mu);
+                R.st.gains++;
+                pthread_mutex_unlock(&R.mu);
+                if (ask(&more) < 0) return -1;
+                q = more;
+                continue;
+            }
+            R.gain_failed = 1;
+        }
         req_t open = more;              /* a new window: not held */
         open.a[0] = WINDOW;
         open.a[3] &= ~IQP_F_HOLD;
-        if (chunk(&q, NULL) < 0 || gain_set_streaming(want) < 0 || ask(&open) < 0 || chunk(&open, &more) < 0) return -1;
+        if (gain_set_streaming(want) < 0 || ask(&open) < 0 || chunk(&open, &more) < 0) return -1;
         R.gain_now = want;
         pthread_mutex_lock(&R.mu);
         R.st.gains++;

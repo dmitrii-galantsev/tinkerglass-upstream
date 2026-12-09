@@ -44,6 +44,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
+| `gain_mode` | Window | Direct writes the gain into the radio chip's registers instead of opening a receive window. At 20 MHz on the bench every change took, with no freeze; at 10 MHz the chip does not take it and the change falls back to a window. A bench experiment. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and

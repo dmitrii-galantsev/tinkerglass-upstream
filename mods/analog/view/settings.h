@@ -12,6 +12,7 @@ typedef struct {
     int combined;
     int click_filter;   /* replace single-sample clicks (fm_cvbs_demod's despike) */
     int temporal;       /* mix still parts of the picture with the frame before (field_calm) */
+    int gain_direct;    /* change the gain through the radio chip's SPI, not a receive window */
 } analog_settings_t;
 
 static inline uint32_t settings_flags(const analog_settings_t *s) {

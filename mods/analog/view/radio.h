@@ -39,6 +39,9 @@ int  radio_start(int antennas, uint32_t flags);     /* RADIO_ALL, or 1, 2, 4 or 
 #define RADIO_GAIN_MAX  40
 #define RADIO_GAIN_NONE 1000
 void radio_gain(int db);
+/* 1: change it through the radio chip's SPI (rfic.h) instead of opening a receive window; the
+ * picture keeps its samples and the hold stays. 0: a window, as before. */
+void radio_gain_mode(int direct);
 /* The oldest frame not taken yet (NULL after timeout_ms); valid until radio_done(). */
 radio_frame_t *radio_next(int timeout_ms);
 void radio_done(void);

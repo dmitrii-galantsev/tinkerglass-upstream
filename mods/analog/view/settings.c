@@ -2,6 +2,7 @@
 #include "settings.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 static int on(const char *v, int dflt) {
     return v[0] == '1' ? 1 : v[0] == '0' ? 0 : dflt;
@@ -12,6 +13,7 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->combined = 0;
     s->click_filter = 1;
     s->temporal = 1;
+    s->gain_direct = 0;
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[128];
@@ -24,6 +26,7 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "antennas")) s->combined = !strcmp(v, "2 combined");
         if (!strcmp(line, "click_filter")) s->click_filter = on(v, 1);
         if (!strcmp(line, "temporal_filter")) s->temporal = on(v, 1);
+        if (!strcmp(line, "gain_mode")) s->gain_direct = !strcasecmp(v, "direct");
     }
     fclose(f);
 }
