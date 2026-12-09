@@ -47,6 +47,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
 | `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` records the fields and turns them into an MP4 with a picture per field afterwards, `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
+| `keep_raw` | on | Keep an H.264 take's raw fields after its MP4 is made and checked. Off deletes them then. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and

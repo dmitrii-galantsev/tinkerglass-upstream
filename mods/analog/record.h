@@ -7,6 +7,8 @@
 void record_start(const tg_host *host);         /* after the build check */
 int record_runs(void);                          /* any thread: DJI records, or our own take has fields */
 int record_requested(void);                     /* any thread: the same, or our own take was asked for */
+int record_quiet(void);                         /* any thread: DJI's recorder idle and no take of ours, draining
+                                                   included */
 int record_press(int trigger, int long_press);  /* any thread, while analog; 0: not ours */
 #define RECORD_BY_QUICK_BAR 1
 void record_step(int analog);                   /* entry worker: what runs when analog ends is stopped */

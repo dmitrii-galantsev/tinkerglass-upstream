@@ -42,7 +42,10 @@ static int fake_state = IDLE, fake_result, fake_fields = 1;
 static const char *setting = "DJI 30 fps";
 static void *fake_get(void) { return &fake_state; }
 static int get_state(void *p) { return *(int *)p; }
-static int fake_start(void *p) { if (!fake_result) *(int *)p = RECORDING; return fake_result; }
+static int conv_peer = -1, held_first = -1;
+/* Was the converter told to stop before DJI's recorder was asked to start? */
+static int held(void) { char c = 0; return conv_peer >= 0 && recv(conv_peer, &c, 1, MSG_PEEK | MSG_DONTWAIT) == 1 && c == 'S'; }
+static int fake_start(void *p) { if (held_first < 0) held_first = held(); if (!fake_result) *(int *)p = RECORDING; return fake_result; }
 static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
 static int get_fields(const char *mod, const char *key, char *buf, int n) {
     if (!mod && !strcmp(key, "recording")) return snprintf(buf, n, "%s", setting);
@@ -56,12 +59,20 @@ static void press_test(void) {
     snprintf(test_request, sizeof test_request, "%s/record", dir);
     H = &(const tg_host){ .cfg_get = get_fields, .log = no_log };
     R.get = fake_get; R.state = get_state; R.start = fake_start; R.stop = fake_stop;
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) == 0, "a socket pair");
+    g_conv_fd = sv[0]; conv_peer = sv[1];
+    CHECK(record_quiet(), "nothing records: quiet");
     fake_result = -1;
     record_press(BY_QUICK_BAR, 0); record_step(1);
+    CHECK(held_first == 1, "the converter is told to stop before DJI's recorder starts");
     CHECK(access(test_request, F_OK) < 0, "a refused DJI start does not request fields");
+    char drain[16];
+    while (recv(conv_peer, drain, sizeof drain, MSG_DONTWAIT) > 0) {}
     fake_result = 0;
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && !access(test_request, F_OK), "successful press requests both recordings");
+    CHECK(!record_quiet(), "DJI records: not quiet");
     fake_result = -1;
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && !access(test_request, F_OK), "a refused DJI stop keeps the request");
@@ -78,6 +89,8 @@ static void press_test(void) {
     snprintf(expect, sizeof expect, "avc=1 %lld\n", atomic_load(&since_ms) * 1000);
     CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strcmp(request, expect), "H.264 suppresses the DJI DVR and names the press");
     CHECK(!record_runs() && record_requested() && record_own_seconds() < 0, "no REC and no time until the writer has a field");
+    CHECK(!record_quiet() && held(), "our own take: not quiet, and the press stopped the converter");
+    while (recv(conv_peer, drain, sizeof drain, MSG_DONTWAIT) > 0) {}
     int writer = open(test_request, O_RDWR);
     CHECK(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB) == 0 && pwrite(writer, "2", 1, 4) == 1, "writer confirms start");
     usleep(1100000);
@@ -89,11 +102,13 @@ static void press_test(void) {
     record_press(BY_RC, 0); record_step(1);
     CHECK(!record_runs() && !record_requested(), "a stop takes REC and the shortcut's red away at once");
     record_press(BY_RC, 0);
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == (int)strlen(expect) + 1 && request[strlen(expect)] == '!', "no DJI DVR while the encoder drains");
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == (int)strlen(expect) + 1 && request[strlen(expect)] == '!', "no DJI DVR while the take drains");
+    CHECK(!record_quiet(), "a draining take: not quiet");
     fake_analog = 0;
     CHECK(record_press(BY_RC, 0) == 1, "drain still owns Record when the picture goes digital");
     fake_analog = 1;
     close(writer); record_step(1); CHECK(!record_runs() && record_own_seconds() < 0, "end clears REC and its time");
+    CHECK(record_quiet(), "after the take: quiet again");
     setting = "Raw full rate"; record_step(1); record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strncmp(request, "raw=1 ", 6), "raw suppresses the DJI DVR");
     writer = open(test_request, O_RDWR);
@@ -114,11 +129,67 @@ static void press_test(void) {
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING, "an unwritable request does not cancel DJI");
     record_step(0);
+    g_conv_fd = -1;
+    close(sv[0]); close(sv[1]);
     H = NULL;
 }
 
 static int logged;
 static void count_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; logged++; }
+
+static void convert_test(void) {
+    CHECK(test_convert(0, 1, 0, 10000, 8000, 0) == C_START, "quiet for 2 s with work: start");
+    CHECK(test_convert(0, 1, 0, 10000, 8001, 0) == C_NOTHING, "quiet for less than 2 s: wait");
+    CHECK(test_convert(0, 1, 1, 10000, 0, 0) == C_NOTHING, "a recording, an armed aircraft or no card: no start");
+    CHECK(test_convert(0, 0, 0, 10000, 0, 0) == C_NOTHING, "nothing to convert: no start");
+    CHECK(test_convert(0, 1, 0, 10000, 0, 10001) == C_NOTHING && test_convert(0, 1, 0, 10001, 0, 10001) == C_START, "after a failure: its retry time");
+    CHECK(test_convert(1, 1, 1, 10000, 0, 0) == C_STOP && test_convert(1, 1, 0, 10000, 0, 0) == C_NOTHING, "running: stopped when blocked");
+
+    CV.view = (conv_view_t){ 0 };
+    test_convert_line("h 4242\n"); test_convert_line("p TAKE-0003 3 0 1000\n");
+    CHECK(CV.pid == 4242 && CV.view.state == CV_RUN && CV.view.take == 1 && CV.view.takes == 3, "progress: the first of three");
+    test_convert_line("p TAKE-0004 2 420 1000\n");
+    char home[TG_HOME_STATUS_MAX];
+    test_home_conv(home, sizeof home, "", &CV.view);
+    CHECK(strstr(home, "detail=Converting 2 of 3  \xc2\xb7  42%\nshort=Conv 42%\ntag=42%\n"), "Home while converting");
+    test_convert_line("p TAKE-0004 2 410 1000\n");
+    CHECK(CV.view.percent == 42, "the percent never goes back");
+    test_home_conv(home, sizeof home, "state=viewing\nvideo=1\nrecording_s=4\n", &CV.view);
+    CHECK(strstr(home, "detail=Recording 4 s\n") && !strstr(home, "tag="), "a recording's line wins");
+    conv_view_t v = { .state = CV_WAIT, .percent = 42, .why = "recording" };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=Waiting: recording\n") && strstr(home, "tag=42%\n"), "waiting");
+    v = (conv_view_t){ .state = CV_FAILED, .failed = 1 };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=1 take not converted, raw kept\n"), "a failed take");
+    v = (conv_view_t){ .state = CV_FULL };
+    test_home_conv(home, sizeof home, "", &v);
+    CHECK(strstr(home, "detail=Card full: raw kept\n"), "card full");
+
+    /* Progress alone rewrites Home's file at most every 2 s; a change of state at once */
+    char dir[] = "/tmp/tg-home-XXXXXX", text[TG_HOME_STATUS_MAX];
+    CHECK(mkdtemp(dir) != NULL, "a directory");
+    snprintf(g_home, sizeof g_home, "%s/status", dir);
+    snprintf(g_lock, sizeof g_lock, "%s/none.lock", dir);
+    snprintf(g_conf, sizeof g_conf, "%s/none.conf", dir);
+    snprintf(g_status, sizeof g_status, "%s/none.status", dir);
+    CV.view = (conv_view_t){ .state = CV_RUN, .take = 1, .takes = 1, .percent = 10 };
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=10%"), "first write");
+    CV.view.percent = 11;
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=10%"), "progress alone within 2 s: no write");
+    CV.view.state = CV_WAIT;
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "Waiting"), "a change of state: at once");
+    CV.view.percent = 12;
+    usleep(2100000);
+    home_step();
+    CHECK(read_file(g_home, text, sizeof text) > 0 && strstr(text, "tag=12%"), "progress after 2 s: written");
+    unlink(g_home); rmdir(dir);
+    g_home[0] = 0;
+    CV.view = (conv_view_t){ 0 };
+}
 
 int main(void)
 {
@@ -288,6 +359,7 @@ int main(void)
     CHECK(record_wanted(BY_QUICK_BAR, 1, 0) == -1, "a long press (photo or video) does nothing");
     CHECK(record_wanted(BY_MOTOR_UP, 0, 0) == -1 && record_wanted(BY_MOTOR_OFF, 0, 1) == -1, "no aircraft's motors");
     press_test();
+    convert_test();
 
     /* ---- what the message box says ---- */
     char msg[STOCK_UI_MESSAGE];

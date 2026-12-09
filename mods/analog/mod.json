@@ -44,6 +44,10 @@
     "record_fields": {
       "type": "bool", "label": "Full-rate recording", "default": true, "live": true,
       "help": "Save decoded fields beside DJI's clip, about 830 MB per minute. Applies to the next recording."
+    },
+    "keep_raw": {
+      "type": "bool", "label": "Keep raw fields", "default": true, "live": true,
+      "help": "Keep a take's fields after its MP4 is made and checked. Off: the fields are deleted then, and the card keeps about 75 MB a minute instead of 830."
     }
   },
   "menu": [
