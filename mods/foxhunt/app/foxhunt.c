@@ -1,19 +1,1092 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/* Fox Hunt: threads, keys, status file and exit (app-plan 2.3 to 2.5), plus --replay and, on the host, --sim.
+ * The engine thread writes the LVL, CHAN, IMU and command records in the order it feeds them to the front end, and
+ * drains blocks after each one, so a replay that feeds the records in file order cuts the same blocks. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <time.h>
+#include <unistd.h>
+#include "tg_contract.h"
+#include "tg_hub.h"
+#include "tg_status.h"
 #include "tg_ui.h"
+#include "tgc.h"
+#include "../radio/fh_s2w.h"
+#include "../radio/fh_tail.h"
+#include "../log/fh_log.h"
+#include "../log/fh_logread.h"
+#include "../engine/fh_cfg.h"
+#include "../engine/fh_engine.h"
+#include "../engine/fh_front.h"
+#include "../hud/fh_hud.h"
+#include "../hud/fh_panel.h"
+#ifdef TG_HOST
+#include "../sim/fh_sim.h"
+#endif
 
-int main(void) {
-    tg_ui *ui = tg_ui_open("foxhunt");
-    if (!ui) return 1;
-    uint32_t *px = tg_ui_pixels(ui);
-    for (int i = 0; i < TG_UI_W * TG_UI_H; i++) px[i] = 0xff000000u;
-    const char *t = "Fox Hunt";
-    tg_ui_text(ui, TG_FONT_TITLE, (TG_UI_W - tg_ui_text_width(ui, TG_FONT_TITLE, t)) / 2, TG_UI_H / 2, t, 0xffffffffu);
-    tg_ui_present(ui);
-    for (;;) {
-        int k = tg_ui_key(ui, -1);
-        if (k == TG_UI_BACK || k == TG_UI_EXIT) break;
+#ifndef TG_BUILD_VERSION
+#define TG_BUILD_VERSION "dev"
+#endif
+
+void fh_log_wait_idle(fh_log *l);
+
+#define KEY_CMD 0x80                /* KEY.key with this bit: an engine command, applied at this point of the inputs */
+#define READ_MAX (24 * (FH_REC_LVL_MAX - 1))
+#define POLL_MS 20
+#define FRAME_US 33333
+#define RQ_N 64
+#define IQ_N 1024
+#define CQ_N 32
+#define LOG_MAX (256 << 10)
+
+enum { MODE_HUNT, MODE_PANEL, MODE_CAL };
+enum { HUB_OK, HUB_NONE, HUB_UNAVAILABLE, HUB_FAILED };
+enum { CPU_TAIL, CPU_HUB, CPU_ENGINE, CPU_MAIN };
+
+static uint64_t now_ns(clockid_t c) {
+    struct timespec ts;
+    clock_gettime(c, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+static uint64_t mono_us(void) { return now_ns(CLOCK_MONOTONIC) / 1000; }
+static uint32_t thread_cpu_ms(void) { return (uint32_t)(now_ns(CLOCK_THREAD_CPUTIME_ID) / 1000000); }
+
+static void sleep_us(uint64_t us) {
+    struct timespec ts = { (time_t)(us / 1000000), (long)(us % 1000000) * 1000 };
+    while (nanosleep(&ts, &ts) < 0 && errno == EINTR) {}
+}
+
+/* ---- the app's own log (run/foxhunt/foxhunt.log) and tinkerglass.log --------------------------------------- */
+
+static char g_log_path[TGC_PATH_MAX];
+static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void say(char level, const char *fmt, ...) {
+    char s[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s, sizeof s, fmt, ap);
+    va_end(ap);
+    pthread_mutex_lock(&g_log_mu);
+    tgc_log(level, "foxhunt", "%s", s);
+    struct stat st;
+    if (!g_log_path[0]) { pthread_mutex_unlock(&g_log_mu); return; }
+    if (stat(g_log_path, &st) == 0 && st.st_size > LOG_MAX) {
+        char old[TGC_PATH_MAX + 8];
+        snprintf(old, sizeof old, "%s.1", g_log_path);
+        rename(g_log_path, old);
     }
+    FILE *f = fopen(g_log_path, "a");
+    if (f) {
+        char ts[40];
+        tgc_iso_time(ts, sizeof ts, tgc_now_ms());
+        fprintf(f, "%s %c %s\n", ts, level, s);
+        fclose(f);
+    }
+    pthread_mutex_unlock(&g_log_mu);
+}
+
+static void put_txt(fh_log *l, const char *fmt, ...) {
+    char s[256];
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(s, sizeof s, fmt, ap);
+    va_end(ap);
+    fh_log_put(l, FH_REC_TXT, s, n < (int)sizeof s ? n : (int)sizeof s - 1);
+}
+
+/* ---- settings ---------------------------------------------------------------------------------------------- */
+
+static int cfg_format(const fh_cfg *c, char *out, int max) {
+    static const char *const arrow[] = { "3D", "Flat", "Off" }, *const map[] = { "Heading up", "North up", "Off" },
+                             *const target[] = { "Still", "Moving" }, *const env[] = { "Open", "Trees", "Indoor" },
+                             *const units[] = { "m", "ft" };
+    char peak[8], power[8], profile[12];
+    if (c->peak_hold_s) snprintf(peak, sizeof peak, "%d s", c->peak_hold_s); else snprintf(peak, sizeof peak, "Off");
+    if (c->tx_power_mw) snprintf(power, sizeof power, "%d", c->tx_power_mw); else snprintf(power, sizeof power, "?");
+    if (c->profile > 1) snprintf(profile, sizeof profile, "%d", c->profile); else snprintf(profile, sizeof profile, "Default");
+#define PICK(a, i) a[(i) < 0 || (i) >= (int)(sizeof a / sizeof *a) ? 0 : (i)]
+    const int n = snprintf(out, (size_t)max,
+                           "arrow=%s\nminimap=%s\npeak_hold=%s\nbars=%d\ntarget=%s\nenvironment=%s\ntx_power=%s\nunits=%s\n"
+                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\n",
+                           PICK(arrow, c->arrow), PICK(map, c->minimap), peak, c->bars, PICK(target, c->target),
+                           PICK(env, c->environment), power, PICK(units, c->units), profile, c->expert, c->log,
+                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon);
+#undef PICK
+    return n < max ? n : max - 1;
+}
+
+static void cfg_persist(const fh_cfg *c, int row) {
+    char text[1024], key[24] = "", val[24] = "";
+    cfg_format(c, text, sizeof text);
+    const char *k = row == FH_ROW_ARROW ? "arrow=" : row == FH_ROW_MINIMAP ? "minimap=" : row == FH_ROW_TARGET ? "target="
+                  : row == FH_ROW_LOGGING ? "log=" : NULL;
+    const char *p = k ? strstr(text, k) : NULL;
+    if (!p) return;
+    snprintf(key, sizeof key, "%.*s", (int)(strlen(k) - 1), k);
+    const char *v = p + strlen(k), *e = strchr(v, '\n');
+    snprintf(val, sizeof val, "%.*s", (int)(e ? e - v : (long)strlen(v)), v);
+    const char *keys[1] = { key }, *vals[1] = { val };
+    int reload = 0;
+    char bad[64];
+    if (tgc_cfg_set("foxhunt", 1, keys, vals, &reload, bad, sizeof bad) < 0) say('W', "cannot store %s=%s", key, val);
+}
+
+typedef struct { char path[TGC_PATH_MAX]; struct timespec mtime; off_t size; int seen; } cfg_watch;
+
+static int cfg_load(cfg_watch *w, fh_cfg *out, int force) {
+    struct stat st;
+    const int have = stat(w->path, &st) == 0;
+    if (!force && w->seen && have == (w->seen == 2) &&
+        (!have || (st.st_mtim.tv_sec == w->mtime.tv_sec && st.st_mtim.tv_nsec == w->mtime.tv_nsec && st.st_size == w->size)))
+        return 0;
+    w->seen = have ? 2 : 1;
+    if (have) { w->mtime = st.st_mtim; w->size = st.st_size; }
+    static char text[4096];
+    if (!have || tgc_read(w->path, text, sizeof text) < 0) text[0] = 0;
+    fh_cfg_parse(text, out);
+    return 1;
+}
+
+/* ---- queues ------------------------------------------------------------------------------------------------ */
+
+typedef struct {
+    uint64_t t0, t1, off;
+    uint32_t file_id;
+    int chan, mhz;
+    uint16_t mhz_tick;
+    int n;
+    fh_s2w_level v[FH_REC_LVL_MAX];
+} readmsg;
+
+typedef struct { uint32_t seq, mcu_us; uint64_t hub_t_us, recv_us; float q[4]; } imumsg;
+typedef struct { int cmd; fh_cfg cfg; } cmdmsg;
+
+typedef struct {
+    pthread_mutex_t mu;
+    uint32_t head, n, cap, size, hw;
+    uint32_t drops;
+    uint8_t *buf;
+} queue;
+
+static void q_init(queue *q, void *buf, uint32_t size, uint32_t cap) {
+    pthread_mutex_init(&q->mu, NULL);
+    q->buf = buf; q->size = size; q->cap = cap;
+}
+
+static void *q_slot(queue *q) {             /* lock held by the caller; NULL when full */
+    if (q->n == q->cap) { q->drops++; return NULL; }
+    return q->buf + (size_t)((q->head + q->n) % q->cap) * q->size;
+}
+
+static void q_commit(queue *q) { if (++q->n > q->hw) q->hw = q->n; }
+
+static int q_pop(queue *q, void *out) {
+    pthread_mutex_lock(&q->mu);
+    const int ok = q->n > 0;
+    if (ok) {
+        memcpy(out, q->buf + (size_t)q->head * q->size, q->size);
+        q->head = (q->head + 1) % q->cap;
+        q->n--;
+    }
+    pthread_mutex_unlock(&q->mu);
+    return ok;
+}
+
+static int q_peek_t(queue *q, size_t off, uint64_t *t) {
+    pthread_mutex_lock(&q->mu);
+    const int ok = q->n > 0;
+    if (ok) memcpy(t, q->buf + (size_t)q->head * q->size + off, sizeof *t);
+    pthread_mutex_unlock(&q->mu);
+    return ok;
+}
+
+static int q_push(queue *q, const void *m) {
+    pthread_mutex_lock(&q->mu);
+    void *s = q_slot(q);
+    if (s) { memcpy(s, m, q->size); q_commit(q); }
+    pthread_mutex_unlock(&q->mu);
+    return s != NULL;
+}
+
+/* ---- ingest: the one path from inputs to the engine, live, simulated and replayed ------------------------- */
+
+typedef struct {
+    fh_front f;
+    fh_engine *e;
+    fh_log *log;
+    uint8_t imu[1 + FH_REC_IMU_MAX * sizeof(fh_rec_imu_s)];
+    int imu_n;
+    uint64_t imu_t;
+    uint32_t blocks, last_seq, last_mcu;
+    uint64_t last_imu_t, est_ns, est_n, chan_hi;
+    uint16_t chan_last;
+    uint32_t file_id;
+    float q[4];
+} ingest;
+
+static void ing_init(ingest *g, fh_engine *e, fh_log *log, const fh_cfg *c, const char *cal_path) {
+    fh_engine *keep = e;
+    memset(g, 0, sizeof *g);
+    g->e = keep; g->log = log;
+    g->q[0] = 1;
+    char text[1024];
+    fh_log_put(log, FH_REC_CFG, text, cfg_format(c, text, sizeof text));
+    fh_front_init(&g->f, c->align_ms);
+    fh_engine_init(g->e, c, cal_path);
+    fh_engine_set_log(g->e, log);
+}
+
+static void ing_blocks(ingest *g) {
+    fh_fblock b;
+    while (fh_front_next(&g->f, &b)) {
+        const uint64_t t0 = now_ns(CLOCK_MONOTONIC);
+        fh_engine_block(g->e, &b);
+        g->est_ns += now_ns(CLOCK_MONOTONIC) - t0;
+        g->est_n++;
+        g->blocks++;
+    }
+}
+
+static void ing_flush_imu(ingest *g) {
+    if (!g->imu_n) return;
+    g->imu[0] = (uint8_t)g->imu_n;
+    fh_log_put_at(g->log, FH_REC_IMU, g->imu_t, g->imu, 1 + g->imu_n * (int)sizeof(fh_rec_imu_s));
+    g->imu_n = 0;
+}
+
+static void ing_imu(ingest *g, const imumsg *m) {
+    fh_rec_imu_s s = { m->seq, m->hub_t_us, m->mcu_us, { m->q[0], m->q[1], m->q[2], m->q[3] }, m->recv_us };
+    memcpy(g->imu + 1 + (size_t)g->imu_n * sizeof s, &s, sizeof s);
+    g->imu_t = m->recv_us;
+    if (++g->imu_n == FH_REC_IMU_MAX) ing_flush_imu(g);
+    fh_front_imu(&g->f, m->seq, m->hub_t_us, m->mcu_us, m->q);
+    g->last_seq = m->seq; g->last_mcu = m->mcu_us; g->last_imu_t = m->hub_t_us;
+    memcpy(g->q, m->q, sizeof g->q);
+    ing_blocks(g);
+}
+
+static void ing_chan(ingest *g, int mhz, uint16_t msg, uint64_t tick_unwrapped, uint64_t t_us) {
+    ing_flush_imu(g);
+    const fh_rec_chan c = { (uint16_t)mhz, msg, tick_unwrapped };
+    fh_log_put_at(g->log, FH_REC_CHAN, t_us, &c, sizeof c);
+    fh_front_channel(&g->f, mhz, t_us);
+}
+
+static void ing_lvl(ingest *g, const fh_rec_lvl *h, const fh_s2w_level *v) {
+    static _Thread_local uint8_t buf[sizeof(fh_rec_lvl) + FH_REC_LVL_MAX * sizeof(fh_rec_lvl_s)];
+    ing_flush_imu(g);
+    memcpy(buf, h, sizeof *h);
+    for (int i = 0; i < h->n; i++) {
+        fh_rec_lvl_s s = { v[i].tick, { v[i].dbm[0], v[i].dbm[1], v[i].dbm[2], v[i].dbm[3] } };
+        memcpy(buf + sizeof *h + (size_t)i * sizeof s, &s, sizeof s);
+    }
+    fh_log_put_at(g->log, FH_REC_LVL, h->t_read1_us, buf, (int)(sizeof *h + h->n * sizeof(fh_rec_lvl_s)));
+    fh_front_levels(&g->f, v, h->n, h->t_read1_us);
+    g->file_id = h->file_id;
+    ing_blocks(g);
+}
+
+static void ing_read(ingest *g, const readmsg *m) {
+    if (m->chan) {
+        if (m->mhz_tick < g->chan_last && g->chan_last - m->mhz_tick > 32768) g->chan_hi += 65536;
+        g->chan_last = m->mhz_tick;
+        ing_chan(g, m->mhz, 0, g->chan_hi + m->mhz_tick, m->t1);
+    }
+    fh_rec_lvl h = { m->t0, m->t1, m->file_id, m->off, (uint16_t)m->n };
+    ing_lvl(g, &h, m->v);
+}
+
+static void ing_cmd(ingest *g, int cmd, const fh_cfg *c, uint64_t t_us) {
+    ing_flush_imu(g);
+    static fh_hud_in a, b;
+    fh_engine_snapshot(g->e, &a);
+    if (cmd == FH_CMD_CONFIG) {
+        char text[1024];
+        fh_log_put_at(g->log, FH_REC_CFG, t_us, text, cfg_format(c, text, sizeof text));
+        fh_engine_config(g->e, c);
+        g->f.align_ms = c->align_ms;
+    }
+    fh_engine_cmd(g->e, cmd, 0);
+    fh_engine_snapshot(g->e, &b);
+    const fh_rec_key k = { (uint8_t)(KEY_CMD | cmd), a.state, b.state };
+    fh_log_put_at(g->log, FH_REC_KEY, t_us, &k, sizeof k);
+}
+
+static void ing_sync(ingest *g, uint64_t file_size, uint64_t t_us) {
+    fh_rec_sync s;
+    memset(&s, 0, sizeof s);
+    s.realtime_ns = now_ns(CLOCK_REALTIME); s.mono_ns = now_ns(CLOCK_MONOTONIC); s.boot_ns = now_ns(CLOCK_BOOTTIME);
+    s.tick_unwrapped = g->f.tick_newest; s.tick_read_us = g->f.last_read_us; s.tick_raw = g->f.tick_last;
+    s.imu_seq = g->last_seq; s.mcu_us = g->last_mcu; s.imu_t_us = g->last_imu_t;
+    s.file_id = g->file_id; s.file_size = file_size;
+    s.behind = g->f.last_read_us && g->last_imu_t > g->f.last_read_us ? g->last_imu_t - g->f.last_read_us : 0;
+    fh_log_put_at(g->log, FH_REC_SYNC, t_us, &s, sizeof s);
+}
+
+/* ---- the live app ------------------------------------------------------------------------------------------ */
+
+typedef struct {
+    fh_cfg cfg;
+    fh_log *log;
+    ingest ing;
+    char blackbox[TGC_PATH_MAX], data_dir[TGC_PATH_MAX], run_dir[TGC_PATH_MAX], status_path[TGC_PATH_MAX];
+    char cal_path[TGC_PATH_MAX], sess_dir[TGC_PATH_MAX];
+
+    queue rq, iq, cq;
+    atomic_int stop;
+    atomic_int src;                         /* FH_SRC_ST_OK, NOFILE or DENIED: the tail's view */
+    atomic_int hub;                         /* HUB_* */
+    atomic_uint_fast64_t hub_last_us, file_off;
+    atomic_uint s2w_skipped, file_id;
+    atomic_uint cpu[4];
+
+    pthread_mutex_t mu;                     /* guards in, q_now */
+    fh_hud_in in;
+    float q_now[4];
+} app_t;
+
+static readmsg g_rq_buf[RQ_N];
+static imumsg g_iq_buf[IQ_N];
+static cmdmsg g_cq_buf[CQ_N];
+
+static void *tail_main(void *arg) {
+    app_t *a = arg;
+    fh_tail *t = fh_tail_open(a->blackbox);
+    static fh_s2w p;
+    static uint8_t buf[READ_MAX];
+    static readmsg m;
+    fh_s2w_init(&p);
+    int last = -100;
+    uint32_t fid = 0;
+    while (!atomic_load(&a->stop) && t) {
+        const uint64_t next = mono_us() + POLL_MS * 1000;
+        for (int k = 0; k < 16; k++) {
+            int sw = 0;
+            m.t0 = mono_us();
+            const int r = fh_tail_poll(t, buf, sizeof buf, &sw);
+            const int err = errno;
+            m.t1 = mono_us();
+            if (r < 0) {
+                const int st = r == FH_TAIL_DENIED ? FH_SRC_ST_DENIED : FH_SRC_ST_NOFILE;
+                atomic_store(&a->src, st);
+                if (r != last) {
+                    fh_rec_src s = { (uint8_t)(r == FH_TAIL_DENIED ? FH_SRC_DENIED : r == FH_TAIL_IO ? FH_SRC_IO : FH_SRC_NOFILE),
+                                     r == FH_TAIL_NOFILE ? 0 : err, 0, "" };
+                    fh_log_put(a->log, FH_REC_SRC, &s, sizeof s);
+                    put_txt(a->log, "No radio log (%s)", r == FH_TAIL_NOFILE ? "no file" : strerror(err));
+                    say('W', "No radio log (%s) under %s", r == FH_TAIL_NOFILE ? "no file" : strerror(err), a->blackbox);
+                }
+                last = r;
+                break;
+            }
+            if (last != 0 || sw) {
+                fh_rec_src s = { (uint8_t)(last == 0 ? FH_SRC_SWITCH : FH_SRC_OPEN), 0, fh_tail_file_id(t), "" };
+                snprintf(s.name, sizeof s.name, "%s", fh_tail_name(t) ? fh_tail_name(t) : "");
+                fh_log_put(a->log, FH_REC_SRC, &s, sizeof s);
+                say('I', "reading %s", s.name);
+            }
+            last = 0;
+            atomic_store(&a->src, FH_SRC_ST_OK);
+            if (sw) {
+                m.n = fh_s2w_end(&p, m.v, FH_REC_LVL_MAX);
+                m.chan = 0; m.file_id = fid; m.off = 0;
+                if (m.n) q_push(&a->rq, &m);
+            }
+            fid = fh_tail_file_id(t);
+            if (r > 0) fh_log_raw(a->log, buf, r);
+            int ch = 0;
+            m.n = fh_s2w_feed(&p, buf, r, m.v, FH_REC_LVL_MAX, &ch);
+            m.chan = ch; m.mhz = p.mhz; m.mhz_tick = p.mhz_tick;
+            m.file_id = fid;
+            m.off = fh_tail_offset(t) - (uint64_t)r;
+            q_push(&a->rq, &m);
+            atomic_store(&a->s2w_skipped, (unsigned)p.skipped);
+            atomic_store(&a->file_id, fid);
+            atomic_store(&a->file_off, fh_tail_offset(t));
+            if (r < (int)sizeof buf) break;
+        }
+        atomic_store(&a->cpu[CPU_TAIL], thread_cpu_ms());
+        const uint64_t now = mono_us();
+        if (next > now) sleep_us(next - now);
+    }
+    fh_tail_close(t);
+    return NULL;
+}
+
+static void hub_wait(app_t *a, int ms) {
+    for (int i = 0; i < ms / 100 && !atomic_load(&a->stop); i++) sleep_us(100000);
+}
+
+static void *hub_main(void *arg) {
+    app_t *a = arg;
+    int said = 0;
+    while (!atomic_load(&a->stop)) {
+        int st;
+        tg_hub_welcome w;
+        const int fd = tg_hub_open("foxhunt", &w, &st);
+        if (fd >= 0 && (st = tg_hub_subscribe(fd, TG_HUB_TOPIC_IMU)) != TG_HUB_OK) { tg_hub_close(fd); goto retry; }
+        if (fd < 0) goto retry;
+        said = 0;
+        atomic_store(&a->hub, HUB_OK);
+        put_txt(a->log, "head tracker connected");
+        say('I', "head tracker connected");
+        tg_hub_msg msg;
+        int r;
+        while (!atomic_load(&a->stop) && (r = tg_hub_recv(fd, &msg, 100)) >= 0) {
+            atomic_store(&a->cpu[CPU_HUB], thread_cpu_ms());
+            if (!r) continue;
+            if (msg.hdr.type == TG_HUB_SAMPLE && msg.hdr.topic == TG_HUB_TOPIC_IMU) {
+                const tg_hub_imu *s = &msg.u.imu;
+                const imumsg m = { msg.hdr.seq, s->mcu_t_us, s->t_us, mono_us(), { s->w, s->x, s->y, s->z } };
+                q_push(&a->iq, &m);
+                pthread_mutex_lock(&a->mu);
+                memcpy(a->q_now, m.q, sizeof a->q_now);
+                pthread_mutex_unlock(&a->mu);
+                atomic_store(&a->hub_last_us, m.recv_us);
+                atomic_store(&a->hub, HUB_OK);
+            } else if (msg.hdr.type == TG_HUB_EVENT) {
+                const int h = msg.hdr.status == TG_HUB_E_FAILED ? HUB_FAILED : msg.hdr.status == TG_HUB_E_UNAVAILABLE ? HUB_UNAVAILABLE : HUB_OK;
+                atomic_store(&a->hub, h);
+                put_txt(a->log, "head tracker: %s", tg_hub_strerror(msg.hdr.status));
+            }
+        }
+        tg_hub_close(fd);
+        if (atomic_load(&a->stop)) break;
+        put_txt(a->log, "head tracker lost, retrying");
+        say('W', "head tracker lost, retrying");
+retry:
+        atomic_store(&a->hub, HUB_NONE);
+        if (!said) { say('W', "no head tracker: %s", tg_hub_strerror(st)); said = 1; }
+        hub_wait(a, 1000);
+    }
+    return NULL;
+}
+
+static uint32_t free_mb_of(const char *dir) {
+    struct statvfs v;
+    if (!dir[0] || statvfs(dir, &v) < 0) return 0;
+    const uint64_t mb = (uint64_t)v.f_bavail * v.f_frsize >> 20;
+    return mb > UINT32_MAX ? UINT32_MAX : (uint32_t)mb;
+}
+
+static void engine_drain(app_t *a) {
+    static readmsg r;
+    imumsg im;
+    cmdmsg c;
+    for (;;) {
+        uint64_t tr, ti;
+        const int hr = q_peek_t(&a->rq, offsetof(readmsg, t1), &tr), hi = q_peek_t(&a->iq, offsetof(imumsg, recv_us), &ti);
+        if (!hr && !hi) break;
+        if (hr && (!hi || tr <= ti)) { q_pop(&a->rq, &r); ing_read(&a->ing, &r); }
+        else { q_pop(&a->iq, &im); ing_imu(&a->ing, &im); }
+    }
+    while (q_pop(&a->cq, &c)) ing_cmd(&a->ing, c.cmd, &c.cfg, mono_us());
+}
+
+static void no_levels_yet(fh_hud_in *in) {
+    if (in->level_db > -127) return;
+    for (int i = 0; i < 4; i++) in->ant_db[i] = -127;
+}
+
+static void publish(app_t *a, uint32_t free_mb) {
+    static fh_hud_in in;
+    fh_engine_snapshot(a->ing.e, &in);
+    no_levels_yet(&in);
+    const int src = atomic_load(&a->src);
+    if (src != FH_SRC_ST_OK) in.src_state = (uint8_t)src;
+    in.hub_ok = atomic_load(&a->hub) == HUB_OK && mono_us() < atomic_load(&a->hub_last_us) + FH_FRONT_NOIMU_US;
+    uint64_t bytes = 0;
+    uint32_t drops[FH_REC_DROP_N];
+    int level = 0;
+    if (a->log) fh_log_stats(a->log, &bytes, drops, &level);
+    in.log_mb = (uint32_t)(bytes >> 20); in.free_mb = free_mb; in.log_level = (uint8_t)(a->log ? level : 3);
+    pthread_mutex_lock(&a->mu);
+    a->in = in;
+    pthread_mutex_unlock(&a->mu);
+}
+
+static void *engine_main(void *arg) {
+    app_t *a = arg;
+    uint64_t next = mono_us(), t_svc = 0, t_stat = next + 10000000, t_sync = next + 10000000;
+    uint32_t free_mb = free_mb_of(a->sess_dir);
+    ing_sync(&a->ing, atomic_load(&a->file_off), mono_us());
+    for (;;) {
+        const int stopping = atomic_load(&a->stop);
+        engine_drain(a);
+        const uint64_t now = mono_us();
+        if (now >= t_svc) {
+            free_mb = free_mb_of(a->sess_dir);
+            const fh_rec_svc s = { (uint8_t)atomic_load(&a->hub), 0xff, free_mb };
+            fh_log_put(a->log, FH_REC_SVC, &s, sizeof s);
+            t_svc = now + 5000000;
+        }
+        if (now >= t_stat) {
+            fh_rec_stat s;
+            memset(&s, 0, sizeof s);
+            pthread_mutex_lock(&a->rq.mu); s.q_lvl = (uint16_t)a->rq.hw; a->rq.hw = 0; pthread_mutex_unlock(&a->rq.mu);
+            pthread_mutex_lock(&a->iq.mu); s.q_imu = (uint16_t)a->iq.hw; a->iq.hw = 0; pthread_mutex_unlock(&a->iq.mu);
+            uint64_t bytes;
+            uint32_t drops[FH_REC_DROP_N] = { 0 };
+            int level;
+            if (a->log) fh_log_stats(a->log, &bytes, drops, &level);
+            memcpy(s.drop, drops, sizeof drops);
+            atomic_store(&a->cpu[CPU_ENGINE], thread_cpu_ms());
+            for (int i = 0; i < 4; i++) s.cpu_ms[i] = atomic_load(&a->cpu[i]);
+            s.cpu_ms[4] = (uint32_t)(now_ns(CLOCK_PROCESS_CPUTIME_ID) / 1000000);
+            const double us = a->ing.est_n ? a->ing.est_ns / 1000.0 / a->ing.est_n : 0;
+            s.est_us_d10 = (uint16_t)fmin(65535, us * 10);
+            a->ing.est_ns = a->ing.est_n = 0;
+            s.s2w_skipped = atomic_load(&a->s2w_skipped);
+            fh_log_put(a->log, FH_REC_STAT, &s, sizeof s);
+            t_stat = now + 10000000;
+        }
+        if (now >= t_sync) { ing_sync(&a->ing, atomic_load(&a->file_off), mono_us()); t_sync = now + 10000000; }
+        publish(a, free_mb);
+        if (stopping) break;
+        next += 10000;
+        const uint64_t n2 = mono_us();
+        if (next > n2) sleep_us(next - n2); else next = n2;
+    }
+    ing_flush_imu(&a->ing);
+    ing_sync(&a->ing, atomic_load(&a->file_off), mono_us());
+    return NULL;
+}
+
+static void send_cmd(app_t *a, int cmd, const fh_cfg *c) {
+    cmdmsg m = { cmd, c ? *c : a->cfg };
+    if (!q_push(&a->cq, &m)) say('W', "command %d dropped", cmd);
+}
+
+static const char *state_word(const fh_hud_in *in) {
+    if (in->src_state == FH_SRC_ST_NOFILE) return "No radio log";
+    if (in->src_state == FH_SRC_ST_DENIED) return "Radio log not readable";
+    if (in->src_state == FH_SRC_ST_NOCHAN) return "No channel";
+    if (in->src_state == FH_SRC_ST_LATE) return "Radio log late";
+    static const char *const w[FH_ST_COUNT] = { "Searching", "Turn", "Fix", "Behind", "Near", "Lost", "No calibration",
+                                                "Stale", "Pick", "Learning antennas" };
+    return in->state < FH_ST_COUNT ? w[in->state] : "Searching";
+}
+
+static void status_write(app_t *a, const fh_hud_in *in, char *last, size_t lastn) {
+    if (!a->status_path[0]) return;
+    char text[640];
+    int n = tg_status_self(text, sizeof text);
+    const int tone = in->state == FH_ST_CAL ? TG_TONE_BLUE
+                   : in->src_state != FH_SRC_ST_OK ? TG_TONE_AMBER
+                   : in->state == FH_ST_FIX || in->state == FH_ST_NEAR ? TG_TONE_GREEN : TG_TONE_AMBER;
+    static const char *const tones[] = { "grey", "green", "amber", "red", "blue" };
+    char detail[96];
+    if (in->mhz) snprintf(detail, sizeof detail, "%d MHz%s", in->mhz, a->log ? ", recording" : "");
+    else snprintf(detail, sizeof detail, "%s", a->log ? "Recording" : "Not recording");
+    snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s\nshort=Hunt\n", tones[tone], state_word(in), detail);
+    if (!strcmp(text, last)) return;
+    snprintf(last, lastn, "%s", text);
+    tg_status_store(a->status_path, text);
+}
+
+static int mode_of(const fh_hud *h, const fh_hud_in *in, uint64_t cal_pending) {
+    if (cal_pending || in->cal.active || in->state == FH_ST_CAL) return MODE_CAL;
+    return h->panel.open ? MODE_PANEL : MODE_HUNT;
+}
+
+static void env_path(char *out, size_t n, const char *env, const char *dflt_abs, const char *sub) {
+    const char *e = getenv(env);
+    if (e && *e) snprintf(out, n, "%s", e);
+    else if (sub) { char d[TGC_PATH_MAX]; tgc_join(out, n, tgc_path(d, sizeof d, dflt_abs), sub); }
+    else tgc_path(out, n, dflt_abs);
+}
+
+static fh_log *open_log(const fh_cfg *c, const char *data_dir, int raw) {
+    char sd[TGC_PATH_MAX], dir[TGC_PATH_MAX];
+    tgc_path(sd, sizeof sd, TG_PATH_SD_ROOT);
+    fh_log_opt o = { dir, raw, 0, 0, c->log_cap_gb * 1024, 0 };
+    if (tgc_is_dir(sd)) tgc_join(dir, sizeof dir, sd, TG_FILE_FOXHUNT_SESSIONS);
+    else {
+        tgc_join(dir, sizeof dir, data_dir, "sessions");
+        o.cap_total_mb = o.cap_session_mb = TG_LIMIT_FOXHUNT_NOCARD_MAX_MB;
+        o.cap_raw_mb = TG_LIMIT_FOXHUNT_NOCARD_MAX_MB / 4;
+    }
+    fh_log *l = fh_log_open(&o, TG_BUILD_VERSION, "01.00.1600");
+    if (!l) say('W', "recording off: cannot create a session under %s", dir);
+    else say('I', "recording to %s", fh_log_session_dir(l));
+    return l;
+}
+
+static void setup_paths(app_t *a, cfg_watch *cw) {
+    env_path(a->data_dir, sizeof a->data_dir, "TG_DATA_DIR", TG_PATH_DATA, "foxhunt");
+    env_path(a->run_dir, sizeof a->run_dir, "TG_RUN_DIR", TG_PATH_RUN, "foxhunt");
+    env_path(cw->path, sizeof cw->path, "TG_CONFIG_FILE", TG_PATH_CONFIG, "foxhunt.conf");
+    tgc_path(a->blackbox, sizeof a->blackbox, TG_PATH_BLACKBOX_ROOT);
+    tgc_mkdirs(a->data_dir, 0755);
+    tgc_mkdirs(a->run_dir, 0755);
+    tgc_join(g_log_path, sizeof g_log_path, a->run_dir, "foxhunt.log");
+    tgc_join(a->status_path, sizeof a->status_path, a->run_dir, "status");
+}
+
+static void cal_path_of(char *out, size_t n, const char *data_dir, int profile) {
+    char name[32];
+    snprintf(name, sizeof name, "cal-%d.txt", profile < 1 ? 1 : profile);
+    tgc_join(out, n, data_dir, name);
+}
+
+static int run_live(void) {
+    static app_t a;
+    static cfg_watch cw;
+    setup_paths(&a, &cw);
+    cfg_load(&cw, &a.cfg, 1);
+    say('I', "%s starting (%s)", TG_BUILD_VERSION, getenv("TG_LAUNCHED_BY") ? getenv("TG_LAUNCHED_BY") : "by hand");
+    cal_path_of(a.cal_path, sizeof a.cal_path, a.data_dir, a.cfg.profile);
+    a.log = a.cfg.log ? open_log(&a.cfg, a.data_dir, a.cfg.log_raw) : NULL;
+    if (a.log) snprintf(a.sess_dir, sizeof a.sess_dir, "%s", fh_log_session_dir(a.log));
+    fh_engine *e = fh_engine_new();
+    if (!e) { say('E', "no memory for the engine"); fh_log_close(a.log); return 1; }
+    ing_init(&a.ing, e, a.log, &a.cfg, a.cal_path);
+    q_init(&a.rq, g_rq_buf, sizeof(readmsg), RQ_N);
+    q_init(&a.iq, g_iq_buf, sizeof(imumsg), IQ_N);
+    q_init(&a.cq, g_cq_buf, sizeof(cmdmsg), CQ_N);
+    pthread_mutex_init(&a.mu, NULL);
+    a.q_now[0] = 1;
+    atomic_store(&a.src, FH_SRC_ST_NOFILE);
+    atomic_store(&a.hub, HUB_NONE);
+    fh_engine_snapshot(e, &a.in);
+    no_levels_yet(&a.in);
+    a.in.src_state = FH_SRC_ST_NOFILE;
+
+    tg_ui *ui = tg_ui_open("foxhunt");
+    if (!ui) {
+        say('E', "cannot take the screen");
+        fh_log_close(a.log);
+        fh_engine_free(e);
+        return 1;
+    }
+    static fh_hud hud;
+    fh_cfg hcfg = a.cfg;
+    int expert = a.cfg.expert;
+    fh_hud_init(&hud, ui, &hcfg);
+
+    pthread_t th[3];
+    int started[3] = { 0 };
+    started[0] = pthread_create(&th[0], NULL, tail_main, &a) == 0;
+    started[1] = pthread_create(&th[1], NULL, hub_main, &a) == 0;
+    started[2] = pthread_create(&th[2], NULL, engine_main, &a) == 0;
+    if (!started[2]) say('E', "cannot start the engine thread");
+
+    const uint64_t t0 = mono_us();
+    uint64_t next_frame = t0, t_cfg = t0, t_status = t0, t_hud = t0 + 2000000;
+    uint64_t cal_pending = 0;
+    int present_fail = 0, aimed = 0, mode = MODE_HUNT, quit = 0, rc = 0;
+    uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0;
+    char last_status[640] = "";
+    static fh_hud_in in;
+    while (!quit && started[2]) {
+        uint64_t now = mono_us();
+        float q[4];
+        pthread_mutex_lock(&a.mu);
+        in = a.in;
+        memcpy(q, a.q_now, sizeof q);
+        pthread_mutex_unlock(&a.mu);
+        if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
+        if (!in.cal.active && !cal_pending) aimed = 0;
+        mode = mode_of(&hud, &in, cal_pending);
+        if (now >= next_frame) {
+            fh_hud_out out;
+            fh_hud_frame(&hud, &in, q, (now - t0) / 1e6, &out);
+            const uint64_t tp = mono_us();
+            int r = 0;
+            if (out.nboxes < 0) r = tg_ui_present_rects(ui, NULL, 0);
+            else if (out.nboxes > 0) r = tg_ui_present_rects(ui, out.boxes, out.nboxes);
+            const uint32_t conv = (uint32_t)(mono_us() - tp);
+            if (r < 0) {
+                fh_hud_invalidate(&hud);
+                if (++present_fail >= 3) { say('E', "the screen is gone (present failed three times)"); rc = 1; break; }
+            } else present_fail = 0;
+            hud_frames++; draw_sum += out.draw_us; conv_sum += conv; px_sum += out.px;
+            if ((uint32_t)out.nboxes > boxes_max && out.nboxes > 0) boxes_max = (uint32_t)out.nboxes;
+            next_frame += FRAME_US;
+            if (next_frame + FRAME_US < now) { dropped += (uint32_t)((now - next_frame) / FRAME_US); next_frame = now + FRAME_US; }
+            if (now >= t_hud && hud_frames) {
+                const fh_rec_hud h = { hud.frame_no, (uint16_t)fmin(65535, draw_sum / hud_frames / 10.0),
+                                       (uint16_t)fmin(65535, conv_sum / hud_frames / 10.0),
+                                       (uint16_t)fmin(65535, (draw_sum + conv_sum) / hud_frames / 10.0), px_sum / hud_frames,
+                                       (uint8_t)boxes_max, (uint8_t)(dropped > 255 ? 255 : dropped) };
+                fh_log_put(a.log, FH_REC_HUD, &h, sizeof h);
+                hud_frames = draw_sum = conv_sum = px_sum = boxes_max = dropped = 0;
+                t_hud = now + 2000000;
+            }
+        }
+        if (now >= t_cfg) {
+            fh_cfg c;
+            if (cfg_load(&cw, &c, 0)) {
+                a.cfg = c;
+                hcfg = c; hcfg.expert = expert;
+                fh_hud_config(&hud, &hcfg);
+                send_cmd(&a, FH_CMD_CONFIG, &c);
+                say('I', "settings changed");
+            }
+            t_cfg = now + 500000;
+        }
+        if (now >= t_status) { status_write(&a, &in, last_status, sizeof last_status); t_status = now + 1000000; }
+        atomic_store(&a.cpu[CPU_MAIN], thread_cpu_ms());
+
+        now = mono_us();
+        const int wait = next_frame > now ? (int)((next_frame - now + 999) / 1000) : 0;
+        const int k = tg_ui_key(ui, wait);
+        if (k == TG_UI_NONE) continue;
+        const int before = mode;
+        switch (mode) {
+        case MODE_CAL:
+            if (k == TG_UI_OK) { send_cmd(&a, aimed ? FH_CMD_CAL_END : FH_CMD_CAL_AIM, NULL); aimed = 1; }
+            else if (k == TG_UI_BACK) { send_cmd(&a, FH_CMD_CAL_CANCEL, NULL); cal_pending = 0; }
+            else if (k == TG_UI_EXIT) { send_cmd(&a, FH_CMD_CAL_CANCEL, NULL); quit = 1; }
+            break;
+        case MODE_PANEL: {
+            int row = FH_ROW_CLOSE;
+            const int res = fh_hud_panel_key(&hud, k, &row);
+            if (res == FH_PANEL_EXIT) quit = 1;
+            else if (res == FH_PANEL_RUN) {
+                if (row == FH_ROW_LEARN) {
+                    send_cmd(&a, FH_CMD_CAL_START, NULL);
+                    cal_pending = mono_us();
+                    aimed = 0;
+                } else send_cmd(&a, row == FH_ROW_WIGGLE ? FH_CMD_WIGGLE : FH_CMD_LAGCHECK, NULL);
+            } else if (res == FH_PANEL_CHANGED) {
+                fh_cfg c = hud.cfg;
+                c.expert = a.cfg.expert;
+                a.cfg = c;
+                hcfg = hud.cfg;
+                fh_hud_config(&hud, &hcfg);
+                send_cmd(&a, FH_CMD_CONFIG, &c);
+                cfg_persist(&c, row);
+                cfg_load(&cw, &c, 0);
+                if (row == FH_ROW_LOGGING) say('I', "recording %s from the next start", c.log ? "on" : "off");
+            }
+            break;
+        }
+        default:
+            if (k == TG_UI_UP) send_cmd(&a, FH_CMD_MARK, NULL);
+            else if (k == TG_UI_DOWN) { send_cmd(&a, FH_CMD_REZERO, NULL); fh_hud_rezero(&hud, q); }
+            else if (k == TG_UI_LEFT || k == TG_UI_RIGHT) {
+                expert = k == TG_UI_RIGHT;
+                hcfg.expert = expert;
+                fh_hud_config(&hud, &hcfg);
+            } else if (k == TG_UI_OK) fh_panel_open(&hud.panel);
+            else if (k == TG_UI_BACK || k == TG_UI_EXIT) quit = 1;
+        }
+        const int after = mode_of(&hud, &in, cal_pending);
+        const fh_rec_key kr = { (uint8_t)k, (uint8_t)before, (uint8_t)after };
+        fh_log_put(a.log, FH_REC_KEY, &kr, sizeof kr);
+        next_frame = mono_us();
+    }
+
+    atomic_store(&a.stop, 1);
+    for (int i = 0; i < 3; i++) if (started[i]) pthread_join(th[i], NULL);
+    put_txt(a.log, "leaving");
+    fh_log_close(a.log);
     tg_ui_close(ui);
+    unlink(a.status_path);
+    say('I', "left, session %s", a.sess_dir[0] ? a.sess_dir : "not recorded");
+    fh_engine_free(e);
+    return rc;
+}
+
+/* ---- replay ------------------------------------------------------------------------------------------------ */
+
+static int is_input(const fh_rec *r) {
+    return r->type == FH_REC_LVL || r->type == FH_REC_IMU || r->type == FH_REC_CHAN ||
+           (r->type == FH_REC_KEY && r->len >= 1 && (r->payload[0] & KEY_CMD));
+}
+
+static int compare_type(const char *a_dir, const char *b_dir, int type, int *count) {
+    fh_logread *a = fh_logread_open(a_dir), *b = fh_logread_open(b_dir);
+    int bad = 0;
+    *count = 0;
+    if (!a || !b) { fh_logread_close(a); fh_logread_close(b); return -1; }
+    static uint8_t keep[FH_REC_PAYLOAD_MAX];
+    for (;;) {
+        fh_rec x, y;
+        int hx, hy;
+        while ((hx = fh_logread_next(a, &x)) && x.type != type) {}
+        int lx = hx ? x.len : 0;
+        if (hx) memcpy(keep, x.payload, (size_t)x.len);
+        while ((hy = fh_logread_next(b, &y)) && y.type != type) {}
+        if (!hx && !hy) break;
+        if (!hx || !hy) { bad++; continue; }
+        (*count)++;
+        if (lx != y.len || memcmp(keep, y.payload, (size_t)lx)) bad++;
+    }
+    fh_logread_close(a);
+    fh_logread_close(b);
+    return bad;
+}
+
+static int run_replay(const char *dir, double fps, const char *out_dir) {
+    fh_logread *r = fh_logread_open(dir);
+    if (!r) { fprintf(stderr, "foxhunt: cannot read the session %s\n", dir); return 2; }
+    char outd[TGC_PATH_MAX];
+    if (out_dir) snprintf(outd, sizeof outd, "%s", out_dir);
+    else {
+        const char *t = getenv("TG_RUN_DIR");
+        if (!t || !*t) t = getenv("TMPDIR");
+        snprintf(outd, sizeof outd, "%s/foxhunt-replay", t && *t ? t : "/tmp");
+    }
+    fh_cfg cfg;
+    fh_cfg_defaults(&cfg);
+    static char cal_text[16384];
+    int cal_n = -1, started = 0;
+    static fh_cfg pending;
+    fh_log *log = NULL;
+    fh_engine *e = fh_engine_new();
+    static ingest g;
+    char cal_path[TGC_PATH_MAX + 32] = "";
+    tg_ui *ui = NULL;
+    static fh_hud hud;
+    static fh_hud_in in;
+#ifdef TG_HOST
+    const int poll_keys = getenv("TG_UI_KEYS") != NULL;
+#else
+    const int poll_keys = 1;
+#endif
+    uint64_t t_first = 0, next_frame = 0, nrec = 0, frames = 0;
+    int quit = 0;
+    fh_rec rec;
+    static fh_s2w_level v[FH_REC_LVL_MAX];
+    while (!quit && fh_logread_next(r, &rec)) {
+        if (!started && !is_input(&rec)) {
+            if (rec.type == FH_REC_CFG) {
+                static char t[4096];
+                const int n = rec.len < (int)sizeof t - 1 ? rec.len : (int)sizeof t - 1;
+                memcpy(t, rec.payload, (size_t)n); t[n] = 0;
+                fh_cfg_parse(t, &cfg);
+            } else if (rec.type == FH_REC_CAL && cal_n < 0 && rec.len <= (int)sizeof cal_text) {
+                memcpy(cal_text, rec.payload, (size_t)rec.len); cal_n = rec.len;
+            }
+            continue;
+        }
+        if (!started) {
+            started = 1;
+            fh_log_opt o = { outd, 0, 256, 0, 256, 0 };
+            log = fh_log_open(&o, TG_BUILD_VERSION, "replay");
+            if (!log || !e) { fprintf(stderr, "foxhunt: cannot write the replay under %s\n", outd); fh_logread_close(r); fh_engine_free(e); return 2; }
+            if (cal_n >= 0) {
+                snprintf(cal_path, sizeof cal_path, "%s/cal.txt", fh_log_session_dir(log));
+                FILE *f = fopen(cal_path, "wb");
+                if (f) { fwrite(cal_text, 1, (size_t)cal_n, f); fclose(f); }
+            }
+            ing_init(&g, e, log, &cfg, cal_path[0] ? cal_path : NULL);
+            pending = cfg;
+            t_first = next_frame = rec.t_us;
+            if (fps > 0) {
+                ui = tg_ui_open("foxhunt");
+                if (!ui) { fprintf(stderr, "foxhunt: cannot take the screen\n"); quit = 1; break; }
+                fh_hud_init(&hud, ui, &cfg);
+            }
+        }
+        switch (rec.type) {
+        case FH_REC_LVL: {
+            fh_rec_lvl h;
+            if (rec.len < (int)sizeof h) break;
+            memcpy(&h, rec.payload, sizeof h);
+            if (h.n > FH_REC_LVL_MAX || rec.len != (int)(sizeof h + h.n * sizeof(fh_rec_lvl_s))) break;
+            for (int i = 0; i < h.n; i++) {
+                fh_rec_lvl_s s;
+                memcpy(&s, rec.payload + sizeof h + (size_t)i * sizeof s, sizeof s);
+                v[i].tick = s.tick; memcpy(v[i].dbm, s.dbm, 4);
+            }
+            ing_lvl(&g, &h, v);
+            break;
+        }
+        case FH_REC_CHAN: {
+            fh_rec_chan c;
+            if (rec.len != (int)sizeof c) break;
+            memcpy(&c, rec.payload, sizeof c);
+            ing_chan(&g, c.mhz, c.msg, c.tick_unwrapped, rec.t_us);
+            break;
+        }
+        case FH_REC_IMU:
+            for (int i = 0; i < rec.payload[0] && rec.len >= 1 + (i + 1) * (int)sizeof(fh_rec_imu_s); i++) {
+                fh_rec_imu_s s;
+                memcpy(&s, rec.payload + 1 + (size_t)i * sizeof s, sizeof s);
+                const imumsg m = { s.seq, s.mcu_us, s.hub_t_us, s.recv_us, { s.q[0], s.q[1], s.q[2], s.q[3] } };
+                ing_imu(&g, &m);
+            }
+            break;
+        case FH_REC_CFG: {
+            static char t[4096];
+            const int n = rec.len < (int)sizeof t - 1 ? rec.len : (int)sizeof t - 1;
+            memcpy(t, rec.payload, (size_t)n); t[n] = 0;
+            fh_cfg_parse(t, &pending);
+            break;
+        }
+        case FH_REC_KEY:
+            if (rec.len == (int)sizeof(fh_rec_key) && (rec.payload[0] & KEY_CMD)) {
+                const int cmd = rec.payload[0] & ~KEY_CMD;
+                ing_cmd(&g, cmd, &pending, rec.t_us);
+                if (cmd == FH_CMD_CONFIG && ui) fh_hud_config(&hud, &pending);
+            }
+            break;
+        default: break;
+        }
+        if (++nrec % 4096 == 0) fh_log_wait_idle(log);
+        const int timed = rec.type == FH_REC_LVL || rec.type == FH_REC_IMU;
+        if (timed && rec.t_us > next_frame + 2000000) next_frame = rec.t_us;
+        while (ui && timed && rec.t_us >= next_frame && !quit) {
+            fh_engine_snapshot(e, &in);
+            no_levels_yet(&in);
+            in.hub_ok = 1;
+            fh_hud_out out;
+            fh_hud_frame(&hud, &in, g.q, (next_frame - t_first) / 1e6, &out);
+            int pr = 0;
+            if (out.nboxes < 0) pr = tg_ui_present_rects(ui, NULL, 0);
+            else if (out.nboxes > 0) pr = tg_ui_present_rects(ui, out.boxes, out.nboxes);
+            if (pr < 0) fh_hud_invalidate(&hud);
+            frames++;
+            next_frame += (uint64_t)(1e6 / fps);
+            if (poll_keys) {
+                const int k = tg_ui_key(ui, 0);
+                if (k == TG_UI_EXIT || k == TG_UI_BACK) quit = 1;
+            }
+        }
+    }
+    fh_logread_close(r);
+    if (!started) { fprintf(stderr, "foxhunt: no inputs in %s\n", dir); fh_engine_free(e); return 2; }
+    ing_flush_imu(&g);
+    char outs[TGC_PATH_MAX];
+    snprintf(outs, sizeof outs, "%s", fh_log_session_dir(log));
+    fh_log_close(log);
+    if (ui) tg_ui_close(ui);
+    int nb = 0, ne = 0;
+    const int mb = compare_type(dir, outs, FH_REC_BLK, &nb), me = compare_type(dir, outs, FH_REC_EST, &ne);
+    printf("replay: %u blocks, %d mismatches (%d BLK and %d EST records compared, %llu frames)%s\n", g.blocks,
+           mb < 0 || me < 0 ? -1 : mb + me, nb, ne, (unsigned long long)frames, quit ? ", stopped early" : "");
+    printf("replay session: %s\n", outs);
+    fh_engine_free(e);
     return 0;
+}
+
+/* ---- simulated session (host) ------------------------------------------------------------------------------ */
+
+#ifdef TG_HOST
+typedef struct { ingest *g; } sim_ctx;
+
+static void sim_put(void *c, int type, uint64_t t, const void *p, int len) {
+    ingest *g = ((sim_ctx *)c)->g;
+    const uint8_t *pl = p;
+    if (type == FH_REC_CHAN) {
+        fh_rec_chan ch;
+        memcpy(&ch, pl, sizeof ch);
+        ing_chan(g, ch.mhz, ch.msg, ch.tick_unwrapped, t);
+    } else if (type == FH_REC_LVL) {
+        static fh_s2w_level v[FH_REC_LVL_MAX];
+        fh_rec_lvl h;
+        memcpy(&h, pl, sizeof h);
+        for (int i = 0; i < h.n; i++) {
+            fh_rec_lvl_s s;
+            memcpy(&s, pl + sizeof h + (size_t)i * sizeof s, sizeof s);
+            v[i].tick = s.tick; memcpy(v[i].dbm, s.dbm, 4);
+        }
+        ing_lvl(g, &h, v);
+    } else if (type == FH_REC_IMU) {
+        for (int i = 0; i < pl[0]; i++) {
+            fh_rec_imu_s s;
+            memcpy(&s, pl + 1 + (size_t)i * sizeof s, sizeof s);
+            const imumsg m = { s.seq, s.mcu_us, s.hub_t_us, s.recv_us, { s.q[0], s.q[1], s.q[2], s.q[3] } };
+            ing_imu(g, &m);
+        }
+    }
+    (void)len;
+}
+
+static int run_sim(double hunt_s, uint64_t seed) {
+    static app_t a;
+    static cfg_watch cw;
+    setup_paths(&a, &cw);
+    cfg_load(&cw, &a.cfg, 1);
+    a.cfg.noise_dbm = -96;
+    cal_path_of(a.cal_path, sizeof a.cal_path, a.data_dir, a.cfg.profile);
+    fh_log *log = open_log(&a.cfg, a.data_dir, 0);
+    if (!log) return 2;
+    fh_engine *e = fh_engine_new();
+    static ingest g;
+    ing_init(&g, e, log, &a.cfg, a.cal_path);
+    sim_ctx x = { &g };
+    static sim_t head, w;
+    static sim_session ss;
+    sim_truth tr;
+    sim_make_head(&head, seed, 1);
+    sim_session_init(&ss, seed, 5695);
+#define NOW (ss.t0_us + (uint64_t)ss.ms * 1000)
+#define STEP() do { sim_session_step(&ss, &w, sim_put, &x, &tr); if (ss.ms % 2000 == 0) fh_log_wait_idle(log); } while (0)
+    ing_sync(&g, 0, NOW);
+    w = head;
+    sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_STILL);
+    for (int t = 0; t < 2000; t++) STEP();
+    ing_cmd(&g, FH_CMD_CAL_START, &a.cfg, NOW);
+    w = head;
+    sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_CAL);
+    const uint64_t cal_t0 = NOW;
+    int aimed = 0;
+    static fh_hud_in hi;
+    for (int t = 0; t < 52000; t++) {
+        STEP();
+        if (!aimed) {
+            fh_engine_snapshot(e, &hi);
+            if (hi.t_us >= cal_t0) { ing_cmd(&g, FH_CMD_CAL_AIM, &a.cfg, NOW); aimed = 1; }
+        }
+    }
+    w = head;
+    sim_scene(&w, seed * 17 + 3, SIM_STATIC, SIM_HEAD_SCAN);
+    const int total = (int)(hunt_s * 1000);
+    for (int t = 0; t < total; t++) {
+        if (t % 5000 == 0) ing_cmd(&g, FH_CMD_MARK, &a.cfg, NOW);
+        STEP();
+    }
+    ing_flush_imu(&g);
+    ing_sync(&g, 0, NOW);
+#undef STEP
+#undef NOW
+    fh_engine_snapshot(e, &hi);
+    printf("sim: %u blocks, state %d, calibration verdict %d, %u marks\n", g.blocks, hi.state, hi.cal.verdict, hi.mark_no);
+    printf("session: %s\n", fh_log_session_dir(log));
+    fh_log_close(log);
+    fh_engine_free(e);
+    return 0;
+}
+#endif
+
+int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
+    if (argc >= 3 && !strcmp(argv[1], "--replay")) {
+        double fps = 30;
+        const char *out = NULL;
+        for (int i = 3; i + 1 < argc; i += 2) {
+            if (!strcmp(argv[i], "--fps")) fps = atof(argv[i + 1]);
+            else if (!strcmp(argv[i], "--out")) out = argv[i + 1];
+        }
+        return run_replay(argv[2], fps, out);
+    }
+#ifdef TG_HOST
+    if (argc >= 3 && !strcmp(argv[1], "--sim"))
+        return run_sim(atof(argv[2]), argc >= 4 ? strtoull(argv[3], NULL, 10) : 500);
+#endif
+    if (argc > 1) {
+        fprintf(stderr, "usage: foxhunt [--replay <session dir> [--fps N] [--out DIR]]"
+#ifdef TG_HOST
+                        " | --sim <hunt seconds> [seed]"
+#endif
+                        "\n");
+        return 2;
+    }
+    return run_live();
 }
