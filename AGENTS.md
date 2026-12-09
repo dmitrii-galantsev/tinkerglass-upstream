@@ -50,7 +50,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ./tg dev key DOWN OK --snap=ui.png   # press buttons, then screenshot (look at it to see the UI)
 ./tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 ./tg dev shell <cmd>                 # stderr and exit code shown
-./tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
+./tg dev push [mod...] [--pr=<n>] [--quick] # RAM install of the working tree or a PR bundle (reboot undoes it); --quick: done when the mods run
 ./tg start [--full] | ./tg stop | ./tg config <mod> key=value | ./tg boot on|off|never | ./tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # permissive
