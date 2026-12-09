@@ -39,7 +39,7 @@ static struct {
 } q = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 struct take {
-    int dir, fd, side, lines, paired, own, avc, woven, sock;
+    int dir, fd, side, lines, paired, own, avc, sock;
     pid_t encoder;
     unsigned sent;
     char name[64], movie[16];
@@ -153,7 +153,7 @@ static int encoder(struct take *t, uint8_t **slots) {
     if (ring < 0 || ftruncate(ring, (off_t)bytes) < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) goto fail;
     *slots = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, ring, 0);
     if (*slots == MAP_FAILED) { *slots = NULL; goto fail; }
-    char a[7][16];
+    char a[6][16];
     snprintf(a[0], sizeof a[0], "%d", ring);
     snprintf(a[1], sizeof a[1], "%d", sv[1]);
     snprintf(a[2], sizeof a[2], "%d", t->fd);
@@ -162,8 +162,7 @@ static int encoder(struct take *t, uint8_t **slots) {
     pthread_mutex_lock(&q.lock);
     snprintf(a[5], sizeof a[5], "%u", q.lines ? q.lines : 240);
     pthread_mutex_unlock(&q.lock);
-    snprintf(a[6], sizeof a[6], "%d", t->woven);
-    char *argv[] = { "analog_view", "encode", a[0], a[1], a[2], a[3], a[4], a[5], a[6], NULL };
+    char *argv[] = { "analog_view", "encode", a[0], a[1], a[2], a[3], a[4], a[5], NULL };
     const pid_t parent = getpid();
     t->encoder = fork();
     if (t->encoder == 0) {
@@ -364,7 +363,6 @@ static const char *drain(struct take *t, uint8_t *slots, unsigned end) {
 static const char *stop_encoder(struct take *t, uint8_t *slots, unsigned end) {
     const char *why = NULL;
     const uint64_t until = micros(CLOCK_MONOTONIC) + (TG_LIMIT_ANALOG_REC_AVC_STOP_MS + 1000) * 1000ull;
-    /* all sent, then the end: a woven take's last upper field comes back only once the encoder knows no lower follows */
     while (!why && t->sent != end && micros(CLOCK_MONOTONIC) < until) {
         why = hand_over(t, slots, end);
         struct pollfd p = { t->sock, POLLIN | POLLOUT, 0 };
@@ -460,8 +458,7 @@ static void *writer(void *unused) {
                 char text[16];
                 const ssize_t n = request >= 0 && fstat(request, &current) == 0 ? read(request, text, sizeof text) : -1;
                 const int live = n == 6 && (text[4] == '1' || text[4] == '2') && text[5] == '\n';
-                const int paired = n == 9 && !memcmp(text, "fields=1\n", 9), woven = live && !memcmp(text, "avw=", 4);
-                const int avc = woven || (live && !memcmp(text, "avc=", 4));
+                const int paired = n == 9 && !memcmp(text, "fields=1\n", 9), avc = live && !memcmp(text, "avc=", 4);
                 const int raw = live && !memcmp(text, "raw=", 4);
                 if (paired || raw || avc) {
                     if (!paired) {
@@ -472,7 +469,7 @@ static void *writer(void *unused) {
                         }
                     }
                     confirmed = 0;
-                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = !paired, .avc = avc, .woven = woven };
+                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = !paired, .avc = avc };
                     active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
                     if (!active) {
                         finish(&t, "could not start", 0);

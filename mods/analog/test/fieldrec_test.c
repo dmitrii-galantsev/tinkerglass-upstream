@@ -527,14 +527,13 @@ static void scenario_restart(void) {
     CHECK(wait_ms(stopped, 3000) == 0, "still recording");
 }
 
-static const char *g_avc_request = "avc=1\n";     /* avw=1: woven, the last upper field waits for the stop */
 static void own_take(int avc, int broken) {
     char ctl[500], path[500], names[2][64];
     mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
     mov("DJI_99999.MOV", 64, 20);
     mov("TGA_0006.TG.TXT", 8, 30); mov("tga_0007.mp4", 8, 30); mov("TGA_00099.MP4", 8, 30);
     path_of(ctl, sizeof ctl, "record");
-    put(ctl, avc ? g_avc_request : "raw=1\n");
+    put(ctl, avc ? "avc=1\n" : "raw=1\n");
     struct timeval old[2] = {{12345, 0}, {12345, 0}};
     utimes(ctl, old);
     fieldrec_test_waits(50, 50);
@@ -569,7 +568,7 @@ static void own_take(int avc, int broken) {
     close(owner);
     fieldrec_close(); unlink(ctl);
     CHECK(fieldrec_seconds() < 0, "timer after stop");
-    CHECK(stats.dropped == 0 && (broken || stats.written == 65 - (g_avc_request[2] == 'w')), "written %u, dropped %u", stats.written, stats.dropped);
+    CHECK(stats.dropped == 0 && (broken || stats.written == 65), "written %u, dropped %u", stats.written, stats.dropped);
     CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
     path_of(path, sizeof path, "DJI_1761.TG.TXT");
     CHECK(access(path, F_OK) < 0, "an own take took a number of DJI's");
@@ -589,7 +588,6 @@ static void own_take(int avc, int broken) {
 
 static void scenario_raw(void) { own_take(0, 0); }
 static void scenario_avc(void) { own_take(1, 0); }
-static void scenario_woven(void) { g_avc_request = "avw=1\n"; own_take(1, 0); }
 static void scenario_crash(void) { setenv("TG_FAKE_ENC_CRASH", "45", 1); own_take(1, 1); }
 static void scenario_torn(void) { setenv("TG_FAKE_ENC_TORN", "1", 1); own_take(1, 1); }
 
@@ -621,7 +619,7 @@ int main(int argc, char **argv) {
         {"stale", scenario_stale}, {"restart", scenario_restart}, {"noname", scenario_noname}, {"djistop", scenario_djistop},
         {"full", scenario_full}, {"unmounted", scenario_unmounted}, {"ioerror", scenario_ioerror},
         {"taken", scenario_taken}, {"prompt", scenario_prompt}, {"behind", scenario_behind},
-        {"raw", scenario_raw}, {"avc", scenario_avc}, {"woven", scenario_woven}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
+        {"raw", scenario_raw}, {"avc", scenario_avc}, {"crash", scenario_crash}, {"torn", scenario_torn}, {"avc-backlog", scenario_avc_backlog},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(what, scenarios[i].name)) i++;

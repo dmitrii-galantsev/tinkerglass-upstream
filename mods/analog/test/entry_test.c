@@ -87,11 +87,6 @@ static void press_test(void) {
     CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses full card");
     close(writer); record_step(1); record_step(1);
     CHECK(!record_runs() && access(test_request, F_OK) < 0, "refusal cancels request and REC");
-    setting = "H.264 interlaced"; record_step(1); record_press(BY_RC, 0); record_step(1);
-    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == 6 && !strcmp(request, "avw=1\n"), "interlaced H.264 asks for woven frames");
-    writer = open(test_request, O_RDWR);
-    CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses");
-    close(writer); record_step(1); record_step(1);
     setting = "DJI 30 fps"; record_step(1);
     files_replace(test_request, "avc=2\n!", 7);
     writer = open(test_request, O_RDWR);
