@@ -34,7 +34,7 @@ static struct {
     pthread_cond_t more;
     pthread_t thread;
     int started, quit, armed, preroll, accept, ring;
-    char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], channel[16];
+    char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], own[TG_LIMIT_MAX_PATH], from_media[TG_LIMIT_MAX_PATH], channel[16];
     int mhz;
     uint8_t *slots;
     unsigned head, tail, base, seq, dropped, peak, lines;
@@ -46,11 +46,11 @@ static struct {
 static struct { pid_t pid; int sock; unsigned lines; uint64_t retry; } S = { .sock = -1 };
 
 struct take {
-    int dir, fd, side, lines, paired, own, avc, sock;
+    int dir, spare, fd, side, lines, paired, own, avc, sock;
     pid_t encoder;
     unsigned sent;
     uint64_t press, first_us;
-    char name[64], movie[16];
+    char name[64], movie[24];
     off_t size, at, flushed;
     uint64_t wall, mono, growth, synced;
 };
@@ -114,14 +114,58 @@ static int create(int dir, const char *name) {
     return openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
 }
 
+static int on_card(int dir) {
+    struct statfs fs;
+    return dir >= 0 && fstatfs(dir, &fs) == 0 && (fs.f_type == 0x2011bab0 || fs.f_type == 0x4d44);
+}
+
+static int subdir(int parent, const char *name) {
+    if (mkdirat(parent, name, 0755) < 0 && errno != EEXIST) return -1;
+    return openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+/* Our own files live outside DJI's DCF tree (DCIM/nnnMEDIA): DJI's scanner took the number of our TGA_nnnn files and
+ * reset its clip counter to 1 (2026-12-09). The folder and its parent are made on the card, never elsewhere. */
+static int own_dir(void) {
+    int d = open(q.own, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d >= 0 && !on_card(d)) { close(d); return -1; }
+    if (d >= 0 || errno != ENOENT) return d;
+    char path[TG_LIMIT_MAX_PATH];
+    snprintf(path, sizeof path, "%s", q.own);
+    char *leaf = strrchr(path, '/');
+    if (!leaf || leaf == path) return -1;
+    *leaf++ = 0;
+    char *mid = strrchr(path, '/');
+    if (!mid) return -1;
+    *mid++ = 0;
+    const int card = open(path[0] ? path : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int parent = on_card(card) ? subdir(card, mid) : -1;
+    d = parent >= 0 ? subdir(parent, leaf) : -1;
+    if (card >= 0) close(card);
+    if (parent >= 0) close(parent);
+    return d;
+}
+
+/* q.own as seen from q.path, for a sidecar beside DJI's clip that names a file in our folder */
+static void relative(char *out, size_t n, const char *from, const char *to) {
+    size_t common = 0;
+    for (size_t i = 0; from[i] && from[i] == to[i]; i++)
+        if (from[i] == '/') common = i + 1;
+    size_t k = 0;
+    out[0] = 0;
+    for (const char *p = from + common; *p; p++)
+        if ((p == from + common || p[-1] == '/') && *p != '/' && k + 4 < n) k += (size_t)snprintf(out + k, n - k, "../");
+    snprintf(out + k, n - k, "%s/", to + common);
+}
+
 static void marker(struct take *t) {
-    char marker[32], iso[32], text[256];
-    snprintf(marker, sizeof marker, "%.8s.TG.TXT", t->movie);
+    char marker[40], iso[32], text[256];
+    snprintf(marker, sizeof marker, "%.*s.TG.TXT", (int)strcspn(t->movie, "."), t->movie);
     t->side = create(t->dir, marker);
     if (t->side < 0) { perror("fields: create marker"); return; }
     stamp(iso, sizeof iso, t->wall, "%Y-%m-%dT%H:%M:%SZ");
-    int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\n%s=%s\n",
-                     q.channel, q.mhz, iso, t->avc ? "video" : "fields", t->name);
+    int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\n%s=%s%s\n",
+                     q.channel, q.mhz, iso, t->avc ? "video" : "fields", t->paired && t->spare >= 0 ? q.from_media : "", t->name);
     if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
     if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
 }
@@ -149,9 +193,11 @@ static int newest(int dir, char name[16], struct stat *st) {
 static void pair(struct take *t) {
     char dst[32];
     snprintf(dst, sizeof dst, "%.8s.TG.FLD", t->movie);
-    if (syscall(SYS_renameat2, t->dir, t->name, t->dir, dst, RENAME_NOREPLACE) == 0)
+    if (syscall(SYS_renameat2, t->spare, t->name, t->dir, dst, RENAME_NOREPLACE) == 0) {
         snprintf(t->name, sizeof t->name, "%s", dst);
-    else perror("fields: keeping standalone filename");
+        close(t->spare);
+        t->spare = -1;
+    } else perror("fields: keeping standalone filename");
     t->paired = 1;
     t->growth = micros(CLOCK_MONOTONIC);
     marker(t);
@@ -275,16 +321,16 @@ static int own_file(struct take *t) {
     errno = 0;
     while ((e = readdir(d))) {
         const char *s = e->d_name;
-        if (strncasecmp(s, "TGA_", 4) || strspn(s + 4, "0123456789") != 4 || s[8] != '.') continue;
-        int number = atoi(s + 4);
+        if (strncasecmp(s, "TAKE-", 5) || strspn(s + 5, "0123456789") != 4 || s[9] != '.') continue;
+        int number = atoi(s + 5);
         if (number > last) last = number;
     }
     int err = errno;
     closedir(d);
     if (err) return -1;
     for (int i = last + 1; i <= 9999; i++) {
-        snprintf(t->movie, sizeof t->movie, "TGA_%04d", i);
-        snprintf(t->name, sizeof t->name, "%.8s.%s", t->movie, t->avc ? "MP4" : "TG.FLD");
+        snprintf(t->movie, sizeof t->movie, "TAKE-%04d", i);
+        snprintf(t->name, sizeof t->name, "%s.%s", t->movie, t->avc ? "MP4" : "TG.FLD");
         t->fd = create(t->dir, t->name);
         if (t->fd >= 0 || errno != EEXIST) break;
     }
@@ -297,10 +343,11 @@ static int stock_file(struct take *t, int stale) {
     if (stale && (!t->movie[0] || ((uint64_t)st.st_mtime + 1) * 1000000 + growth_ms * 1000 < t->wall)) return -1;
     char date[32];
     stamp(date, sizeof date, t->wall, "%Y%m%d-%H%M%S");
+    if ((t->spare = own_dir()) < 0) return -1;
     for (int i = 0; i < 100; i++) {
         if (i) snprintf(t->name, sizeof t->name, "TG_%s-%d.FLD", date, i);
         else snprintf(t->name, sizeof t->name, "TG_%s.FLD", date);
-        t->fd = create(t->dir, t->name);
+        t->fd = create(t->spare, t->name);
         if (t->fd >= 0 || errno != EEXIST) break;
     }
     return t->fd;
@@ -324,11 +371,11 @@ static int fall_back(struct take *t) {
     close(t->fd);
     unlinkat(t->dir, t->name, 0);
     t->avc = 0;
-    snprintf(t->name, sizeof t->name, "%.8s.TG.FLD", t->movie);
+    snprintf(t->name, sizeof t->name, "%s.TG.FLD", t->movie);
     if ((t->fd = create(t->dir, t->name)) < 0 || fields_file(t) < 0) return -1;
     if (t->side >= 0) {
-        char side[32];
-        snprintf(side, sizeof side, "%.8s.TG.TXT", t->movie);
+        char side[40];
+        snprintf(side, sizeof side, "%s.TG.TXT", t->movie);
         close(t->side);
         unlinkat(t->dir, side, 0);
         marker(t);
@@ -339,10 +386,8 @@ static int fall_back(struct take *t) {
 }
 
 static int start(struct take *t, int stale) {
-    t->dir = open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    struct statfs fs;
-    if (t->dir < 0 || fstatfs(t->dir, &fs) < 0 || (fs.f_type != 0x2011bab0 && fs.f_type != 0x4d44)) return -1;
-    if (!enough_space(t->dir)) return -1;
+    t->dir = t->own ? own_dir() : open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (!on_card(t->dir) || !enough_space(t->dir)) return -1;
     const uint64_t wall = micros(CLOCK_REALTIME), mono = micros(CLOCK_MONOTONIC);
     /* one moment on both clocks: the press, when the request names it */
     t->mono = t->press && t->press <= mono && mono - t->press < 10000000 ? t->press : mono;
@@ -516,6 +561,7 @@ static void finish(struct take *t, const char *why, int flush) {
         close(t->side);
     }
     if (t->dir >= 0) close(t->dir);
+    if (t->spare >= 0) close(t->spare);
     pthread_mutex_lock(&q.lock);
     fprintf(stderr, "fields: %s: %s, %u written, %u dropped, ring peak %u of %d\n", t->name, why, slots ? q.tail - q.base : 0,
             slots ? q.dropped : 0, slots ? q.peak : 0, TG_LIMIT_ANALOG_REC_RING);
@@ -593,7 +639,7 @@ static void *writer(void *unused) {
                         }
                     }
                     confirmed = 0;
-                    t = (struct take){ .dir = -1, .fd = -1, .side = -1, .sock = -1, .own = own, .avc = avc, .press = press };
+                    t = (struct take){ .dir = -1, .spare = -1, .fd = -1, .side = -1, .sock = -1, .own = own, .avc = avc, .press = press };
                     active = start(&t, ((uint64_t)current.st_mtime + 1) * 1000000 + name_ms * 1000 < micros(CLOCK_REALTIME)) == 0;
                     if (!active) {
                         finish(&t, "could not start", 0);
@@ -663,9 +709,10 @@ void fieldrec_arm(int mode) {
     pthread_mutex_unlock(&q.lock);
 }
 
-int fieldrec_open(const char *ctl, const char *dir, const char *channel, int mhz) {
-    if (strlen(ctl) >= sizeof q.request || strlen(dir) >= sizeof q.path) return -1;
-    strcpy(q.request, ctl); strcpy(q.path, dir);
+int fieldrec_open(const char *ctl, const char *dir, const char *own, const char *channel, int mhz) {
+    if (strlen(ctl) >= sizeof q.request || strlen(dir) >= sizeof q.path || strlen(own) >= sizeof q.own) return -1;
+    strcpy(q.request, ctl); strcpy(q.path, dir); strcpy(q.own, own);
+    relative(q.from_media, sizeof q.from_media, dir, own);
     snprintf(q.channel, sizeof q.channel, "%s", channel);
     q.mhz = mhz; q.quit = 0;
     pthread_condattr_t a;

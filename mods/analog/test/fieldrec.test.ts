@@ -39,7 +39,7 @@ const SCENARIOS: [string, string][] = [
   ["restart", "a request older than that while DJI's clip grows: kept, and the fields file joins the clip"],
   ["noname", "DJI's clip never appears: the recording ends by itself, no sidecar"],
   ["djistop", "DJI's clip stops growing: the recording ends with it and its sidecar gets the end"],
-  ["raw", "standalone raw takes the next TGA_ number, never one of DJI's, and needs no stock movie"],
+  ["raw", "standalone raw takes the next TAKE- number in our own folder, never a DCF name, and needs no stock movie"],
   ["avc", "standalone MP4 owns its name, timer and end marker"],
   ["fallback", "an encoder that cannot start: the take records raw fields under the same number and says so"],
   ["preroll", "raw selected: the take starts with the field after the press, also those before the writer saw it"],
@@ -73,7 +73,7 @@ test("power lost mid-take: the MP4 plays up to its last synced fragment", { skip
     });
     child.kill("SIGKILL");
     await new Promise((ok) => child.once("close", ok));
-    const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_packets", "-of", "json", join(dir, "TGA_0001.MP4")], { encoding: "utf8" }));
+    const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_packets", "-of", "json", join(dir, "TINKERGLASS/ANALOG/TAKE-0001.MP4")], { encoding: "utf8" }));
     assert.ok(info.packets.length >= 60 && info.packets.length <= 100, `${info.packets.length} pictures`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -101,7 +101,7 @@ for (const [scenario, count] of [["avc", 65], ["crash", 30], ["torn", 30]] as co
       writeFileSync(fixture, Buffer.concat([size, payload, Buffer.alloc((-payload.length) & 3), ...extra]));
       const r = spawnSync(join(BIN, "fieldrec_test"), [scenario, dir], { encoding: "utf8", timeout: 15000, env: { ...process.env, TG_FAKE_ENC_BUFFER: fixture } });
       assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
-      const file = join(dir, "TGA_0008.MP4");
+      const file = join(dir, "TINKERGLASS/ANALOG/TAKE-0008.MP4");
       const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_packets", "-of", "json", file], { encoding: "utf8" }));
       assert.equal(info.streams[0].codec_name, "h264");
       assert.equal(info.streams[0].display_aspect_ratio, "4:3");

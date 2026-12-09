@@ -756,7 +756,7 @@ int main(int argc, char **argv) {
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
-    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, g_name, mhz) < 0)
+    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_MEDIA_DIR, TG_PATH_SD_ANALOG_DIR, g_name, mhz) < 0)
         fprintf(stderr, "fields: no writer: recording without the fields file\n");
     static const int armed[] = { [SETTINGS_REC_DJI] = FIELDREC_OFF, [SETTINGS_REC_H264] = FIELDREC_AVC, [SETTINGS_REC_RAW] = FIELDREC_RAW };
     fieldrec_arm(armed[set.recording]);

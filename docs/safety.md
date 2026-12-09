@@ -29,7 +29,9 @@ menu.
 A successful stock Record action changes a request in the session's run
 directory. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
 Only the writer thread and, in H.264 mode, its encoder child touch the card. The writer opens the existing media directory on FAT/exFAT, keeps its directory
-descriptor across writes and never opens a DJI movie for writing or creates a directory. It creates its files
+descriptor across writes and never opens a DJI movie for writing. The only directories it creates are
+`TINKERGLASS/ANALOG` and its parent at the card's root, after checking that the root is FAT/exFAT; nothing inside
+`DCIM`. Own takes and unpaired fields go there, with names that are not DCF-shaped. It creates its files
 exclusively. If the filesystem cannot rename without replacing an existing file, the fields keep their standalone
 name. An existing sidecar is not changed.
 

@@ -22,7 +22,7 @@
 extern void fieldrec_test_stall(int on);
 extern void fieldrec_test_waits(unsigned name_ms, unsigned growth_ms);
 
-static char g_dir[400];
+static char g_card[300], g_dir[400], g_own[400];
 static int g_failures;
 static int full, unmounted, short_write;
 
@@ -72,6 +72,8 @@ int __wrap_posix_fadvise(int fd, off_t at, off_t n, int advice) {
     } while (0)
 
 static void path_of(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_dir, name); }
+static void own_of(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_own, name); }
+static void card_of(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_card, name); }
 
 static int put(const char *path, const char *text) {
     FILE *f = fopen(path, "w");
@@ -93,10 +95,11 @@ static char *slurp(const char *path, size_t *n) {
     return b;
 }
 
-/* A DJI clip of `size` bytes, made `age_s` seconds ago */
+/* A DJI clip of `size` bytes, made `age_s` seconds ago; a name with a leading '+' goes to our own folder */
 static void mov(const char *name, unsigned size, int age_s) {
     char p[500];
-    path_of(p, sizeof p, name);
+    if (name[0] == '+') { mkdir(g_card, 0755); snprintf(p, sizeof p, "%s/TINKERGLASS", g_card); mkdir(p, 0755); mkdir(g_own, 0755); own_of(p, sizeof p, name + 1); }
+    else path_of(p, sizeof p, name);
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) { printf("FAIL: %s: cannot create\n", p); g_failures++; return; }
     static char buf[4096];
@@ -129,19 +132,20 @@ static const char *key(const char *text, const char *k, char *out, size_t n) {
 }
 
 /* Entries of the folder with this suffix, into names[]; the count */
-static int listing(const char *suffix, char names[][64], int max) {
-    DIR *d = opendir(g_dir);
+static int listing_in(const char *dir, const char *suffix, char names[][64], int max) {
+    DIR *d = opendir(dir);
     if (!d) return 0;
     int n = 0;
     struct dirent *e;
     const size_t sl = strlen(suffix);
     while (n < max && (e = readdir(d))) {
         const size_t l = strlen(e->d_name);
-        if (l > sl && !strcmp(e->d_name + l - sl, suffix)) snprintf(names[n++], 64, "%.63s", e->d_name);
+        if (e->d_name[0] != '.' && l > sl && !strcmp(e->d_name + l - sl, suffix)) snprintf(names[n++], 64, "%.63s", e->d_name);
     }
     closedir(d);
     return n;
 }
+static int listing(const char *suffix, char names[][64], int max) { return listing_in(g_dir, suffix, names, max); }
 
 typedef int (*until_t)(void);
 
@@ -189,9 +193,9 @@ static void field_fill(field_t *f, int i, int lines) {
 
 static void open_with_ctl(int fields) {
     char ctl[500];
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     put(ctl, fields ? "fields=1\n" : "fields=0\n");
-    if (fieldrec_open(ctl, g_dir, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
+    if (fieldrec_open(ctl, g_dir, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
 }
 
 static void scenario_collision(void) {
@@ -222,9 +226,9 @@ static void scenario_taken(void) {
     char *s = slurp(p, &n);
     CHECK(s && !strcmp(s, "original"), "existing data changed");
     free(s);
-    CHECK(listing(".FLD", names, 3) == 2, "standalone data missing");
+    CHECK(listing(".FLD", names, 3) == 1 && listing_in(g_own, ".FLD", names, 3) == 1, "standalone data missing");
     s = slurp(marker, &n);
-    CHECK(s && strstr(s, "fields=TG_"), "marker did not name the standalone data");
+    CHECK(s && strstr(s, "fields=../../TINKERGLASS/ANALOG/TG_"), "marker did not name the standalone data: %s", s ? s : "");
     free(s);
 }
 
@@ -233,7 +237,10 @@ static void no_start(void) {
     open_with_ctl(1);
     CHECK(wait_ms(recording, 350) < 0, "unexpected recording");
     fieldrec_close();
-    CHECK(listing(".FLD", names, 1) == 0, "a fields file was created");
+    CHECK(listing(".FLD", names, 1) == 0 && listing_in(g_own, ".FLD", names, 1) == 0, "a fields file was created");
+    char p[500];
+    card_of(p, sizeof p, "TINKERGLASS");
+    CHECK(access(p, F_OK) < 0, "a folder was made for a take that did not start");
 }
 
 static void scenario_full(void) { full = 1; no_start(); }
@@ -248,8 +255,8 @@ static void scenario_ioerror(void) {
     fieldrec_offer(&f, 1); fieldrec_offer(&f, 1);
     CHECK(wait_ms(stopped, 2000) == 0, "continued after I/O error");
     fieldrec_close();
-    if (listing(".FLD", names, 1) != 1) { CHECK(0, "missing fields file"); return; }
-    path_of(path, sizeof path, names[0]);
+    if (listing_in(g_own, ".FLD", names, 1) != 1) { CHECK(0, "missing fields file"); return; }
+    own_of(path, sizeof path, names[0]);
     struct stat st;
     CHECK(stat(path, &st) == 0 && st.st_size == sizeof(fld_file_t) + 100, "wrote after a partial failed field");
 }
@@ -328,7 +335,7 @@ static void scenario_record(void) {
         free(s);
     }
 
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     unlink(ctl);
     CHECK(wait_ms(stopped, 3000) == 0, "still recording after the request went");
     fieldrec_close();
@@ -373,7 +380,7 @@ static void scenario_drops(void) {
     mov("DJI_1757.MOV", 8192, 0);
     CHECK(wait_ms(named, 2000) == 0, "a growing movie is paired");
     fieldrec_offer(&f, 1);
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     unlink(ctl);
     CHECK(wait_ms(stopped, 3000) == 0, "still recording");
     path_of(p, sizeof p, "DJI_1757.TG.FLD");
@@ -439,13 +446,13 @@ static void scenario_stale(void) {
     const time_t t = time(NULL) - 30;
     tv[0].tv_sec = tv[1].tv_sec = t;
     tv[0].tv_usec = tv[1].tv_usec = 0;
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     put(ctl, "fields=1\n");
     utimes(ctl, tv);
-    if (fieldrec_open(ctl, g_dir, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
+    if (fieldrec_open(ctl, g_dir, g_own, "R2", 5695) != 0) { printf("FAIL: fieldrec_open\n"); g_failures++; }
     usleep(600000);
     char names[1][64];
-    CHECK(listing(".FLD", names, 1) == 0, "stale request created a recording");
+    CHECK(listing(".FLD", names, 1) == 0 && listing_in(g_own, ".FLD", names, 1) == 0, "stale request created a recording");
     CHECK(recording() == 0, "recording a request that is asked for no longer");
 }
 
@@ -458,16 +465,16 @@ static void scenario_noname(void) {
     CHECK(wait_ms(recording, 2000) == 0, "no recording started");
     CHECK(wait_ms(stopped, 3000) == 0, "recording without a DJI clip");
     CHECK(listing(".TG.TXT", names, 16) == 0, "a sidecar without a clip");
-    CHECK(listing(".FLD", names, 16) == 1, "the fields file of its own is missing");
+    CHECK(listing_in(g_own, ".FLD", names, 16) == 1, "the fields file of its own is missing");
     if (names[0][0]) {
-        path_of(p, sizeof p, names[0]);
+        own_of(p, sizeof p, names[0]);
         struct stat st;
         CHECK(stat(p, &st) == 0 && (size_t)st.st_size == sizeof(fld_file_t), "%s is %ld bytes", p, (long)st.st_size);
     }
     /* the request is still there, and refused: one log line, no second file */
     usleep(500000);
-    CHECK(listing(".FLD", names, 16) == 1, "a second recording without a request");
-    path_of(ctl, sizeof ctl, "record");
+    CHECK(listing_in(g_own, ".FLD", names, 16) == 1, "a second recording without a request");
+    card_of(ctl, sizeof ctl, "record");
     unlink(ctl);
     (void)p;
 }
@@ -496,7 +503,7 @@ static void scenario_djistop(void) {
         CHECK(key(s, "end", v, sizeof v)[0] != 0, "no end after DJI stopped");
         free(s);
     }
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     unlink(ctl);
 }
 
@@ -509,11 +516,11 @@ static void scenario_restart(void) {
     tv[0].tv_sec = tv[1].tv_sec = t;
     tv[0].tv_usec = tv[1].tv_usec = 0;
     mov("DJI_1757.MOV", 8192, 0);           /* modified just now: DJI is recording */
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     put(ctl, "fields=1\n");
     utimes(ctl, tv);
     fieldrec_test_waits(2000, 5000);
-    fieldrec_open(ctl, g_dir, "R2", 5695);
+    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 2000) == 0, "no recording restarted");
     mov("DJI_1757.MOV", 16384, 0);
     CHECK(wait_ms(named, 3000) == 0, "the fields file did not join the clip that is being recorded");
@@ -532,13 +539,14 @@ static void own_take(int avc, int broken) {
     const int mp4 = avc && !getenv("TG_FAKE_ENC_FAIL");
     mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
     mov("DJI_99999.MOV", 64, 20);
-    mov("TGA_0006.TG.TXT", 8, 30); mov("tga_0007.mp4", 8, 30); mov("TGA_00099.MP4", 8, 30);
-    path_of(ctl, sizeof ctl, "record");
+    mov("TGA_0006.TG.TXT", 8, 30); mov("+TAKE-0006.TG.TXT", 8, 30); mov("+take-0007.mp4", 8, 30); mov("+TAKE-00099.MP4", 8, 30);
+    mov("+TGA_0042.MP4", 8, 30);
+    card_of(ctl, sizeof ctl, "record");
     put(ctl, avc ? "avc=1\n" : "raw=1\n");
     struct timeval old[2] = {{12345, 0}, {12345, 0}};
     utimes(ctl, old);
     fieldrec_test_waits(50, 50);
-    fieldrec_open(ctl, g_dir, "R2", 5695);
+    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 750) == 0, "standalone request did not start");
     if (!recording()) return;
     usleep(240000);
@@ -572,20 +580,25 @@ static void own_take(int avc, int broken) {
     CHECK(fieldrec_seconds() < 0, "timer after stop");
     CHECK(stats.dropped == 0 && (broken || stats.written == 65), "written %u, dropped %u", stats.written, stats.dropped);
     CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
+    char all[16][64];
+    CHECK(listing("", all, 16) == 5, "%d files in DJI's folder", listing("", all, 16));
+    const int mine = listing_in(g_own, "", all, 16);
+    for (int i = 0; i < mine; i++)
+        CHECK(!strncmp(all[i], "TGA_", 4) || strspn(all[i] + 4, "0123456789") != 4 || all[i][8] != '.', "DCF-shaped own name %s", all[i]);
     path_of(path, sizeof path, "DJI_1761.TG.TXT");
     CHECK(access(path, F_OK) < 0, "an own take took a number of DJI's");
-    path_of(path, sizeof path, mp4 ? "TGA_0008.MP4" : "TGA_0008.TG.FLD");
+    own_of(path, sizeof path, mp4 ? "TAKE-0008.MP4" : "TAKE-0008.TG.FLD");
     struct stat st;
     CHECK(stat(path, &st) == 0 && (mp4 ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
-    path_of(path, sizeof path, "TGA_0008.TG.TXT");
+    own_of(path, sizeof path, "TAKE-0008.TG.TXT");
     s = slurp(path, &n);
-    path_of(path, sizeof path, "TGA_0008.MP4");
+    own_of(path, sizeof path, "TAKE-0008.MP4");
     CHECK(mp4 || access(path, F_OK) < 0, "an MP4 the encoder never wrote is left");
-    path_of(path, sizeof path, "TGA_0008.TG.TXT");
-    CHECK(s && strstr(s, mp4 ? "video=TGA_0008.MP4\n" : "fields=TGA_0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    own_of(path, sizeof path, "TAKE-0008.TG.TXT");
+    CHECK(s && strstr(s, mp4 ? "video=TAKE-0008.MP4\n" : "fields=TAKE-0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
     free(s);
     if (broken) {
-        put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
+        put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
         CHECK(wait_ms(recording, 750) == 0, "raw take after child failure");
         fieldrec_offer(&f, 1); fieldrec_close();
     }
@@ -618,8 +631,8 @@ static int standby_up(void) { return standby_pid() != 0; }
  * Three fields before the press stay out; five after it, before the writer sees the request, are in. */
 static void preroll_take(int avc) {
     char ctl[500], path[500], text[48];
-    path_of(ctl, sizeof ctl, "record");
-    fieldrec_open(ctl, g_dir, "R2", 5695);
+    card_of(ctl, sizeof ctl, "record");
+    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     fieldrec_arm(avc ? FIELDREC_AVC : FIELDREC_RAW);
     usleep(100000);
     if (avc) CHECK(wait_ms(standby_up, 2000) == 0, "no encoder waiting before the press");
@@ -641,12 +654,12 @@ static void preroll_take(int avc) {
     CHECK(wait_ms(stopped, 3000) == 0, "the take did not end");
     if (avc) {
         CHECK(wait_ms(standby_up, 2000) == 0 && standby_pid() != waiting, "no new encoder waiting after the take");
-        path_of(path, sizeof path, "TGA_0001.MP4");
+        own_of(path, sizeof path, "TAKE-0001.MP4");
         struct stat sb;
         CHECK(stat(path, &sb) == 0 && sb.st_size > 512, "no MP4");
     }
     if (!avc) {
-        path_of(path, sizeof path, "TGA_0001.TG.FLD");
+        own_of(path, sizeof path, "TAKE-0001.TG.FLD");
         size_t n = 0;
         char *b = slurp(path, &n);
         const fld_file_t *h = (const fld_file_t *)b;
@@ -655,7 +668,7 @@ static void preroll_take(int avc) {
         CHECK(h && h->start_mono_us == press, "the file's start is not the press");
         free(b);
     }
-    path_of(path, sizeof path, "TGA_0001.TG.TXT");
+    own_of(path, sizeof path, "TAKE-0001.TG.TXT");
     size_t n = 0;
     char *side = slurp(path, &n), iso[32];
     const time_t at = (time_t)((micros_wall() - (mono_us() - press)) / 1000000);
@@ -676,9 +689,9 @@ static void scenario_standby(void) { preroll_take(1); }
 /* Power lost mid-take, as near as a host gets: the test kills this process after "held" (fieldrec.test.ts) */
 static void scenario_hold(void) {
     char ctl[500];
-    path_of(ctl, sizeof ctl, "record");
+    card_of(ctl, sizeof ctl, "record");
     put(ctl, "avc=1\n");
-    fieldrec_open(ctl, g_dir, "R2", 5695);
+    fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 750) == 0, "start");
     field_t f;
     for (int i = 0; i < 100; i++) live_field(&f, i);
@@ -689,9 +702,9 @@ static void scenario_hold(void) {
 }
 
 static void scenario_avc_backlog(void) {
-    char ctl[500]; path_of(ctl, sizeof ctl, "record");
+    char ctl[500]; card_of(ctl, sizeof ctl, "record");
     fieldrec_test_stall(1);
-    put(ctl, "avc=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
+    put(ctl, "avc=1\n"); fieldrec_open(ctl, g_dir, g_own, "R2", 5695);
     CHECK(wait_ms(recording, 750) == 0, "start");
     field_t f;
     for (int i = 0; i < TG_LIMIT_ANALOG_REC_RING + 8; i++) { field_fill(&f, i, 240); fieldrec_offer(&f, 1); }
@@ -706,9 +719,13 @@ int main(int argc, char **argv) {
         printf("usage: %s <scenario> <dir>\n", argv[0]);
         return 2;
     }
-    snprintf(g_dir, sizeof g_dir, "%s", argv[2]);
+    snprintf(g_card, sizeof g_card, "%s", argv[2]);
+    snprintf(g_dir, sizeof g_dir, "%s/DCIM", g_card);
+    mkdir(g_dir, 0755);
+    snprintf(g_dir, sizeof g_dir, "%s/DCIM/100MEDIA", g_card);
+    snprintf(g_own, sizeof g_own, "%s/TINKERGLASS/ANALOG", g_card);
     struct stat st;
-    if (stat(g_dir, &st) != 0 || !S_ISDIR(st.st_mode)) { printf("not a directory: %s\n", g_dir); return 2; }
+    if (mkdir(g_dir, 0755) != 0 || stat(g_dir, &st) != 0 || !S_ISDIR(st.st_mode)) { printf("not a directory: %s\n", g_dir); return 2; }
 
     const char *what = argv[1];
     const struct { const char *name; void (*run)(void); } scenarios[] = {
