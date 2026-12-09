@@ -1,0 +1,27 @@
+# Generated, vendored and binary-checked files are formatted by their generators.
+
+# generated
+device/sdk/tg_contract.h
+device/core/link/gen/
+mods/pcdisplay/bridge/gen/
+mods/pcdisplay/bridge/waiting_h264.h
+host/core/src/gen/
+**/validators.js
+**/validators.d.ts
+
+# vendored
+device/lib/nanopb/
+
+# pnpm owns the lockfile layout
+pnpm-lock.yaml
+
+# build output (also ignored by git)
+node_modules/
+out/
+dist/
+build/
+.cache/
+.svelte-kit/
+host/web/build/
+host/web/.svelte-kit/
+host/web/static/bundle/

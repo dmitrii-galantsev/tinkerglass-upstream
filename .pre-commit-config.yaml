@@ -1,22 +1,41 @@
-minimum_pre_commit_version: '4.5.1'
+minimum_pre_commit_version: "4.5.1"
 default_install_hook_types: [pre-commit, commit-msg]
 default_stages: [pre-commit]
 repos:
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v21.1.8
+    hooks:
+      - id: clang-format
+        args: [-i, --style=file]
+        files: '\.(c|h)$'
+        exclude: '(/gen/|^device/lib/nanopb/|^device/sdk/tg_contract\.h$|^mods/pcdisplay/bridge/waiting_h264\.h$)'
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: v3.14.1-1
+    hooks:
+      - id: shfmt
+        args: [-w, -i, "2"]
+        types: [shell]
   - repo: local
     hooks:
+      - id: prettier
+        name: Format TypeScript, Svelte, JSON, YAML and Markdown
+        language: system
+        entry: ./node_modules/.bin/prettier --write
+        files: '\.(ts|mjs|cjs|js|svelte|json|jsonc|ya?ml|md)$'
+        exclude: '(/gen/|^device/lib/nanopb/|^pnpm-lock\.yaml$|^mods/pcdisplay/bridge/waiting_h264\.|validators\.(js|d\.ts)$|^device/sdk/tg_contract\.h$)'
       - id: project-checks
         name: Check C results, test cleanup and optional logging
         language: python
         additional_dependencies: [ast-grep-cli==0.51.3]
         entry: ast-grep scan --report-style short --threads 2
         files: '\.(c|h|ts)$'
-        exclude: '(/gen/|^device/lib/nanopb/)'
+        exclude: "(/gen/|^device/lib/nanopb/)"
       - id: project-rule-tests
         name: Verify the project lint rules
         language: python
         additional_dependencies: [ast-grep-cli==0.51.3]
         entry: ast-grep test --skip-snapshot-tests
-        files: '^(sgconfig.yml|host/dev/(rule-tests|rules)/)'
+        files: "^(sgconfig.yml|host/dev/(rule-tests|rules)/)"
         pass_filenames: false
       - id: contract-paths
         name: Check device path helper arguments against the contract
@@ -24,14 +43,14 @@ repos:
         additional_dependencies: [ast-grep-cli==0.51.3]
         entry: python host/dev/check-contract.py
         files: '^(device|mods)/.*\.(c|h)$'
-        exclude: '(/gen/|^device/lib/nanopb/)'
+        exclude: "(/gen/|^device/lib/nanopb/)"
       - id: new-results
         name: Check new uses of atomic-write and remount helpers
         language: python
         additional_dependencies: [ast-grep-cli==0.51.3]
         entry: python host/dev/check-new-results.py
         files: '^(device|mods)/.*\.(c|h)$'
-        exclude: '(/gen/|^device/lib/nanopb/)'
+        exclude: "(/gen/|^device/lib/nanopb/)"
       - id: shellcheck
         name: ShellCheck
         language: python

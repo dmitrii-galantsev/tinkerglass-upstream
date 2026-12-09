@@ -2,13 +2,13 @@
 
 ## Setup
 
-| Tool | Why |
-|---|---|
-| Node ≥ 24 and pnpm | host code, web app, `./tg` (`pnpm install` once) |
-| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg dev push --pr=<n>` use the bundle CI built |
-| adb (platform-tools) | talking to the goggles from the CLI |
-| gh | `./tg dev push --pr=<n>`, `./tg web` without an NDK |
-| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `./tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
+| Tool                                    | Why                                                                                                                                                                                                                                                                                                            |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node ≥ 24 and pnpm                      | host code, web app, `./tg` (`pnpm install` once)                                                                                                                                                                                                                                                               |
+| Android NDK r25+                        | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg dev push --pr=<n>` use the bundle CI built |
+| adb (platform-tools)                    | talking to the goggles from the CLI                                                                                                                                                                                                                                                                            |
+| gh                                      | `./tg dev push --pr=<n>`, `./tg web` without an NDK                                                                                                                                                                                                                                                            |
+| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `./tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped                                                                            |
 
 `./tg doctor` says what is missing (and checks the goggles when connected). Without the NDK you can still work on the web app: `./tg web`
 downloads the bundle CI built for the current commit.
@@ -60,30 +60,29 @@ program at a time open an interface: the browser cannot use ADB while an `adb` s
 itself (build this tree, try it in RAM, drive the goggles, test) are grouped under `tg dev`; their
 old top-level names (`tg build`, `tg push`, …) still work but are no longer listed.
 
-| Command | Does |
-|---|---|
-| `./tg dev build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
-| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); `--experimental` puts experimental mods into that bundle (Developer mode still has to be on in the app to see them) |
-| `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
-| `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
-| `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
-| `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg dev push [mod...] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
-| `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
-| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
-| `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
-| `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
-| `./tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`) |
-| `./tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
-| `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
-| `./tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
-| `./tg rollback` | swap back to the previous version |
-| `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
-| `./tg config <mod> [k=v...]` | show or change settings |
-| `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
-| `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
-| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
-
+| Command                                                                                                                   | Does                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./tg dev build [--only=a,b] [--experimental]`                                                                            | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first)                                                                                                                                                                                                                   |
+| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]`                                                          | start the app with the working tree's bundle (or build the static site); `--experimental` puts experimental mods into that bundle (Developer mode still has to be on in the app to see them)                                                                                                                                                |
+| `./tg dev proto-mod --dir=<checkout>`                                                                                     | regenerate nanopb code declared by a standalone mod's `build.protos`                                                                                                                                                                                                                                                                        |
+| `./tg web --pr=<n>`                                                                                                       | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin)                                                                                                                                                                                                                                                            |
+| `./tg adb [--scan]`                                                                                                       | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection)                                                                                                                                                                                                  |
+| `./tg status` / `./tg doctor`                                                                                             | what is installed and running / read-only checks of this machine's tools and the goggles                                                                                                                                                                                                                                                    |
+| `./tg dev push [mod...] [--pr=<n>] [--verbose]`                                                                           | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file                                 |
+| `./tg dev push --undo`                                                                                                    | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again                                                                                                                                                                                                                                              |
+| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]`                                                | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it)                                                                                                                                                                                            |
+| `./tg start [--full]` / `./tg stop`                                                                                       | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew)                                                                                                                                                                                                                                |
+| `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]`                                                               | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub)                                                                                                                                                                                                 |
+| `./tg reboot`                                                                                                             | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`)                                                                                       |
+| `./tg shutdown`                                                                                                           | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press                                                                     |
+| `./tg boot on\|off\|never`                                                                                                | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off`                                                           |
+| `./tg dev usb [on\|off\|switch]`                                                                                          | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
+| `./tg rollback`                                                                                                           | swap back to the previous version                                                                                                                                                                                                                                                                                                           |
+| `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves)                                                                 |
+| `./tg config <mod> [k=v...]`                                                                                              | show or change settings                                                                                                                                                                                                                                                                                                                     |
+| `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]`                                                           | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown                                                                                                                                                               |
+| `./tg dev key DOWN DOWN OK [--snap=ui.png]`                                                                               | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards                                                                                                                                                                                                                                                           |
+| `./tg uninstall [--purge]`                                                                                                | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again                                                                                                |
 
 ## Testing a branch or a PR
 
@@ -110,7 +109,7 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
   locally `./tg dev build` leaves it off), so they differ from releases and other pushes.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
-  tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
+tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
 - Production site: [site.yml](../.github/workflows/site.yml) deploys on every release tag to
@@ -160,12 +159,12 @@ propagating), it refuses to install it and asks for a reload.
 
 Where the service worker runs:
 
-| Site | Service worker |
-|---|---|
-| `./tg web` (vite dev) | none; it also removes one left on `localhost:5173` from a static build |
-| `./tg web --build`, the production site, releases | yes |
-| Development site (`dev.tinkerglass.org`) | yes, isolated from production and PR previews. Its installed app is named "tinkerglass development (unstable)" and uses the warning colour |
-| PR previews (Cloudflare) and `./tg web --pr=<n>` | yes, as in production. Each has an origin of its own (`pr-<n>.pr-previews.tinkerglass.org`, `localhost:2xxxx`), so its caches, its installed app, the USB permission and the ADB key never mix with production's. An installed preview is named "tinkerglass preview #n (unchecked code)", with an icon in the warning colour. Running `tg web --pr=<n>` again after a new push shows the update notice like production |
+| Site                                              | Service worker                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `./tg web` (vite dev)                             | none; it also removes one left on `localhost:5173` from a static build                                                                                                                                                                                                                                                                                                                                                  |
+| `./tg web --build`, the production site, releases | yes                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Development site (`dev.tinkerglass.org`)          | yes, isolated from production and PR previews. Its installed app is named "tinkerglass development (unstable)" and uses the warning colour                                                                                                                                                                                                                                                                              |
+| PR previews (Cloudflare) and `./tg web --pr=<n>`  | yes, as in production. Each has an origin of its own (`pr-<n>.pr-previews.tinkerglass.org`, `localhost:2xxxx`), so its caches, its installed app, the USB permission and the ADB key never mix with production's. An installed preview is named "tinkerglass preview #n (unchecked code)", with an icon in the warning colour. Running `tg web --pr=<n>` again after a new push shows the update notice like production |
 
 The manifest and the icons are generated at build time
 ([pwa.ts](../host/web/src/lib/pwa.ts), prerendered endpoints): its URLs are relative, so they
@@ -238,6 +237,21 @@ With Node and Python available, install `pre-commit` (`pipx install pre-commit==
 once per clone. The first run downloads pinned tools; later commits check just the staged files.
 `pnpm quality` runs the same file checks over the whole checkout, as CI does.
 
+The formatter hooks rewrite the files they are given and fail the run when they changed
+something, so a local `pre-commit run --all-files` reformats and CI rejects a commit that is
+not formatted. Editors that read the same configs format identically.
+
+- clang-format formats C and headers (`.clang-format`): 4-space indent, same-line braces,
+  120 columns, no include sorting. The header the build generates, the vendored nanopb
+  sources, the two generated directories (`gen/`) and the generated waiting-image header are
+  left to their generators.
+- shfmt formats shell scripts with 2-space indent, including `./tg` (recognised by its
+  interpreter line).
+- Prettier formats TypeScript, Svelte, JSON, JSONC, YAML and Markdown (`.prettierrc.json`,
+  `.prettierignore`): 120 columns, double quotes, semicolons, trailing commas where a
+  multiline construct allows one, no prose rewrap. Svelte markup needs
+  `prettier-plugin-svelte`; the hook installs it in its own environment. Generated code,
+  the vendored library and `pnpm-lock.yaml` are excluded.
 - ShellCheck checks shell scripts; actionlint also checks the shell fragments in workflows.
 - ast-grep checks discarded results of selected file, config and network helpers, `system()`
   in C tests, and awaited work inside an optional `onLog` call. The existing bridge USB test
@@ -251,6 +265,9 @@ once per clone. The first run downloads pinned tools; later commits check just t
 - Markdown checks empty links, fragment links and link references, not wrapping or table style.
 - The commit-msg hook checks subject length, trailing periods and co-author trailers. CI checks
   non-merge commits in a PR; imperative mood and body wording still need a reader.
+- `.git-blame-ignore-revs` lists the commits that only ran the formatters over the tree. Set
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs` once per clone (GitHub reads it
+  on its own) so blame skips them; add a new entry only for another whole-tree reformat.
 
 ### Host tests
 

@@ -37,6 +37,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Check tracked files and lint rules
         env:
           QUALITY_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
@@ -55,7 +56,6 @@ jobs:
             git show -s --format=%B "$commit" > "$RUNNER_TEMP/message"
             node host/dev/commit-message.mjs "$RUNNER_TEMP/message" || { echo "failed: $commit"; exit 1; }
           done < "$RUNNER_TEMP/commits"
-      - run: pnpm install --frozen-lockfile
       - name: Run mod drivers with AddressSanitizer and UndefinedBehaviorSanitizer
         env:
           HOST_CC: clang-21
