@@ -13,6 +13,7 @@
   import type { Manifest } from "#core/mod/manifest.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
+  import { IS_STACK } from "#web/stack.ts";
 
   const s = $derived(app.status);
   // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going
@@ -139,7 +140,8 @@
   {#if upd}
     <div class="note info upd">
       <Icon name="sparkle" />
-      <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+      <strong>{IS_STACK ? "Different stack build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+      {#if IS_STACK}<span>This build can be older than the installed platform or mods.</span>{/if}
       {#if upd.changed.length || upd.core}
         <ul class="small">
           {#each upd.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
