@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Component } from "svelte";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { compile } from "svelte/compiler";
@@ -13,7 +14,9 @@ test("mod catalog displays manifest validation errors", async () => {
   try {
     const compiled = join(tmp, "catalog.js");
     writeFileSync(compiled, compile(readFileSync(source, "utf8"), { filename: source, generate: "server" }).js.code);
-    const { default: Catalog } = await import(pathToFileURL(compiled).href);
+    const { default: Catalog } = (await import(pathToFileURL(compiled).href)) as {
+      default: Component<{ found: Record<string, unknown> }>;
+    };
     const manifest = {
       schema: 3,
       id: "example",

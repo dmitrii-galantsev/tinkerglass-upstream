@@ -36,7 +36,7 @@ export class UsbClaimError extends Error {
 
 type Pipe = { iface: number; epOut: number; epIn: number };
 
-export function adbInterfacePresent(d: USBDevice): boolean {
+function adbInterfacePresent(d: USBDevice): boolean {
   for (const intf of d.configuration?.interfaces ?? [])
     for (const alt of intf.alternates)
       if (alt.interfaceClass === 0xff && alt.interfaceSubclass === 0x42 && alt.interfaceProtocol === 0x01) return true;

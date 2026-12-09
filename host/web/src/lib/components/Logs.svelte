@@ -78,7 +78,7 @@
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (e) {
-      app.error = `report: ${e instanceof Error ? e.message : e}`;
+      app.error = `report: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
 </script>

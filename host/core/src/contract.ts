@@ -4,7 +4,7 @@ import firmware from "../../../contract/firmware.json" with { type: "json" };
 
 export { device, firmware };
 
-export type FirmwareStatus = "supported" | "untested" | "unknown";
+type FirmwareStatus = "supported" | "untested" | "unknown";
 
 export interface FirmwareInfo {
   version: string | null; // formal version from the DUML handshake, e.g. "01.00.1600"

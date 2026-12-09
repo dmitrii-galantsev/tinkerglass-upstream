@@ -13,7 +13,7 @@ export interface Shot {
   scale: number;
 }
 
-export const SCALES = device.limits.screencap_scales;
+const SCALES = device.limits.screencap_scales;
 
 /** Take one screenshot. `opaque` (default) sets alpha to 255: the UI is
  *  composited over the video, and transparent parts are dark in practice. */

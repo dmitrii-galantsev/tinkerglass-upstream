@@ -137,7 +137,7 @@ test("proto rejects the removed bridge schema option", () => {
     encoding: "utf8",
   });
   assert.equal(result.status, 1, result.stderr);
-  assert.match(JSON.parse(result.stdout).error, /unknown proto option --from/);
+  assert.match((JSON.parse(result.stdout) as { error: string }).error, /unknown proto option --from/);
 });
 
 test("standalone mod protobuf paths cannot escape the checkout", () => {

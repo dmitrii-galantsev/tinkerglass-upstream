@@ -14,7 +14,7 @@ import {
 import { satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
-export const CORE_ORDER = ["core.display", "core.menu"];
+const CORE_ORDER = ["core.display", "core.menu"];
 
 export interface Selection {
   mods: string[]; // ids the user chose (core modules are always added)
@@ -87,7 +87,7 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
   return { mods, warnings };
 }
 
-export interface StageFile {
+interface StageFile {
   path: string;
   data: Uint8Array;
   entry: FileEntry;
@@ -289,7 +289,7 @@ export function defaultSelection(bundle: Bundle): string[] {
     .map((m) => m.manifest.id);
 }
 
-export interface ModChange {
+interface ModChange {
   id: string;
   name: string;
   from: string;

@@ -100,7 +100,9 @@ test(
  *  naming it. */
 function failsLeaving(body: (dir: string, pidFile: string) => string) {
   const repo = join(import.meta.dirname, "..");
-  const flags = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts.test as string)
+  const flags = (
+    JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as { scripts: { test: string } }
+  ).scripts.test
     .split(" ")
     .filter((a) => a.startsWith("--"));
   const dir = tmpDir("forgets-");

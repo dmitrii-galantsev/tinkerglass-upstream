@@ -41,7 +41,7 @@ export interface Candidate {
 /** A probe: does the browser confirm this configuration? (VideoEncoder.isConfigSupported) */
 export type Probe = (config: VideoEncoderConfig) => Promise<boolean>;
 
-export const codecName = (c: Codec) => (c === "hevc" ? "H.265" : "H.264");
+const codecName = (c: Codec) => (c === "hevc" ? "H.265" : "H.264");
 
 /** Codecs and encoders in the order they are tried: the explicit one, or Auto's preference. */
 export function order(w: Pick<Want, "codec" | "accel">): [Codec, Accel][] {
@@ -130,7 +130,7 @@ export function configs(w: Want, codec: Codec, accel: Accel): Candidate[] {
 }
 
 /** The first configuration the probe confirms for one codec and encoder, or null. */
-export async function firstConfirmed(w: Want, codec: Codec, accel: Accel, probe: Probe): Promise<Candidate | null> {
+async function firstConfirmed(w: Want, codec: Codec, accel: Accel, probe: Probe): Promise<Candidate | null> {
   for (const c of configs(w, codec, accel)) {
     let ok = false;
     try {

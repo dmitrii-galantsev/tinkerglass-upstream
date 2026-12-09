@@ -4,10 +4,10 @@
 // largest part of the panel); wire.test.ts checks them against the bridge's nanopb code.
 
 export const EP_VERSION = 4;
-export const MAX_RECORD = 4 << 20;
+const MAX_RECORD = 4 << 20;
 
 /** Envelope field numbers (eyepiece-rpc.proto; permanent). */
-export const TAG = {
+const TAG = {
   id: 1,
   log: 32,
   pose: 33,
@@ -25,7 +25,7 @@ export const TAG = {
   configure_ack: 66,
 } as const;
 export const CODEC = { H264: 0, HEVC: 1 } as const;
-export const LAYOUT = { MONO: 0, SBS: 1 } as const;
+const LAYOUT = { MONO: 0, SBS: 1 } as const;
 export const CONTROL = { RECENTER: 1, QUIT: 2, HEADTRACK: 3 } as const;
 export const CAP = {
   STEREO: 1,
@@ -139,7 +139,7 @@ const num = (m: Map<number, Value>, f: number) => {
 
 // ---- messages -----------------------------------------------------------------------------
 
-export interface Pose {
+interface Pose {
   yaw: number;
   pitch: number;
   roll: number;
@@ -147,7 +147,7 @@ export interface Pose {
   active: boolean;
   source: number;
 }
-export interface Info {
+interface Info {
   version: number;
   width: number;
   height: number;
@@ -155,7 +155,7 @@ export interface Info {
   headtrack: number;
   flags: number;
 }
-export interface Frame {
+interface Frame {
   ptsUs: number;
   receivedUs: number;
   shownUs: number;
@@ -181,7 +181,7 @@ const envelope = (tag: number, body: Writer, id?: string) => {
 };
 
 /** A record: the 4-byte big-endian length, then the Envelope. */
-export function record(env: Writer): Uint8Array {
+function record(env: Writer): Uint8Array {
   const body = env.finish(),
     out = new Uint8Array(4 + body.length);
   new DataView(out.buffer).setUint32(0, body.length);

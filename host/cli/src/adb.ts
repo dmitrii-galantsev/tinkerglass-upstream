@@ -21,7 +21,7 @@ function adb(
       { encoding: "buffer", maxBuffer: 64 << 20, timeout: opts.timeoutMs ?? 120_000 },
       (e, out, err) => {
         const code = e ? (typeof (e as { code?: unknown }).code === "number" ? (e as { code: number }).code : -1) : 0;
-        resolve({ out: out as Buffer, err: (err as Buffer).toString(), code });
+        resolve({ out: out, err: (err as Buffer).toString(), code });
       },
     );
     if (opts.input) p.stdin?.end(Buffer.from(opts.input));

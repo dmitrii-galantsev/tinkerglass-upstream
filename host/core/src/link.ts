@@ -32,10 +32,10 @@ import {
 
 export * from "./gen/tinkerglass-control.ts";
 
-export const FRAME_MAGIC = 0x54; // 'T'
-export const FRAME_VERSION = 1;
+const FRAME_MAGIC = 0x54; // 'T'
+const FRAME_VERSION = 1;
 export const FRAME_HEADER = 8;
-export const PAYLOAD_MAX = contract.limits.link_payload_max;
+const PAYLOAD_MAX = contract.limits.link_payload_max;
 /** bytes per ReadFile/WriteFile piece (the server's limit) */
 export const FILE_CHUNK = 12 * 1024;
 
@@ -74,7 +74,7 @@ export function frame(payload: Uint8Array): Uint8Array {
 }
 
 /** Joins transfers into frames; drops what is not a frame (another version, unknown flags). */
-export class FrameReader {
+class FrameReader {
   private buf = new Uint8Array(0);
   push(chunk: Uint8Array): Uint8Array[] {
     const joined = new Uint8Array(this.buf.length + chunk.length);
@@ -129,20 +129,12 @@ const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
       },
       (e) => {
         clearTimeout(t);
-        fail(e);
+        fail(e instanceof Error ? e : new Error(String(e)));
       },
     );
   });
 
 const send = (m: ClientMessage) => frame(ClientMessage.encode(m).finish());
-
-export interface WriteRequest {
-  path: string;
-  offset?: number;
-  data?: Uint8Array;
-  last?: boolean;
-  remove?: boolean;
-}
 
 export class ControlLink {
   private reader = new FrameReader();
@@ -429,7 +421,7 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
   if (!epIn || !epOut) throw new LinkError(`the tinkerglass ${what} has no bulk endpoint pair`);
   try {
     await dev.claimInterface(iface.interfaceNumber);
-  } catch (e) {
+  } catch {
     // ADB (an adb server) never holds it: Chrome and adb claim per interface
     throw new LinkError(
       `The goggles' ${what} is in use by another program; stop it, then try again:\n` +

@@ -18,7 +18,7 @@
   let queue: Promise<unknown> = Promise.resolve();
 
   /** Run device actions one after another: fast clicks never overlap. */
-  const serial = <T,>(fn: () => Promise<T>) => (queue = queue.then(fn, fn)) as Promise<T>;
+  const serial = <T,>(fn: () => Promise<T>) => (queue = queue.then(fn, fn));
 
   function draw(s: Shot) {
     if (!canvas) return;

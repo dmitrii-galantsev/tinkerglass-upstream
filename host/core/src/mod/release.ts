@@ -60,7 +60,7 @@ export function writeModRelease(
 }
 
 function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, Uint8Array>; names: Set<string> } {
-  const raw: Record<string, Uint8Array> = Object.create(null);
+  const raw: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
   const names = new Set<string>();
   let total = 0;
   let declaredTotal = 0;

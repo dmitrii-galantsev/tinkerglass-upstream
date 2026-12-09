@@ -10,11 +10,7 @@ export const KEYS = Object.keys(device.keys) as KeyName[];
 export const isKey = (s: string): s is KeyName => (KEYS as string[]).includes(s);
 
 /** Shell line for one key: tap (down, hold, up), down or up. Each change is followed by SYN_REPORT. */
-export function keyScript(
-  name: KeyName,
-  action: "tap" | "down" | "up" = "tap",
-  holdMs: number = device.key_hold_ms,
-): string {
+function keyScript(name: KeyName, action: "tap" | "down" | "up" = "tap", holdMs: number = device.key_hold_ms): string {
   const k = device.keys[name];
   const node = `${device.paths.input_dir}/${k.dev}`;
   const ev = (v: number) => `sendevent ${node} ${k.type} ${k.code} ${v} && sendevent ${node} 0 0 0`;

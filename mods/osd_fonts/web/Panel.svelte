@@ -54,7 +54,7 @@
       const sheet = readSheets(bytes)[0];
       if (!live) return;
       drawRow(
-        canvas!,
+        canvas,
         sheet,
         [...SAMPLE].map((ch) => ch.charCodeAt(0)),
       );
@@ -83,7 +83,7 @@
     (async () => {
       const bytes = await g.readFile(name === "uploaded" ? dataPath(ID, OFA) : `${ASSETS}/goggles-${name}.ofa`);
       if (!bytes?.length) throw new Error(name === "uploaded" ? "nothing uploaded yet" : "not on the goggles");
-      if (live) drawSample(gcanvas!, bytes, 2, GSAMPLE);
+      if (live) drawSample(gcanvas, bytes, 2, GSAMPLE);
     })().catch((e) => {
       if (live) {
         gcanvas!.width = gcanvas!.height = 0;

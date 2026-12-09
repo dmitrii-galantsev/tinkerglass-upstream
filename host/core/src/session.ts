@@ -181,7 +181,7 @@ export async function waitHealthy(dev: Device, o: WatchOpts): Promise<TgdStatus 
       if (s?.session.running) seen = true;
       else if (seen || Date.now() - t0 >= START_GRACE_MS) return s;
     } catch (e) {
-      o.log(`waiting: ${e instanceof Error ? e.message : e}`);
+      o.log(`waiting: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   return last;

@@ -6,8 +6,8 @@
 // rows; u32 data_off; 16 bytes pad} and the sheets' streams. A text layer is sparse: two sheets
 // (the BF ones, which the loader also uses for the INAV canvas), four rows of cells.
 
-export const TEXT_LO = 0x20;
-export const TEXT_HI = 0x5f;
+const TEXT_LO = 0x20;
+const TEXT_HI = 0x5f;
 
 /** The two sheets a text layer needs: name, cell size, baseline row (measured on DJI's sheets). */
 export const SHEETS = [
@@ -181,7 +181,7 @@ export async function loadFontFace(file: File): Promise<string> {
 }
 
 /** Decode an EW stream - the exact inverse of lzwEncode, transcribed from gen_dpf.py. */
-export function lzwDecode(stream: Uint8Array, expect: number): Uint8Array {
+function lzwDecode(stream: Uint8Array, expect: number): Uint8Array {
   const dv = new DataView(stream.buffer, stream.byteOffset, stream.byteLength);
   const bits = Math.floor(stream.length / 4) * 32;
   let pos = 0;

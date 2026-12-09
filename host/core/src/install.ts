@@ -16,7 +16,6 @@ import {
   type TgdStatus,
 } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
-import { dirName } from "./mod/manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
@@ -185,7 +184,7 @@ export async function enterUsbMode(
 }
 
 /** Real install, goggles reachable, the mode enabled and not active: the USB switch applies. */
-export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
+const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
@@ -269,7 +268,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
 
   opts.step?.("start");
   const oldUi = sessionView(before).ui ?? undefined;
-  let switched = switching && (await requestSwitch(dev, log));
+  const switched = switching && (await requestSwitch(dev, log));
   if (!switched) {
     if (switching) {
       await retrying(dev, () => tgdOk(dev, "stop"), 4, log);
@@ -303,7 +302,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
       if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
       const st = await retrying(dev, () => tgd(dev, `settle ${receipt} ${arm ? "arm" : "disarm"}`), 4, log);
-      if ("cleanup" in st && st.cleanup) log(`version cleanup ${String(st.cleanup)}`);
+      if ("cleanup" in st && typeof st.cleanup === "string" && st.cleanup) log(`version cleanup ${st.cleanup}`);
       if (!st.ok || st.boot !== (arm ? "armed" : "off")) {
         const why = st.ok ? `requested boot setting not confirmed (got ${String(st.boot)})` : st.error;
         const error = `${plan.dir} started healthy but was not settled: ${why}`;
@@ -477,15 +476,6 @@ export async function setConfig(dev: Device, mod: string, values: Record<string,
     .join(" ");
   const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
   return { config: r.config as Record<string, string>, reload: !!r.reload };
-}
-
-/** Upload a user-data file (e.g. a background picture) for a mod: written next to it and renamed,
- * so a mod that watches the file (background) never reads a half-written one. */
-export async function writeData(dev: Device, mod: string, file: string, data: Uint8Array): Promise<void> {
-  if (!/^[A-Za-z0-9._-]{1,64}$/.test(file)) throw new Error("bad file name");
-  const path = devPath("data", `${dirName(mod)}/${file}`);
-  await dev.push(`${path}.part`, data, 0o644);
-  await shOk(dev, `mv -f ${shq(`${path}.part`)} ${shq(path)}`);
 }
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */

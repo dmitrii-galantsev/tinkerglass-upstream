@@ -94,7 +94,7 @@ test("build discovery and bundle reader reject schema-invalid manifests", async 
       ];
       const cli = spawnSync(process.execPath, args, { encoding: "utf8" });
       assert.equal(cli.status, 1, cli.stderr);
-      const message = json ? JSON.parse(cli.stdout).error : cli.stdout;
+      const message = json ? (JSON.parse(cli.stdout) as { error: string }).error : cli.stdout;
       assert.match(message, /example.*\/build\/preload\/src.*must be array/);
     }
     const bundle = {

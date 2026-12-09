@@ -78,7 +78,7 @@
       a.download = path.split("/").pop() || "file";
       a.click();
     } catch (e) {
-      app.error = `pull ${path}: ${e instanceof Error ? e.message : e}`;
+      app.error = `pull ${path}: ${e instanceof Error ? e.message : String(e)}`;
     }
   }
   function setScan(on: boolean) {
@@ -139,8 +139,8 @@
               onclick={() => {
                 const c = confirm;
                 confirm = null;
-                if (c === "off") app.powerOff();
-                else app.reboot();
+                if (c === "off") void app.powerOff();
+                else void app.reboot();
               }}
             >
               {confirm === "off" ? "Switch off now" : "Reboot now"}

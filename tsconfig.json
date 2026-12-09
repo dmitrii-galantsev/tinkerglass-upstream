@@ -19,6 +19,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "host/*.ts",
     "host/core/src",
     "host/cli/src",
     "host/core/test",

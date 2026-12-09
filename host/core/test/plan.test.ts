@@ -344,7 +344,7 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.1.1-pr-3", []), b), null);
   // successive PR pushes: the hash suffix has no order, so the new build is offered either way
   // while the component versions decide whether it would be a downgrade
-  const p = structuredClone(b) as typeof b;
+  const p = structuredClone<typeof b>(b);
   p.meta.version = "0.1.0-pr-3-aaaaaaa";
   assert.equal(
     updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), p)?.to,

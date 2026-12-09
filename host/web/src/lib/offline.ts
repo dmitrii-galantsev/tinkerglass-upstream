@@ -49,12 +49,12 @@ export const SKIP_WAITING = "skip-waiting";
 const VERSION_FILE = "_app/version.json";
 
 /** Everything precached, as paths relative to the base path. */
-export const precachePaths = (b: Build) => [...new Set([...b.prerendered, VERSION_FILE, ...b.assets, ...b.immutable])];
+const precachePaths = (b: Build) => [...new Set([...b.prerendered, VERSION_FILE, ...b.assets, ...b.immutable])];
 
 /** Cache names carry the base path: other sites under the same origin (GitHub project pages) keep theirs. */
 export const cacheName = (base: URL, version: string) => `tinkerglass ${base.pathname} ${version}`;
 
-export async function sha256Hex(crypto: Crypto, data: ArrayBuffer): Promise<string> {
+async function sha256Hex(crypto: Crypto, data: ArrayBuffer): Promise<string> {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");

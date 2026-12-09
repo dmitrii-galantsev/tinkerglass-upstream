@@ -64,7 +64,7 @@ test("a bundle that isn't this build's fails the install and leaves no cache", a
 
 test("a missing file fails the install (no half-cached site)", async () => {
   const { files, build } = site("3");
-  const { "mods/": _, ...rest } = files;
+  const rest = Object.fromEntries(Object.entries(files).filter(([path]) => path !== "mods/"));
   const w = worker(build, rest);
   await assert.rejects(w.install(), /mods\/: HTTP 404/);
   assert.deepEqual(await w.caches.keys(), []);

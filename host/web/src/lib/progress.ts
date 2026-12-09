@@ -59,7 +59,7 @@ export function timeline(steps: StepKey[], now: number, o: Partial<Timeline> = {
   };
 }
 
-export type StepState = "done" | "now" | "todo";
+type StepState = "done" | "now" | "todo";
 export interface Estimate {
   states: Record<StepKey, StepState>;
   current: StepKey | null;
@@ -179,9 +179,7 @@ export function estimate(t: Timeline, now: number): Estimate {
   const elapsed = (now - t.startedAt) / 1000;
   const doneSteps = t.steps.filter((k) => states[k] === "done").length;
   const fraction =
-    remaining === null
-      ? doneSteps / t.steps.length
-      : Math.min(0.99, elapsed / Math.max(0.001, elapsed + (remaining as number)));
+    remaining === null ? doneSteps / t.steps.length : Math.min(0.99, elapsed / Math.max(0.001, elapsed + remaining));
   return { states, current: cur, fraction, remainingS: remaining, detail, rate, runningEarly };
 }
 

@@ -172,7 +172,7 @@ export function modsForBuild<T extends { manifest: Manifest }>(
 
 /** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
  * `pr-<n>-<commit>` and `dev-<commit>` to distinguish builds from releases and each other). */
-export function buildVersion(root: string): string {
+function buildVersion(root: string): string {
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const suffix = process.env.TG_VERSION_SUFFIX?.trim();
   if (!suffix) return base;

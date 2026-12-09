@@ -49,10 +49,10 @@ import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice } from "./webadb.ts";
 
-export type Screen = "start" | "connecting" | "install" | "working" | "overview";
+type Screen = "start" | "connecting" | "install" | "working" | "overview";
 /** where a connect is: enabling ADB over DUML, waiting for the goggles to come back, reading */
 export type ConnectStage = "usb" | "waiting" | "reading";
-export type OpKind = "install" | "try" | "update" | "restart" | "save";
+type OpKind = "install" | "try" | "update" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
   try {
@@ -192,7 +192,7 @@ class App {
           this.dev = d;
         },
         (e) => {
-          this.error = String(e?.message ?? e);
+          this.error = e instanceof Error ? e.message : String(e);
         },
       );
     else if (!on && this.dev && this.link) void this.releaseAdb();
@@ -753,7 +753,7 @@ class App {
             },
           );
           this.status = res.status;
-          const u = this.progress!.upload;
+          const u = this.progress.upload;
           if (u.firstAt !== null && u.done > u.firstDone) {
             const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
             if (rate > 0) store("tg.rate", String(Math.round(rate)));

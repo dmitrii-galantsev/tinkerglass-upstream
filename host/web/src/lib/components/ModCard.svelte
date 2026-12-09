@@ -2,7 +2,7 @@
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
   import { needsReload, parseConfig, type Manifest } from "#core/mod/manifest.ts";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
 
   let {
     id,
@@ -24,9 +24,12 @@
     const key = panelKey;
     panel = null;
     if (key)
-      panels[key]().then((m) => {
-        if (panelKey === key) panel = m;
-      });
+      panels[key]().then(
+        (m) => {
+          if (panelKey === key) panel = m;
+        },
+        (e: unknown) => app.log(`${id}: the panel did not load: ${e instanceof Error ? e.message : String(e)}`),
+      );
   });
   // with a panel, its settings show once it has loaded (no flash of a field it replaces)
   const fields = $derived(
@@ -53,7 +56,7 @@
   );
   // a save of this mod just finished: the pill says "Saved" in place for a moment (no extra row)
   const justSaved = $derived(app.savedFor === id);
-  const iconName = $derived<IconName>(
+  const iconName = $derived(
     id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle",
   );
 
@@ -91,7 +94,7 @@
     g.getConfig(id).then(
       (c) => {
         const fresh = parseConfig(
-          manifest!,
+          manifest,
           Object.entries(c)
             .map(([k, v]) => `${k}=${v}`)
             .join("\n"),

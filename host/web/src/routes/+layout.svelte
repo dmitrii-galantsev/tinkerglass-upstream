@@ -1,6 +1,6 @@
 <script lang="ts">
   import "../app.css";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
@@ -11,7 +11,7 @@
   import { COLORS, DARK } from "#web/pwa.ts";
   import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
-  let { children } = $props();
+  let { children }: { children: Snippet } = $props();
 
   onMount(() => {
     updates.idle = () => !app.dev && !app.busy; // nothing connected, nothing running: a switch costs nothing

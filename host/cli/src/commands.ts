@@ -272,7 +272,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
       firmware: fw,
       target,
       log: progress(a, out),
-      client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
+      client: `tg ${bundle.meta.version}`,
       replaceNatartos: a.flags.has("replace-natartos"),
       usbSwitch:
         target === "vendor"
@@ -402,12 +402,15 @@ register(`${DEV}usb`, {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
       const d = await enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
       const u = await tgdOk(d, "usb");
-      out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
+      out(
+        u.active ? `in the tinkerglass USB mode (sys.usb.config ${String(u.config)})` : "not switched (see above)",
+        u,
+      );
       return u.active ? 0 : 1;
     }
     const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
     out(
-      `USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`,
+      `USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${String(r.config)})`,
       r,
     );
     return 0;
@@ -684,7 +687,7 @@ register("adb", {
   run: async (a, out) => {
     let usbMod: UsbModule;
     try {
-      usbMod = (await import("usb")) as unknown as UsbModule;
+      usbMod = await import("usb");
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }

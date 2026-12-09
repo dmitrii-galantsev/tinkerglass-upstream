@@ -75,7 +75,7 @@ export interface StreamStats {
 
 // Pose: degrees, +yaw = right, +pitch = up, +roll = right ear down; yaw is relative to
 // the direction at start / last recenter (pitch and roll are gravity-referenced).
-export interface Pose {
+interface Pose {
   yaw: number;
   pitch: number;
   roll: number;
@@ -97,7 +97,7 @@ const pct = (v: number[], q: number) => {
 const nowUs = () => Math.round(performance.now() * 1000);
 
 /** VideoEncoder.isConfigSupported; false where WebCodecs is missing. */
-export const browserProbe: Probe = async (config) =>
+const browserProbe: Probe = async (config) =>
   typeof VideoEncoder !== "undefined" && !!(await VideoEncoder.isConfigSupported(config)).supported;
 
 /** What the browser confirms for these choices at the panel size (no encoder is opened). */
@@ -300,7 +300,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
 
   const send = (b: Uint8Array) =>
     writer.write(b).catch((e) => {
-      if (running) stop("USB: " + (e as Error).message);
+      if (running) void stop("USB: " + (e as Error).message);
     });
 
   // ---- receive: Pong (clock sync), Frame (timings), Log, Info, acknowledgements ----
@@ -336,13 +336,16 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
         waiting.get(m.id)?.(m.status);
         waiting.delete(m.id);
         break;
+      case "ack":
+      case "unknown":
+        break;
     }
   };
   let infoSeen: ((version: number) => void) | undefined;
   const info = new Promise<number>((ok) => {
     infoSeen = ok;
   });
-  (async () => {
+  void (async () => {
     const records = new RecordReader();
     try {
       for (;;) {
@@ -352,7 +355,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     } catch {
       /* released, or a record that is not ours */
     }
-    if (running) stop("the bridge's USB connection ended");
+    if (running) void stop("the bridge's USB connection ended");
   })();
 
   const ping = setInterval(() => void send(encode.ping(nowUs())), 1000);
@@ -422,7 +425,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     st.bytes += chunk.byteLength;
   };
   route.error = (e) => {
-    if (running) stop("encoder: " + e.message);
+    if (running) void stop("encoder: " + e.message);
   };
 
   // ---- frames: 16:9 + black bars on a GPU canvas when the source isn't W×H ----
@@ -468,7 +471,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     readerAbort = () => {
       void r.cancel();
     };
-    (async () => {
+    void (async () => {
       try {
         for (;;) {
           const { value, done } = await r.read();
@@ -494,7 +497,7 @@ export async function startStream(o: StreamOptions): Promise<StreamHandle> {
     };
     v.requestVideoFrameCallback(cb);
   }
-  track.addEventListener("ended", () => stop("screen share ended"));
+  track.addEventListener("ended", () => void stop("screen share ended"));
 
   // ---- stats ----
   let tLast = performance.now(),

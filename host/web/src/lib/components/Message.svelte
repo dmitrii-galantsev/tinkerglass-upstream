@@ -8,7 +8,7 @@
 
 <span>{lead}</span>
 {#if items.length}<ul class="message-list">
-    {#each items as item}<li>{item}</li>{/each}
+    {#each items as item, i (i)}<li>{item}</li>{/each}
   </ul>{/if}
 
 <style>

@@ -167,7 +167,7 @@ export function decodeJpeg(buf: Uint8Array): Jpeg {
     const bit = (): number => {
       if (!n) {
         if (q >= buf.length) fail("scan runs past the end");
-        let b = buf[q++];
+        const b = buf[q++];
         if (b === 0xff) {
           if (buf[q] !== 0) fail(`marker 0x${buf[q].toString(16)} inside the scan`);
           q++;

@@ -51,9 +51,14 @@
     probe = undefined;
     if (!webcodecs) return;
     let current = true;
-    probeEncoders(w.fps, w.bitrate, w.codec, w.accel).then((s) => {
-      if (current) probe = s;
-    });
+    probeEncoders(w.fps, w.bitrate, w.codec, w.accel).then(
+      (s) => {
+        if (current) probe = s;
+      },
+      (e: unknown) => {
+        if (current) app.log(`pcdisplay: encoder probe failed: ${String(e)}`);
+      },
+    );
     return () => {
       current = false;
     };
@@ -64,7 +69,10 @@
   // this page's display refresh rate (a screen at 60 Hz gives at most 60 new frames a second)
   let refresh = $state<number | null>(null);
   $effect(() => {
-    measureRefresh().then((r) => (refresh = r));
+    measureRefresh().then(
+      (r) => (refresh = r),
+      () => (refresh = null),
+    );
   });
 
   async function start() {

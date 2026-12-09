@@ -92,7 +92,7 @@ export function suspect(s: TgdStatus | null): string | null {
 
 export async function log(dev: Device, lines = 300): Promise<string> {
   const r = await tgd(dev, `log -n ${lines}`);
-  return r.ok ? String(r.log ?? "") : "";
+  return r.ok && typeof r.log === "string" ? r.log : "";
 }
 
 export async function journal(dev: Device, text: string): Promise<void> {

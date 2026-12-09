@@ -31,7 +31,7 @@ export const CHARS = [
   "é",
 ];
 
-export interface Glyph {
+interface Glyph {
   code: number;
   ox: number; // ink box relative to the pen on the baseline
   oy: number;

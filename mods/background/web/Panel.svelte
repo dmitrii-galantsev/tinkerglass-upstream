@@ -20,10 +20,7 @@
   const STOCK_PATH = "/system/etc/extern_bitmap/background_disconnect.jpg";
 
   // the presets' pictures (assets/<name in lower case>.jpg, 60–170 KB each), by file name
-  const pictures = import.meta.glob("../assets/*.jpg", { eager: true, query: "?url", import: "default" }) as Record<
-    string,
-    string
-  >;
+  const pictures = import.meta.glob<string>("../assets/*.jpg", { eager: true, query: "?url", import: "default" });
   const pictureOf = (name: string) => pictures[`../assets/${name.toLowerCase()}.jpg`];
 
   let { manifest }: { manifest: Manifest } = $props();

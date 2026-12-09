@@ -6,7 +6,6 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hostC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
-import type { BundleMod } from "../../../host/core/src/bundle.ts";
 import { validateManifest } from "../../../host/core/src/mod/manifest.ts";
 import { settingsText } from "../../../host/core/src/plan.ts";
 import { buildDriver } from "./driver.ts";
@@ -50,7 +49,7 @@ test("the presets are mod.json's choices, tinkerglass first and the default; min
 
 test("the settings app gets the picture choice", () => {
   assert.equal(
-    settingsText([{ manifest, files: [] } as BundleMod]),
+    settingsText([{ manifest, files: [] }]),
     [
       "tinkerglass-settings\t1",
       "mod\tbackground\tBackground",

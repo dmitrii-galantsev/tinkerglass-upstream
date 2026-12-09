@@ -5,7 +5,7 @@ import { satisfies, valid, validRange } from "semver";
 import { device } from "../contract.ts";
 import { validateModSchema } from "../schema.ts";
 
-export interface MenuEntry {
+interface MenuEntry {
   label: string;
   subtitle?: string;
   icon?: string; // file in the mod's assets (NC01 RGBA)
@@ -16,7 +16,7 @@ export interface MenuEntry {
   state?: string;
 }
 
-export interface ConfigField {
+interface ConfigField {
   type: "bool" | "string" | "enum" | "int";
   label: string;
   default: boolean | string | number;
@@ -29,7 +29,7 @@ export interface ConfigField {
   help?: string;
 }
 
-export interface DataSlot {
+interface DataSlot {
   label: string;
   accept: string; // MIME pattern for the web file picker
   file: string; // name under data/<id>/
@@ -54,7 +54,7 @@ export interface BuildProto {
 
 /** What the mod shows on the goggles' Home, rail and status pills (docs/mods.md, Home). Readings
  *  come from the status file the mod writes in its run dir; without a live one, `idle` shows. */
-export interface HomeDecl {
+interface HomeDecl {
   order?: number; // place on Home, lower first (cards, rows, pills, footer)
   glyph?: string; // one of contract home.glyphs
   status?: string; // file name in run/<id>/, default contract home.status
@@ -65,9 +65,6 @@ export interface HomeDecl {
   pills?: string[]; // pills by DJI's readouts, each a glyph while it is idle
   logs?: { label: string; file: string }[]; // log files in run/<id>/ for the Logs screen
 }
-
-/** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui", "nanopb"] as const;
 
 export interface ModAuthor {
   name: string;
@@ -82,7 +79,7 @@ export interface ModAuthor {
 export type ModMaturity = "stable" | "alpha" | "beta" | "eol";
 
 /** DJI internal platform ID → SemVer range of the supported official firmware versions. */
-export type ModPlatforms = Record<string, string>;
+type ModPlatforms = Record<string, string>;
 
 interface ManifestFields {
   id: string;
@@ -216,7 +213,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
 }
 
 /** Glyph names a mod's home may use; device/lib/ui and core.display draw them. */
-export const HOME_GLYPHS: readonly string[] = device.home.glyphs;
+const HOME_GLYPHS: readonly string[] = device.home.glyphs;
 
 function validateHome(h: HomeDecl, fail: (msg: string) => never) {
   const glyph = (g: string, what: string) => {

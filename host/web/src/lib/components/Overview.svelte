@@ -326,7 +326,7 @@
                 id={m.id}
                 version={m.version}
                 manifest={m.manifest}
-                ondirty={(d) => {
+                ondirty={(d: boolean) => {
                   if (!!dirtyMods[m.id] !== d) dirtyMods[m.id] = d;
                 }}
               />

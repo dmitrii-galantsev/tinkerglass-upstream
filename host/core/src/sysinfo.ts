@@ -71,7 +71,7 @@ export function parseDf(text: string): Disk[] {
 /** The mounts worth showing: real storage (block devices, the sdcard's fuse), not tmpfs, the
  * cgroups or loop devices; a device mounted at several places (bind mounts) once, at the
  * shortest path. Known partitions first. */
-export function storageDisks(disks: Disk[]): Disk[] {
+function storageDisks(disks: Disk[]): Disk[] {
   const order = ["/data", "/cache", "/vendor", "/system", "/blackbox", "/mnt/media", "/storage"];
   const rank = (m: string) => {
     const i = order.findIndex((p) => m === p || m.startsWith(`${p}/`));

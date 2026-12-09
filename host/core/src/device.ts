@@ -28,7 +28,7 @@ export interface Device {
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Transports append this to every command to learn the exit code. */
-export const RC_MARK = "__tg_rc=";
+const RC_MARK = "__tg_rc=";
 export const wrapRc = (cmd: string) => `${cmd}; echo "${RC_MARK}$?"`;
 export function parseRc(raw: string): ShellResult {
   const i = raw.lastIndexOf(RC_MARK);
@@ -54,7 +54,7 @@ export async function retrying<T>(dev: Device, fn: () => Promise<T>, tries = 6, 
       return await fn();
     } catch (e) {
       last = e;
-      log?.(`connection lost (${e instanceof Error ? e.message : e}), reconnecting…`);
+      log?.(`connection lost (${e instanceof Error ? e.message : String(e)}), reconnecting…`);
       await sleep(1500);
       try {
         await dev.reconnect?.();

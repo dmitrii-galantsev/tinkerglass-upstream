@@ -1,8 +1,8 @@
 // Turn any picture into the home screen background the stock UI loads: a 1920x1080 JPEG
 // (background_disconnect.jpg in extern_bitmap), filled or fitted, on black.
 
-export const SCREEN_W = 1920;
-export const SCREEN_H = 1080;
+const SCREEN_W = 1920;
+const SCREEN_H = 1080;
 
 function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -49,5 +49,5 @@ export async function toScreenJpeg(
   const blob: Blob = await new Promise((res, rej) =>
     canvas.toBlob((b) => (b ? res(b) : rej(new Error("JPEG encode failed"))), "image/jpeg", quality),
   );
-  return new Uint8Array(await blob.arrayBuffer()) as Uint8Array<ArrayBuffer>;
+  return new Uint8Array(await blob.arrayBuffer());
 }

@@ -7,12 +7,12 @@ import { parse, valid } from "semver";
 import device from "../../../contract/device.json" with { type: "json" };
 import firmware from "../../../contract/firmware.json" with { type: "json" };
 
-export const HEADER_PATH = "device/sdk/tg_contract.h";
+const HEADER_PATH = "device/sdk/tg_contract.h";
 
 const up = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "_");
 const str = (s: string | number) => JSON.stringify(s);
 
-export function genHeader(): string {
+function genHeader(): string {
   const sdk = parse(device.sdk);
   if (!sdk || valid(device.sdk) !== device.sdk)
     throw new Error(`contract device.sdk must be a SemVer version: ${device.sdk}`);
@@ -77,7 +77,7 @@ export function genHeader(): string {
   for (const [k, v] of Object.entries(device.usb)) {
     if (k.startsWith("$")) continue;
     if (typeof v === "object")
-      for (const [r, x] of Object.entries(v))
+      for (const [r, x] of Object.entries(v as Record<string, string | number>))
         L.push(`#define TG_USB_${up(k)}_${up(r)} ${typeof x === "number" ? x : str(x)}`);
     else L.push(`#define TG_USB_${up(k)} ${typeof v === "number" ? v : str(v)}`);
   }

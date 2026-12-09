@@ -20,7 +20,7 @@ export function windowsDrivers(vid: number, pid: number): UsbInterfaceDriver[] {
   if (r.status !== 0 || !r.stdout.trim()) return [];
   let rows: { id: string; service: string | null }[];
   try {
-    rows = JSON.parse(r.stdout);
+    rows = JSON.parse(r.stdout) as typeof rows;
   } catch {
     return [];
   }

@@ -1,14 +1,15 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import type { AnySchemaObject } from "ajv";
 import addFormats from "ajv-formats";
 import standaloneCode from "ajv/dist/standalone/index.js";
 
 export const VALIDATORS_PATH = "host/core/src/gen/validators.js";
 
 export function generateValidators(root: string): string {
-  const mod = JSON.parse(readFileSync(join(root, "contract/mod.schema.json"), "utf8"));
-  const release = JSON.parse(readFileSync(join(root, "contract/release.schema.json"), "utf8"));
+  const mod = JSON.parse(readFileSync(join(root, "contract/mod.schema.json"), "utf8")) as AnySchemaObject;
+  const release = JSON.parse(readFileSync(join(root, "contract/release.schema.json"), "utf8")) as AnySchemaObject;
   // Conditional branches inherit types and property declarations from their enclosing schemas.
   const ajv = new Ajv2020({
     strict: true,

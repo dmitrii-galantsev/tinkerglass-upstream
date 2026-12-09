@@ -22,9 +22,9 @@ const T16 = (() => {
   return t;
 })();
 
-export const HOST = 0x2a;
-export const WMS = 0x1b;
-export const CMDSET_WMS = 0x07;
+const HOST = 0x2a;
+const WMS = 0x1b;
+const CMDSET_WMS = 0x07;
 
 export function crc8(data: Uint8Array): number {
   let c = 0x77;

@@ -21,7 +21,7 @@ export async function selinuxMode(dev: Device): Promise<SelinuxMode> {
   return denied ? "Enforcing" : "unknown";
 }
 
-export function devmemScript(fw: FirmwareInfo): string {
+function devmemScript(fw: FirmwareInfo): string {
   const addrs = fw.selinuxState.join(" ");
   return (
     `for A in ${addrs}; do V=$(busybox devmem $A 32 2>/dev/null) || continue; ` +

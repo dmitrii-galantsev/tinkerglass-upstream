@@ -60,9 +60,10 @@ function container(): number {
         "./tg dev test --native runs the rest (those are reported as skipped)",
     );
   // pnpm at package.json's version ("pnpm@12.23.0" is also what npm installs)
-  const pnpm = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).packageManager ?? "pnpm").split(
-    "+",
-  )[0];
+  const pnpm = String(
+    (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { packageManager?: string }).packageManager ??
+      "pnpm",
+  ).split("+")[0];
   const built = run(rt, ["build", "--quiet", "--build-arg", `PNPM=${pnpm}`, "--tag", IMAGE, join(ROOT, "host/dev")]);
   if (built !== 0) return built;
   // the checkout read-only; the tests run in a copy, so nothing in it changes and this machine's
