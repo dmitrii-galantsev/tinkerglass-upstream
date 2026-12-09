@@ -11,7 +11,9 @@ int record_press(int trigger, int long_press);  /* any thread, while analog; 0: 
 #define RECORD_BY_QUICK_BAR 1
 void record_step(int analog);                   /* entry worker: what runs when analog ends is stopped */
 
-int record_own_seconds(void);                   /* any thread: how long our own take has had fields, -1 none */
+int record_own_seconds(void);                   /* any thread: seconds since the press of our own take once it has
+                                                   fields, -1 none */
+int record_tick(long long now_ms, long long *wait_ms);
 void record_clock(char *out, size_t n, int seconds);
 
 /* A press or the motors, as DJI numbers what triggers a recording: 1 start, 0 stop, -1 nothing */

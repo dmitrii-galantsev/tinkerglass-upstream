@@ -29,6 +29,7 @@
 #endif
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -285,15 +286,28 @@ static void *vmt_of(void *o) { return o ? *(void **)o : NULL; }
 
 /* DJI's REC sign shows the seconds its recorder pushes to the UI (RecordManager::recTimeInfoChangeCb, libapp_util.so,
  * fw 01.00.1600); the goggles' own sign follows DeviceMiscLiveviewRecordTime (seen ticking on 2026-12-09, the camera's
- * DeviceCameraRecordTime_Push left it at 00:00). Our own takes leave that recorder idle, so the UI thread pushes their
- * seconds, and 0 once they end. */
-static void own_time(int rec)
+ * DeviceCameraRecordTime_Push left it at 00:00). Our own takes leave that recorder idle, so a thread of ours pushes
+ * their seconds on each second after the press, on the UI thread, and 0 once they end. */
+static int64_t mono_ms(void);
+
+static void push_seconds(void *arg)
 {
-    static int pushed = -1;
-    const int seconds = rec ? record_own_seconds() : -1;
-    if (!U.push_time || seconds == pushed || (seconds < 0 && pushed < 0)) return;
-    U.push_time(seconds < 0 ? 0 : seconds);
-    pushed = seconds;
+    U.push_time((int)(intptr_t)arg);
+}
+
+static void *rec_clock(void *unused)
+{
+    (void)unused;
+    int pushed = -1;
+    for (;;) {
+        long long wait;
+        const int s = record_tick(mono_ms(), &wait);
+        if (((s >= 0 && s != pushed) || (s < 0 && pushed >= 0)) && g_display->ui_post(push_seconds, (void *)(intptr_t)(s < 0 ? 0 : s)) == 0)
+            pushed = s;
+        const struct timespec t = { (time_t)(wait / 1000), (long)(wait % 1000) * 1000000 };
+        nanosleep(&t, NULL);
+    }
+    return NULL;
 }
 
 static void *child(void *group, void *vmt, int nth)     /* the nth of a class; -1: the last of several */
@@ -385,7 +399,6 @@ static void apply(void *arg)
             bgsupp_tick(&g_views[i].s, i <= NHIDE ? on : rec, v, U.get_opacity, U.set_opacity);
         }
         show_rec(indicators, rec);
-        own_time(rec);
         const int said = strcmp(g_message, g_message_next) != 0;
         if (said) memcpy(g_message, g_message_next, sizeof g_message);
         const int line = on != was || g_connecting != g_connecting_next;
@@ -517,4 +530,6 @@ void stock_ui_start(const tg_host *host)
     g_toast_class = U.toast;
     icon_load();
     g_display = d;
+    pthread_t clock;
+    if (U.push_time && pthread_create(&clock, NULL, rec_clock, NULL) == 0) pthread_detach(clock);
 }
