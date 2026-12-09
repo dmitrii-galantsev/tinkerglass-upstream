@@ -55,7 +55,7 @@ static int ofa_parse(const unsigned char *buf, size_t len, ofa_face face[OFA_FAC
     if (len < 8 + 16 * OFA_FACES || memcmp(buf, "OFA1", 4) != 0 || ofa_rd16(buf + 4) != 1 ||
         ofa_rd16(buf + 6) != OFA_FACES)
         return -1;
-    for (int i = 0; i < OFA_FACES; i++) {
+    for (size_t i = 0; i < OFA_FACES; i++) {
         const unsigned char *h = buf + 8 + 16 * i;
         size_t count = ofa_rd16(h + 4), rec_off = ofa_rd32(h + 8), blob_off = ofa_rd32(h + 12);
         if (rec_off > len || count * OFA_RECORD > len - rec_off || blob_off > len) return -1;
@@ -78,9 +78,9 @@ static int ofa_parse(const unsigned char *buf, size_t len, ofa_face face[OFA_FAC
 
 /* 1 and *g filled if the face has `code`. */
 static int ofa_find(const ofa_face *f, unsigned short code, ofa_glyph *g) {
-    unsigned lo = 0, hi = f->count;
+    size_t lo = 0, hi = f->count;
     while (lo < hi) {
-        unsigned mid = (lo + hi) / 2;
+        size_t mid = (lo + hi) / 2;
         unsigned short c = ofa_rd16(f->rec + OFA_RECORD * mid);
         if (c == code) {
             ofa_record(f->rec + OFA_RECORD * mid, g);

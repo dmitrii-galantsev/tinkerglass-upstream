@@ -31,6 +31,7 @@ typedef struct {
 } tg_popup_rect;
 
 static inline uint32_t *tg_popup_pixels(tg_popup_hdr *h) { return (uint32_t *)(h + 1); }
+static inline const uint32_t *tg_popup_pixels_ro(const tg_popup_hdr *h) { return (const uint32_t *)(h + 1); }
 
 /* Writer: copy the card (w x h at the header's place) out of a canvas of `stride` pixels per
  * line, premultiplied, and publish it. Only pixels that differ from the previous frame are

@@ -92,6 +92,13 @@ static unsigned g_claim[MAX_CLAIM]; /* the lease's keys, kept from a shown UI wh
 static volatile int g_nclaim;
 static volatile int g_active; /* tg_mod_init ran: this is the modded dji_glasses */
 
+/* The exported interposers (declared here so the build checks the signatures they will have
+ * when DJI's code and our trampolines call them). */
+__attribute__((visibility("default"))) int duss_hal_display_push_frame(void *handle, int plane, void *frame);
+__attribute__((visibility("default"))) ssize_t __read_chk(int fd, void *buf, size_t count, size_t buf_size);
+__attribute__((visibility("default"))) int CoreRoot__DoesNeedUpdate(void *root);
+__attribute__((visibility("default"))) int EwProcessSignals(void);
+
 /* ---- atomic entry detour (proven on hardware, see git history) ------------
  * push_frame is a small leaf whose first instruction is position independent.
  * Only that one aligned 4-byte word is replaced by `B <veneer>`, once; a
@@ -164,7 +171,7 @@ static push_frame_fn install_detour(void *target, void *hook) {
     }
     unsigned int *s = stub;
     int i = 0;
-    push_frame_fn call_orig = (push_frame_fn)(void *)&s[i];
+    push_frame_fn call_orig = (push_frame_fn)s;
     s[i++] = insn0;
     s[i++] = 0x58000050; /* ldr x16,[pc,#8] */
     s[i++] = 0xD61F0200; /* br  x16         */
@@ -176,7 +183,7 @@ static push_frame_fn install_detour(void *target, void *hook) {
     *(unsigned long *)&s[i] = (unsigned long)hook;
     i += 2;
     mprotect(stub, 0x1000, PROT_READ | PROT_EXEC);
-    flush_icache(stub, i * 4);
+    flush_icache(stub, (long)i * 4);
 
     long off = (long)((unsigned long)veneer - (unsigned long)target);
     if (off <= -0x8000000L || off >= 0x8000000L) {
@@ -186,7 +193,10 @@ static push_frame_fn install_detour(void *target, void *hook) {
     }
     unsigned int b = 0x14000000u | ((unsigned int)(off >> 2) & 0x03FFFFFFu);
     unsigned long page = (unsigned long)target & ~0xFFFUL;
-    if (mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) < 0) {
+    /* the original code page is patched in place and must stay executable: W+X is the point */
+    // NOLINTNEXTLINE(clang-analyzer-security.MmapWriteExec)
+    int prot = mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC);
+    if (prot < 0) {
         TG_LOG(H, TG_WARN, "detour: mprotect failed: %s", strerror(errno));
         return NULL;
     }
@@ -325,7 +335,9 @@ static int lease_read(void) {
     int n = 0;
     const char *k = strstr(b, "keys=");
     for (const char *p = k ? k + 5 : NULL; p && *p >= '0' && *p <= '9' && n < MAX_CLAIM;) {
-        claim[n++] = (unsigned)strtoul(p, (char **)&p, 10);
+        char *end = NULL;
+        claim[n++] = (unsigned)strtoul(p, &end, 10);
+        p = end;
         if (*p == ',') p++;
     }
     /* readers take the count first (acquire), so a shrink is published before the codes change */
@@ -440,7 +452,7 @@ static int popup_copy(void *raw, const tg_popup_hdr *hd, tg_popup_rect a) {
     int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
     size_t row = (size_t)(a.x1 - a.x0) * 4;
     int ok = px && pitch_x == 4 && pitch_y >= (int)row;
-    const uint32_t *src = tg_popup_pixels((tg_popup_hdr *)hd);
+    const uint32_t *src = tg_popup_pixels_ro(hd);
     for (int y = a.y0; ok && y < a.y1; y++)
         memcpy(px + (size_t)(y - a.y0) * pitch_y, src + (size_t)y * hd->w + a.x0, row);
     E.unlock_bmp(lk);
@@ -566,7 +578,8 @@ static void popup_poll(void) {
         }
     }
     if (!held) return;
-    if (!g_pm && !(g_pm = popup_map())) return;
+    if (!g_pm) g_pm = popup_map();
+    if (!g_pm) return;
     uint32_t seq = tg_popup_begin(g_pm->map);
     if (!seq || seq == __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE))
@@ -636,7 +649,8 @@ static int badge_copy(void *raw) {
     int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
     int ok = px && pitch_x == 4 && pitch_y >= TG_STATUS_BADGE_W * 4;
     for (int y = 0; ok && y < TG_STATUS_BADGE_H; y++)
-        memcpy(px + (size_t)y * pitch_y, g_badge_job.px + (size_t)y * TG_STATUS_BADGE_W, TG_STATUS_BADGE_W * 4);
+        memcpy(px + (size_t)y * pitch_y, g_badge_job.px + (size_t)y * TG_STATUS_BADGE_W,
+               TG_STATUS_BADGE_W * sizeof(uint32_t));
     E.unlock_bmp(lk);
     return ok ? 0 : -1;
 }
@@ -742,8 +756,11 @@ static int ui_load(void) {
              S(vmt_dialogs, "__vmt_DuGlobalDialogsGlobalDialogLayer") && S(vmt_drawer, "__vmt_DuDrawerContainer") &&
              S(vmt_bg, "__vmt_DuBackgroundBackgroundLayer") && S(vmt_gripper, "__vmt_DuThemedControlsDrawerGripper");
     /* optional: without them the background simply stays */
-    if (g_u_ok && !(S(get_opacity, "CoreGroup_OnGetOpacity") && S(set_opacity, "CoreGroup_OnSetOpacity")))
-        TG_LOG(H, TG_WARN, "UI layers: no opacity setter; no background suppression");
+    if (g_u_ok) {
+        int have_get = S(get_opacity, "CoreGroup_OnGetOpacity") != NULL;
+        int have_set = S(set_opacity, "CoreGroup_OnSetOpacity") != NULL;
+        if (!have_get || !have_set) TG_LOG(H, TG_WARN, "UI layers: no opacity setter; no background suppression");
+    }
 #undef S
     if (!g_u_ok) TG_LOG(H, TG_WARN, "UI layers: symbols missing; no UI-busy state, no background suppression");
     return g_u_ok;
@@ -914,7 +931,7 @@ static int read_scale(void) {
     int fd = open(g_req, O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
         ssize_t r = read(fd, buf, sizeof buf - 1);
-        if (r > 0) buf[r] = 0;
+        if (r > 0 && (size_t)r < sizeof buf) buf[r] = 0;
         close(fd);
     }
     int s = atoi(buf);
@@ -1010,7 +1027,7 @@ static void screencap(int scale) {
 
 static void *worker(void *arg) {
     (void)arg;
-    struct timespec ts = { 0, 20 * 1000 * 1000 };
+    struct timespec ts = { 0, 20L * 1000 * 1000 };
     blending_set_fn bset = NULL;
     int busy_published = 0;
     unsigned badge_ticks = 0;

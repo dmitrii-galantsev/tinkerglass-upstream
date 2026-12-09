@@ -120,7 +120,7 @@ long long plat_free_bytes(const char *mountpoint) {
 
 #define BITS_LONG (sizeof(long) * 8)
 #define NLONGS(x) (((x) + BITS_LONG - 1) / BITS_LONG)
-static int test_bit(int bit, const unsigned long *a) { return (a[bit / BITS_LONG] >> (bit % BITS_LONG)) & 1; }
+static int test_bit(int bit, const unsigned long *a) { return (int)((a[bit / BITS_LONG] >> (bit % BITS_LONG)) & 1); }
 
 /* The bypass key during a window. EVIOCGKEY reads the held state, but under
  * enforcing dji_services may only use EVIOCGVERSION/EVIOCGNAME on these nodes

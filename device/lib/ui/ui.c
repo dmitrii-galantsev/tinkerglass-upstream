@@ -48,7 +48,7 @@ uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 /* ---- NV12 (BT.709, limited range), 2048-byte stride ---------------------- */
 
 #define STRIDE 2048 /* the video plane wants 256-aligned NV12 strides */
-#define LUMA (STRIDE * TG_UI_H)
+#define LUMA ((size_t)STRIDE * TG_UI_H)
 #define FRAME_BYTES (LUMA + LUMA / 2)
 
 __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
@@ -61,7 +61,7 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
             const uint32_t q[4] = { r0[x], r0[x + 1], r1[x], r1[x + 1] };
             uint8_t *dst[4] = { &y0[x], &y0[x + 1], &y1[x], &y1[x + 1] };
             for (int k = 0; k < 4; k++) {
-                int r = (q[k] >> 16) & 255, g = (q[k] >> 8) & 255, b = q[k] & 255;
+                int r = (int)((q[k] >> 16) & 255u), g = (int)((q[k] >> 8) & 255u), b = (int)(q[k] & 255u);
                 *dst[k] = (uint8_t)(16 + ((47 * r + 157 * g + 16 * b + 128) >> 8));
                 rs += r;
                 gs += g;
@@ -95,7 +95,7 @@ static void answer_screencap(tg_ui *ui) {
             unsigned sum[4] = { 0, 0, 0, 0 };
             for (int dy = 0; dy < s; dy++)
                 for (int dx = 0; dx < s; dx++) {
-                    uint32_t p = ui->px[(size_t)(y * s + dy) * TG_UI_W + x * s + dx];
+                    uint32_t p = ui->px[((size_t)y * s + dy) * TG_UI_W + (size_t)x * s + dx];
                     for (int c = 0; c < 4; c++) sum[c] += (p >> (8 * c)) & 255;
                 }
             uint32_t v = 0;

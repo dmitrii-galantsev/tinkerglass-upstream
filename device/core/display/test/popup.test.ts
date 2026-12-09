@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../../host/leftovers.ts";
 
@@ -16,18 +16,7 @@ const SDK = resolve(HERE, "../../../sdk");
 const TMP = tmpDir("popup-");
 const BIN = join(TMP, "popup");
 before(() => {
-  execFileSync("cc", [
-    "-O1",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-std=gnu11",
-    "-I",
-    SDK,
-    "-o",
-    BIN,
-    resolve(HERE, "popup_driver.c"),
-  ]);
+  execFileSync("cc", ["-O1", ...C_WARNINGS, "-std=gnu11", "-I", SDK, "-o", BIN, resolve(HERE, "popup_driver.c")]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 

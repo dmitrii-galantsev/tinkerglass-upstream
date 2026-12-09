@@ -239,7 +239,8 @@ static long proc_age_ms(pid_t pid) {
     for (int i = 0; tok && i < 19; i++) tok = strtok_r(NULL, " ", &save);
     long hz = sysconf(_SC_CLK_TCK);
     if (!tok || hz <= 0) return -1;
-    double start_s = (double)strtoull(tok, NULL, 10) / (double)hz;
+    unsigned long long started = strtoull(tok, NULL, 10);
+    double start_s = (double)started / (double)hz;
     double age = atof(up) - start_s;
     return age < 0 ? 0 : (long)(age * 1000);
 }
@@ -305,7 +306,7 @@ static void stop_apps(void) {
         char p[64], exe[TGC_PATH_MAX];
         snprintf(p, sizeof p, "/proc/%d/exe", (int)pid);
         ssize_t k = readlink(p, exe, sizeof exe - 1);
-        if (k <= 0) continue;
+        if (k <= 0 || (size_t)k >= sizeof exe) continue;
         exe[k] = 0;
         if (strncmp(exe, root, rl) || exe[rl] != '/') continue;
         const char *base = strrchr(exe, '/') + 1;
@@ -519,8 +520,12 @@ static char *load_version(const idx_t *x, int *expected, tgd_cores *cores, char 
     char *preload = calloc(1, cap);
     if (!preload) return NULL;
     char index[PATH_MAX];
-    if (snprintf(index, sizeof index, "%s/%s", real, TG_FILE_INDEX) >= (int)sizeof index ||
-        (*pin = open(index, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) {
+    if (snprintf(index, sizeof index, "%s/%s", real, TG_FILE_INDEX) >= (int)sizeof index) {
+        free(preload);
+        return NULL;
+    }
+    *pin = open(index, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (*pin < 0) {
         free(preload);
         return NULL;
     }
@@ -790,8 +795,8 @@ int cmd_session(int boot, int detach) {
             unlink(p);
             idx_t nx;
             char nreal[PATH_MAX];
-            int nexp = 0, npin;
-            tgd_cores ncores;
+            int nexp = 0, npin = -1;
+            tgd_cores ncores = { 0 };
             char *npre = NULL;
             if (tgd_load_current(&nx, err, sizeof err) == 0) {
                 char terr[300] = "";
@@ -828,7 +833,7 @@ int cmd_session(int boot, int detach) {
             close(pin);
             pin = npin;
             preload = npre;
-            strcpy(real, nreal);
+            snprintf(real, sizeof real, "%s", nreal);
             expected = nexp;
             cores = ncores;
             clear_child_files();

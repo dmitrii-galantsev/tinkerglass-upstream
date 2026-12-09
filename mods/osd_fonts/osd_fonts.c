@@ -40,12 +40,11 @@
 #include <time.h>
 
 #include "tg.h"
+#include "goggles_font.h"
 
 TG_MOD("osd_fonts");
 
 #include "dpf.h"
-
-int goggles_font_init(const tg_host *host); /* goggles_font.c */
 
 static long long g_epoch; /* bumped on every settings change */
 
@@ -267,6 +266,12 @@ static void build_atlas(int i) {
 }
 
 /* ---- the hooks ---------------------------------------------------------------- */
+
+/* Interposed in the UI's Embedded Wizard resources and DisplayPort view; declared here so the
+ * signatures are checked. */
+__attribute__((visibility("default"))) void *EwLoadResource(const void *res, const void *vmt);
+__attribute__((visibility("default"))) void DuDisplayPortView_onConfigChanged(void *view);
+__attribute__((visibility("default"))) void DuDisplayPortView__Done(void *view);
 
 __attribute__((visibility("default"))) void *EwLoadResource(const void *res, const void *vmt) {
     static void *(*real)(const void *, const void *);

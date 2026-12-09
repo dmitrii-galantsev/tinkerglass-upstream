@@ -451,7 +451,7 @@ static void *key_thread(void *arg) {
             continue;
         }
         if (!opt_back) continue;
-        vlog("back: key %s at +%.2f s", ev.value ? "down" : "up", (t - t_start) / 1e6);
+        vlog("back: key %s at +%.2f s", ev.value ? "down" : "up", (double)(t - t_start) / 1e6);
         if (t - t_start < 2000000) {
             t_down = 0;
             continue;
@@ -591,12 +591,12 @@ static int hw_skip_output(void *user) {
 
 static hwdec_t *open_decoder(const eyepiece_rpc_v1_Configure *config) {
     uint32_t width, height;
+    int codec = (int)config->codec;
     if (ep_config_frame_size(config, (uint16_t)opt_fb_w, (uint16_t)opt_fb_h, &width, &height)) return NULL;
     if (!config->has_pane) {
         opt_hw_tune.stereo =
             config->layout == eyepiece_rpc_v1_StreamLayout_LAYOUT_SBS && opt_hw_tune.direct_vops ? 1901 : 0;
-        return hwdec_open(config->codec, (int)width, (int)height, opt_hw_frames, opt_hw_sync, &opt_hw_tune, hw_frame,
-                          NULL);
+        return hwdec_open(codec, (int)width, (int)height, opt_hw_frames, opt_hw_sync, &opt_hw_tune, hw_frame, NULL);
     }
     const eyepiece_rpc_v1_Pane *pane = &config->pane;
     hwdec_tune_t tune = opt_hw_tune;
@@ -604,10 +604,10 @@ static hwdec_t *open_decoder(const eyepiece_rpc_v1_Configure *config) {
     tune.pane_output = 1;
     tune.pane_opaque = pane->format == eyepiece_rpc_v1_PaneFormat_PANE_OPAQUE_BGRA;
     tune.pane_alpha = g_pane_alpha;
-    tune.pane_x = pane->x;
-    tune.pane_y = pane->y;
-    tune.pane_w = pane->width;
-    tune.pane_h = pane->height;
+    tune.pane_x = (int)pane->x;
+    tune.pane_y = (int)pane->y;
+    tune.pane_w = (int)pane->width;
+    tune.pane_h = (int)pane->height;
     tune.cvt_threads = opt_cvt_threads;
     tune.skip_output = hw_skip_output;
     tune.output_error = hw_output_error;
@@ -615,7 +615,7 @@ static hwdec_t *open_decoder(const eyepiece_rpc_v1_Configure *config) {
     if (!opt_hw_frames_set && tune.pane_opaque && config->codec == eyepiece_rpc_v1_Codec_CODEC_H264 &&
         width * height <= 1280u * 720u)
         hw_frames = 20;
-    return hwdec_open(config->codec, (int)width, (int)height, hw_frames, opt_hw_sync, &tune, hw_frame, NULL);
+    return hwdec_open(codec, (int)width, (int)height, hw_frames, opt_hw_sync, &tune, hw_frame, NULL);
 }
 
 /* Bring the decoder in line with a new Configure. The decoder thread owns the decoder, so
@@ -631,7 +631,7 @@ static uint32_t apply_configuration(hwdec_t **hw, eyepiece_rpc_v1_Configure *hw_
     if (!*hw || ep_config_equal(request, hw_config)) return EP_CONFIGURE_READY;
     if (!hw_config->has_pane) return EP_CONFIGURE_UNSUPPORTED; /* VIDEO0 decoders are kept until exit */
     if (ep_config_same_shape(request, hw_config)) {
-        if (hwdec_move_overlay(*hw, request->pane.x, request->pane.y) != 0) {
+        if (hwdec_move_overlay(*hw, (int)request->pane.x, (int)request->pane.y) != 0) {
             g_exit = 1;
             return EP_CONFIGURE_FAILED;
         }
@@ -1122,8 +1122,8 @@ static void serve_client(int fd, int usb_bulk) {
             pthread_mutex_lock(&g_q_mu);
             uint32_t dropped = g_dropped;
             pthread_mutex_unlock(&g_q_mu);
-            vlog("rx %.1f fps, %.2f Mbit/s, dropped %u, pose samples %u", frames * 1e6 / (double)(t - t_stat),
-                 bytes * 8.0 / (double)(t - t_stat), dropped, g_pose_count);
+            vlog("rx %.1f fps, %.2f Mbit/s, dropped %u, pose samples %u", (double)frames * 1e6 / (double)(t - t_stat),
+                 (double)bytes * 8.0 / (double)(t - t_stat), dropped, g_pose_count);
             frames = bytes = 0;
             t_stat = t;
         }
@@ -1159,7 +1159,8 @@ static char g_ready_path[256];
 static void on_crash(int sig) {
     if (g_flag_path[0]) unlink(g_flag_path);
     if (g_ready_path[0]) unlink(g_ready_path); /* a newer bridge can't have written it yet: it waits for our lock */
-    dispout_stereo_off();                      /* nor in the 3D timing */
+    // NOLINTNEXTLINE(bugprone-signal-handler,cert-msc54-cpp,cert-sig30-c): best-effort restore through the vendor HAL
+    dispout_stereo_off();
     signal(sig, SIG_DFL);
     raise(sig);
 }
@@ -1349,7 +1350,7 @@ int main(int argc, char **argv) {
     }
     if (opt_headtrack && headtrack_start(on_pose) < 0) vlog("head tracking unavailable (no client thread)");
 
-    pthread_t th, decode_th;
+    pthread_t th, decode_th = 0;
     int startup_failed = 0, ls = -1, decode_started = 0;
     int r = pthread_create(&th, NULL, pose_thread, NULL);
     if (r != 0) {

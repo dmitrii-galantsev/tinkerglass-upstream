@@ -10,7 +10,7 @@ const MOD = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  *  fields) and returns the answer lines of each. */
 export function buildDriver(dir: string): (...cmds: string[][]) => string[][] {
   const bin = join(dir, "background-driver");
-  ccSanitized(bin, join(MOD, "test/driver.c"), ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11"]);
+  ccSanitized(bin, join(MOD, "test/driver.c"), ["-O2", "-std=gnu11"]);
   return (...cmds) => {
     const out = execFileSync(bin, { input: cmds.map((c) => c.join("\t")).join("\n") + "\n" }).toString();
     return out

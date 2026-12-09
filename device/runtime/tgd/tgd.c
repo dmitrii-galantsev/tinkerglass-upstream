@@ -120,7 +120,9 @@ static int battery_read(int *soc, int *charging, int *temp_c10) {
         buf = take > 0 ? malloc((size_t)take + 1) : NULL;
         if (buf && fseek(f, n - take, SEEK_SET) == 0) {
             size_t got = fread(buf, 1, (size_t)take, f);
-            buf[got] = 0;
+            /* buf holds take + 1 bytes, and fread read at most take of them */
+            // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound)
+            if (got < (size_t)take + 1) buf[got] = 0;
             char *last = NULL;
             for (char *q = strstr(buf, "real_soc:"); q; q = strstr(q + 1, "real_soc:")) last = q;
             if (last) {
@@ -518,7 +520,7 @@ static void usage(void) {
 static int leave_vendor_image(char **argv) {
     char exe[TGC_PATH_MAX], root[TGC_PATH_MAX], data[TGC_PATH_MAX], run[TGC_PATH_MAX], copy[TGC_PATH_MAX];
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe);
-    if (len < 0 || (size_t)len == sizeof exe) return -1;
+    if (len < 0 || (size_t)len >= sizeof exe) return -1;
     exe[len] = 0;
     P(run, TG_PATH_RUN);
     snprintf(copy, sizeof copy, "%s/tgd.%d", run, (int)getpid());

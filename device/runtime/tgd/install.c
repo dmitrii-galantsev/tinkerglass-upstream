@@ -124,7 +124,7 @@ static int read_receipt(const char *dir, const char *id, char previous[96]) {
         prev[0] = 0;
     else if (prev[0] != 'v' || !tgc_valid_token(prev, 95))
         return 0;
-    if (previous) strcpy(previous, prev);
+    if (previous) snprintf(previous, 96, "%s", prev);
     return 1;
 }
 
@@ -186,12 +186,12 @@ static int enter_ram(char *err, size_t n) {
             snprintf(err, n, "cannot remount /vendor read-write");
             return -1;
         }
-        int r = vendor_dir(root, TG_TREE_VENDOR_MODE, TG_TREE_VENDOR_LABEL);
+        int created = vendor_dir(root, TG_TREE_VENDOR_MODE, TG_TREE_VENDOR_LABEL);
         if (vendor_ro_real() < 0) {
             snprintf(err, n, "/vendor is NOT read-only");
             return -1;
         }
-        if (r < 0) {
+        if (created < 0) {
             snprintf(err, n, "cannot create %s", TG_PATH_VENDOR_ROOT);
             return -1;
         }
@@ -486,12 +486,12 @@ int cmd_commit(const char *stage_arg, int ram) {
             idx_free(&x);
             return tgd_fail("too big for a RAM install (%lld KB)", total / 1024);
         }
-        if (plat_is_tmpfs(root) && !tgc_is_dir(dst) && plat_free_bytes(TG_PATH_VENDOR_ROOT) < total + 64 * 1024) {
+        if (plat_is_tmpfs(root) && !tgc_is_dir(dst) && plat_free_bytes(TG_PATH_VENDOR_ROOT) < total + 64 * 1024LL) {
             idx_free(&x);
             return tgd_fail("the RAM try is full (what it replaced stays until it ends): end it, then retry");
         }
     } else {
-        long long need = total + 4 * 1024 * 1024;
+        long long need = total + 4LL * 1024 * 1024;
         if (vendor_free() < need && plat_is_tmpfs(root)) {
             idx_free(&x);
             return tgd_fail("not enough space on /vendor (%lld KB needed): end the RAM try first "
@@ -531,7 +531,7 @@ int cmd_commit(const char *stage_arg, int ram) {
      * target, else current; none for an identical retry of a settled one. Without a receipt for
      * current its target is unknown, so no other version is deleted. */
     int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
-    if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
+    if (!identical && (!prev[0] || !strcmp(prev, dirname))) snprintf(prev, sizeof prev, "%s", old);
 
     tgc_log('I', "tgd", "commit %s (%d files, %lld KB)%s", dirname, x.nfiles, total / 1024, ram ? " to RAM" : "");
     if (vendor_rw() < 0) {

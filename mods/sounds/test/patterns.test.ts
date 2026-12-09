@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("sounds-");
 const BIN = join(TMP, "patterns");
 before(() => {
-  ccSanitized(BIN, resolve(HERE, "patterns_driver.c"), ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-lm"]);
+  ccSanitized(BIN, resolve(HERE, "patterns_driver.c"), ["-O1", "-std=gnu11", "-lm"]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 

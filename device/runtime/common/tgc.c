@@ -338,9 +338,9 @@ static const uint32_t K[64] = {
 
 static void sha_block(tgc_sha256 *c, const uint8_t *p) {
     uint32_t w[64];
-    for (int i = 0; i < 16; i++)
+    for (size_t i = 0; i < 16; i++)
         w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
-    for (int i = 16; i < 64; i++) {
+    for (size_t i = 16; i < 64; i++) {
         uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
         uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
@@ -405,9 +405,9 @@ void tgc_sha256_final(tgc_sha256 *c, uint8_t out[32]) {
     uint8_t zero = 0;
     while (c->bl != 56) tgc_sha256_update(c, &zero, 1);
     uint8_t len[8];
-    for (int i = 0; i < 8; i++) len[i] = (uint8_t)(bits >> (56 - 8 * i));
+    for (size_t i = 0; i < 8; i++) len[i] = (uint8_t)(bits >> (56 - 8 * i));
     tgc_sha256_update(c, len, 8);
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < 8; i++) {
         out[4 * i] = (uint8_t)(c->s[i] >> 24);
         out[4 * i + 1] = (uint8_t)(c->s[i] >> 16);
         out[4 * i + 2] = (uint8_t)(c->s[i] >> 8);
@@ -436,7 +436,7 @@ int tgc_sha256_file(const char *path, char hex[65], long long *size) {
     close(fd);
     uint8_t d[32];
     tgc_sha256_final(&c, d);
-    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
+    for (size_t i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", d[i]);
     if (size) *size = total;
     return 0;
 }

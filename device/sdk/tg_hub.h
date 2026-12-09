@@ -213,9 +213,12 @@ static inline int tg_hub_recv(int fd, tg_hub_msg *m, int timeout_ms) {
     while (n < 0 && errno == EINTR);
     /* the hub closed with our request unread: the kernel reports that first, but its last
      * message (a refusal) may still be queued behind it */
-    if (n < 0 && errno == ECONNRESET && (n = recv(fd, m, sizeof *m, MSG_TRUNC | MSG_DONTWAIT)) <= 0) {
-        errno = ECONNRESET;
-        return -1;
+    if (n < 0 && errno == ECONNRESET) {
+        n = recv(fd, m, sizeof *m, MSG_TRUNC | MSG_DONTWAIT);
+        if (n <= 0) {
+            errno = ECONNRESET;
+            return -1;
+        }
     }
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
     if (n <= 0) {

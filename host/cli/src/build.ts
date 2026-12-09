@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
+import { C_WARNINGS } from "../../c-warnings.ts";
 import {
   BUNDLE_SCHEMA,
   sha256Hex,
@@ -207,10 +208,13 @@ export async function build(
   const COMMON = [
     "-O2",
     "-g0",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
+    ...C_WARNINGS,
     "-Wno-unused-parameter",
+    "-Wcast-qual",
+    "-Wconditional-uninitialized",
+    "-Wunused-macros",
+    "-Wbad-function-cast",
+    "-Wshorten-64-to-32",
     "-std=gnu11",
     "-ffunction-sections",
     "-fdata-sections",

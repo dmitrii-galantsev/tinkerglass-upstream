@@ -128,7 +128,7 @@ static void descriptors(struct buf *o, uint8_t protocol) {
     put(&body, guid, sizeof guid);
     o->n = 0;
     le32(o, FFS_DESCS_MAGIC_V2);
-    le32(o, 12 + body.n);
+    le32(o, (uint32_t)(12 + body.n));
     le32(o, FFS_HAS_FS | FFS_HAS_HS | FFS_HAS_SS | FFS_HAS_MS_OS);
     put(o, body.b, body.n);
 }
@@ -137,7 +137,7 @@ static void strings(struct buf *o, const char *label) {
     o->n = 0;
     size_t sl = strlen(label) + 1;
     le32(o, FFS_STRINGS_MAGIC);
-    le32(o, 16 + 2 + sl);
+    le32(o, (uint32_t)(16 + 2 + sl));
     le32(o, 1);
     le32(o, 1);
     le16(o, 0x0409);

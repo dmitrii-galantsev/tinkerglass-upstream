@@ -59,6 +59,9 @@ static void request(const snd_pattern *p, int stock) {
     pthread_mutex_unlock(&g_mu);
 }
 
+/* Interposed buzzer entry point, declared so the signature is checked here. */
+__attribute__((visibility("default"))) int buzzer_play(unsigned int id, const char *wav, bool sync, unsigned int count);
+
 /* Exported: preloaded into dji_glasses' children too, where tg_mod_init never
  * ran; resolve the real function lazily. */
 __attribute__((visibility("default"))) int buzzer_play(unsigned int id, const char *wav, bool sync,

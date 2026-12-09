@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { fileURLToPath } from "node:url";
 import { device } from "../../../../host/core/src/contract.ts";
@@ -18,9 +18,7 @@ before(() => {
   execFileSync("cc", [
     "-DTG_HOST",
     "-O1",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
+    ...C_WARNINGS,
     "-Wno-format-truncation",
     "-std=gnu11",
     "-I",

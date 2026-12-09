@@ -23,7 +23,7 @@ import {
   type WriteStream,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
 import {
@@ -72,7 +72,7 @@ before(() => {
   buildHostLink(REPO, LINK);
   for (const [m, out] of Object.entries(APPS)) {
     writeFileSync(`${out}.c`, APP_SRC[m as keyof typeof APPS]);
-    execFileSync("cc", ["-O1", "-o", out, `${out}.c`], { stdio: "inherit" });
+    execFileSync("cc", ["-O1", ...C_WARNINGS, "-std=gnu11", "-o", out, `${out}.c`], { stdio: "inherit" });
   }
 });
 after(async () => {

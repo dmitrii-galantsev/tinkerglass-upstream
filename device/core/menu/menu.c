@@ -63,6 +63,9 @@ typedef void *(*create_bmp_fn)(int format, XPoint size, XPoint delay, int frames
 typedef void *(*lock_bmp_fn)(void *bmp, int frame, XRect area, int rd, int wr);
 typedef void (*unlock_bmp_fn)(void *lock);
 typedef void *(*new_obj_fn)(void *vmt, int dummy);
+
+/* Interposed in the UI's menu class; declared so the signature is checked here. */
+__attribute__((visibility("default"))) void MxBindableAbstractMenu_Reload(void *self);
 #define EW_FMT_RGBA 0
 
 static const tg_host *H;
@@ -189,7 +192,8 @@ static void load_menu_file(void) {
     char line[1024];
     int n = 0, r = 0;
     while (r >= 0 && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\n")] = 0;
+        char *newline = strchr(line, '\n');
+        if (newline) *newline = 0;
         r = add_menu_line(line);
         n += r > 0;
     }
@@ -205,17 +209,16 @@ static int in_more_menu(const slot_t *s) { return !s->hidden && (!s->run[0] || !
 
 /* Environment for apps: ours minus LD_PRELOAD and TG_*, built once. */
 static void build_app_env(void) {
-    extern char **environ;
     int n = 0;
     while (environ[n]) n++;
-    g_app_env = calloc((size_t)n + 1, sizeof(char *));
+    g_app_env = (char **)calloc((size_t)n + 1, sizeof(char *));
     if (!g_app_env) return;
     int k = 0;
     for (int i = 0; i < n; i++)
         if (strncmp(environ[i], "LD_PRELOAD=", 11) && strncmp(environ[i], "TG_", 3)) g_app_env[k++] = environ[i];
 }
 
-static void launch(const slot_t *s) {
+static void launch(slot_t *s) {
     char run_dir[256], data_dir[256], cfg[256];
     H->path(TG_PATH_KIND_RUN, s->mod, run_dir, sizeof run_dir);
     H->path(TG_PATH_KIND_DATA, s->mod, data_dir, sizeof data_dir);
@@ -229,7 +232,7 @@ static void launch(const slot_t *s) {
 
     int nbase = 0;
     while (g_app_env && g_app_env[nbase]) nbase++;
-    char **envp = calloc((size_t)nbase + 6, sizeof(char *));
+    char **envp = (char **)calloc((size_t)nbase + 6, sizeof(char *));
     char *argv[MAX_ARGS + 2];
     if (!envp) return;
     for (int i = 0; i < nbase; i++) envp[i] = g_app_env[i];
@@ -238,8 +241,8 @@ static void launch(const slot_t *s) {
     envp[nbase + 2] = e_data;
     envp[nbase + 3] = e_cfg;
     envp[nbase + 4] = e_root;
-    argv[0] = (char *)s->run;
-    for (int i = 0; i < s->nargs; i++) argv[i + 1] = (char *)s->args[i];
+    argv[0] = s->run;
+    for (int i = 0; i < s->nargs; i++) argv[i + 1] = s->args[i];
     argv[s->nargs + 1] = NULL;
 
     TG_LOG(H, TG_INFO, "starting %s", s->run);
@@ -261,7 +264,7 @@ static void launch(const slot_t *s) {
         waitpid(pid, NULL, 0);
     else
         TG_LOG(H, TG_ERROR, "fork failed: %s", strerror(errno));
-    free(envp);
+    free((void *)envp);
 }
 
 static void on_tap(void *obj) {
@@ -461,7 +464,7 @@ __attribute__((visibility("default"))) void MxBindableAbstractMenu_Reload(void *
          * the list and then adds the data's items in order, so run it on data that reports no
          * items and add ours first, then the stock items. */
         void **real = *(void ***)menudata;
-        memcpy(g_fake_vmt, real, sizeof g_fake_vmt);
+        memcpy((void *)g_fake_vmt, (const void *)real, sizeof g_fake_vmt);
         g_fake_vmt[11] = (void *)zero_count;
         *(void ***)menudata = g_fake_vmt;
         g_orig_reload(self);

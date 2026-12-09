@@ -9,6 +9,8 @@
 // `before`, `beforeEach` and `afterEach` don't run, and every test or suite is one skipped entry.
 import { execFileSync, spawnSync } from "node:child_process";
 import * as node from "node:test";
+import { C_WARNINGS } from "./c-warnings.ts";
+export { C_WARNINGS };
 
 /** A C compiler for this machine (`cc`). */
 export const HAVE_CC = spawnSync("cc", ["--version"], { stdio: "ignore" }).status === 0;
@@ -21,7 +23,7 @@ export const HAVE_LINUX_CC = HAVE_CC && process.platform === "linux";
  *  without a report) on kernels that randomise mmap with 32 bits, as the CI runners do. */
 export function ccSanitized(bin: string, src: string, flags: string[]): void {
   const asan = process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [];
-  execFileSync(process.env.HOST_CC || "cc", [...asan, "-o", bin, src, ...flags]);
+  execFileSync(process.env.HOST_CC || "cc", [...asan, ...C_WARNINGS, "-o", bin, src, ...flags]);
 }
 
 type Gate = Pick<typeof node, "test" | "describe" | "before" | "after" | "beforeEach" | "afterEach">;

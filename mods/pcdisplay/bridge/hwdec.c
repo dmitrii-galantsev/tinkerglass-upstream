@@ -499,7 +499,7 @@ static int cb_error(void *user, void *desc, uint32_t ev) {
 
 static int give_frame(hwdec_t *d, void *frame) {
     void *req[2] = { frame, NULL };
-    return hal.decstrm(d->vdec, req);
+    return hal.decstrm(d->vdec, (void *)req);
 }
 
 static void *return_thread(void *arg) {
@@ -507,7 +507,7 @@ static void *return_thread(void *arg) {
     for (;;) {
         pthread_mutex_lock(&d->mu);
         while (!d->ret_n && !d->stop) pthread_cond_wait(&d->ret_cv, &d->mu);
-        if (d->stop) {
+        if (d->stop || d->ret_n <= 0) {
             pthread_mutex_unlock(&d->mu);
             break;
         }
@@ -732,12 +732,14 @@ hwdec_t *hwdec_open(int codec, int w, int h, int nframes, int sync_dir, const hw
             return NULL;
         }
     }
-    for (int i = 0; i < d->nframe; i++)
-        if ((r = give_frame(d, d->frame[i])) != 0) {
+    for (int i = 0; i < d->nframe; i++) {
+        r = give_frame(d, d->frame[i]);
+        if (r != 0) {
             vlog("hwdec: give frame %d: %d", i, r);
             if (d->pane_output) hwdec_stop_overlay(d);
             return NULL;
         }
+    }
     pthread_t t;
     r = pthread_create(&t, NULL, return_thread, d);
     if (r != 0) {
@@ -791,7 +793,7 @@ int hwdec_submit(hwdec_t *d, const uint8_t *au, int len, uint64_t pts) {
     U32(s, STRM_LEN) = (uint32_t)len;
     U64(s, STRM_PTS) = pts;
     void *req[2] = { NULL, s };
-    int r = hal.decstrm(d->vdec, req);
+    int r = hal.decstrm(d->vdec, (void *)req);
     if (r != 0) {
         vlog("hwdec: decstrm: %d", r);
         pthread_mutex_lock(&d->mu);

@@ -218,11 +218,13 @@ static dispout_t *open_display(int vop_mask, int src_w, int src_h, int stereo_re
         void *disp = NULL;
         int plane_id = pane ? 6 : 4;
         int8_t plane = (int8_t)plane_id;
-        if ((r = D.display_open(o->dev, &disp, (uint8_t)vop)) != 0) {
+        r = D.display_open(o->dev, &disp, (uint8_t)vop);
+        if (r != 0) {
             vlog("dispout: display_open(vop %d): %d", vop, r);
             continue;
         }
-        if ((r = D.aquire_plane(disp, ACQUIRE_MODE, &plane)) != 0) {
+        r = D.aquire_plane(disp, ACQUIRE_MODE, &plane);
+        if (r != 0) {
             vlog("dispout: acquire plane %d on vop %d: %d (in use?)", plane_id, vop, r);
             r = D.display_close(o->dev, &disp);
             if (r != 0) vlog("dispout: display_close(vop %d): %d", vop, r);
@@ -250,7 +252,8 @@ static dispout_t *open_display(int vop_mask, int src_w, int src_h, int stereo_re
             b.hoffset = x;
             b.voffset = y;
         }
-        if ((r = D.blending_set(disp, plane, &b)) != 0) {
+        r = D.blending_set(disp, plane, &b);
+        if (r != 0) {
             vlog("dispout: blending_set vop %d plane %d: %d", vop, plane, r);
             int release_r = D.release_plane(disp, plane);
             if (release_r != 0) vlog("dispout: release plane %d on vop %d: %d", plane, vop, release_r);
@@ -267,7 +270,8 @@ static dispout_t *open_display(int vop_mask, int src_w, int src_h, int stereo_re
             vlog("dispout: vop %d: %dx%d stream shown 1:1 centred at +%d+%d", vop, src_w, src_h, b.hoffset, b.voffset);
         o->vctx[o->nvop].o = o;
         o->vctx[o->nvop].v = o->nvop;
-        if ((r = D.register_frame_cycle_callback(disp, plane, on_pop, &o->vctx[o->nvop])) != 0) {
+        r = D.register_frame_cycle_callback(disp, plane, on_pop, &o->vctx[o->nvop]);
+        if (r != 0) {
             vlog("dispout: frame-cycle callback vop %d: %d", vop, r);
             if (pane) {
                 r = D.release_plane(disp, plane);

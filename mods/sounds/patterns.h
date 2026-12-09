@@ -52,7 +52,7 @@ typedef struct {
     snd_pattern p[SND_KINDS];
 } snd_set;
 
-#define SND_P(a) { a, (int)(sizeof a / sizeof a[0]) }
+#define SND_P(a) { (a), (int)(sizeof(a) / sizeof((a)[0])) }
 
 /* Soft click: the stock click, rounder and quieter; back a little lower. */
 static const snd_note soft_move[] = { { 2730, 4, 8 } };

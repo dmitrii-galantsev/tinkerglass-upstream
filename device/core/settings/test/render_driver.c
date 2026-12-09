@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #define main settings_main
+int settings_main(void);
 #include "../settings.c"
 #undef main
 

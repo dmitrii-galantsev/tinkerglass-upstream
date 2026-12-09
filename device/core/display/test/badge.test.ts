@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { hostC } from "../../../../host/testing.ts";
+import { C_WARNINGS, hostC } from "../../../../host/testing.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { fileURLToPath } from "node:url";
 
@@ -14,9 +14,7 @@ const BIN = join(TMP, "badge");
 before(() => {
   execFileSync("cc", [
     "-O1",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
+    ...C_WARNINGS,
     "-std=gnu11",
     "-DTG_HOST",
     "-I",

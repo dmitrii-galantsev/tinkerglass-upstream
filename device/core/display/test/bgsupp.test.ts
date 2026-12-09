@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { hostC } from "../../../../host/testing.ts";
+import { C_WARNINGS, hostC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../../host/leftovers.ts";
 
@@ -14,7 +14,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = tmpDir("bgsupp-");
 const BIN = join(TMP, "bgsupp");
 before(() => {
-  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", BIN, resolve(HERE, "bgsupp_driver.c")]);
+  execFileSync("cc", ["-O1", ...C_WARNINGS, "-std=gnu11", "-o", BIN, resolve(HERE, "bgsupp_driver.c")]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 

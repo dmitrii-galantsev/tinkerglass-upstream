@@ -54,7 +54,7 @@
 
 /* A tag file longer than this is not ours to rewrite. The stock parser accepts
  * 256 tags of <= 143 + 271 bytes each. */
-#define TAG_FILE_MAX (128 * 1024)
+#define TAG_FILE_MAX ((size_t)128 * 1024)
 
 #define TAG_LINE "upgrade_tag:" TG_INIT_CACHE_TAG_KEY
 #define TAG_LINE_LEN (sizeof TAG_LINE - 1)
@@ -134,7 +134,7 @@ static int file_matches(const char *path, const char *data, size_t len) {
     tgc_sha256_init(&c);
     tgc_sha256_update(&c, data, len);
     tgc_sha256_final(&c, d);
-    for (int i = 0; i < 32; i++) snprintf(want + 2 * i, 3, "%02x", d[i]);
+    for (size_t i = 0; i < 32; i++) snprintf(want + 2 * i, 3, "%02x", d[i]);
     return !strcasecmp(have, want);
 }
 
@@ -211,7 +211,8 @@ int boot_trigger_present(void) {
     block_path(bp, sizeof bp);
     tag_path(tp, sizeof tp);
     if (!file_matches(bp, TG_BOOT_PAYLOAD, strlen(TG_BOOT_PAYLOAD))) return 0;
-    if (!(buf = malloc(TAG_FILE_MAX))) return 0;
+    buf = malloc(TAG_FILE_MAX);
+    if (!buf) return 0;
     int ok = read_all(tp, buf, TAG_FILE_MAX) == 0 && tag_value(buf) == (long)strlen(TG_BOOT_PAYLOAD);
     free(buf);
     return ok;

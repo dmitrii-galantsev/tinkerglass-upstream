@@ -146,7 +146,7 @@ function stage(
   for (const f of files) {
     const p = join(st, "files", f.path);
     mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(p, f.path === opts.corrupt ? f.data + "x" : f.data);
+    writeFileSync(p, f.path === opts.corrupt ? String(f.data) + "x" : f.data);
     lines.push(`file ${f.path} ${f.mode ?? "0644"} ${f.label ?? "file"} ${sha(f.data)} ${Buffer.byteLength(f.data)}`);
   }
   lines.push("preload lib/loader.so", "preload core/display.so", "preload mods/demo/demo.so");
@@ -163,7 +163,7 @@ function tgd(r: Root, ...args: string[]): { ok: boolean; [k: string]: unknown } 
   const p = spawnSync(TGD, args, { env: r.env, encoding: "utf8", timeout: 20000 });
   const line = p.stdout.trim().split("\n").filter(Boolean).pop() ?? "{}";
   try {
-    return JSON.parse(line);
+    return JSON.parse(line) as ReturnType<typeof tgd>;
   } catch {
     throw new Error(`tgd ${args.join(" ")}: bad output ${JSON.stringify(p.stdout)} ${p.stderr}`);
   }
@@ -328,7 +328,7 @@ describe("commit", () => {
       const before = read(r, "data/tinkerglass/run/session");
       for (const corrupt of [
         () => unlinkSync(target),
-        () => writeFileSync(target, read(r, `vendor/tinkerglass/${b.dir}/index`)),
+        () => writeFileSync(target, read(r, `vendor/tinkerglass/${String(b.dir)}/index`)),
       ]) {
         corrupt();
         assert.equal(tgd(r, "revert", String(b.dir), String(b.install_id), String(a.dir)).ok, false);
@@ -346,10 +346,10 @@ describe("commit", () => {
       await until(() => !!read(r, "ui.log"));
       const b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
       writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "switch\n");
-      await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes(`switching to ${b.dir}`));
+      await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes(`switching to ${String(b.dir)}`));
       for (const version of ["0.3.0", "0.4.0"]) assert.equal(tgd(r, "commit", stage(r, { version })).ok, true);
       assert.ok(existsSync(join(r.dir, "vendor/tinkerglass", String(b.dir))), "preload paths remain published");
-      await until(() => read(r, "data/tinkerglass/run/session").includes(`healthy=1 dir=${b.dir}`));
+      await until(() => read(r, "data/tinkerglass/run/session").includes(`healthy=1 dir=${String(b.dir)}`));
     } finally {
       worker.kill();
       await exited(worker);
@@ -487,7 +487,7 @@ describe("commit", () => {
     const dead = spawnSync("true").pid,
       ready = join(r.dir, "locked"),
       release = join(r.dir, "release");
-    writeFileSync(join(run, "session"), `mode=start tgd=${dead} ui=${dead} started=1 healthy=1 dir=${b.dir}\n`);
+    writeFileSync(join(run, "session"), `mode=start tgd=${dead} ui=${dead} started=1 healthy=1 dir=${String(b.dir)}\n`);
     const probe = spawn(
       "flock",
       [
@@ -697,7 +697,9 @@ describe("commit", () => {
       writeFileSync(join(r.dir, run, "switch.req"), "switch\n");
       await until(
         () =>
-          read(r, "ui.log").includes(`${next.dir}/lib/loader.so`) && info() !== before && info().includes("healthy=1"),
+          read(r, "ui.log").includes(`${String(next.dir)}/lib/loader.so`) &&
+          info() !== before &&
+          info().includes("healthy=1"),
       );
       assert.equal(tgd(r, "finalize").ok, true);
       assert.equal(readlinkSync(procExe), exe); // not "(deleted)" nor renamed, even though current changed
@@ -772,8 +774,8 @@ describe("commit", () => {
       const before = remounts(r);
       const fin = spawn(TGD, ["finalize"], { env: r.env, stdio: ["ignore", "pipe", "ignore"] });
       let outp = "";
-      fin.stdout!.on("data", (b: Buffer) => {
-        outp += b;
+      fin.stdout.on("data", (b: Buffer) => {
+        outp += String(b);
       });
       await sleep(500);
       assert.equal(fin.exitCode, null, "finalize waits for the lock");
@@ -806,7 +808,7 @@ describe("commit", () => {
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
     const cur = join(r.dir, "vendor/tinkerglass/current");
     const id = installId(r);
-    for (const bad of [() => writeFileSync(cur, "not a symlink"), () => symlinkSync(`${b}/`, cur)]) {
+    for (const bad of [() => writeFileSync(cur, "not a symlink"), () => symlinkSync(`${String(b)}/`, cur)]) {
       unlinkSync(cur);
       bad();
       assert.equal(tgd(r, "finalize").ok, false);
@@ -1114,7 +1116,7 @@ describe("commit", () => {
     const r = makeRoot();
     installArmed(r);
     const next = join(r.dir, "data/tinkerglass/state/install_id.next");
-    writeFileSync(next, `vendor ${"a".repeat(32)} ${tgd(r, "status").dir} -\n`);
+    writeFileSync(next, `vendor ${"a".repeat(32)} ${String(tgd(r, "status").dir)} -\n`);
     const res = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.ok(!existsSync(next));

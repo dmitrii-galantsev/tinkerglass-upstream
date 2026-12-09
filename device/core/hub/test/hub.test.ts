@@ -7,7 +7,7 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, buildHostHub, fakeEnv, makeFakeRoot } from "../../../runtime/tgd/test/hostbuild.ts";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
@@ -29,9 +29,7 @@ before(() => {
     [
       "-O1",
       "-g",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
+      ...C_WARNINGS,
       "-std=gnu11",
       "-I",
       join(REPO, "device/sdk"),
@@ -100,7 +98,7 @@ function client(r: Root, ...args: string[]): Client {
   const p = spawn(CLIENT, args, { env: r.env, stdio: ["ignore", "pipe", "inherit"] });
   procs.push(p);
   let out = "";
-  p.stdout!.on("data", (d) => {
+  p.stdout.on("data", (d) => {
     out += d;
   });
   return { p, out: () => out };

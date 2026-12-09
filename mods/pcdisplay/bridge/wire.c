@@ -66,9 +66,8 @@ int ep_wire_decode(const uint8_t *buffer, size_t length, eyepiece_rpc_v1_Envelop
         return message->message.video.codec <= eyepiece_rpc_v1_Codec_CODEC_HEVC && video->length ? 0 : -1;
     case eyepiece_rpc_v1_Envelope_ping_tag: return 0;
     case eyepiece_rpc_v1_Envelope_control_tag: return message->message.control.operation <= UINT8_MAX ? 0 : -1;
+    /* Inconsistent contents are acknowledged as invalid; only the correlation ID is structural. */
     case eyepiece_rpc_v1_Envelope_configure_tag:
-        /* Inconsistent contents are acknowledged as invalid; only the correlation ID is structural. */
-        return valid_id(*id) ? 0 : -1;
     case eyepiece_rpc_v1_Envelope_gui_alpha_tag:
     case eyepiece_rpc_v1_Envelope_pane_alpha_tag: return valid_id(*id) ? 0 : -1;
     default: return -1;

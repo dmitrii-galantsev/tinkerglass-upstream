@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "goggles_font.h"
 #include "ofa.h"
 
 static const char *const FACE_NAMES[OFA_FACES] = {

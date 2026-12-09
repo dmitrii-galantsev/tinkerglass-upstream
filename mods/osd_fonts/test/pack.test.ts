@@ -16,7 +16,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ASSETS = resolve(HERE, "../assets");
 const TMP = tmpDir("osd_fonts-");
 const BIN = join(TMP, "dpf");
-before(() => ccSanitized(BIN, resolve(HERE, "driver.c"), ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-std=gnu11"]));
+before(() => ccSanitized(BIN, resolve(HERE, "driver.c"), ["-O1", "-g", "-std=gnu11"]));
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
 function run(...cmds: string[][]): string[] {

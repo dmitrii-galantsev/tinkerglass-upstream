@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -17,11 +17,9 @@ const BIN = join(TMP, "launch");
 before(() => {
   execFileSync("cc", [
     "-O1",
-    "-Wall",
-    "-Wextra",
+    ...C_WARNINGS,
     "-Wno-unused-function",
     "-Wno-format-truncation",
-    "-Werror",
     "-std=gnu11",
     "-U_FORTIFY_SOURCE",
     "-DTG_HOST",

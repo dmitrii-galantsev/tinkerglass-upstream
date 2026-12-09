@@ -52,11 +52,12 @@ int main(void) {
             /* this process's identity lines, alive as written and with a later start */
             char text[96];
             tg_status status;
-            int n = tg_status_self(text, sizeof text);
+            int bytes = tg_status_self(text, sizeof text);
             tg_status_parse(text, &status);
             int alive = tg_status_writer_alive(&status);
             status.start++;
-            printf("self=%d:%ld:%d:%d\n", n == (int)strlen(text), status.pid, alive, tg_status_writer_alive(&status));
+            printf("self=%d:%ld:%d:%d\n", bytes == (int)strlen(text), status.pid, alive,
+                   tg_status_writer_alive(&status));
         } else if (!strncmp(line, "show ", 5)) {
             show = badge_show_of(line + 5);
         } else if (!strcmp(line, "slots")) {

@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, closeSync, ftruncateSync, mkdirSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { C_WARNINGS } from "../../../../host/testing.ts";
 import { gen } from "../../../../host/cli/src/gen.ts";
 
 export function buildHostTgd(repo: string, out: string): void {
@@ -15,8 +16,7 @@ export function buildHostTgd(repo: string, out: string): void {
       '-DTG_BUILD_VERSION="test"',
       "-O1",
       "-g",
-      "-Wall",
-      "-Wextra",
+      ...C_WARNINGS,
       "-Wno-unused-parameter",
       "-Wno-format-truncation",
       "-std=gnu11",
@@ -47,8 +47,7 @@ export function buildHostHub(repo: string, out: string): void {
       '-DTG_BUILD_VERSION="test"',
       "-O1",
       "-g",
-      "-Wall",
-      "-Wextra",
+      ...C_WARNINGS,
       "-Wno-unused-parameter",
       "-Wno-format-truncation",
       "-std=gnu11",
@@ -80,9 +79,7 @@ export function buildHostLink(repo: string, out: string): void {
       '-DTG_BUILD_VERSION="test"',
       "-O1",
       "-g",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
+      ...C_WARNINGS,
       "-Wno-unused-parameter",
       "-Wno-format-truncation",
       "-std=gnu11",

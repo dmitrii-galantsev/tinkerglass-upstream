@@ -18,12 +18,12 @@ import {
 } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
-import { linuxC } from "../../../../host/testing.ts";
+import { C_WARNINGS, linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { menuText, settingsText } from "../../../../host/core/src/plan.ts";
 import { validateManifest, type Manifest } from "../../../../host/core/src/mod/manifest.ts";
 import { device } from "../../../../host/core/src/contract.ts";
-import type { BundleMod } from "../../../../host/core/src/bundle.ts";
+import backgroundManifest from "#mods/background/mod.json" with { type: "json" };
 import { tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, before, test } = linuxC;
@@ -36,8 +36,7 @@ before(() => {
   const common = [
     "-DTG_HOST",
     "-O1",
-    "-Wall",
-    "-Wextra",
+    ...C_WARNINGS,
     "-Wno-unused-parameter",
     "-Wno-format-truncation",
     "-std=gnu11",
@@ -72,7 +71,7 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/background/mod.json"), "utf8")));
+const realBackground = validateManifest(backgroundManifest);
 // a mod with a normal setting (needs a reload) and a live one: background 3.x's two choices
 const background = validateManifest({
   schema: 2,
@@ -118,7 +117,7 @@ const level = validateManifest({
     volume: { type: "int", label: "Volume", default: 100, min: 10, max: 200, step: 10, unit: "%", live: true },
   },
 });
-const bundle = (...ms: Manifest[]) => ms.map((manifest) => ({ manifest, files: [] }) as BundleMod);
+const bundle = (...ms: Manifest[]) => ms.map((manifest) => ({ manifest, files: [] }));
 
 function root(conf?: string, mods = bundle(background)) {
   const r = mkdtempSync(join(TMP, "root-"));
@@ -170,13 +169,13 @@ test("schema lines come from mod.json config (strings too, for the readers; the 
     "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n",
   );
   assert.equal(
-    settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
+    settingsText([{ manifest: realBackground, files: [] }]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
       "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
       "live\tbackground\tpicture\n",
   );
   assert.equal(
-    settingsText([{ manifest: background, files: [] } as BundleMod]),
+    settingsText([{ manifest: background, files: [] }]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
       "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
       "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
@@ -583,18 +582,16 @@ function screens(r: string, keys: string, remember = false): Screen[] {
     if (f[0] === "screen") out.push({ title: f[1], note: f[2], content: f[3] === "1", live: [], items: [] });
     else if (f[0] === "live") out.at(-1)!.live.push({ label: f[1], value: f[2], dot: f[3] });
     else if (f[0] === "item")
-      out
-        .at(-1)!
-        .items.push({
-          kind: +f[1],
-          label: f[2],
-          value: f[3],
-          detail: f[4],
-          tag: f[5],
-          dot: f[6],
-          level: +f[8],
-          sel: f[9] === "*",
-        });
+      out.at(-1)!.items.push({
+        kind: +f[1],
+        label: f[2],
+        value: f[3],
+        detail: f[4],
+        tag: f[5],
+        dot: f[6],
+        level: +f[8],
+        sel: f[9] === "*",
+      });
   }
   return out;
 }

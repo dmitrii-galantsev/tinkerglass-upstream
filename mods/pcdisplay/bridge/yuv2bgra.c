@@ -73,14 +73,16 @@ static void cvt_packed_nv12_neon(const cvt_job_t *j) {
                 a = vaddq_u16(a, vdupq_n_u16(128));
                 bgra.val[3] = vshrn_n_u16(vaddq_u16(a, vshrq_n_u16(a, 8)), 8);
             }
-            vst4_u8(dst + 4 * x, bgra);
+            vst4_u8(dst + (long)x * 4, bgra);
         }
         for (; x < j->dw; x++) {
             int Y = (y[x] - yoff) * cy;
-            int U = uv[(x >> 1) * 2] - 128, V = uv[(x >> 1) * 2 + 1] - 128;
-            dst[4 * x] = clamp8((Y + cbu * U + 32768) >> 16);
-            dst[4 * x + 1] = clamp8((Y + cgu * U + cgv * V + 32768) >> 16);
-            dst[4 * x + 2] = clamp8((Y + crv * V + 32768) >> 16);
+            long u2 = (long)x * 2;
+            int U = uv[u2] - 128, V = uv[u2 + 1] - 128;
+            long o = (long)x * 4;
+            dst[o] = clamp8((Y + cbu * U + 32768) >> 16);
+            dst[o + 1] = clamp8((Y + cgu * U + cgv * V + 32768) >> 16);
+            dst[o + 2] = clamp8((Y + crv * V + 32768) >> 16);
             if (j->alpha_x) {
                 int a = clamp8(((y[j->alpha_x + x] - yoff) * cy + 32768) >> 16);
                 dst[4 * x + 3] = (uint8_t)((a * j->alpha + 127) / 255);
@@ -215,6 +217,7 @@ static void cvt_run(const cvt_job_t *base, int nthreads) {
     pthread_mutex_unlock(&pool.call_mu);
 }
 
+// NOLINTNEXTLINE(readability-non-const-parameter): the job writes through dst
 static int packed_job(const yuv_img_t *img, uint8_t *dst, int dst_stride, cvt_job_t *job) {
     if (!img || !dst || !img->y || !img->u || !img->v || img->w <= 0 || img->w % 4 || img->h <= 0 || img->h % 2 ||
         (img->cstep != 1 && img->cstep != 2) || img->ys < img->w || img->us < img->w / 2 * img->cstep ||

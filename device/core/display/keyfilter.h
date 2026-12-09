@@ -51,6 +51,8 @@ static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, co
                                const unsigned *codes, int ncodes) {
     size_t out = 0;
     for (size_t i = 0; i < n; i++) {
+        /* the caller bounds n by what it read */
+        // NOLINTNEXTLINE(clang-analyzer-security.ArrayBound)
         const struct input_event *e = &ev[i];
         int keep = 1;
         if (e->type == EV_KEY && e->code <= KEY_MAX && kf_watched(e->code, codes, ncodes)) {
