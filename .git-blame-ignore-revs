@@ -1,0 +1,11 @@
+# Commits that only ran a formatter over the tree: ignore them in `git blame`
+# (`git config blame.ignoreRevsFile .git-blame-ignore-revs`; GitHub reads this file).
+
+# clang-format
+53a532afeee61b9664f909797fd2a35a1f9e368b
+
+# shfmt
+a90bf0b0b6b9ea669b139c1d2eff443c618c910e
+
+# Prettier
+521f0df1cbc54a9e39d4290fb542ed95f7215e39
