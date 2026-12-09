@@ -8,7 +8,7 @@
  *                                          USB video interface, or TCP over the network mod's link
  *
  * Started by a launch request (tg screencast, the web panel, both through the control link): USB;
- * or by a tap in the More menu ($TG_LAUNCHED_BY=menu): it stops a running bridge, or else serves on
+ * or by a press in More → Tinkerglass → Apps ($TG_LAUNCHED_BY=menu): it stops a running bridge, or else serves on
  * the network mod's link when it is up or coming up (the Network switch), else USB. A bridge holds
  * $TG_RUN_DIR/bridge.lock for its lifetime; one that starts asks the holder to exit first.
  * USB: it takes the video interface (device/lib/usbvideo: one

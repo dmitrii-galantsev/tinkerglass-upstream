@@ -31,7 +31,7 @@ Or the Screen Cast panel in the web app (format "H.264 liveview", the default; "
 is shown with a canvas conversion of the NV12 frames). The liveview decodes with WebCodecs, so
 it needs a browser that has them, e.g. Chrome or Edge, and says so when it does not. Both start
 the bridge through the control link (control 0), so the goggles must be in the tinkerglass USB
-mode with the mods running; ADB is not needed. More → Screen Cast on the goggles starts the
+mode with the mods running; ADB is not needed. More → Tinkerglass → Apps → Screen Cast on the goggles starts the
 bridge too: a PC then has 30 s to connect.
 
 `--tcp` listens on 127.0.0.1 only, but every program and every user account on this computer
@@ -118,7 +118,7 @@ them rather than a fake one.
 
 The link is the [Network mod](../network/README.md)'s (Screen Cast requires it: a build or install
 of Screen Cast carries it), and the Network switch is the only thing that turns it on: switch Network
-on first (More → Network; its Mode setting picks hotspot or join), then Screen Cast.
+on first (More → Tinkerglass → Apps → Network; its Mode setting picks hotspot or join), then Screen Cast.
 Screen Cast never starts a link and has no setting for one. When the link is up or coming up, the
 menu entry reads `network status` (waiting while the link is starting) and serves the same
 protocol as over USB (the wire format below, no new records) on TCP port `port` (47800) of the
@@ -133,7 +133,7 @@ running one.
 
 ```sh
 tg network --mode=ap --ap_psk='a long passphrase'  # or --mode=join --ssid=home --psk='…'
-# on the goggles: More → Network on, then More → Screen Cast; on the PC:
+# on the goggles: More → Tinkerglass → Apps → Network on, then Apps → Screen Cast; on the PC:
 tg screencast --host=192.168.4.1                    # ap, once the PC has joined the hotspot
 tg screencast --discover                            # ap or join: finds the goggles
 ```

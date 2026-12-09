@@ -45,6 +45,7 @@ static volatile sig_atomic_t g_stop;
 static FILE *g_log;
 
 static void status_publish(int measure);
+static void status_failed(const char *why, int exclusive);
 
 static void on_term(int sig) { (void)sig; g_stop = 1; }
 
@@ -202,11 +203,20 @@ static int lock_take(int ms, int stoppable) {
     return fd;
 }
 
-static void state_remove(void) {
+static void state_unlink(void) {
     char p[NET_PATH_MAX];
     state_path(p, sizeof p);
     unlink(p);
+}
+
+static void state_remove(void) {
+    state_unlink();
     status_publish(0);
+}
+
+static void start_failed(const char *why) {
+    status_failed(why, 0);
+    state_unlink();
 }
 
 static void install_handlers(void) {
@@ -375,7 +385,7 @@ static int handoff(const state_t *mine, const state_t *starter, const net_link_t
     int rc = ours && state_store(mine, 0) == 0 ? 0 : -1;
     if (rc && ours) {
         link->down();
-        state_remove();
+        start_failed("cannot publish the link holder");
     }
     close(lock);
     return rc;
@@ -391,7 +401,7 @@ static void handoff_lost(pid_t child, const state_t *starter, const net_link_t *
     int k = state_read(&cur);
     if (k == ST_NONE || same_holder(&cur, starter) || cur.pid == child) {
         link->down();
-        state_remove();
+        start_failed("the process that holds the link up did not start");
     }
     close(lock);
 }
@@ -411,7 +421,10 @@ static int cmd_up(const char *want, int restarting, int was) {
     for (int tries = 0;; tries++) {
         int lock = lock_take(-1, 1);
         if (lock < 0) {
-            say(g_stop ? "stopped" : "cannot lock the network state: %s", strerror(errno));
+            char why[160];
+            snprintf(why, sizeof why, "cannot lock the network state: %s", strerror(errno));
+            say("%s", g_stop ? "stopped" : why);
+            if (!g_stop) status_failed(why, 1);
             return EXIT_FAIL;
         }
         const state_t self = { .pid = getpid(), .start = proc_start("/proc", getpid()) };
@@ -480,6 +493,8 @@ static int cmd_up(const char *want, int restarting, int was) {
             return EXIT_FAIL;
         }
         if (tries > 20) {
+            status_failed("cannot reserve the network state", 0);
+            say("cannot reserve the network state");
             close(lock);
             return EXIT_FAIL;
         }
@@ -496,15 +511,17 @@ static int cmd_up(const char *want, int restarting, int was) {
         snprintf(mine.ssid, sizeof mine.ssid, "%s", cfg.ssid);
         snprintf(mine.band, sizeof mine.band, "%s", band_name(cfg.mode == NET_JOIN ? cfg.band : BAND_AUTO));
         if (reserved && state_store(&mine, 0) < 0) {
-            state_remove();
+            int e = errno;
+            start_failed("cannot write the network state");
             close(lock);
-            say("cannot write the network state: %s", strerror(errno));
+            say("cannot write the network state: %s", strerror(e));
             return EXIT_FAIL;
         }
         if (!reserved && state_store(&mine, 1) < 0) {
             int e = errno;
             state_t other;
             if (e == EEXIST && state_live(&other) == ST_NONE) state_remove();
+            if (e != EEXIST) status_failed("cannot write the network state", 0);
             close(lock);
             if (e == EEXIST) continue;
             say("cannot write the network state: %s", strerror(e));
@@ -521,8 +538,9 @@ static int cmd_up(const char *want, int restarting, int was) {
             rc = -1;
         }
         if (rc) {
-            state_remove();
             say("%s", g_stop ? "stopped while the link came up" : err);
+            if (g_stop) state_remove();
+            else start_failed(err);
             return EXIT_FAIL;
         }
         snprintf(mine.ifname, sizeof mine.ifname, "%s", addr.ifname);
@@ -546,16 +564,18 @@ static int cmd_up(const char *want, int restarting, int was) {
         }
         int pfd[2];
         if (pipe2(pfd, O_CLOEXEC) < 0) {
+            int e = errno;
             link->down();
-            state_remove();
-            say("pipe: %s", strerror(errno));
+            start_failed("cannot open the link holder's pipe");
+            say("pipe: %s", strerror(e));
             return EXIT_FAIL;
         }
         pid_t pid = fork();
         if (pid < 0) {
+            int e = errno;
             link->down();
-            state_remove();
-            say("fork: %s", strerror(errno));
+            start_failed("cannot start the link holder");
+            say("fork: %s", strerror(e));
             return EXIT_FAIL;
         }
         if (pid == 0) {
@@ -590,7 +610,7 @@ static int cmd_up(const char *want, int restarting, int was) {
             waitpid(pid, NULL, 0);
             link->down();
             state_t cur;
-            if (state_read(&cur) != ST_NONE && same_holder(&cur, &starter)) state_remove();
+            if (state_read(&cur) != ST_NONE && same_holder(&cur, &starter)) start_failed("cannot lock the network state to hand the link over");
             say("cannot lock the network state to hand the link over: it was taken down again");
             return EXIT_FAIL;
         }
@@ -599,7 +619,11 @@ static int cmd_up(const char *want, int restarting, int was) {
              * replacement can exist yet), or the holder undid it already: only this process knows the interface. */
             state_t cur;
             waitpid(pid, NULL, 0);
-            if (state_read(&cur) != ST_NONE && same_holder(&cur, &starter)) link->down();
+            int k = state_read(&cur);
+            if (k != ST_NONE && same_holder(&cur, &starter)) {
+                link->down();
+                if (k == ST_STARTING) start_failed("cannot identify the link holder");
+            }
             say("the link was taken down before it was handed over (a network down, or the log says why)");
             return EXIT_FAIL;
         }
@@ -831,6 +855,21 @@ static void status_publish(int measure) {
     if (n < 0 || (size_t)n >= sizeof text) return;
     if (sys_read(p, old, sizeof old) == n && !strcmp(old, text)) return;
     tg_status_store(p, text);
+}
+
+static void status_failed(const char *why, int exclusive) {
+    sys_test_pause("home.fail");
+    char p[NET_PATH_MAX], text[TG_HOME_STATUS_MAX], detail[TG_STATUS_TEXT];
+    snprintf(detail, sizeof detail, "%.*s", (int)sizeof detail - 1, why);
+    for (char *c = detail; *c; c++)
+        if ((unsigned char)*c < 0x20) *c = ' ';
+    int n = snprintf(text, sizeof text,
+                     "tone=red\nvalue=Could not start\ndetail=%s\nshort=Failed\ntag=ERROR\nglyph=signal\npill=signal red -\n"
+                     "pill=person grey -\n",
+                     detail);
+    if (n < 0 || (size_t)n >= sizeof text) return;
+    sys_run_path(p, sizeof p, TG_HOME_STATUS);
+    sys_publish(p, 0644, text, (size_t)n, exclusive);
 }
 
 static int cmd_status(int json) {
