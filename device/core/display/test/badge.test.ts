@@ -170,3 +170,13 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   execFileSync("mkfifo", [path]);
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
 });
+
+test("a film pill, and a pill its mod leaves out takes no place", () => {
+  const rec = (status = "-") => `mod picture|film ${status}`;
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).glyph, ["picture", "film"]);
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).count, [-1, 42]);
+  const s = slots([rec("pill=picture green -|pill=- grey -"), cast()]);
+  assert.deepEqual(s.glyph, ["picture", CAST]);
+  assert.deepEqual(s.x, slots([net("pill=signal green -|pill=- grey -"), cast()]).x, "the same places as any two pills");
+  assert.deepEqual(slots([rec()]).glyph, ["picture", "film"], "without a status: both declared pills, idle");
+});

@@ -7,7 +7,7 @@ int main(void) {
         {"Home", TG_ICON_HOME}, {"Apps", TG_ICON_APPS}, {"Settings", TG_ICON_SETTINGS}, {"Logs", TG_ICON_LOGS},
         {"System", TG_ICON_SYSTEM}, {"Signal", TG_ICON_SIGNAL}, {"Router", TG_ICON_ROUTER}, {"Wi-Fi", TG_ICON_WIFI},
         {"Cast", TG_ICON_CAST}, {"Display", TG_ICON_DISPLAY}, {"Picture", TG_ICON_PICTURE}, {"Person", TG_ICON_PERSON},
-        {"Devices", TG_ICON_DEVICES}, {"Fault", TG_ICON_FAULT},
+        {"Devices", TG_ICON_DEVICES}, {"Fault", TG_ICON_FAULT}, {"Film", TG_ICON_FILM},
     };
     enum { COL = 250, ROW = 110, W = 4 * COL, H = 4 * ROW };
     tg_ui ui = {0};
