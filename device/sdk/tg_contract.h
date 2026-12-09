@@ -34,7 +34,7 @@
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
 #define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
-#define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
+#define TG_PATH_SD_DCIM_DIR "/mnt/media_rw/sdcard0/DCIM"
 #define TG_PATH_SD_ANALOG_DIR "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
 #define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"

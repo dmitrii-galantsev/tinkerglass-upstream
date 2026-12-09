@@ -45,6 +45,8 @@ const SCENARIOS: [string, string][] = [
   ["preroll-avc", "H.264 selected: the same, and the sidecar asks for a conversion"],
   ["parts", "on FAT32 a take past analog_rec_part_mb goes on under the next number, each part with continues= and its own end"],
   ["parts-exfat", "on exFAT the same take stays one file"],
+  ["rollover", "DJI's next clip in a new 101MEDIA: the fields join it there and no stray own file is left"],
+  ["rollover-current", "with 101MEDIA already there the clip is looked for in it, not in 100MEDIA"],
 ];
 
 for (const [scenario, what] of SCENARIOS) {
