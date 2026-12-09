@@ -4,9 +4,9 @@
 
 #define TG_NAME "tinkerglass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 0
+#define TG_SDK_MINOR 1
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.0.0"
+#define TG_SDK_VERSION "1.1.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -37,6 +37,7 @@
 #define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
 #define TG_PATH_SD_ROOT "/mnt/media_rw/sdcard0"
 #define TG_PATH_BLACKBOX_ROOT "/blackbox"
+#define TG_PATH_SD_ANALOG_DIR "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
 #define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
 #define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
@@ -88,6 +89,8 @@
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
+#define TG_FILE_UI_STATE "ui.state"
+#define TG_FILE_UI_STATE_REQ "ui.state.req"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -130,6 +133,7 @@
 
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512
+#define TG_LIMIT_UI_STATE_REQ_S 120
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }
 #define TG_LIMIT_HEALTH_CHECK_S 35
@@ -173,13 +177,22 @@
 #define TG_LIMIT_ANALOG_REC_MIN_FREE_MB 2048
 #define TG_LIMIT_ANALOG_REC_AVC_KBPS 10000
 #define TG_LIMIT_ANALOG_REC_AVC_STOP_MS 2000
-#define TG_LIMIT_ANALOG_REC_AVC_START_MS 5000
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 #define TG_LIMIT_FOXHUNT_CHUNK_MB 32
 #define TG_LIMIT_FOXHUNT_RAW_MAX_MB 2048
 #define TG_LIMIT_FOXHUNT_SESSION_MAX_MB 4096
 #define TG_LIMIT_FOXHUNT_MIN_FREE_MB 200
 #define TG_LIMIT_FOXHUNT_NOCARD_MAX_MB 512
+#define TG_LIMIT_ANALOG_REC_PART_MB 3900
+#define TG_LIMIT_ANALOG_CONVERT_NICE 10
+#define TG_LIMIT_ANALOG_CONVERT_FPS_VIEWING 60
+#define TG_LIMIT_ANALOG_CONVERT_STATUS_S 2
+#define TG_LIMIT_ANALOG_CONVERT_FAIL_MAX 3
+#define TG_LIMIT_ANALOG_CONVERT_QUIET_S 2
+#define TG_LIMIT_ANALOG_CONVERT_RETRY_S 60
+#define TG_LIMIT_ANALOG_CONVERT_FREE_MB 64
+#define TG_LIMIT_ANALOG_CONVERT_SILENT_S 15
+#define TG_LIMIT_ANALOG_CONVERT_FAST_OFF 0
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158
@@ -222,8 +235,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 10
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_GLYPHS_COUNT 11
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500
