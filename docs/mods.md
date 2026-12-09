@@ -405,6 +405,28 @@ device-native mod code runs with device privileges.
   menu, or a row in the console's Apps), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
 
+## A mod's own contract
+
+The platform contract (`contract/device.json`, generated into `tg_contract.h`) names what tgd, the
+loader and the core modules use. Values only your mod uses (its file names, timeouts, a stock path
+only it touches) go in `contract.json` next to `mod.json`, as blocks of named values
+([schema](../contract/mod-contract.schema.json)):
+
+```json
+{
+  "my_mod": { "state": "my_mod.state", "poll_ms": 250 },
+  "limit": { "my_mod_frames": [1, 2, 4] }
+}
+```
+
+`./tg dev build` and `./tg dev pack` generate `gen/tg_<id>_contract.h` in the mod's directory from
+it, one `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and add `gen/` to the
+include path of every unit; `#include "tg_<id>_contract.h"`. A name the platform header already
+defines is an error, so a mod cannot shadow a platform value. Commit the generated header (CI checks
+it is current); TypeScript imports the JSON. Keys starting with `$` are comments. Another mod's
+values are not yours to include: a mod that talks to another copies the few values of that
+interface into its own contract and pins the other mod's version in `requires`.
+
 ## Home
 
 The Tinkerglass console (core.settings) opens on the category rail: Home on first use, the last

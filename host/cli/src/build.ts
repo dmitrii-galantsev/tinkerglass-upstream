@@ -10,7 +10,7 @@ import { composeLocalMods, type LocalModRelease } from "../../core/src/mod-compo
 import { dirName, isCore, isExperimental, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { MOD_RELEASE_ASSET, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { gen } from "./gen.ts";
+import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 
 const API = 28;
@@ -200,6 +200,7 @@ export async function build(
   const proto = protoStatus(root);
   if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
+  for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -257,6 +258,7 @@ export async function build(
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
+    if (existsSync(join(dir, MOD_CONTRACT))) cflags.push("-I", join(dir, "gen"));
     const libs = [...(unit.libs ?? [])];
     const all = [...srcs];
     if (unit.use?.includes("ui")) {
