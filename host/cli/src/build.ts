@@ -242,10 +242,10 @@ export async function build(
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
-      run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
+      runTool(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
         "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "-o", obj, join(dir, img.src)]);
-      run(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
-      run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
+      runTool(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
+      runTool(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
       const size = statSync(join(stage, rel)).size;
       if (size > img.max) throw new Error(`${rel}: ${size} bytes, ${img.max} at most`);
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
@@ -298,4 +298,13 @@ export async function build(
     mods: meta.mods.map((m) => m.manifest.id),
     warnings,
   };
+}
+
+function runTool(cmd: string, args: string[]) {
+  try {
+    execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    const err = e as { stderr?: Buffer; stdout?: Buffer };
+    throw new Error(`${basename(cmd)} failed:\n${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}`);
+  }
 }
