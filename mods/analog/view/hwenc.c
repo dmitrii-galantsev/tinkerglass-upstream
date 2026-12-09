@@ -41,6 +41,7 @@ static struct {
     buf_t media;
     unsigned n, fragments, pictures;
     uint64_t last_field;
+    int resume, mismatch;
 } E = { .mu = PTHREAD_MUTEX_INITIALIZER, .state = -1, .wake = { -1, -1 } };
 
 static uint64_t now_ms(void) {
@@ -249,13 +250,16 @@ static void parameters(const uint8_t *config, size_t n) {
     size_t pos = 0, len;
     while ((len = next_nal(config, n, &pos, &nal))) {
         int type = nal[0] & 31;
+        if (E.resume && ((type == 7 && (len != E.sps_n || memcmp(nal, E.sps, len))) ||
+                         (type == 8 && (len != E.pps_n || memcmp(nal, E.pps, len)))))
+            E.mismatch = 1;
         if (type == 7 && len <= sizeof E.sps && !E.sps_n) { memcpy(E.sps, nal, len); E.sps_n = len; }
         if (type == 8 && len <= sizeof E.pps && !E.pps_n) { memcpy(E.pps, nal, len); E.pps_n = len; }
     }
 }
 
 static int picture_out(int sync, const uint8_t *data, size_t n) {
-    if (E.head == E.tail) return -1;
+    if (E.head == E.tail || E.mismatch) return -1;
     const uint64_t at = E.pending[E.tail++ % PENDING];
     if (E.pictures && at <= E.last_field) return -1;
     if (E.n && sync && fragment(at) < 0) return -1;
@@ -272,7 +276,7 @@ static int picture_out(int sync, const uint8_t *data, size_t n) {
             s->key |= type == 5;
         }
     }
-    if (!s->size) return -1;
+    if (!s->size || E.mismatch) return -1;
     E.n++; E.pictures++; E.last_field = at;
     return 0;
 }
@@ -491,7 +495,7 @@ static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
         uint8_t nal[96] = { 0, 0, 0, 1, key ? 0x65 : 0x41 };
         for (int i = 0; i < 16; i++) nal[5 + i] = pic[2 * FLD_W + i] | 0x80;
         const uint32_t sps[] = {32, 1, 1, OMX_EXTRA_CODEC_CONFIG, 9}, pps[] = {28, 1, 1, OMX_EXTRA_CODEC_CONFIG, 5};
-        memcpy(nal + 24, sps, 20); memcpy(nal + 44, "\0\0\0\1\x67\x64\0\x1e\xaa", 9);
+        memcpy(nal + 24, sps, 20); memcpy(nal + 44, getenv("TG_FAKE_ENC_SPS2") ? "\0\0\0\1\x67\x64\0\x1e\xab" : "\0\0\0\1\x67\x64\0\x1e\xaa", 9);
         memcpy(nal + 56, pps, 20); memcpy(nal + 76, "\0\0\1\x68\xee", 5);
         omx_buffer_t out = { .pBuffer = nal, .nFilledLen = 21, .nAllocLen = sizeof nal,
                              .nFlags = key ? OMX_FLAG_SYNC | OMX_FLAG_EXTRADATA : 0 };
@@ -575,3 +579,19 @@ int hwenc_end(void) {
 }
 
 unsigned hwenc_pictures(void) { return E.pictures; }
+
+/* After hwenc_open: the file already holds `fragments` published fragments up to `at`, made with these parameters;
+ * the new encoder's must be the same */
+int hwenc_append(uint64_t at, unsigned fragments, const uint8_t *sps, size_t sps_n, const uint8_t *pps, size_t pps_n) {
+    if (!fragments || sps_n > sizeof E.sps || pps_n > sizeof E.pps || sps_n < 4 || !pps_n) return -1;
+    E.at = at;
+    E.fragments = fragments;
+    memcpy(E.sps, sps, sps_n);
+    E.sps_n = sps_n;
+    memcpy(E.pps, pps, pps_n);
+    E.pps_n = pps_n;
+    E.resume = 1;
+    return 0;
+}
+
+int hwenc_mismatch(void) { return E.mismatch; }

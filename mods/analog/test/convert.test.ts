@@ -33,8 +33,9 @@ const SCENARIOS: [string, string][] = [
   ["syncfail", "a failed sync of the MP4: raw kept, no MP4, a failure line, none after the third"],
   ["order", "the fields never go before the sidecar is synced; an MP4 already there is checked and finished"],
   ["verify", "a truncated MP4, an unpublished fragment, a flipped sample size, a count or a duration off: refused"],
-  ["kill", "killed mid-take: the next start makes the same MP4 as a run that was not killed"],
-  ["stop", "a stop: out within 300 ms, a consistent part, no failure, finished by the next start"],
+  ["kill", "killed mid-take: the next start resumes at the last fragment and makes the same MP4 as a run that was not killed"],
+  ["stop", "a stop: out within 300 ms, a consistent part, no failure, resumed and finished by the next start"],
+  ["params", "a resumed encoder with other parameters: the take is converted again from the start"],
   ["closed", "the preload gone: the converter ends"],
   ["full", "too little space: no part file, raw kept, not a failure"],
 ];
@@ -48,7 +49,12 @@ function scenario(name: string, dir: string, env: NodeJS.ProcessEnv = {}) {
 for (const [name, what] of SCENARIOS) {
   test(`${name}: ${what}`, () => {
     const dir = mkdtempSync(join(tmpdir(), `tg-convert-${name}-`));
-    try { scenario(name, dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+    try {
+      const r = scenario(name, dir);
+      if (name === "kill") assert.match(r.stderr, /TAKE-0001: resumed at field 30\n/);
+      if (name === "stop") assert.match(r.stderr, /TAKE-0001: resumed at field \d+\n/);
+      if (name === "params") assert.match(r.stderr, /resumed at field 30\n[\s\S]*parameters differ, from the start/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }
 

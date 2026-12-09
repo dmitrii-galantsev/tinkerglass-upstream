@@ -347,7 +347,8 @@ static int same_file(const char *a, const char *b) {
     return same;
 }
 
-/* Killed at picture 45: the next start converts the take again, to the same bytes as a run that was not killed */
+/* Killed at picture 45: the next start goes on from the fragment published at picture 30, to the same bytes as a run
+ * that was not killed (the fake encoder makes a key picture every 30 from its start) */
 static void scenario_kill(void) {
     make_take(&(take_spec){ .number = 1, .fields = 90, .lines = 240, .convert = 1, .end = 1, .skip = SKIP, .nskip = 5 });
     CHECK(run(1, "U", 0, 0).status == CONVERT_DONE, "clean run");
@@ -366,10 +367,11 @@ static void scenario_kill(void) {
     CHECK(!exists("TAKE-0001.MP4.part"), "part left");
 }
 
-/* A press: the converter stops within a picture, leaves a .part that holds together, and the next start finishes */
+/* A press: the converter stops within a picture, leaves a .part that holds together, and the next start goes on
+ * from its last fragment (convert.test.ts reads the log) */
 static void scenario_stop(void) {
     make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
-    const run_t r = run(0, NULL, 300, 0);
+    const run_t r = run(0, NULL, 800, 0);
     CHECK(r.status == CONVERT_STOPPED && r.ms < 300, "exit %d after %.0f ms", r.status, r.ms);
     CHECK(exists("TAKE-0001.MP4.part") && !exists("TAKE-0001.MP4") && exists("TAKE-0001.TG.FLD"), "after the stop");
     const char *why;
@@ -380,6 +382,23 @@ static void scenario_stop(void) {
     free(s);
     const run_t again = run(0, "U", 0, 0);
     CHECK(again.status == CONVERT_DONE && exists("TAKE-0001.MP4") && !exists("TAKE-0001.MP4.part"), "the next start: %d", again.status);
+}
+
+/* A resumed encoder whose SPS differs from the part's: the take is converted again from its first field */
+static void scenario_params(void) {
+    make_take(&(take_spec){ .number = 1, .fields = 90, .lines = 240, .convert = 1, .end = 1 });
+    setenv("TG_FAKE_ENC_CRASH", "45", 1);
+    CHECK(run(1, "U", 0, 0).signal == SIGKILL, "not killed");
+    unsetenv("TG_FAKE_ENC_CRASH");
+    setenv("TG_FAKE_ENC_SPS2", "1", 1);
+    const run_t r = run(1, "U", 0, 0);
+    CHECK(r.status == CONVERT_DONE && exists("TAKE-0001.MP4"), "exit %d", r.status);
+    const char *why;
+    CHECK(verify_name("TAKE-0001.MP4", 90, 90 * 1001, &why) == 0, "%s", why);
+    size_t n;
+    char *b = slurp("TAKE-0001.MP4", &n);
+    CHECK(b && memmem(b, n, "\x67\x64\x00\x1e\xab", 5) && !memmem(b, n, "\x67\x64\x00\x1e\xaa", 5), "the old SPS is left");
+    free(b);
 }
 
 static void scenario_closed(void) {
@@ -414,7 +433,7 @@ int main(int argc, char **argv) {
     const struct { const char *name; void (*run)(void); } scenarios[] = {
         {"queue", scenario_queue}, {"holes", scenario_holes}, {"delete", scenario_delete}, {"keep", scenario_keep},
         {"syncfail", scenario_syncfail}, {"order", scenario_order}, {"verify", scenario_verify}, {"kill", scenario_kill},
-        {"stop", scenario_stop}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
+        {"stop", scenario_stop}, {"params", scenario_params}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(argv[1], scenarios[i].name)) i++;
