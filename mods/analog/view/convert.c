@@ -27,7 +27,7 @@ enum { TAKES = 256, SIDECAR_MAX = 4096, BOX_MAX = 1 << 20, TRUN_MAX = 1024, READ
 static struct { int ctl, stop, paced; uint64_t pace_t0, pace_n, said, alive; } K = { .ctl = -1, .paced = 1 };
 
 typedef struct { char stem[32], fields[64]; off_t size; } take_t;
-typedef struct { uint64_t first, last, frames, repeats; uint32_t seq; unsigned fields; } timeline_t;
+typedef struct { uint64_t first, last, frames, repeats, held; uint32_t seq; unsigned fields; } timeline_t;
 
 static uint64_t micros(void) {
     struct timespec ts;
@@ -171,14 +171,19 @@ static uint64_t periods(uint64_t us, unsigned lines) {
 }
 
 /* The picture of each field, as host/core FieldTimeline places it for tg analog-export: from its time, at least one
- * after the one before, with no more repeats than the take's length leaves */
+ * after the one before, with no more repeats than the take's length leaves. held: the repeats that stand for fields
+ * the ring dropped (holes in the sequence), spent only there, so a field that comes late before a hole keeps its
+ * place. */
 static const char *timeline_add(timeline_t *t, const fld_field_t *h, uint64_t *index) {
     if (t->fields && (h->t_us < t->last || h->seq <= t->seq)) return "field timestamps out of order";
     if (t->fields && h->t_us - t->last > 60000000) return "a gap of over a minute";
     if (!t->fields) t->first = h->t_us;
     const uint64_t at = periods(h->t_us - t->first, h->lines);
-    uint64_t fill = at > t->frames ? at - t->frames : 0;
-    if (fill > t->repeats) fill = t->repeats;
+    const uint64_t missing = t->fields ? h->seq - t->seq - 1 : 0, hole = missing < t->held ? missing : t->held;
+    uint64_t late = at > t->frames + hole ? at - t->frames - hole : 0;
+    if (late > t->repeats - t->held) late = t->repeats - t->held;
+    const uint64_t fill = hole + late;
+    t->held -= hole;
     t->repeats -= fill;
     *index = t->frames + fill;
     t->frames = *index + 1;
@@ -225,6 +230,8 @@ static const char *source_open(int dir, const take_t *t, source_t *s) {
         return "a damaged field header";
     const uint64_t target = periods(last.t_us - first.t_us, s->lines) + 1;
     s->line.repeats = target > s->count ? target - s->count : 0;
+    const uint64_t span = (uint64_t)(last.seq - first.seq) + 1, dropped = span > s->count ? span - s->count : 0;
+    s->line.held = dropped < s->line.repeats ? dropped : s->line.repeats;
     return NULL;
 }
 

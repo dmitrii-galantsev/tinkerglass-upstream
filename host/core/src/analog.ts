@@ -100,7 +100,8 @@ export class FieldsReader {
     if (readSync(this.fd, this.head, 0, FLD_FIELD_HEADER, at) !== FLD_FIELD_HEADER) throw new Error(`short read at ${at}`);
     const last = parseFieldHeader(this.head);
     const target = Math.round(Number(last.tUs - first.tUs) / fieldPeriodUs(first.lines)) + 1;
-    return new FieldTimeline(Math.max(0, target - count));
+    const repeats = Math.max(0, target - count);
+    return new FieldTimeline(repeats, Math.min(repeats, Math.max(0, last.seq - first.seq + 1 - count)));
   }
 
   next(dst: Uint8Array): FieldMeta | null {
@@ -123,8 +124,12 @@ export class FieldsReader {
 
 export class FieldTimeline {
   private repeats: number;
+  private held: number;
 
-  constructor(repeats: number) { this.repeats = repeats; }
+  /** repeats: the frames the file's time span has over its fields; held: those of them that stand for
+   *  fields the ring dropped (holes in the sequence), spent only there, so that a field arriving late
+   *  before a hole does not take its repeat. */
+  constructor(repeats: number, held = 0) { this.repeats = repeats; this.held = held; }
 
   first = 0n;
   private last = 0n;
@@ -137,8 +142,10 @@ export class FieldTimeline {
     if (i.fields && (m.tUs < this.last || m.seq <= this.seq)) throw new Error("field timestamps or sequence out of order");
     if (i.fields && m.tUs - this.last > 60_000_000n) throw new Error("field gap exceeds one minute");
     const elapsed = Number(m.tUs - this.first);
-    const fill = Math.min(this.repeats, Math.max(0, Math.round(elapsed / period) - i.frames));
+    const hole = i.fields ? Math.min(this.held, m.seq - this.seq - 1) : 0;
+    const fill = hole + Math.min(this.repeats - this.held, Math.max(0, Math.round(elapsed / period) - i.frames - hole));
     const gap = 1 + fill;
+    this.held -= hole;
     this.repeats -= fill;
     if (i.fields) i.dropped += m.seq - this.seq - 1;
     i.frames += gap;
