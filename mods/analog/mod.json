@@ -1,15 +1,20 @@
 {
   "schema": 3,
-  "sdk": "^1.0.0",
+  "sdk": "^1.1.0",
   "id": "analog",
   "name": "Analog FPV",
   "version": "0.3.0",
   "summary": "Analog 5.8 GHz video, received by the goggles' own radio.",
   "description": "Analog video without a receiver module: the goggles' O4 radio receives it. ANALOG is one more aircraft in the stock Select Aircraft menu; Analog FPV in More > Tinkerglass > Apps searches the band and changes the channel; Home shows whether analog is on and its channel. Recording, the Album and switching back to O4 work as usual. Experimental: Goggles 3 with firmware 01.00.1600 only.",
-  "authors": [{ "name": "MacieGx" }],
+  "authors": [{ "name": "MacieGx", "github": "https://github.com/MacieGx" }, { "name": "Dmitrii Galantsev", "github": "https://github.com/dmitrii-galantsev" }],
   "license": "AGPL-3.0-or-later",
-  "links": { "source": "https://github.com/MacieGx/tinkerglass" },
+  "links": {
+    "source": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/tree/users/dgalants/mod-split/mods/analog",
+    "homepage": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/blob/users/dgalants/mod-split/mods/analog/README.md",
+    "issues": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/issues"
+  },
   "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.display": "^1.1.0", "core.settings": "^1.3.0" },
   "default": false,
   "maturity": "alpha",
   "capabilities": [
@@ -21,7 +26,7 @@
     "keeps the goggles awake while analog is on",
     "adds an Analog FPV entry to the Tinkerglass console's Apps with the channel list, and a row on its Home"
   ],
-  "assets": ["assets/icon.rgba", "assets/tile.rgba"],
+  "assets": ["assets/icon.rgba", "assets/tile.rgba", "assets/NOTICE"],
   "build": {
     "preload": { "src": ["aircraft_switch.c", "entry.c", "playback.c", "record.c", "stock_ui.c"] },
     "bins": {
