@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Bundle, BundleMod } from "../src/bundle.ts";
+import { BUNDLE_SCHEMA, type Bundle, type BundleMod } from "../src/bundle.ts";
 import { authorNames, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, resolveSelection } from "../src/plan.ts";
 import { firmwareInfo } from "../src/contract.ts";
@@ -23,7 +23,7 @@ const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
 
 function bundle(mods: BundleMod[], version = "0.3.0", sdk = "1.0.0"): Bundle {
   return {
-    meta: { schema: 1, name: "tinkerglass", version, sdk, runtime: { files: [] }, mods },
+    meta: { schema: BUNDLE_SCHEMA, name: "tinkerglass", version, sdk, runtime: { files: [] }, mods },
     files: new Map(),
     source: "local",
   };
