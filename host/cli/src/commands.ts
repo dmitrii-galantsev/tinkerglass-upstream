@@ -25,7 +25,7 @@ import { screenshot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
-import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
+import { build, discoverMods, findNdk, localBuildModDirs, ndkMissing, selectBuildMods, trackedBuildModDirs } from "./build.ts";
 import { DEV, MOD, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
@@ -605,7 +605,7 @@ async function config(a: Args, out: Out, mod: string, values: Record<string, str
 
 /** This checkout's manifest of a mod; undefined (everything hidden) when the checkout cannot say. */
 function localManifest(mod: string): Manifest | undefined {
-  try { return discoverMods(ROOT).find((m) => m.manifest.id === mod)?.manifest; }
+  try { return selectBuildMods(ROOT, {}).find((m) => m.manifest.id === mod)?.manifest; }
   catch { return undefined; }   // a broken mod.json elsewhere must not fail a change already made
 }
 
