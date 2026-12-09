@@ -49,7 +49,7 @@ struct take {
     int dir, fd, side, lines, paired, own, avc, sock;
     pid_t encoder;
     unsigned sent;
-    uint64_t press;
+    uint64_t press, first_us;
     char name[64], movie[16];
     off_t size, at, flushed;
     uint64_t wall, mono, growth, synced;
@@ -519,11 +519,10 @@ static void finish(struct take *t, const char *why, int flush) {
     pthread_mutex_lock(&q.lock);
     fprintf(stderr, "fields: %s: %s, %u written, %u dropped, ring peak %u of %d\n", t->name, why, slots ? q.tail - q.base : 0,
             slots ? q.dropped : 0, slots ? q.peak : 0, TG_LIMIT_ANALOG_REC_RING);
-    if (slots && q.tail != q.base) {
-        const fld_field_t *first = (void *)(slots + (q.base % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
+    if (slots && q.tail != q.base && t->first_us) {
         const fld_field_t *last = (void *)(slots + ((q.tail - 1) % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES);
         fprintf(stderr, "fields: %s: from the press, the first field at %.1f ms, the last at %.3f s\n", t->name,
-                (double)(first->t_us - t->mono) / 1000, (double)(last->t_us - t->mono) / 1e6);
+                ((double)t->first_us - (double)t->mono) / 1000, ((double)last->t_us - (double)t->mono) / 1e6);
     }
     q.tail = q.head;
     q.preroll = q.armed && q.slots;
@@ -608,6 +607,7 @@ static void *writer(void *unused) {
             }
         }
         if (active) {
+            if (!t.first_us && end != q.base) t.first_us = ((fld_field_t *)(q.slots + (q.base % TG_LIMIT_ANALOG_REC_RING) * FLD_SLOT_BYTES))->t_us;
             const char *why = drain(&t, q.slots, end);
             if (!why && check) why = check_card(&t);
             if (!why && t.own && end != q.base && !confirmed) {
