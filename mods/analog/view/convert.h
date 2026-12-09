@@ -3,6 +3,7 @@
  * with the goggles' encoder and the fragmented MP4 writer of hwenc.c */
 #ifndef ANALOG_CONVERT_H
 #define ANALOG_CONVERT_H
+#include <stddef.h>
 #include <stdint.h>
 
 /* analog_view convert <folder> <lock file> <control fd> <keep raw 0|1> */
@@ -23,4 +24,6 @@ int hwenc_open(int out, unsigned lines, unsigned kbps);
 int hwenc_picture(const uint8_t *field, uint64_t index);
 int hwenc_end(void);
 unsigned hwenc_pictures(void);
+int hwenc_append(uint64_t at, unsigned fragments, const uint8_t *sps, size_t sps_n, const uint8_t *pps, size_t pps_n);
+int hwenc_mismatch(void);
 #endif

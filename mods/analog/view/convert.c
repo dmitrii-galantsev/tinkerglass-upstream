@@ -227,15 +227,15 @@ static const uint8_t *child(const uint8_t *p, size_t n, const char *type, size_t
     return NULL;
 }
 
-static int has_avcc(const uint8_t *moov, size_t n) {
+static const uint8_t *avcc(const uint8_t *moov, size_t n, size_t *len) {
     static const char *const path[] = { "trak", "mdia", "minf", "stbl", "stsd" };
     const uint8_t *p = moov;
-    size_t len = n;
+    *len = n;
     for (unsigned i = 0; i < 5; i++)
-        if (!(p = child(p, len, path[i], &len))) return 0;
-    if (len < 8 || !(p = child(p + 8, len - 8, "avc1", &len)) || len < 78 || !(p = child(p + 78, len - 78, "avcC", &len)))
-        return 0;
-    return len >= 8 && (p[5] & 31) >= 1 && be32(p + 4) >> 16 >= 1;
+        if (!(p = child(p, *len, path[i], len))) return NULL;
+    if (*len < 8 || !(p = child(p + 8, *len - 8, "avc1", len)) || *len < 78 || !(p = child(p + 78, *len - 78, "avcC", len)))
+        return NULL;
+    return *len >= 8 && (p[5] & 31) >= 1 && be32(p + 4) >> 16 >= 1 ? p : NULL;
 }
 
 typedef struct { uint32_t n, offset, size[TRUN_MAX]; } run_t;
@@ -284,7 +284,28 @@ static const char *samples_tile(int fd, off_t at, const run_t *r, uint8_t **buf,
     return NULL;
 }
 
-typedef struct { int fd, stage; uint8_t *box, *pic; size_t cap; run_t run; uint64_t samples, units; } walk_t;
+typedef struct {
+    int fd, stage;
+    uint8_t *box, *pic;
+    size_t cap;
+    run_t run;
+    uint64_t samples, units;
+    uint8_t sps[128], pps[64];
+    size_t sps_n, pps_n;
+} walk_t;
+
+/* The SPS and PPS an MP4 was made with: a resumed conversion needs an encoder that makes the same */
+static int avcc_params(walk_t *w, const uint8_t *p, size_t len) {
+    const size_t sn = len >= 8 ? (size_t)p[6] << 8 | p[7] : 0;
+    if (!sn || sn > sizeof w->sps || 11 + sn > len || !p[8 + sn]) return -1;
+    const size_t pn = (size_t)p[9 + sn] << 8 | p[10 + sn];
+    if (!pn || pn > sizeof w->pps || 11 + sn + pn > len) return -1;
+    memcpy(w->sps, p + 8, sn);
+    memcpy(w->pps, p + 11 + sn, pn);
+    w->sps_n = sn;
+    w->pps_n = pn;
+    return 0;
+}
 
 /* One top-level box in the order our writer makes them: ftyp, moov, then moof and mdat pairs */
 static const char *walk_box(walk_t *w, off_t at, uint32_t size, const uint8_t *type) {
@@ -300,7 +321,9 @@ static const char *walk_box(walk_t *w, off_t at, uint32_t size, const uint8_t *t
         return samples_tile(w->fd, at + 8, &w->run, &w->pic, &w->cap);
     }
     if (size > BOX_MAX || pread(w->fd, w->box, size - 8, at + 8) != (ssize_t)(size - 8)) return "a short read of the MP4";
-    if (stage == 1) return has_avcc(w->box, size - 8) ? NULL : "no codec configuration";
+    size_t len;
+    const uint8_t *config = stage == 1 ? avcc(w->box, size - 8, &len) : NULL;
+    if (stage == 1) return config && avcc_params(w, config, len) == 0 ? NULL : "no codec configuration";
     uint64_t sum = 0;
     const char *why = fragment_run(w->box, size - 8, size, w->units, &w->run, &sum);
     w->samples += why ? 0 : w->run.n;
@@ -341,6 +364,49 @@ static int enough_space(int dir, off_t size) {
 
 static int dir_sync(int dir) { return fsync(dir); }
 
+/* What a stopped or killed conversion left: its published fragments, up to the first that is not */
+typedef struct { off_t cut; uint64_t samples, units; unsigned fragments; walk_t *w; } resume_t;
+
+static void part_scan(int fd, resume_t *r) {
+    struct stat st;
+    uint8_t h[8];
+    walk_t *w = calloc(1, sizeof *w);
+    *r = (resume_t){ .w = w };
+    if (!w || !(w->box = malloc(BOX_MAX)) || fstat(fd, &st) < 0) return;
+    w->fd = fd;
+    for (off_t at = 0; at < st.st_size;) {
+        const uint32_t size = pread(fd, h, 8, at) == 8 ? be32(h) : 0;
+        if (size < 8 || size > st.st_size - at || walk_box(w, at, size, h + 4)) break;
+        at += size;
+        if (w->stage != 2 || !w->samples) continue;
+        r->cut = at;
+        r->samples = w->samples;
+        r->units = w->units;
+        r->fragments++;
+    }
+}
+
+static void resume_free(resume_t *r) {
+    if (r->w) { free(r->w->box); free(r->w->pic); }
+    free(r->w);
+    r->w = NULL;
+}
+
+/* The timeline over the fields the part holds; the next field must start where its last picture ends */
+static int source_resume(source_t *s, uint64_t from, uint64_t units) {
+    fld_field_t h;
+    uint64_t index = 0;
+    for (uint64_t i = 0; i <= from; i++) {
+        if (pread(s->fd, &h, sizeof h, HEADER + (off_t)i * s->stride) != (ssize_t)sizeof h || h.magic != FLD_FIELD_MAGIC ||
+            h.lines != s->lines)
+            return -1;
+        timeline_t next = s->line;
+        if (timeline_add(&next, &h, &index)) return -1;
+        if (i < from) s->line = next;
+    }
+    return index * (s->lines == 288 ? 1 : 1001) == units ? 0 : -1;
+}
+
 static const char *verify_file(int dir, const char *name, const source_t *s) {
     const int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return "the MP4 cannot be read";
@@ -368,6 +434,38 @@ static const char *publish(int dir, const take_t *t, const char *mp4, const sour
 
 static uint64_t done_bytes, total_bytes;
 
+static const char *encode(source_t *s, const take_t *t, int out, const resume_t *r, uint64_t from, unsigned left) {
+    const off_t cut = r ? r->cut : 0;
+    if (ftruncate(out, cut) < 0 || lseek(out, cut, SEEK_SET) != cut) return "the MP4 cannot be written";
+    if (hwenc_open(out, s->lines, TG_LIMIT_ANALOG_REC_AVC_KBPS) < 0) return "the encoder did not start";
+    if (r && hwenc_append((uint64_t)cut, r->fragments, r->w->sps, r->w->sps_n, r->w->pps, r->w->pps_n) < 0) {
+        hwenc_end();
+        return "the encoder did not start";
+    }
+    uint8_t *buf = malloc(FLD_SLOT_BYTES);
+    posix_fadvise(s->fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+    off_t dropped = HEADER + (off_t)from * s->stride;
+    const char *why = buf ? NULL : "out of memory";
+    for (uint64_t i = from; !why && i < s->count; i++) {
+        control();
+        if (K.stop) break;
+        pace();
+        const off_t at = HEADER + (off_t)i * s->stride;
+        uint64_t index;
+        if (!(why = field_at(s->fd, at, buf, s->lines)) && !(why = timeline_add(&s->line, (fld_field_t *)buf, &index)) &&
+            hwenc_picture(buf, index) < 0)
+            why = "the encoder failed";
+        if (at - dropped >= READ_BEHIND) { posix_fadvise(s->fd, dropped, at - dropped, POSIX_FADV_DONTNEED); dropped = at; }
+        if (micros() - K.said >= 1000000) {
+            K.said = micros();
+            say("p %s %u %llu %llu", t->stem, left, (unsigned long long)(done_bytes + (uint64_t)at), (unsigned long long)total_bytes);
+        }
+    }
+    free(buf);
+    const int ended = hwenc_end() == 0;
+    return !why && !K.stop && !ended ? "the encoder did not finish" : why;
+}
+
 static int convert_take(int dir, const take_t *t, int keep, unsigned left, const char **why) {
     char mp4[48], part[56];
     snprintf(mp4, sizeof mp4, "%.31s.MP4", t->stem);
@@ -385,39 +483,24 @@ static int convert_take(int dir, const take_t *t, int keep, unsigned left, const
         return *why ? CONVERT_FAILED : CONVERT_DONE;
     }
     if (!enough_space(dir, t->size)) { *why = "card full"; close(s.fd); return CONVERT_FAILED; }
-    const int out = openat(dir, part, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    const int out = openat(dir, part, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (out < 0) { *why = "the MP4 cannot be created"; close(s.fd); return CONVERT_FAILED; }
-    if (hwenc_open(out, s.lines, TG_LIMIT_ANALOG_REC_AVC_KBPS) < 0) {
-        *why = "the encoder did not start";
-        close(out);
-        unlinkat(dir, part, 0);
-        close(s.fd);
-        return CONVERT_FAILED;
+    const timeline_t start = s.line;
+    resume_t r;
+    part_scan(out, &r);
+    uint64_t from = r.samples && r.samples < s.count && source_resume(&s, r.samples, r.units) == 0 ? r.samples : 0;
+    if (!from) s.line = start;
+    if (from) fprintf(stderr, "convert: %s: resumed at field %llu\n", t->stem, (unsigned long long)from);
+    *why = encode(&s, t, out, from ? &r : NULL, from, left);
+    if (from && *why && !K.stop && hwenc_mismatch()) {
+        fprintf(stderr, "convert: %s: the encoder's parameters differ, from the start\n", t->stem);
+        s.line = start;
+        *why = encode(&s, t, out, NULL, 0, left);
     }
-    uint8_t *buf = malloc(FLD_SLOT_BYTES);
-    posix_fadvise(s.fd, 0, 0, POSIX_FADV_SEQUENTIAL);
-    off_t dropped = 0;
-    *why = buf ? NULL : "out of memory";
-    for (uint64_t i = 0; !*why && i < s.count; i++) {
-        control();
-        if (K.stop) break;
-        pace();
-        const off_t at = HEADER + (off_t)i * s.stride;
-        uint64_t index;
-        if (!(*why = field_at(s.fd, at, buf, s.lines)) && !(*why = timeline_add(&s.line, (fld_field_t *)buf, &index)) &&
-            hwenc_picture(buf, index) < 0)
-            *why = "the encoder failed";
-        if (at - dropped >= READ_BEHIND) { posix_fadvise(s.fd, dropped, at - dropped, POSIX_FADV_DONTNEED); dropped = at; }
-        if (micros() - K.said >= 1000000) {
-            K.said = micros();
-            say("p %s %u %llu %llu", t->stem, left, (unsigned long long)(done_bytes + (uint64_t)at), (unsigned long long)total_bytes);
-        }
-    }
-    free(buf);
-    const int ended = hwenc_end() == 0;
-    if (!*why && !K.stop && !ended) *why = "the encoder did not finish";
+    resume_free(&r);
     if (!*why && fdatasync(out) < 0) *why = "the MP4 could not be synced";
     close(out);
+    if (*why && !strcmp(*why, "the encoder did not start")) { close(s.fd); return CONVERT_FAILED; }
     if (K.stop && !*why) { close(s.fd); return CONVERT_STOPPED; }
     if (!*why) *why = verify_file(dir, part, &s);
     if (!*why && syscall(SYS_renameat2, dir, part, dir, mp4, RENAME_NOREPLACE) < 0) *why = "the MP4 cannot be named";
