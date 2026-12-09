@@ -56,11 +56,12 @@ by box (one key-first fragment after another, the number of pictures and their t
 before the rename to `.MP4`, then appends `video=` and `converted=` to the sidecar and syncs it. Only then, with
 `keep_raw` off, are the raw fields deleted. A failed check keeps the raw fields and adds a `convert_failed=` line;
 after three the take is left alone. A stopped or killed conversion goes on from the last fragment it published.
-Flash writes on internal storage: the converter's lock file once per start, and Home's status file, which progress
+Flash writes on internal storage: the converter's lock file once per start, `service.log` (the converter cuts it at
+`log_bytes` when the analog service does not run), and Home's status file, which progress
 alone rewrites at most every two seconds (`analog_convert_status_s`); a 30 s take is 10 to 20 rewrites.
 
 **Validated on the host:** standalone naming and timing, the folder outside `DCIM`, the parts of a long take, the
-conversion queue, the MP4's picture times against `tg analog-export`'s timeline (NTSC and PAL, with holes), the
+conversion queue, tries and given-up takes, the hold after abnormal runs and the kill after 15 s of silence, the MP4's picture times against `tg analog-export`'s timeline (NTSC and PAL, with holes), the
 check before deletion (truncated file, unpublished fragment, wrong sample size, count or duration), the order of
 sidecar sync and deletion, a stop within 300 ms, a kill and the resume after it, a full card, the stop at a press
 before DJI's DVR starts, and Home's rewrite floor. **Not validated on hardware:** everything about the conversion
