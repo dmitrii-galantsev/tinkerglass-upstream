@@ -32,7 +32,7 @@ async function fixture() {
     schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } },
   });
   const meta: BundleMeta = {
-    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
+    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: device.sdk,
     runtime: {
       files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
         await entry("boot.rc", "boot rc", "file")],

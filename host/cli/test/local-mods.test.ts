@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer, resolveConfig } from "vite";
+import { device } from "../../core/src/contract.ts";
 import { writeBundle } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { selectBuildMods } from "../src/build.ts";
@@ -269,7 +270,7 @@ test("static site builds reject bundles containing local mods", () => {
     });
     const zip = join(tmp, "bundle.zip");
     writeFileSync(zip, writeBundle({
-      schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
+      schema: 1, name: "tinkerglass", version: "0.1.0", sdk: device.sdk,
       runtime: { files: [] }, mods: [{ manifest, files: [] }],
     }, new Map()));
     const result = spawnSync(process.execPath, [

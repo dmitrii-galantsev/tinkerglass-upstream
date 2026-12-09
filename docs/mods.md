@@ -72,6 +72,23 @@ A standalone release archive records the SDK it was built with; the reader accep
 loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
 from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
 
+What a version adds, so a mod can require it:
+
+| Version | Adds |
+|---|---|
+| SDK 1.1.0 | the `usbvideo` library (`use`), `build.images` (code for the radio's processor), `menu` `in_settings`, `config` `secret`, the UI toolkit's dimmed rows (`dim`) |
+| core.settings 1.3.0 | the `in_settings` row on a mod's Settings page, `secret` fields |
+| core.menu 1.1.0 | `TG_LAUNCHED_BY` (`menu` or `request`) in an app's environment; the console's Apps rows count as a press on the goggles |
+| core.display 1.1.0 | a UI-hide lease at full opacity keeps the stock blending, so an app's picture under the UI's empty areas shows |
+| core.link 1.1.1 | a launch looks past an app's own worker processes (children running the same program) for the app it started |
+
+A launch through core.link (`Launch` with a ready timeout) waits until the app writes its pid to
+`run/<id>/ready` (contract `files.app_ready`) once it serves its clients; an app that is started by
+the PC and opens an interface of its own (Screen Cast) writes it. Launch requests
+([device/sdk/tg_request.h](../device/sdk/tg_request.h), one file per request under `run/menu/launch-`)
+start a mod's app as a tap does; [architecture.md](architecture.md#starting-apps-launch-requests)
+describes the protocol.
+
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
 `release.json` against [`release.schema.json`](../contract/release.schema.json), including its

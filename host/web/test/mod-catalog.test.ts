@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { device } from "../../core/src/contract.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { modSource } from "../../core/src/mod/source.ts";
 import type { Bundle } from "../../core/src/bundle.ts";
@@ -116,7 +117,7 @@ test("mod details resolve the exact source, checkout, or installed version", asy
   const incompatible: KnownMod = { ...mod, tag: "v3.0.0", version: "3.0.0",
     manifest: manifest("alpha", "3.0.0", { platforms: { zv902: "^2.0.0" } }) };
   const bundle: Bundle = { source: "local", files: new Map(), meta: {
-    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0", runtime: { files: [] }, mods: [{ manifest: local, files: [] }],
+    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: device.sdk, runtime: { files: [] }, mods: [{ manifest: local, files: [] }],
   } };
   let snapshot: InstalledMods | null = { dir: "test", version: "1.0.0", mods: [
     { id: "alpha", version: "1.0.0", release: null },
