@@ -233,7 +233,7 @@ EXPORT int DuQuickBarRecordCaptureItem_configFrameNumber(void *self)
 EXPORT void DuQuickBarRecordCaptureItem_OnSetActive(void *self, unsigned char active)
 {
     REAL(void, "DuQuickBarRecordCaptureItem_OnSetActive", void *, unsigned char);
-    if (real) real(self, stock_ui_analog() ? (unsigned char)record_runs() : active);
+    if (real) real(self, stock_ui_analog() ? (unsigned char)record_requested() : active);
 }
 
 EXPORT void DuQuickBarRecordCaptureItem_onTap(void *self, void *sender)
@@ -258,6 +258,8 @@ static struct {
     void *(*new_obj)(const void *, long);
     void *res_bmp;
     void (*rec_flicker)(void *, void *, unsigned char);
+    void *rec_time, *text;
+    void (*set_text)(void *, void *);
     void *(*load_str)(const void *), *rec_literals;
     void *idle, *idle_class;
     void (*become_busy)(void *), (*leave_busy)(void *);
@@ -284,6 +286,37 @@ static void show_rec(void *indicators, int rec)
 }
 
 static void *vmt_of(void *o) { return o ? *(void **)o : NULL; }
+static void *child(void *group, void *vmt, int nth);
+
+/* Where the time group can be: in the indicators or in a REC sign group there (only groups are searched) */
+static void *time_group(void *indicators)
+{
+    void *found = child(indicators, U.rec_time, 0);
+    for (int i = 0; !found && i < 4; i++) {
+        void *sign = child(indicators, U.rec_literals, i);
+        if (!sign) break;
+        found = child(sign, U.rec_time, 0);
+    }
+    return found;
+}
+
+/* DJI's REC sign takes its time from DJI's recorder, which our own takes leave idle: while one runs, its time
+ * goes into the sign's one text, after whatever DJI put there. */
+static void own_time(void *indicators)
+{
+    static int said;
+    const int seconds = record_own_seconds();
+    if (seconds < 0 || !U.set_text || !g_new_str) return;
+    void *group = time_group(indicators), *text = child(group, U.text, 0);
+    if (!text || child(group, U.text, 1)) {
+        if (!said++) TG_LOG(H, TG_WARN, "REC sign: no single time text to show our own take's time");
+        return;
+    }
+    char clock[16];
+    record_clock(clock, sizeof clock, seconds);
+    void *s = g_new_str(clock);
+    if (s) U.set_text(text, s);
+}
 
 static void *child(void *group, void *vmt, int nth)     /* the nth of a class; -1: the last of several */
 {
@@ -389,6 +422,7 @@ static void apply(void *arg)
             bgsupp_tick(&g_views[i].s, i <= NHIDE ? on : rec, v, U.get_opacity, U.set_opacity);
         }
         show_rec(indicators, rec);
+        if (rec) own_time(indicators);
         const int said = strcmp(g_message, g_message_next) != 0;
         if (said) memcpy(g_message, g_message_next, sizeof g_message);
         const int line = on != was || g_connecting != g_connecting_next;
@@ -513,6 +547,9 @@ void stock_ui_start(const tg_host *host)
     *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
     U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
     if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
+    U.rec_time = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroupWithTime");
+    U.text = dlsym(RTLD_DEFAULT, "__vmt_ViewsText");
+    if (U.rec_time && U.text) *(void **)&U.set_text = dlsym(RTLD_DEFAULT, "ViewsText_OnSetString");
     for (int i = 0; i < NHIDE; i++) g_hide[i] = dlsym(RTLD_DEFAULT, HIDE[i]);
     const tg_display_api *d = host->service_get(TG_SERVICE_DISPLAY, 2);
     if (!ok || !d) { TG_LOG(H, TG_WARN, "the stock UI keeps its O4 parts: missing %s", d ? "symbols" : "core.display"); return; }
