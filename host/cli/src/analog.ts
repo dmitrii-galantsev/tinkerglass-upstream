@@ -14,13 +14,17 @@ function publish(src: string, dst: string) {
   }
 }
 
-function radioTags(path: string) {
+function radioTags(path: string, fields: string, startUs: bigint) {
   if (!existsSync(path)) return {};
   const fd = openSync(path, "r");
   try {
     const b = Buffer.alloc(8193);
     const n = readSync(fd, b);
-    return n === b.length ? {} : parseSidecar(b.toString("utf8", 0, n));
+    if (n === b.length) return {};
+    const tags = parseSidecar(b.toString("utf8", 0, n));
+    if (tags.tg !== "1" || tags.link !== "analog" || tags.fields !== fields) return {};
+    if (tags.start !== undefined && Date.parse(tags.start) !== Number(startUs / 1_000_000n) * 1000) return {};
+    return tags;
   } finally { closeSync(fd); }
 }
 
@@ -72,7 +76,7 @@ export async function analogExport(o: ExportOpts): Promise<ExportResult> {
     const sidecar = `${out.slice(0, -4)}.TG.TXT`;
     for (const dest of [out, sidecar]) if (existsSync(dest)) throw new Error(`${dest} already exists; choose a new output name`);
     const source = join(dirname(o.file), `${stem}.TXT`);
-    const tags = radioTags(source);
+    const tags = radioTags(source, basename(o.file), reader.header.startWallUs);
     const tmp = mkdtempSync(join(dirname(out), ".tg-export-"));
     try {
       const video = join(tmp, "video.mp4");

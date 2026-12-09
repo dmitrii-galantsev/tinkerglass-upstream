@@ -75,7 +75,7 @@ check("the video is constant rate at the field rate, and the sidecar marks it an
   const file = join(dir, "DJI_1757.TG.FLD");
   const built = writeFields(file, { count: 24, gaps: { 5: 3 }, startMonoUs: 1000000 });
   // the mod's own sidecar beside the clip: its radio keys go into the exported one
-  writeFileSync(join(dir, "DJI_1757.TG.TXT"), "tg=1\nlink=analog\nchannel=R2\nfreq_mhz=5695\n");
+  writeFileSync(join(dir, "DJI_1757.TG.TXT"), "tg=1\nlink=analog\nfields=DJI_1757.TG.FLD\nchannel=R2\nfreq_mhz=5695\n");
 
   const r = await analogExport({ file, log: () => {} });
   assert.equal(r.info.fields, 24);
@@ -115,6 +115,18 @@ check("a copy cut in the middle of a field still makes its video", async () => {
   assert.equal(probeVideo(r.out!).frames, 11);
   assert.ok(lines.some((l) => l.includes("cut")), lines.join("\n"));
   assert.ok(built.fields === 12);
+});
+
+check("a marker from another take cannot supply the radio tags", async () => {
+  const dir = freshDir(), file = join(dir, "DJI_1757.TG.FLD");
+  writeFields(file, { count: 2 });
+  for (const [i, stamp] of ["fields=TG_other.FLD", "fields=DJI_1757.TG.FLD\nstart=2019-01-01T12:00:00Z"].entries()) {
+    writeFileSync(join(dir, "DJI_1757.TG.TXT"), `tg=1\nlink=analog\n${stamp}\nchannel=R2\nfreq_mhz=5695\n`);
+    const r = await analogExport({ file, out: join(dir, `out${i}.mp4`), log: () => {} });
+    const marker = parseSidecar(readFileSync(r.sidecar!, "utf8"));
+    assert.equal(marker.channel, undefined);
+    assert.equal(marker.freq_mhz, undefined);
+  }
 });
 
 check("PAL fields make a 50 fps video", async () => {
