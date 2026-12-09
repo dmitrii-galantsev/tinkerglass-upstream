@@ -240,7 +240,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts) |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
