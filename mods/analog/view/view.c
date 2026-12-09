@@ -594,9 +594,9 @@ static void status(int mhz) {
     if (none >= 2) video = 0;
     else if (ok * 4 > n) video = 1;     /* the noise alone goes up and down while the gain finds its place */
     int seconds = fieldrec_seconds();
-    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nrecording_s=%d\n",
+    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nrecording_s=%d\n%s",
              ok * 2 > n, video, pct, n ? 100 * ok / n : 0, (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - g_gain - 30, g_name, mhz,
-             D.out_h == 288 ? "PAL" : "NTSC", seconds);
+             D.out_h == 288 ? "PAL" : "NTSC", seconds, seconds >= 0 && fieldrec_fallback() ? "recording_fallback=raw\n" : "");
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
     const int now = (ok * 2 > n) | video << 1 | (D.out_h == 288) << 2 | (seconds >= 0) << 3;

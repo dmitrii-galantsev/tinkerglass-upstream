@@ -44,7 +44,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
-| `recording` | DJI 30 fps | What the next press of Record starts. `H.264 full rate` writes an MP4 with a picture per field, `Raw full rate` saves the fields for export. None of them starts DJI's DVR. |
+| `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` writes an MP4 with a picture per field (raw fields when the encoder cannot start), `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
@@ -54,8 +54,9 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 ### Full-rate recording
 
 With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.
-Use the usual Record button or the shortcut bar. In `DJI 30 fps` mode, the default, **Full-rate recording** also
-saves the fields before they reach the panel. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
+Use the usual Record button or the shortcut bar. By default (`H.264 full rate`) it records our picture at the field
+rate as an MP4, without DJI's clip. In `DJI 30 fps` mode, **Full-rate recording** also saves the fields before they
+reach the panel, beside DJI's clip. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
 Budget about **830 MB/minute** on the SD card for the fields alone.
 
 In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
@@ -72,7 +73,8 @@ the largest `TGA_nnnn.*` on the card. `H.264 full rate` writes `TGA_nnnn.MP4` an
 AVC encoder gets a 640×480 NTSC or 640×576 PAL picture per field (lines interpolated, as `tg analog-export` scales
 both fields alike), with no goggles UI. Playback is
 4:3; a missing field lengthens the preceding picture. A setting change does not switch recorders in the middle of a
-take. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
+take. When the encoder cannot start, the take records raw fields instead (`TGA_nnnn.TG.FLD`): DJI's message box and
+Home say so. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
 an MP4 of ours.
 
 The encoder is opened before the first field is taken, so a take starts up to a few seconds after the press; the
