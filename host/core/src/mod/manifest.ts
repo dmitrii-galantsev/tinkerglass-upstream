@@ -2,6 +2,7 @@
 // the install planner and the web app. See docs/mods.md.
 
 import { satisfies, valid, validRange } from "semver";
+import { device } from "../contract.ts";
 import { validateModSchema } from "../schema.ts";
 
 export interface MenuEntry {
@@ -11,6 +12,8 @@ export interface MenuEntry {
   run: string;            // name of one of build.bins
   args?: string[];
   priority?: number;
+  kind?: "app" | "toggle" | "action" | "hidden";
+  state?: string;
 }
 
 export interface ConfigField {
@@ -49,6 +52,20 @@ export interface BuildProto {
   generated: string[];
 }
 
+/** What the mod shows on the goggles' Home, rail and status pills (docs/mods.md, Home). Readings
+ *  come from the status file the mod writes in its run dir; without a live one, `idle` shows. */
+export interface HomeDecl {
+  order?: number;         // place on Home, lower first (cards, rows, pills, footer)
+  glyph?: string;         // one of contract home.glyphs
+  status?: string;        // file name in run/<id>/, default contract home.status
+  idle?: string;          // the reading without a live status
+  hint?: string;          // the line under it
+  card?: boolean;         // a card at the top of Home
+  footer?: string;        // a line in the rail's LIVE footer, with this label
+  pills?: string[];       // pills by DJI's readouts, each a glyph while it is idle
+  logs?: { label: string; file: string }[];  // log files in run/<id>/ for the Logs screen
+}
+
 /** SDK libraries a program can use (device/lib/<name>). */
 export const SDK_LIBS = ["ui", "nanopb"] as const;
 
@@ -82,6 +99,7 @@ interface ManifestFields {
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
   data?: Record<string, DataSlot>;
+  home?: HomeDecl;
   web?: { panel?: string };
 }
 
@@ -141,10 +159,13 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         outputs.add(output);
       }
   }
-  for (const e of x.menu ?? [])
+  for (const e of x.menu ?? []) {
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
+    if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
+  }
   for (const [k, f] of Object.entries(x.config ?? {})) {
-    const text = /^[^\t\r\n|]{1,60}$/;
+    // labels and values travel in the device's tab-separated settings file, which C reads as a string
+    const text = /^[^\t\r\n|\0]{1,60}$/;
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.type === "enum") {
       for (const option of f.options!)
@@ -155,10 +176,26 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
       const min = f.min ?? 0, max = f.max ?? 100;
       if (min >= max) fail(`config ${k}: bad int range`);
       if (Number(f.default) < min || Number(f.default) > max) fail(`config ${k}: default out of range`);
-      if (f.unit !== undefined && !/^[^\t\r\n|]{1,8}$/.test(f.unit)) fail(`config ${k}: bad unit`);
+      if (f.unit !== undefined && !/^[^\t\r\n|\0]{1,8}$/.test(f.unit)) fail(`config ${k}: bad unit`);
     }
   }
+  if (x.home !== undefined) validateHome(x.home, fail);
   return x;
+}
+
+/** Glyph names a mod's home may use; device/lib/ui and core.display draw them. */
+export const HOME_GLYPHS: readonly string[] = device.home.glyphs;
+
+function validateHome(h: HomeDecl, fail: (msg: string) => never) {
+  const glyph = (g: string, what: string) => {
+    if (!HOME_GLYPHS.includes(g)) fail(`home: ${what} ${JSON.stringify(g)} is not one of ${HOME_GLYPHS.join(", ")}`);
+  };
+  if (h.glyph !== undefined) glyph(h.glyph, "glyph");
+  if (h.pills !== undefined) {
+    if (h.pills.length > device.home.pills) fail(`home: 1 to ${device.home.pills} pills`);
+    for (const g of h.pills) glyph(g, "pill");
+  }
+  if (h.logs !== undefined && h.logs.length > device.home.logs) fail(`home: at most ${device.home.logs} logs`);
 }
 
 /** Core modules (first-party, always installed) are the ones with the core. prefix.

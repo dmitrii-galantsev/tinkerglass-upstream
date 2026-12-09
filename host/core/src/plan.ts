@@ -91,7 +91,6 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
-/** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();
   const rows: { prio: number; line: string }[] = [];
@@ -103,19 +102,29 @@ export function menuText(mods: BundleMod[]): string {
         line: [
           `${m.manifest.id}.${i}`, String(e.priority ?? 500), clean(e.label), clean(e.subtitle ?? ""),
           e.icon ? `${root}/${e.icon}` : "", `${root}/bin/${e.run}`, (e.args ?? []).join(" "),
+          ...(e.kind ? [e.kind, e.state ?? ""] : []),
         ].join("\t"),
       });
     });
   }
+  // core.menu holds this many entries, core ones included, and drops the rest (the console's own
+  // among them, or one of Apps' rows); the menu service's C entries take what is left
+  if (rows.length > device.limits.menu_entries)
+    throw new Error(`${rows.length} menu entries in this selection; the goggles' menu holds ${device.limits.menu_entries}`);
   rows.sort((a, b) => a.prio - b.prio);
   return rows.map((r) => r.line + "\n").join("");
 }
 
 /**
- * The settings the goggles' settings app shows, from each mod's config schema
- * (the device parses no JSON). Tab-separated:
+ * What the goggles' settings app and core.display's pills show, from each mod's config schema
+ * and its `home` (the device parses no JSON). Tab-separated:
  *   tinkerglass-settings 1
  *   mod   <id> <name>
+ *   home  <id> <order> <glyph> <status file> <label> <idle> <hint>   (docs/mods.md, Home)
+ *   card  <id>
+ *   footer <id> <label>
+ *   pills <id> <glyph|glyph…>
+ *   log   <id> <label> <file in run/<id>/>
  *   bool  <id> <key> <default 1|0> <label>
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
@@ -126,12 +135,22 @@ export function menuText(mods: BundleMod[]): string {
  */
 export function settingsText(mods: BundleMod[]): string {
   const lines = ["tinkerglass-settings\t1"];
+  const clean = (v: unknown) => String(v).replace(/[\t\r\n]/g, " ");
   for (const m of mods) {
     const fields = Object.entries(m.manifest.config ?? {});
-    const clean = (v: unknown) => String(v).replace(/[\t\r\n]/g, " ");
-    if (!fields.length) continue;
+    const h = m.manifest.home;
+    if (!fields.length && !h) continue;
     const id = m.manifest.id;
-    lines.push(["mod", id, m.manifest.name.replace(/[\t\r\n]/g, " ")].join("\t"));
+    lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
+    if (h) {
+      const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
+      lines.push(["home", id, String(h.order ?? device.home.order), h.glyph ?? "", h.status ?? device.home.status,
+        clean(entry?.label ?? m.manifest.name), h.idle ?? "", h.hint ?? ""].join("\t"));
+      if (h.card) lines.push(["card", id].join("\t"));
+      if (h.footer) lines.push(["footer", id, h.footer].join("\t"));
+      if (h.pills) lines.push(["pills", id, h.pills.join("|")].join("\t"));
+      for (const l of h.logs ?? []) lines.push(["log", id, l.label, l.file].join("\t"));
+    }
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));

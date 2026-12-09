@@ -67,6 +67,7 @@
 #include "tg.h"
 #include "keyfilter.h"
 #include "bgsupp.h"
+#include "badge.h"
 
 TG_MOD("core.display");
 
@@ -340,6 +341,7 @@ static struct {
     void (*add)(void *group, void *view, int order);
     void (*remove)(void *group, void *view);
     void (*invalidate)(void *group, XRect r);
+    void (*set_enabled)(void *view, int on);
 } E;
 static int g_ew_ok = -1;
 /* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
@@ -351,6 +353,8 @@ static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: n
 /* UI thread only */
 static void *g_pop_view, *g_pop_raw, *g_pop_group, *g_pop_parent;
 static popmap *g_pop_pm;                     /* the popup the view shows */
+static void *g_pop_spare;                    /* a bitmap a failed popup left, for the next of its size */
+static XPoint g_pop_spare_sz;
 
 typedef int (*needs_update_fn)(void *root);
 __attribute__((visibility("default"))) int CoreRoot__DoesNeedUpdate(void *root) {
@@ -369,6 +373,7 @@ static int ew_load(void) {
               S(set_bitmap, "ViewsImage_OnSetBitmap") && S(add, "CoreGroup__Add") &&
               S(remove, "CoreGroup__Remove") && S(invalidate, "CoreGroup__InvalidateArea") &&
               S(vmt_group, "__vmt_CoreGroup");
+    E.set_enabled = (void (*)(void *, int))dlsym(RTLD_DEFAULT, "CoreGroup_OnSetEnabled");
 #undef S
     if (!g_ew_ok) TG_LOG(H, TG_WARN, "popup: UI symbols missing; popups unavailable");
     return g_ew_ok;
@@ -406,7 +411,7 @@ static int popup_copy(void *raw, const tg_popup_hdr *hd, tg_popup_rect a) {
     unsigned char *px = *(unsigned char **)lk;
     int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
     size_t row = (size_t)(a.x1 - a.x0) * 4;
-    int ok = px && pitch_x == 4 && (size_t)pitch_y >= row;
+    int ok = px && pitch_x == 4 && pitch_y >= (int)row;
     const uint32_t *src = tg_popup_pixels((tg_popup_hdr *)hd);
     for (int y = a.y0; ok && y < a.y1; y++)
         memcpy(px + (size_t)(y - a.y0) * pitch_y, src + (size_t)y * hd->w + a.x0, row);
@@ -426,14 +431,20 @@ static void popup_apply(void *arg) {
     tg_popup_rect a = { 0, 0, hd->w, hd->h };
     if (!g_pop_view) {
         XPoint sz = { hd->w, hd->h }, dl = { 0, 0 };
-        void *raw = E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
+        void *raw = g_pop_spare && g_pop_spare_sz.x == sz.x && g_pop_spare_sz.y == sz.y ? g_pop_spare
+                                                                                         : E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
+        if (raw == g_pop_spare) g_pop_spare = NULL;
         unsigned char *res = raw ? E.new_obj(E.vmt_res_bmp, 0) : NULL;
         void *view = res ? E.new_obj(E.vmt_image, 0) : NULL;
         void *group = view ? E.new_obj(E.vmt_group, 0) : NULL;
         /* a failure is not retried for this frame (no log line every 20 ms); no ack, so the app
          * goes full screen */
-        if (!group) { TG_LOG(H, TG_WARN, "popup: no bitmap, view or group"); goto failed; }
-        if (popup_copy(raw, hd, a) < 0) { TG_LOG(H, TG_WARN, "popup: bitmap not writable"); goto failed; }
+        const char *why = !group ? "no bitmap, view or group" : popup_copy(raw, hd, a) < 0 ? "bitmap not writable" : NULL;
+        if (why) {
+            TG_LOG(H, TG_WARN, "popup: %s", why);
+            if (raw) { g_pop_spare = raw; g_pop_spare_sz = sz; }   /* no call to free one: the next reuses it */
+            goto failed;
+        }
         /* a ResourcesBitmap around the raw bitmap, as core.menu does for its icons */
         unsigned char *rb = raw;
         *(void **)(res + 40) = raw;
@@ -478,7 +489,7 @@ static popmap *popup_map(void) {
     if (m == MAP_FAILED) { close(fd); return NULL; }
     tg_popup_hdr h = *m;             /* magic and placement never change after the app opened it */
     if (h.magic != TG_POPUP_MAGIC || h.w <= 0 || h.h <= 0 || h.x < 0 || h.y < 0 ||
-        h.x + h.w > TG_SCREEN_W || h.y + h.h > TG_SCREEN_H ||
+        h.x > TG_SCREEN_W - h.w || h.y > TG_SCREEN_H - h.h ||
         sizeof h + (size_t)h.w * h.h * 4 > (size_t)st.st_size) {
         munmap(m, (size_t)st.st_size);
         close(fd);
@@ -513,6 +524,138 @@ static void popup_poll(void) {
         __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE)) return;
     __atomic_store_n(&g_pop_pending, 1, __ATOMIC_RELAXED);
     if (api_ui_post(popup_apply, g_pm) < 0) __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELAXED);
+}
+
+typedef struct {
+    char path[300];
+    badge_decl decl;
+    struct stat file;
+    tg_status status;
+} badge_source;
+
+static badge_source g_bsrc[BADGE_SOURCES_MAX];
+static int g_nbsrc;
+static badge_show g_badge_mode;
+/* Ownership passes to the UI until it releases pending; drawn is what actually reached the screen. */
+static badge_state g_badge_drawn;
+static struct { badge_state state; uint32_t px[TG_STATUS_BADGE_W * TG_STATUS_BADGE_H]; } g_badge_job;
+static int g_badge_pending;
+static void *g_badge_group, *g_badge_parent, *g_badge_raw;
+static void *g_badge_spare;   /* a bitmap a failed construction left: the retry reuses it, not a new one */
+
+static void badge_load(void) {
+    static char text[65536];
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
+    if (tg_status_read(p, text, sizeof text) < 0) return;
+    badge_decl decl[BADGE_SOURCES_MAX];
+    g_nbsrc = badge_declarations(text, decl);
+    for (int i = 0; i < g_nbsrc; i++) {
+        const char *id = decl[i].id;
+        g_bsrc[i].decl = decl[i];
+        snprintf(g_bsrc[i].path, sizeof g_bsrc[i].path, "%s/%s/%s", TG_PATH_RUN,
+                 strncmp(id, "core.", 5) ? id : id + 5, decl[i].file);
+    }
+    TG_LOG(H, TG_INFO, "status badge: pills from %d mod%s", g_nbsrc, g_nbsrc == 1 ? "" : "s");
+}
+
+__attribute__((visibility("default"))) void tg_mod_changed(int what) {
+    if (!(what & TG_CHANGED_CONFIG) || !g_nbsrc) return;
+    char value[16];
+    badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
+    __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
+}
+
+static const tg_status *badge_status(badge_source *s) {
+    if (tg_status_load(s->path, &s->file, &s->status) < 0 || !tg_status_writer_alive(&s->status)) return NULL;
+    return &s->status;
+}
+
+static int badge_blocked(void) {
+    return __atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) || __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED) ||
+           __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
+}
+
+static int badge_copy(void *raw) {
+    XRect area = { 0, 0, TG_STATUS_BADGE_W, TG_STATUS_BADGE_H };
+    unsigned char *lk = E.lock_bmp(raw, 0, area, 0, 1);
+    if (!lk) return -1;
+    unsigned char *px = *(unsigned char **)lk;
+    int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
+    int ok = px && pitch_x == 4 && pitch_y >= TG_STATUS_BADGE_W * 4;
+    for (int y = 0; ok && y < TG_STATUS_BADGE_H; y++)
+        memcpy(px + (size_t)y * pitch_y, g_badge_job.px + (size_t)y * TG_STATUS_BADGE_W, TG_STATUS_BADGE_W * 4);
+    E.unlock_bmp(lk);
+    return ok ? 0 : -1;
+}
+
+static void *badge_card(void *root) {
+    XPoint sz = { TG_STATUS_BADGE_W, TG_STATUS_BADGE_H }, dl = { 0, 0 };
+    XRect area = { 0, 0, TG_STATUS_BADGE_W, TG_STATUS_BADGE_H };
+    void *raw = g_badge_spare ? g_badge_spare : E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
+    g_badge_spare = NULL;
+    unsigned char *res = raw ? E.new_obj(E.vmt_res_bmp, 0) : NULL;
+    void *view = res ? E.new_obj(E.vmt_image, 0) : NULL;
+    void *group = view ? E.new_obj(E.vmt_group, 0) : NULL;
+    if (!group || badge_copy(raw) < 0) { g_badge_spare = raw; return NULL; }
+    unsigned char *rb = raw;
+    *(void **)(res + 40) = raw;
+    *(int *)(res + 48) = *(int *)(rb + 12);
+    *(int *)(res + 52) = *(int *)(rb + 20);
+    memcpy(res + 56, rb + 4, 8);
+    res[65] = 1;
+    XRect r = { TG_STATUS_BADGE_X, TG_STATUS_BADGE_Y, TG_STATUS_BADGE_X + TG_STATUS_BADGE_W,
+                TG_STATUS_BADGE_Y + TG_STATUS_BADGE_H };
+    E.set_bounds(group, r);
+    E.set_bounds(view, area);
+    E.set_bitmap(view, res);
+    E.add(group, view, 0);
+    E.set_enabled(group, 0);
+    E.add(root, group, 0);
+    g_badge_raw = raw;
+    return group;
+}
+
+static void badge_apply(void *arg) {
+    (void)arg;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    int show = g_badge_job.state.n && !badge_blocked() && __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED) != BADGE_SHOW_OFF;
+    if (g_badge_group && (!show || g_badge_parent != root)) {
+        E.remove(g_badge_parent, g_badge_group);
+        g_badge_group = g_badge_raw = g_badge_parent = NULL;
+        g_badge_drawn.n = 0;
+    }
+    int ok = !show;
+    if (show && g_badge_group) {
+        ok = badge_copy(g_badge_raw) == 0;
+        if (ok) E.invalidate(g_badge_group, (XRect){0, 0, TG_STATUS_BADGE_W, TG_STATUS_BADGE_H});
+    } else if (show && root && ew_load() > 0 && E.set_enabled) {
+        g_badge_group = badge_card(root);
+        ok = g_badge_group != NULL;
+        if (ok) g_badge_parent = root;
+    }
+    if (show && ok) g_badge_drawn = g_badge_job.state;
+    __atomic_store_n(&g_badge_pending, 0, __ATOMIC_RELEASE);
+}
+
+static void badge_sync(int sample) {
+    if (!g_nbsrc || __atomic_load_n(&g_badge_pending, __ATOMIC_ACQUIRE)) return;
+    badge_show mode = __atomic_load_n(&g_badge_mode, __ATOMIC_RELAXED);
+    int hidden = mode == BADGE_SHOW_OFF || badge_blocked();
+    if (hidden ? !g_badge_drawn.n : !sample) return;
+    badge_state next = {0};
+    if (!hidden) {
+        if (!__atomic_load_n(&g_root, __ATOMIC_RELAXED)) return;
+        badge_state s = {0};
+        for (int i = 0; i < g_nbsrc; i++)
+            badge_add(&s, g_bsrc[i].decl.glyph, g_bsrc[i].decl.n, badge_status(&g_bsrc[i]), mode);
+        next = badge_visible(&s, mode, TG_STATUS_BADGE_W, 0);
+    }
+    if (badge_same(&next, &g_badge_drawn) && (!next.n || g_badge_parent == __atomic_load_n(&g_root, __ATOMIC_RELAXED))) return;
+    g_badge_job.state = next;
+    if (next.n) badge_render(g_badge_job.px, TG_STATUS_BADGE_W, TG_STATUS_BADGE_H, BADGE_SHOW_ALL, &next);
+    __atomic_store_n(&g_badge_pending, 1, __ATOMIC_RELEASE);
+    if (api_ui_post(badge_apply, NULL) < 0) __atomic_store_n(&g_badge_pending, 0, __ATOMIC_RELEASE);
 }
 
 /* ---- the UI's state: busy, and its background (UI thread) ------------------
@@ -783,11 +926,15 @@ static void *worker(void *arg) {
     struct timespec ts = { 0, 20 * 1000 * 1000 };
     blending_set_fn bset = NULL;
     int busy_published = 0;
+    unsigned badge_ticks = 0;
     unlink(g_hidden);
     unlink(g_busy_path);
     for (;;) {
         nanosleep(&ts, NULL);
         popup_poll();
+        int sample = ++badge_ticks * 20 >= TG_STATUS_BADGE_POLL_MS;
+        if (sample) badge_ticks = 0;
+        badge_sync(sample);
         /* while an app hides the GUI it answers screenshots itself (tg_ui) */
         if (!(g_hidden_now && !g_alpha_now) && access(g_req, F_OK) == 0) { int sc = read_scale(); unlink(g_req); screencap(sc); }
 
@@ -892,6 +1039,8 @@ int tg_mod_init(const tg_host *host) {
     snprintf(g_cap, sizeof g_cap, "%s/%s", run, strchr(TG_FILE_SCREENCAP, '/') + 1);
     snprintf(g_pop, sizeof g_pop, "%s/%s", run, strchr(TG_FILE_POPUP, '/') + 1);
     snprintf(g_pop_lock, sizeof g_pop_lock, "%s/%s", run, strchr(TG_FILE_POPUP_LOCK, '/') + 1);
+    badge_load();
+    tg_mod_changed(TG_CHANGED_CONFIG);
 
     push_frame_fn real = (push_frame_fn)dlsym(RTLD_NEXT, "duss_hal_display_push_frame");
     if (!real) {

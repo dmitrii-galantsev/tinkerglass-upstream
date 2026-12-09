@@ -122,7 +122,8 @@ Options considered for each piece of shared infrastructure:
 Result:
 
 - **`core.menu`** (`device/core/menu`). Entries come from mod manifests (`menu` blocks): the
-  host writes them to the version's `menu` file, `core.menu` reads it at start. App mods
+  host writes them to the version's `menu` file, `core.menu` reads it at start; only core
+  entries go into DJI's More menu, the mods' are in the Tinkerglass console. App mods
   therefore need no `.so` at all. A tap starts the mod's binary with `posix_spawn` and `setsid`,
   no shell string. Mods that need dynamic entries call the `menu` service. `Postreload` is
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
@@ -141,6 +142,15 @@ Result:
   background layer's opacity, set to 0 and back: never its visibility, which the UI reads back as
   state; hiding the layer moved the UI's key focus to it and could leave the UI blank), and
   screenshots on request (`run/display/screencap.req`).
+  It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
+  their icons (`contract/device.json` `status_badge`), with the pills the mods declare
+  (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
+  of the mod's status file while its writer lives, else the declared glyph in grey. A grey pill is
+  a muted outline, a coloured one a solid fill with dark ink. core.display's own `status_icons`
+  setting picks all of them (default), only the coloured ones, or none. The worker reads the
+  status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
+  a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
+  above it. It is hidden while an app holds the GUI lease or the UI is busy.
 
 ### Failure handling: fall back to stock, name the suspect
 
@@ -168,7 +178,9 @@ such boots remove the trigger and pause boot start until it is re-armed.
 
 Hosts (`tg` and the app, `host/core/src/session.ts`) *show* the mods as running earlier: as soon
 as a loader report belongs to the UI `tgd` started, says every module loaded and the UI drew
-frames. The loader reports every second until that is so, then at the contract's 10/20/30 s. That is display only: finalize, arming and the rollback decision wait for
+frames. The loader looks every second and writes a report as soon as that is so (also past the
+schedule, for a UI that draws late), besides the contract's 10/20/30 s; nothing in between (`run/`
+is on flash). That is display only: finalize, arming and the rollback decision wait for
 `healthy=1`, and a start that dies after the early report is rolled back like any other.
 
 ### Updates while the mods run
@@ -179,20 +191,27 @@ stock UI: about 13–15 s per update. Now a running session switches in place: t
 and commits while the session runs (the commit writes the new version next to the running one
 and swaps `current`; the running UI keeps its mapped files), then writes `run/switch.req`.
 `tgd` loads the new version (index, preload, hub), stops the menu's apps, the hub and the
-modded UI (which is past its settle time), and starts the new version's UI at once, with no
-stock UI in between. Health, finalize and rollback work as for a start. Not switched in place:
+modded UI (which is past its settle time), drops what the old version left for its next UI
+(`run/launch.after-*`, whose ids name the old version's entries, and `run/reload.req`), and
+starts the new version's UI at once, with no stock UI in between; the new UI's core.menu drops
+every launch request from before it. Health, finalize and rollback work as for a start. Not switched in place:
 a move between RAM and `/vendor` (the commit stops the session then), and a new `tgd` (the
 running one stays until the next start), so those stop and start as before. A boot session
 that is not yet healthy counts as a good boot when it switches. Restarting a running
 session (`tg start`, the app's Restart) uses the reload request the same way.
 
-### Starting apps from a host
+### Starting apps: launch requests
 
-`core.menu` starts an entry's app when `run/menu/launch.req` holds `<entry or mod id> [args]`:
-the same environment and SELinux domain as a tap (`dji_services`), the args after the entry's
-own. `tg dev open`, the PC Display panel and eyepiece-pc use it. An app started from the ADB shell
-runs as `su` instead, with the shell's environment. The request needs the mods running; nothing
-else picks it up.
+`core.menu` starts an entry's app for a launch request, a file `run/menu/launch-<writer>-<pid>-<n>`
+holding `<entry or mod id> [args]`: the same environment and SELinux domain as a tap
+(`dji_services`), the args after the entry's own. The console, tgd (after a reload), core.link (the
+PC Display panel, eyepiece-pc) and `tg dev open` write them; an app started from the ADB shell runs
+as `su` instead, with the shell's environment. One protocol for every writer
+(`device/sdk/tg_request.h`): a request has a name of its own, so none replaces another; it is
+written as `.<name>` and renamed into place, so `core.menu` never reads half of one; `core.menu`
+claims it by renaming exactly that file away before reading it (every 100 ms); a writer that waits
+for its request to be taken and gives up removes its own file, never another's. The requests need
+the mods running; a new UI drops the ones from before it unread.
 
 ### No panic combo
 
@@ -340,14 +359,43 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → tinkerglass settings; `background` is the sample with two choices, one
-of them live). The host writes the settings schema into the installed version (`settings`), the app
-saves to `config/<id>.conf` and, after a change, asks `tgd` to reload the UI (`run/reload.req`).
-A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself, so a
-choice can be heard or seen at once. The list ends with what acts on tinkerglass itself, not on a
-mod's settings: reboot the goggles, stop the mods until the next power-on (`run/stop.req`), and
-turn tinkerglass off for good (the kill switch, `state/disabled`, then the same stop). All three
-end the app; the session does the rest.
+settings app `core.settings` (More → Tinkerglass, the only entry tinkerglass adds there). It is a
+console with a rail of five categories: Home (read-only status: cards, a row per mod that
+declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Apps (the mods' menu
+entries by their `kind`), Settings (a page per mod), Logs (tinkerglass.log and the logs mods
+declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
+three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
+shows it in full) and System (reboot, stop until reboot, off permanently: buttons that ask first).
+It opens on the rail at the last category. Up/Down stop at the ends. Right or OK enters a category
+that has a row to select (Home without errors has none); Left or Back returns to the rail; Back
+on the rail closes. In a mod's editor Left/Right adjust a field and Back returns to Settings.
+The rail's LIVE footer shows the mods that declare a `footer`. The host writes the
+settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
+is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
+(a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or
+Apply; only pages with such settings have an Apply bar. On closing, the console requests a UI
+reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What Apps
+starts after such a change would die with that reload, so it goes to the next UI instead: the
+console leaves tgd a request of its own (`run/launch.after-*`, one id per line) before the flag,
+tgd takes those requests with the reload and, once the new UI's loader reports every module
+initialised and frames drawn, turns each id into a launch request. Switching a toggle off is
+requested at once even then: handed on, its program would switch it on again, and the reload
+stops only the processes whose executable is in the install, not everything a toggle may own.
+When the flag cannot be set at closing, the console withdraws its request. Without a pending reload, a
+toggle or an action is requested at once and an app once the console's popup is released (the app
+opens its own); the console writes the request before it closes, to say "Not started" when it
+cannot, and only names it into place after. System acts on tinkerglass itself: reboot the goggles, stop
+the mods until the next power-on (`run/stop.req`), and turn tinkerglass off for good (the kill
+switch, `state/disabled`, then the same stop). Each ends the app once its request is written; the session
+does the rest. A request that cannot be written keeps the console open with a red note: a Turn off
+whose stop failed says so and can be retried, one whose marker failed stops the mods and says
+they still start at power-on.
+
+The console caches bounded log tails by inode, size and modification time. An unchanged poll
+doesn't parse the logs or repaint the pane. Stock-UI pills use a separate worker: it samples
+status files on the contract poll interval and checks that their writers still live. Only a
+change to the visible pills needs a bitmap update on the UI thread; the frame-push hook does
+no badge work.
 
 ### Settings: one schema, one writer
 

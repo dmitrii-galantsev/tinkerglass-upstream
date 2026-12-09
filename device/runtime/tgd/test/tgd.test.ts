@@ -928,6 +928,53 @@ describe("start", () => {
     assert.equal(tgd(r, "stop").ok, true);
   });
 
+  test("apps handed on with a reload go to the next UI's menu once it runs, beside other requests", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    const run = join(r.dir, "data/tinkerglass/run");
+    mkdirSync(join(run, "menu"), { recursive: true });
+    const stale = Array.from({ length: 20 }, (_, i) => `launch.after-settings-1-${i}`);   // more than one batch
+    for (const f of stale) writeFileSync(join(run, f), "stale.0\n");   // from a session without its reload
+    assert.equal(tgd(r, "start", "--detach").ok, true);
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.deepEqual(stale.filter((f) => existsSync(join(run, f))), [], "dropped at the start, all of them");
+    const requests = () => readdirSync(join(run, "menu")).filter((f) => f.startsWith("launch-")).sort();
+    writeFileSync(join(r.dir, "ui.mode"), "held");
+    writeFileSync(join(run, "launch.after-settings-2-1"), "pcdisplay.0\nstream.0\n../x\n");
+    writeFileSync(join(run, "menu/launch-host-1-1"), "host.0\n");   // another writer's, not taken yet
+    writeFileSync(join(run, "reload.req"), "settings\n");
+    await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
+    assert.ok(!existsSync(join(run, "launch.after-settings-2-1")), "taken with the reload");
+    assert.deepEqual(requests(), ["launch-host-1-1"], "nothing while the new UI has drawn nothing");
+    writeFileSync(join(r.dir, "ui.draw"), "");
+    await until(() => requests().length === 3);
+    assert.deepEqual(requests().map((f) => readFileSync(join(run, "menu", f), "utf8")).sort(),
+      ["host.0\n", "pcdisplay.0\n", "stream.0\n"], "each its own request; the other writer's untouched");
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /ignoring an invalid app to start/);
+    assert.equal(tgd(r, "stop").ok, true);
+  });
+
+  test("a switch drops what the old version left for its next UI: apps by its entry ids, its reload", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    const run = join(r.dir, "data/tinkerglass/run");
+    mkdirSync(join(run, "menu"), { recursive: true });
+    assert.equal(tgd(r, "start", "--detach").ok, true);
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.2.0" })).ok, true);
+    // what a console the switch stops publishes on its way out, before tgd's cleanup
+    writeFileSync(join(r.dir, "ui.onstop"), `printf 'pcdisplay.0\\n' > "$RUN/launch.after-settings-3-1"; echo settings > "$RUN/reload.req"\n`);
+    writeFileSync(join(run, "switch.req"), "");
+    await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("switching to"));
+    await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
+    assert.ok(!existsSync(join(r.dir, "ui.onstop")), "the old UI published on its way out");
+    assert.deepEqual([existsSync(join(run, "launch.after-settings-3-1")), existsSync(join(run, "reload.req"))], [false, false]);
+    await sleep(1500);
+    assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 2, "no reload after the switch");
+    assert.deepEqual(readdirSync(join(run, "menu")).filter((f) => f.startsWith("launch-")), [], "no app for the new UI");
+    assert.equal(tgd(r, "stop").ok, true);
+  });
+
   test("a healthy session forgets an earlier crash", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));

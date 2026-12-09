@@ -30,7 +30,7 @@ export function genHeader(): string {
   ];
   for (const [k, v] of Object.entries(device.paths)) L.push(`#define TG_PATH_${up(k)} ${str(v)}`);
   L.push("");
-  for (const [k, v] of Object.entries(device.files)) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
+  for (const [k, v] of Object.entries(device.files)) if (!k.startsWith("$")) L.push(`#define TG_FILE_${up(k)} ${str(v)}`);
   L.push("");
   for (const [k, v] of Object.entries(device.labels)) L.push(`#define TG_LABEL_${up(k)} ${str(v)}`);
   L.push("");
@@ -81,6 +81,16 @@ export function genHeader(): string {
   L.push(...selinuxDefines(), "");
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);
+  L.push("");
+  for (const [prefix, block] of [["TG_HOME", device.home], ["TG_STATUS_BADGE", device.status_badge]] as const) {
+    for (const [k, v] of Object.entries(block)) {
+      if (k.startsWith("$")) continue;
+      if (Array.isArray(v)) {
+        L.push(`#define ${prefix}_${up(k)}_COUNT ${v.length}`);
+        L.push(`#define ${prefix}_${up(k)} { ${v.map(str).join(", ")} }`);
+      } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
+    }
+  }
   L.push("", "#endif /* TG_CONTRACT_H */", "");
   return L.join("\n");
 }
