@@ -45,6 +45,11 @@
           "propertyNames": { "$ref": "#/$defs/key" },
           "additionalProperties": { "$ref": "#/$defs/buildUnit" }
         },
+        "images": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}\\.bin$" },
+          "additionalProperties": { "$ref": "#/$defs/imageUnit" }
+        },
         "protos": { "type": "array", "items": { "$ref": "#/$defs/buildProto" } }
       },
       "anyOf": [
@@ -168,6 +173,16 @@
         "cflags": { "$ref": "#/$defs/strings" },
         "include": { "$ref": "#/$defs/strings" },
         "use": { "type": "array", "items": { "enum": ["ui", "nanopb", "usbvideo"] } }
+      }
+    },
+    "imageUnit": {
+      "description": "Code for the radio's processor: one C file, linked by its own script into a raw image of at most max bytes.",
+      "type": "object",
+      "required": ["src", "ld", "max"],
+      "properties": {
+        "src": { "$ref": "#/$defs/relativePath" },
+        "ld": { "$ref": "#/$defs/relativePath" },
+        "max": { "type": "integer", "minimum": 1 }
       }
     },
     "buildProto": {

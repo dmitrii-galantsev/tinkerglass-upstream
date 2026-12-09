@@ -46,6 +46,14 @@ export interface BuildUnit {
   use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
+/** Code for another processor of the goggles (the radio's Cortex-M7): one C file, linked at fixed
+ * addresses into a raw image, installed as an asset. */
+export interface ImageUnit {
+  src: string;            // relative to the mod directory
+  ld: string;             // linker script
+  max: number;            // bytes
+}
+
 export interface BuildProto {
   proto: string;
   options: string;
@@ -95,7 +103,7 @@ interface ManifestFields {
   links?: { source?: string; homepage?: string; issues?: string; companions?: { label: string; url: string }[] };
   default?: boolean;
   capabilities?: string[];
-  build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; protos?: BuildProto[] };
+  build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; images?: Record<string, ImageUnit>; protos?: BuildProto[] };
   assets?: string[];      // globs relative to the mod directory
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
