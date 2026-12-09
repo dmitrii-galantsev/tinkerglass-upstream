@@ -1,17 +1,20 @@
 {
   "schema": 3,
-  "sdk": "^1.0.0",
+  "sdk": "^1.1.0",
   "id": "network",
   "name": "Network",
   "version": "0.3.0",
   "summary": "The goggles on a network: their own Wi-Fi hotspot, or a Wi-Fi network they join.",
   "description": "Brings a network link up and takes it down again, for other mods: Screen Cast streams over it. Today the link is Wi-Fi: a hotspot (the goggles host their own network, 192.168.4.1) on 2.4 or 5 GHz, or a network they join, optionally kept to one band. It loads the Unisoc driver when it is not loaded, runs hostapd and dnsmasq (hotspot) or wpa_supplicant and DHCP (join), and refuses, touching nothing, while DJI's own Wi-Fi is on. The More → Tinkerglass → Apps → Network switch starts and stops it (nothing else turns it on or off); once up it stays up until you stop it, the session ends, its daemon dies, or a joined network moves out of the band. Programs ask it through mods/network/bin/network (up, down, status, signal) and read its state file; the format is in the mod's README. The hotspot has a default password: change it.",
-  "authors": ["dmitrii-galantsev"],
+  "authors": [{ "name": "Dmitrii Galantsev", "github": "https://github.com/dmitrii-galantsev" }],
   "license": "AGPL-3.0-or-later",
   "links": {
-    "source": "https://github.com/tinkerglass-org/tinkerglass/tree/main/mods/network"
+    "source": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/tree/users/dgalants/mod-split/mods/network",
+    "homepage": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/blob/users/dgalants/mod-split/mods/network/README.md",
+    "issues": "https://github.com/dmitrii-galantsev/tinkerglass-upstream/issues"
   },
   "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.settings": "^1.3.0" },
   "default": false,
   "maturity": "alpha",
   "capabilities": ["the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],
