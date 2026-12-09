@@ -113,6 +113,11 @@ test("shown when there is a pill to show, no app lease and the UI not busy", () 
   assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=0", "shown=1", "shown=0", "shown=0", "shown=0", "shown=1"]);
 });
 
+test("a lease that keeps the GUI visible keeps the pills; one that hides it, a busy UI or a popup does not", () => {
+  const r = run([net(JOINED), "shown 1 0 255", "shown 1 0 128", "shown 1 0 0", "shown 1 1 255", "shown 0 0 0 1"]);
+  assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=1", "shown=0", "shown=0", "shown=0"]);
+});
+
 test("a status counts while its writer lives: pid and start time, not a zombie or a reused pid", () => {
   const alive = (status: string, st: string) => run([`alive ${status}\t${st}`]).at(-1);
   assert.equal(alive("tone=green", "absent"), "alive=1", "no pid: always");

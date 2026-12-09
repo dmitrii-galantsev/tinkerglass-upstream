@@ -100,9 +100,10 @@ int main(void) {
             last = next;
             st.n = 0;
         } else if (!strncmp(line, "shown ", 6)) {
-            int lease, busy;
-            if (sscanf(line + 6, "%d %d", &lease, &busy) == 2)
-                printf("shown=%d\n", badge_visible(&st, show, W, lease || busy).n != 0);
+            /* shown <lease held> <ui busy> [<lease alpha> [<popup>]] */
+            int lease, busy, alpha = 0, popup = 0;
+            if (sscanf(line + 6, "%d %d %d %d", &lease, &busy, &alpha, &popup) >= 2)
+                printf("shown=%d\n", badge_visible(&st, show, W, badge_blocked_by(lease, alpha, busy, popup)).n != 0);
         }
         fflush(stdout);
     }
