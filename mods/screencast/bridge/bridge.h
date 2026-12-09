@@ -6,7 +6,7 @@
  *
  * Wire format: records of a 4-byte big-endian length and a payload that starts with a 4-byte
  * ASCII tag; integers big-endian. A record is at most TG_LIMIT_SCREENCAST_RECORD_MAX bytes
- * (contract/device.json, the PC's reader checks the same limit).
+ * (contract.json, the PC's reader checks the same limit).
  *
  *   PC -> goggles
  *     HELO  u32 version, u32 nonce, u32 pixfmt, u32 scale, u32 fps

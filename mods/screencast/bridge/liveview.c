@@ -5,7 +5,7 @@
  *
  * DJI's client libraries are loaded at run time from TG_PATH_DJI_LIB_DIR (nothing of theirs is
  * built in or shipped). Their entry points are C functions without a public header; the call
- * shapes are declared below, the registration values are in contract/device.json ("liveview").
+ * shapes are declared below, the registration values are in this mod's contract.json ("liveview").
  * Buffers arrive on a binder thread through a callback and are released by the library when it
  * returns, so the callback copies each access unit out and the sender thread takes them from a
  * bounded queue. When the PC cannot keep up the queue is dropped and the stream resumes at the

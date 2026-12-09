@@ -6,6 +6,7 @@
 #include <assert.h>
 #include <stdarg.h>
 #include "tg_contract.h"
+#include "tg_screencast_contract.h"
 #undef TG_LIVEVIEW_CLEAN_FIRST_FRAME_MS
 #define TG_LIVEVIEW_CLEAN_FIRST_FRAME_MS 300
 #include "../bridge/drone.c"

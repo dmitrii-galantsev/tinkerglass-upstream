@@ -1,6 +1,7 @@
 // One Screen Cast session, shared by the panel and `tg screencast`: start the bridge through the
 // control link and read the USB video interface, or talk to a bridge over a network pipe.
 import { device, devPath } from "#core/contract.ts";
+import contract from "../contract.json" with { type: "json" };
 import { connectControl, openInterface, Role, USB_PROTOCOL, type ControlLink, type Pipe, type UsbInterface } from "#core/link.ts";
 import { accessUnit, type AccessUnit } from "./h264.ts";
 import type { Health } from "./health.ts";
@@ -35,7 +36,7 @@ export interface Cast {
 /** The bridge answers HELO with INFO within this long; NV12 longer: its INFO waits for the first frame, from
  *  either of two channels it tries in turn. */
 const INFO_MS = 5000;
-const NV12_INFO_MS = 2 * device.liveview_clean.first_frame_ms + 6000;
+const NV12_INFO_MS = 2 * contract.liveview_clean.first_frame_ms + 6000;
 /** A liveview source that gives no frame within this long is taken as unavailable. */
 const FIRST_FRAME_MS = 4000;
 /** Stopping waits this long for QUIT to go out, and again for the interface to close. */

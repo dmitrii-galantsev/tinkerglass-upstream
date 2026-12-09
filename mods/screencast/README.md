@@ -93,7 +93,7 @@ them rather than a fake one.
   interface back and exits at once.
 - **The liveview source** (`bridge/liveview.c`) subscribes to the media data channel of the phone
   app's liveview (`zv900_app_liveview_chn`, registration values under `liveview` in
-  `contract/device.json`) through DJI's own client libraries, loaded at run time from
+  this mod's `contract.json`) through DJI's own client libraries, loaded at run time from
   `/system/lib64`. `dji_media_server` already encodes that stream whenever the liveview runs, so
   there is no toggle and no cost to it when nobody listens; the bridge subscribes only once a PC
   has said HELO and unsubscribes when it leaves. It reads, never writes: no file of DJI's is

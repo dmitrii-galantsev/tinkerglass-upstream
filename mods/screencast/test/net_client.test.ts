@@ -12,7 +12,7 @@ import { test } from "node:test";
 import type { Pipe } from "../../../host/core/src/link.ts";
 import { broadcastAddresses, parseReply, sweepAddresses } from "../../../host/cli/src/discover.ts";
 import { parseEndpoint } from "../../../host/cli/src/screencast.ts";
-import { device } from "../../../host/core/src/contract.ts";
+import contract from "../contract.json" with { type: "json" };
 import { DEFAULTS, portError } from "../web/settings.ts";
 import { startCast, type CastOptions } from "../web/cast.ts";
 import { Health } from "../web/health.ts";
@@ -166,7 +166,7 @@ test("startCast needs a USB device or a pipe", async () => {
 });
 
 test("CLI/manifest port defaults match the device listeners", () => {
-  assert.deepEqual(DEFAULTS, { port: device.screencast_net.port, discoveryPort: device.screencast_net.discovery_port });
+  assert.deepEqual(DEFAULTS, { port: contract.cast_net.port, discoveryPort: contract.cast_net.discovery_port });
 });
 
 test("--host takes HOST or HOST:PORT", () => {
