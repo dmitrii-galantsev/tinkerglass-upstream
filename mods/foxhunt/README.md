@@ -161,3 +161,7 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 
 First hour on hardware (the owner decides): readability of the radio log from the app, then a hunt with analog parked,
 Learn antennas with a beacon, meter linearity, noise floors, tracker drift.
+
+## Known issue
+
+While ANALOG shows its picture the video plane is taken, so the app opens as a full-screen overlay (`tg_ui_open_overlay`, a popup shown by core.display). In that mode the app does not receive the buttons yet (checked with `tg dev key` and by hand); in stock O4 mode, with the full-screen path, they work. Cause not found.
