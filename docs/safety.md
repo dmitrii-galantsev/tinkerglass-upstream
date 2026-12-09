@@ -59,7 +59,8 @@ mode (2 s samples down to 28.9, raw too; 29.85 without recording), the cast view
 sign's time ticked with our own take (00:03 at 5 s, 00:09 at 10 s, from the first field) through
 `DeviceMiscLiveviewRecordTime_Push`, and the shortcut's red went at the stop. DJI's next MOV after our `TGA_`
 files was `DJI_1763`. Album, power loss and PAL still not validated. `H.264 full rate` is the default since; the raw fallback when the
-encoder cannot start is host-tested only.
+encoder cannot start, the take that starts at the press (kept fields, an encoder waiting open), the REC time counted
+from the press and the MP4 after a killed writer are host-tested only.
 
 ## Recovery ladder
 

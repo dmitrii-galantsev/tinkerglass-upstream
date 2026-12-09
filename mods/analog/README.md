@@ -77,10 +77,12 @@ take. When the encoder cannot start, the take records raw fields instead (`TGA_n
 Home say so. Our takes do not use DJI's numbers: DJI numbers its next clip by its own count and gave a MOV the number of
 an MP4 of ours.
 
-The encoder is opened before the first field is taken, so a take starts up to a few seconds after the press; the
-REC sign and its time appear with the first field. The REC sign's time is ours, pushed to DJI's UI as its
-recorder would. On the bench (NTSC, live cast) H.264 kept every field: about 75 MB/min and 40% of a core. The MP4 goes to the card from a thread of its own, so a slow sync does not hold the
-encoder.
+While H.264 or raw is the selected recording, the picture keeps the last half second of fields and, for H.264, a
+process with the encoder already open waits for the press: a take begins with the first field after the press, and
+the sidecar's `start=` is the press. The REC sign counts from the press too, pushed on each second to DJI's UI as its
+recorder would (DJI's own counter only runs with its recorder); Home shows the same seconds. On the bench (NTSC,
+live cast) H.264 kept every field: about 75 MB/min and 40% of a core. The MP4 goes to the card from a thread of its
+own, so a slow sync does not hold the encoder.
 
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
 its payload has been synced. An interrupted take can play through the last committed fragment; before the first
