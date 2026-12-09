@@ -531,6 +531,7 @@ static void own_take(int avc, int broken) {
     char ctl[500], path[500], names[2][64];
     mov("DJI_1758.MOV", 128, 20); mov("DJI_1759.TG.TXT", 8, 30); mov("dji_1760.jpg", 1, 60);
     mov("DJI_99999.MOV", 64, 20);
+    mov("TGA_0006.TG.TXT", 8, 30); mov("tga_0007.mp4", 8, 30); mov("TGA_00099.MP4", 8, 30);
     path_of(ctl, sizeof ctl, "record");
     put(ctl, avc ? "avc=1\n" : "raw=1\n");
     struct timeval old[2] = {{12345, 0}, {12345, 0}};
@@ -569,12 +570,14 @@ static void own_take(int avc, int broken) {
     CHECK(fieldrec_seconds() < 0, "timer after stop");
     CHECK(stats.dropped == 0 && (broken || stats.written == 65), "written %u, dropped %u", stats.written, stats.dropped);
     CHECK(listing(".MOV", names, 2) == 2, "missing existing movie");
-    path_of(path, sizeof path, avc ? "DJI_1761.MP4" : "DJI_1761.TG.FLD");
+    path_of(path, sizeof path, "DJI_1761.TG.TXT");
+    CHECK(access(path, F_OK) < 0, "an own take took a number of DJI's");
+    path_of(path, sizeof path, avc ? "TGA_0008.MP4" : "TGA_0008.TG.FLD");
     struct stat st;
     CHECK(stat(path, &st) == 0 && (avc ? st.st_size > 512 : st.st_size == (off_t)(sizeof(fld_file_t) + 65 * (230400 + sizeof(fld_field_t)))), "own file missing or incomplete");
-    path_of(path, sizeof path, "DJI_1761.TG.TXT");
+    path_of(path, sizeof path, "TGA_0008.TG.TXT");
     s = slurp(path, &n);
-    CHECK(s && strstr(s, avc ? "video=DJI_1761.MP4\n" : "fields=DJI_1761.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
+    CHECK(s && strstr(s, avc ? "video=TGA_0008.MP4\n" : "fields=TGA_0008.TG.FLD\n") && strstr(s, "end=") && strstr(s, "standard=NTSC\n"), "own marker");
     free(s);
     if (broken) {
         put(ctl, "raw=1\n"); fieldrec_open(ctl, g_dir, "R2", 5695);
