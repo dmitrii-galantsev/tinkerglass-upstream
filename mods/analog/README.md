@@ -103,6 +103,9 @@ once that MP4 checks out. The conversion is paced to 60 pictures a second, also 
 shows more is safe. `service.log` gets a line per take with its
 time and speed.
 
+On the goggles a 36 s take took 60 s to convert with the picture on, 89 s with a Screen Cast and a viewer as well
+(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps.
+
 Budget about 830 MB a minute on the card until a take is converted, about 75 MB a minute after (with `keep_raw`
 off). The card must write 13.8 MB/s for raw: V30/U3 is fine, a U1 card may drop fields. On FAT32 (most cards up to
 32 GB) a file stops at 4 GiB, so a take longer than about 5 min goes on under the next number; that text file says

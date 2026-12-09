@@ -64,10 +64,23 @@ alone rewrites at most every two seconds (`analog_convert_status_s`); a 30 s tak
 conversion queue, tries and given-up takes, the hold after abnormal runs and the kill after 15 s of silence, the MP4's picture times against `tg analog-export`'s timeline (NTSC and PAL, with holes), the
 check before deletion (truncated file, unpublished fragment, wrong sample size, count or duration), the order of
 sidecar sync and deletion, a stop within 300 ms, a kill and the resume after it, a full card, the stop at a press
-before DJI's DVR starts, and Home's rewrite floor. **Not validated on hardware:** everything about the conversion
-(the encoder in a converter process, its speed, its effect on live view and a cast, DJI's DVR beside it, power loss
-during it, SELinux enforcing), the film pill, the `TINKERGLASS/ANALOG` folder and whether DJI's scanner leaves it
-alone, and FAT32 parts.
+before DJI's DVR starts, and Home's rewrite floor.
+
+**On Goggles 3, NTSC R2, live picture, 20 MHz, exFAT card (2026-12-09, RAM push, SELinux permissive):** six raw
+takes of about 38 s: 0 fields lost in five, 2 in the first (the one that made `TINKERGLASS/ANALOG`); ring peak
+16 to 27 of 32 once the sidecar's sync moved to the first periodic sync (28 to 32 while it was synced at the start);
+total CPU 90 to 92% with Wi-Fi joined and one cast viewer (85% idle), live view 29.9 fps on average, the viewer
+29.9. Two takes made with Record and converted after it: with the cast and a viewer, 2264 pictures in 88.6 s
+(0.43x real time), the converter 20 to 26% of a core, total CPU 94 to 95%, live view 30.0 (lowest 2 s sample
+29.76), viewer 29.9 to 30.0, memory available 66 to 72 MB; without the cast, 2156 pictures in 60.4 s (0.60x),
+converter 30 to 32%, CPU 90%, live view 29.98 (lowest 29.76). One of those MP4s checked on a PC: 2156 frames for
+2156 fields, 35.969 s (= 2156 x 1001/60000), `ffmpeg -xerror` clean, 640x480 4:3. The directory sync on exFAT worked
+(no take failed its first try). DJI's `dcf.file_no` stayed 1763 across eight `TAKE-` takes. The card reported
+exFAT (`f_type` 0x2011bab0), so no take is split. When the first conversion ended, the analog stream broke once for
+769 ms and the picture restarted (radio.log; such breaks also happen without us, 22 in its history, so the link to
+the converter is not proven). **Not validated on hardware:** DJI's DVR beside a conversion, a take started during a
+conversion and the resume, killing the converter or the writer, a real power loss (the card's write cache), PAL,
+SELinux enforcing, conversion with analog off, the film pill and Home lines on screen, FAT32 parts.
 
 **Earlier hardware runs (live H.264 during the take, since removed).** On Goggles 3, NTSC, 20 MHz, Wi-Fi joined,
 one network cast viewer (2026-12-09): the H.264 mode made playable MP4s but dropped 182 of 843 and 240 of 797 fields;
@@ -244,7 +257,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: DJI's double tap for the camera view ignored while analog is on | host-tested (`mods/analog/test/entry_test.c`). The crash it prevents was seen on hardware twice (2026-12-09): a tap in analog left the corner grey, the next one aborted `dji_media_server`, which then aborted on every restart until a power cycle. **Validated on hardware** (2026-12-09): double taps in analog did nothing, DJI's camera view opened and worked in O4 mode, and was ignored again after switching back to analog. |
 | Analog: asked for while DJI's camera view is on | host-tested (`mods/analog/test/entry_test.c`). The bug was seen on hardware (2026-12-09): the view's pipeline holds the GUI's planes, the picture failed to start four times and the screen stayed black. Now the entry worker turns the view off with the double tap's own toggle, waits up to 8 s for VstManager's OFF and 1.5 s more, then starts the service; a view that stays on refuses analog with a message. **Validated on hardware** (2026-12-09): with the virtual liveview on in O4 mode, Select Aircraft > Analog turned it off in 0.3 s and the picture started 2 s later, no screen refusal, no `dji_media_server` abort; a double tap right after was ignored. The refusal path (a view that stays on) could not be forced: **not tested** |
 | Analog: full-rate fields recorder | Earlier recorder build, bench, one NTSC camera, permissive SELinux (2026-12-08): 16,387 fields in 274 s, zero drops reported by the ring, 13.78 MB/s. A 10.6 s slice exported at 60000/1001 fps with 637 distinct pictures in 637 frames. This PR's Record handoff, card checks, naming and export changes are host-tested only. Enforcing SELinux, PAL capture, CPU cost, a full card, removal and power loss have not been tested on goggles. |
-| Analog: H.264 takes converted after the take (`analog_view convert`), the film pill, own takes in `TINKERGLASS/ANALOG`, FAT32 parts | host-tested (`mods/analog/test/convert.test.ts`, `fieldrec.test.ts`, `entry.test.ts`, `device/core/display/test/badge.test.ts`). **Not yet validated on hardware**: encoder speed and its effect on live view, a cast and DJI's DVR, power loss during a conversion, SELinux enforcing, DJI's scanner and the new folder |
+| Analog: H.264 takes converted after the take (`analog_view convert`), the film pill, own takes in `TINKERGLASS/ANALOG`, FAT32 parts | host-tested (`mods/analog/test/convert.test.ts`, `fieldrec.test.ts`, `entry.test.ts`, `device/core/display/test/badge.test.ts`). **validated on hardware** (2026-12-09, NTSC, exFAT): raw takes, two conversions with live view and a cast unaffected (0.43x and 0.60x real time), one MP4 checked frame for frame in count and duration, DJI's counter unchanged. **Not yet validated on hardware**: DJI's DVR or a new take during a conversion, kills, power loss, PAL, SELinux enforcing, the film pill on screen, FAT32 parts |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Video-interface lock shared by PC Display and Screen Cast; a Screen Cast bridge signals the holder only when it is a live Screen Cast bridge (pid, start time and binary checked through a pidfd, then signalled through it; without a pidfd nothing is sent and the bridge says "close it first", the log naming the pidfd error) | host-tested (`device/lib/usbvideo/test`); **not yet validated** on hardware |
