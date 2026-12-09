@@ -180,6 +180,7 @@ static run_t run(int keep, const char *first, int stop_after_progress, int close
     run_t r = { 0 };
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) { r.status = -1; return r; }
+    if (getenv("TG_TEST_SEND_EARLY") && send(sv[0], "P", 1, 0) < 0) {}
     const pid_t pid = fork();
     if (pid == 0) {
         close(sv[0]);
@@ -199,11 +200,13 @@ static run_t run(int keep, const char *first, int stop_after_progress, int close
     }
     close(sv[1]);
     if (first && send(sv[0], first, strlen(first), 0) < 0) {}
+    if (getenv("TG_TEST_SEND_EARLY")) usleep(300000);         /* read only after the converter has ended */
     struct timespec t0 = { 0 }, t1;
     size_t at = 0;
     for (;;) {
         char line[256];
         const ssize_t n = recv(sv[0], line, sizeof line - 1, 0);
+        if (n < 0 && errno == ECONNRESET && !getenv("TG_TEST_NO_RESET")) continue;
         if (n <= 0) break;
         if (at + (size_t)n < sizeof r.said) { memcpy(r.said + at, line, (size_t)n); at += (size_t)n; r.said[at] = 0; }
         if (line[0] == 'p' && (stop_after_progress || close_after_progress) && !t0.tv_sec) {
@@ -571,6 +574,15 @@ static void scenario_cache(void) {
     CHECK(w == (long long)n && rd == (long long)n, "dropped to %lld written, %lld read, of %zu", w, rd, n);
 }
 
+/* A byte from the preload still unread when the converter ends resets the socket: a reader that comes late gets the
+ * reset before the converter's lines */
+static void scenario_drain(void) {
+    setenv("TG_TEST_SEND_EARLY", "1", 1);
+    setenv("TG_TEST_NO_RESET", "1", 1);
+    const run_t r = run(1, NULL, 0, 0);
+    CHECK(r.status == CONVERT_DONE && strstr(r.said, "x 0\n"), "exit %d: %s", r.status, r.said);
+}
+
 static void scenario_closed(void) {
     make_take(&(take_spec){ .number = 1, .fields = 300, .lines = 240, .convert = 1, .end = 1 });
     const run_t r = run(0, NULL, 0, 1);
@@ -605,7 +617,7 @@ int main(int argc, char **argv) {
         {"syncfail", scenario_syncfail}, {"order", scenario_order}, {"verify", scenario_verify}, {"kill", scenario_kill},
         {"stop", scenario_stop}, {"params", scenario_params}, {"tries", scenario_tries}, {"failstop", scenario_failstop},
         {"checkstop", scenario_checkstop}, {"noencoder", scenario_noencoder}, {"early", scenario_early}, {"pace", scenario_pace},
-        {"reclaim", scenario_reclaim}, {"logcap", scenario_logcap}, {"cache", scenario_cache}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
+        {"reclaim", scenario_reclaim}, {"logcap", scenario_logcap}, {"cache", scenario_cache}, {"drain", scenario_drain}, {"closed", scenario_closed}, {"full", scenario_full}, {"timing", scenario_timing},
     };
     unsigned i = 0;
     while (i < sizeof scenarios / sizeof *scenarios && strcmp(argv[1], scenarios[i].name)) i++;

@@ -170,6 +170,15 @@ static void convert_test(void) {
     test_convert_gone(0, KILLED_NOT);
     CHECK(CV.view.state == CV_FAILED && CV.view.failed == 2, "takes given up stay on Home after a clean run");
     CV.given_up = 0;
+    /* the converter ended with our byte unread: the reset first, then its lines */
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0, "a pair");
+    send(pair[0], "P", 1, 0);
+    send(pair[1], "x 0\n", 4, 0);
+    close(pair[1]);
+    CV.code = 4; CV.maybe = 1;
+    test_convert_read(pair[0]);
+    CHECK(CV.code == 0 && !CV.maybe && g_conv_fd < 0, "its exit line is read after the reset");
     char home2[TG_HOME_STATUS_MAX];
     conv_view_t neutral = { .state = CV_WAIT, .percent = 5 };
     test_home_conv(home2, sizeof home2, "", &neutral);

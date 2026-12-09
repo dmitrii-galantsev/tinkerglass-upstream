@@ -632,6 +632,7 @@ static void convert_read(long long now)
     for (;;) {
         const ssize_t n = recv(g_conv_fd, b, sizeof b - 1, MSG_DONTWAIT);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        if (n < 0 && errno == ECONNRESET) continue;     /* it ended with our last byte unread: its lines follow */
         if (n <= 0) { convert_gone(now); return; }
         b[n] = 0;
         CV.heard = now;
@@ -876,4 +877,5 @@ int test_convert_silent(long pid, long long heard, long long now) { CV.pid = pid
 int test_convert_paced(int viewing) { return convert_paced(viewing); }
 int test_convert_full(unsigned long long full_free, unsigned long long free_now) { CV.full_free = full_free; return convert_held(free_now); }
 void test_convert_line(const char *l) { convert_line(l); }
+void test_convert_read(int fd) { g_conv_fd = fd; convert_read(0); }
 #endif

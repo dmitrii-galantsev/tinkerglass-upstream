@@ -617,7 +617,10 @@ static void log_cap(void) {
         lseek(STDERR_FILENO, 0, SEEK_SET);
 }
 
+/* What the preload sent is read before the end: a socket closed with unread bytes resets the other end, which then
+ * loses the lines below */
 static int finish(int code) {
+    control();
     say("x %d", code);
     return code;
 }
