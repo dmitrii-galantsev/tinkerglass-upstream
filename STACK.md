@@ -1,5 +1,17 @@
 # The stack
 
+**Try it in the browser: <https://dmitrii-galantsev.github.io/tinkerglass-upstream/app/>** (nothing to install on the computer)
+
+1. Open the link in Chrome or Edge (any Chromium browser with WebUSB; not Firefox or Safari), with the goggles
+   switched on and plugged into the computer by USB-C.
+2. Connect, then choose the goggles in the list.
+3. Tick the mods you want (Network, Screen Cast and Analog FPV are listed unticked) and press **Try until restart**
+   (nothing stays on the goggles) or **Install**.
+
+It needs the goggles on firmware `01.00.1600`. On Windows the goggles' *BULK Interface (Interface 4)* needs the WinUSB
+driver once ([Zadig](https://zadig.akeo.ie); the page's Connect help says how). The page carries the stack's own bundle,
+rebuilt on every push of `stack`, and is unreviewed code: read [Safety](#safety) first.
+
 This branch (`stack` in [dmitrii-galantsev/tinkerglass-upstream](https://github.com/dmitrii-galantsev/tinkerglass-upstream))
 is what runs on the author's DJI Goggles 3: [tinkerglass](https://github.com/tinkerglass-org/tinkerglass)'s `main`
 plus the open pull requests below, merged in this order and rebuilt whenever one of them moves.
@@ -75,7 +87,7 @@ and must pass its health check, or the previous state comes back. It does not st
 the mods already installed. The bundle also carries `osd_fonts`, `crashtest` and `template`, which this list leaves out.
 
 The web app takes the same zip: `./tg web --bundle="$(ls tinkerglass-*.zip)"` starts it at http://localhost:5173/app/
-(Chrome or Edge, WebUSB); the experimental mods show only with Developer mode on there.
+(Chrome or Edge, WebUSB). The page above is that app, built from the same zip on every push (the workflow `stack-release.yml`).
 
 ### Build it yourself instead
 

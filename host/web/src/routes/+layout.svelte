@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { DISCORD_URL, IS_DEV, IS_STACK, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -37,7 +37,9 @@
     <div class="preview" role="alert">
       <div class="wrap">
         <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
-          {#if IS_DEV}
+          {#if IS_STACK}
+            <strong>Stack build: open pull requests merged onto main, not a release.</strong>
+          {:else if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
           {:else}
             <strong>Unchecked code: a preview of
@@ -45,7 +47,7 @@
             {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}
           {/if}
         </span></div>
-        <span class="pv-body">{IS_DEV ? "This build may be unstable. Use it at your own risk." : "Nobody has reviewed it yet. Use it only if you trust the change."} "Try" runs it until the goggles restart.</span>
+        <span class="pv-body">{IS_STACK ? "Unreviewed, and only partly validated on hardware. Use it at your own risk." : IS_DEV ? "This build may be unstable. Use it at your own risk." : "Nobody has reviewed it yet. Use it only if you trust the change."} "Try" runs it until the goggles restart.</span>
       </div>
     </div>
   {/if}

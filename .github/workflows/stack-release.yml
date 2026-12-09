@@ -2,6 +2,8 @@
 # "stack" builds the bundle with the experimental mods and moves the one prerelease, tagged "stack-latest",
 # to that commit, replacing its assets. Does nothing anywhere else (tinkerglass-org, other forks).
 # The tag is not called "stack": a tag and a branch of one name make "git fetch origin stack" fetch the tag.
+# The same push publishes the web app with that bundle to GitHub Pages (https://dmitrii-galantsev.github.io/tinkerglass-upstream/),
+# after the release has moved: a failing site never holds the release back. The base path is the repository name.
 name: Stack release
 run-name: "Stack release · ${{ github.sha }}"
 on:
@@ -70,3 +72,31 @@ jobs:
             case "$name" in "$(basename "$zip")" | STACK.txt) ;; *) gh release delete-asset "$TAG" "$name" --yes ;; esac
           done
           gh release view "$TAG" --json tagName,targetCommitish,assets --jq '[.tagName, .targetCommitish, ([.assets[].name] | join(" "))] | @tsv'
+      - name: Build the web app with this bundle
+        env:
+          TG_BASE: /tinkerglass-upstream
+          VITE_TG_SOURCE: preview
+          VITE_TG_STACK: "1"
+          VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
+        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
+      - name: The built site works offline (service worker precaches all of it, manifest and icons)
+        run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
+        env:
+          TG_SITE_TEST: "1"
+          TG_SITE_KIND: preview
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: host/web/build
+  pages:
+    needs: release
+    if: github.repository == 'dmitrii-galantsev/tinkerglass-upstream'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
