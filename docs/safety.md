@@ -53,8 +53,8 @@ next MOV reused our MP4's number rather than skipping it. DJI recording remains 
 goggles' Album, actual power loss and PAL recording have not been validated. **On Goggles 3, NTSC R2, live picture, 20 MHz,
 Wi-Fi joined, one network cast viewer (2026-12-09, later):** with `TGA_nnnn` names, the encoder opened before the
 writer takes fields and the MP4 written from its own thread, two H.264 takes kept every field (2130 and 1393
-pictures, ring peak 19 and 12 of 32, encoder 41% of a core, 75 MB/min), two `H.264 interlaced` takes every field
-(619 and 608 frames, 20% of a core, 37.5 MB/min), raw 1196 of 1196. Live view held 29.8 fps on average in every
+pictures, ring peak 19 and 12 of 32, encoder 41% of a core, 75 MB/min), raw 1196 of 1196 (an interlaced 29.97 mode, also without loss,
+was removed afterwards). Live view held 29.8 fps on average in every
 mode (2 s samples down to 28.9, raw too; 29.85 without recording), the cast viewer 29.6 to 29.9 fps. The REC
 sign's time ticked with our own take (00:03 at 5 s, 00:09 at 10 s, from the first field) through
 `DeviceMiscLiveviewRecordTime_Push`, and the shortcut's red went at the stop. DJI's next MOV after our `TGA_`

@@ -33,7 +33,7 @@ static struct {
     int n_free_in, n_done_out, state, error;
     uint64_t pending[PENDING], first;
     unsigned head, tail;
-    int width, height, pal, woven;
+    int width, height, pal;
     uint8_t sps[128], pps[64];
     size_t sps_n, pps_n;
     uint64_t at;
@@ -86,8 +86,7 @@ static void close_box(buf_t *b, size_t at) {
 static void full(buf_t *b, unsigned version, unsigned flags) { u8(b, version); u8(b, flags >> 16); u16(b, flags & 0xffff); }
 static void matrix(buf_t *b) { u32(b, 0x10000); u32(b, 0); u32(b, 0); u32(b, 0); u32(b, 0x10000); u32(b, 0); u32(b, 0); u32(b, 0); u32(b, 0x40000000); }
 
-/* One picture per field (59.94 or 50 a second), or per woven pair of fields (29.97 or 25) */
-static uint32_t timescale(void) { return (E.pal ? 50 : 60000) >> E.woven; }
+static uint32_t timescale(void) { return E.pal ? 50 : 60000; }
 static uint32_t field_units(void) { return E.pal ? 1 : 1001; }
 
 static int mp4_init(void) {
@@ -300,24 +299,6 @@ static void to_nv12(const uint8_t *slot, uint8_t *dst, int stride, int slice) {
     }
 }
 
-/* Two fields, the upper one's lines first, into one NV12 frame; 4:2:0 chroma rows alternate between the fields too */
-static void weave_nv12(const uint8_t *upper, const uint8_t *lower, uint8_t *dst, int stride, int slice) {
-    const int lines = (int)((const fld_field_t *)upper)->lines;
-    const uint8_t *field[2] = { upper + sizeof(fld_field_t), lower + sizeof(fld_field_t) };
-    for (int l = 0; l < 2 * lines; l++) memcpy(dst + l * stride, field[l & 1] + (l >> 1) * FLD_W, FLD_W);
-    uint8_t *uv = dst + stride * slice;
-    for (int r = 0; r < lines; r++) {
-        const uint8_t *cb = field[r & 1] + FLD_W * lines + (r >> 1) * FLD_CHROMA_W, *cr = cb + FLD_CHROMA_W * lines / 2;
-        uint8_t *d = uv + r * stride;
-        for (int x = 0; x < FLD_CHROMA_W; x++) { d[2 * x] = cb[x]; d[2 * x + 1] = cr[x]; }
-    }
-}
-
-static void fill(uint8_t *dst, const uint8_t *a, const uint8_t *b, int stride, int slice) {
-    if (b) weave_nv12(a, b, dst, stride, slice);
-    else to_nv12(a, dst, stride, slice);
-}
-
 static int port_picture(omx_buffer_t *b) {
     size_t end = (size_t)b->nOffset + b->nFilledLen;
     if (end > b->nAllocLen) return -1;
@@ -436,12 +417,12 @@ static omx_buffer_t *enc_take_input(void) {
     return b;
 }
 
-static int enc_submit(omx_buffer_t *b, const uint8_t *slot, const uint8_t *lower, int64_t t_us) {
+static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
     b->nOffset = 0;
     b->nFlags = slot ? 0 : OMX_FLAG_EOS;
     b->nFilledLen = slot ? (uint32_t)(stride * slice * 3 / 2) : 0;
     b->nTimeStamp = t_us;
-    if (slot) fill(b->pBuffer, slot, lower, stride, slice);
+    if (slot) to_nv12(slot, b->pBuffer, stride, slice);
     return C->EmptyThisBuffer(C, b) == 0 ? 0 : -1;
 }
 
@@ -491,12 +472,12 @@ static int enc_open(unsigned kbps) {
     return 0;
 }
 static omx_buffer_t *enc_take_input(void) { return E.n_free_in ? E.free_in[--E.n_free_in] : NULL; }
-static int enc_submit(omx_buffer_t *b, const uint8_t *slot, const uint8_t *lower, int64_t t_us) {
+static int enc_submit(omx_buffer_t *b, const uint8_t *slot, int64_t t_us) {
     (void)t_us;
     uint8_t *pic = (uint8_t *)b;
     if (!slot) fake_eos = 1;
     if (slot) {
-        fill(pic, slot, lower, FLD_W, E.height);
+        to_nv12(slot, pic, FLD_W, E.height);
         const int key = fake_n % 30 == 0;
         fake_n++;
         if (getenv("TG_FAKE_ENC_CRASH") && fake_n == (unsigned)atoi(getenv("TG_FAKE_ENC_CRASH"))) raise(SIGKILL);
@@ -522,25 +503,24 @@ static void enc_close(void) {}
 
 static int give_back(uint32_t slot) { return write(E.sock, &slot, sizeof slot) == sizeof slot ? 0 : -1; }
 
-static int submit(const uint8_t *s, const uint8_t *lower) {
+static int submit(const uint8_t *s) {
     omx_buffer_t *b = enc_take_input();
     if (!b) return 1;
     const fld_field_t *f = (const fld_field_t *)s;
     if (E.head - E.tail == PENDING) return -1;
     if (!E.head) E.first = f->t_us;
     E.pending[E.head++ % PENDING] = f->t_us;
-    return enc_submit(b, s, lower, (int64_t)f->t_us) < 0 ? -1 : 0;
+    return enc_submit(b, s, (int64_t)f->t_us) < 0 ? -1 : 0;
 }
 
 int hwenc_main(int argc, char **argv) {
-    if (argc != 9) return 2;
+    if (argc != 8) return 2;
     const int ring = atoi(argv[2]);
     E.sock = atoi(argv[3]);
     E.out = atoi(argv[4]);
     E.slots = (unsigned)atoi(argv[5]);
     const unsigned kbps = (unsigned)atoi(argv[6]);
     const int lines = atoi(argv[7]);
-    E.woven = atoi(argv[8]) != 0;
     if ((lines != 240 && lines != 288) || pipe2(E.wake, O_NONBLOCK | O_CLOEXEC) < 0 || !E.slots) return 1;
     E.ring = mmap(NULL, (size_t)E.slots * FLD_SLOT_BYTES, PROT_READ, MAP_SHARED, ring, 0);
     if (E.ring == MAP_FAILED) return 1;
@@ -554,7 +534,7 @@ int hwenc_main(int argc, char **argv) {
     uint32_t queue[64];
     unsigned queued = 0;
     int ended = 0, eos = 0, eos_sent = 0;
-    uint64_t until = 0, period = (E.pal ? 20000 : 1001000 / 60) * 3 / 2;
+    uint64_t until = 0;
     while (!eos) {
         struct pollfd p[2] = { { E.wake[0], POLLIN, 0 }, { E.sock, ended || queued == 64 ? 0 : POLLIN, 0 } };
         if (poll(p, 2, ended ? 100 : 1000) < 0 && errno != EINTR) return 1;
@@ -564,27 +544,19 @@ int hwenc_main(int argc, char **argv) {
             if (n > 0) queued += (unsigned)n / sizeof *queue;
             if (n == 0) ended = 1;
         }
-        /* woven: an upper field waits in its slot for the lower one after it; one without its pair is a picture alone */
         while (queued) {
-            if (queue[0] >= E.slots || (queued > 1 && queue[1] >= E.slots)) return 1;
+            if (queue[0] >= E.slots) return 1;
             const uint8_t *s = E.ring + (size_t)queue[0] * FLD_SLOT_BYTES;
-            const fld_field_t *f = (const fld_field_t *)s;
-            if ((int)f->lines * 2 != E.height) { fprintf(stderr, "encoder: the video standard changed\n"); ended = 1; queued = 0; break; }
-            const int upper = !(f->flags & FLD_FLAG_LOWER);
-            if (E.woven && upper && queued == 1 && !ended) break;
-            const fld_field_t *g = E.woven && upper && queued > 1 ? (const fld_field_t *)(E.ring + (size_t)queue[1] * FLD_SLOT_BYTES) : NULL;
-            const int pair = g && (g->flags & FLD_FLAG_LOWER) && g->lines == f->lines && g->t_us > f->t_us && g->t_us - f->t_us < period;
-            const int r = submit(s, pair ? (const uint8_t *)g : NULL);
+            if ((int)((const fld_field_t *)s)->lines * 2 != E.height) { fprintf(stderr, "encoder: the video standard changed\n"); ended = 1; queued = 0; break; }
+            const int r = submit(s);
             if (r > 0) break;
-            if (r < 0 || give_back(queue[0]) < 0 || (pair && give_back(queue[1]) < 0)) return 1;
-            const unsigned used = pair ? 2 : 1;
-            queued -= used;
-            memmove(queue, queue + used, queued * sizeof *queue);
+            if (r < 0 || give_back(queue[0]) < 0) return 1;
+            memmove(queue, queue + 1, --queued * sizeof *queue);
         }
         if (enc_drain(&eos) < 0) return 1;
         if (ended && !queued && !eos) {
             omx_buffer_t *b = eos_sent ? NULL : enc_take_input();
-            if (b) { if (enc_submit(b, NULL, NULL, 0) < 0) return 1; eos_sent = 1; until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS; }
+            if (b) { if (enc_submit(b, NULL, 0) < 0) return 1; eos_sent = 1; until = now_ms() + TG_LIMIT_ANALOG_REC_AVC_STOP_MS; }
             if (eos_sent && now_ms() > until) { fprintf(stderr, "encoder: no end of stream\n"); break; }
         }
     }
