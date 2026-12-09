@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Component } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import { safeModLink } from "#web/mod-catalog.ts";
@@ -13,7 +13,18 @@
   let { id, version, manifest, snapshot, active = true, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; ondirty?: (dirty: boolean) => void } = $props();
 
   const installed = $derived(snapshot?.mods.find((item) => item.id === id));
-  const fields = $derived(Object.entries(manifest?.config ?? {}));
+  // panels the site carries for a mod whose own panel cannot run in the sandbox (docs/mods.md, "App panels")
+  type AppPanelModule = { default: Component<{ manifest: Manifest }>; handles?: string[] };
+  const appPanels = import.meta.glob("../../../../../mods/*/web/AppPanel.svelte") as Record<string, () => Promise<AppPanelModule>>;
+  const appPanelKey = $derived(Object.keys(appPanels).find((k) => k.includes(`/mods/${id}/web/`)));
+  let appPanel = $state<AppPanelModule | null>(null);
+  $effect(() => {
+    const key = appPanelKey;
+    appPanel = null;
+    if (key) appPanels[key]().then((m) => { if (appPanelKey === key) appPanel = m; });
+  });
+  const fields = $derived(!manifest?.config || (appPanelKey && !appPanel) ? [] :
+    Object.entries(manifest.config).filter(([k]) => !appPanel?.handles?.includes(k)));
   // a panel replaces the generic settings only while it can run: stored on the goggles and not failed to load
   let panelError = $state("");
   const hasPanel = $derived(!!snapshot && !panelError &&
@@ -128,6 +139,10 @@
 
   {#if loadingPanel}
     <p class="small muted" role="status">Loading…</p>
+  {/if}
+
+  {#if !hasPanel && appPanel && manifest}
+    <appPanel.default {manifest} />
   {/if}
 
   {#if !hasPanel && !loadingPanel && manifest && fields.length}

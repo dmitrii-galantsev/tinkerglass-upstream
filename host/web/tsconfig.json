@@ -1,6 +1,6 @@
 {
   "extends": "$app/tsconfig",
-  "include": ["src", "*"],
+  "include": ["src", "*", "../../mods/*/web/AppPanel.svelte"],
   "exclude": ["src/service-worker"],
   "compilerOptions": {
     "strict": true,
