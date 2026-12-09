@@ -77,8 +77,9 @@ take. Our takes do not use DJI's numbers: DJI numbers its next clip by its own c
 an MP4 of ours.
 
 The encoder is opened before the first field is taken, so a take starts up to a few seconds after the press; the
-REC sign and its time appear with the first field. The time is ours, put into DJI's REC sign (DJI's own counter
-only runs with its recorder). The MP4 goes to the card from a thread of its own, so a slow sync does not hold the
+REC sign and its time appear with the first field. The REC sign's time is ours, pushed to DJI's UI as its
+recorder would. On the bench (NTSC, live cast) both H.264 modes kept every field: about 75 MB/min and 40% of a core
+for a picture per field, half of both interlaced. The MP4 goes to the card from a thread of its own, so a slow sync does not hold the
 encoder.
 
 The MP4 contains short fragments so it does not need an index written at stop. Each fragment is indexed only after
