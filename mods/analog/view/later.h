@@ -12,13 +12,13 @@
 #include <string.h>
 #include <sys/stat.h>
 
-enum { LATER_STATUS, LATER_CLOCK, LATER_LOG, LATER_FLIGHT, LATER_N };         /* each is filled by one thread only */
+enum { LATER_STATUS, LATER_CLOCK, LATER_LOG, LATER_FLIGHT, LATER_READ, LATER_N };         /* each is filled by one thread only */
 
 static struct {
     sem_t sem;
     pthread_t th;
     int running, quit;                                          /* quit: atomic */
-    struct { int full, append; char path[300], text[512]; } f[LATER_N]; /* full: atomic, says whose turn it is */
+    struct { int full, append; void (*call)(void); char path[300], text[512]; } f[LATER_N]; /* full: atomic, says whose turn it is */
 } g_later;
 
 #define LATER_APPEND_MAX (2 << 20)
@@ -47,7 +47,8 @@ static void *later_run(void *arg) {
         quit = __atomic_load_n(&g_later.quit, __ATOMIC_ACQUIRE);
         for (int i = 0; i < LATER_N; i++) {
             if (!__atomic_load_n(&g_later.f[i].full, __ATOMIC_ACQUIRE)) continue;
-            later_write(g_later.f[i].path, g_later.f[i].text, g_later.f[i].append);
+            if (g_later.f[i].call) g_later.f[i].call();
+            else later_write(g_later.f[i].path, g_later.f[i].text, g_later.f[i].append);
             __atomic_store_n(&g_later.f[i].full, 0, __ATOMIC_RELEASE);
         }
     }
@@ -66,6 +67,7 @@ static int later_start(void) {
 static int later_to(int i, const char *path, const char *text, int append) {
     if (__atomic_load_n(&g_later.f[i].full, __ATOMIC_ACQUIRE)) return 0;
     g_later.f[i].append = append;
+    g_later.f[i].call = NULL;
     snprintf(g_later.f[i].path, sizeof g_later.f[i].path, "%s", path);
     snprintf(g_later.f[i].text, sizeof g_later.f[i].text, "%s", text);
     __atomic_store_n(&g_later.f[i].full, 1, __ATOMIC_RELEASE);
@@ -74,6 +76,15 @@ static int later_to(int i, const char *path, const char *text, int append) {
 }
 
 static int later(int i, const char *path, const char *text) { return later_to(i, path, text, 0); }
+
+/* Never waits: call runs on the writing thread (a read from flash). 0: the one before has not run yet */
+static int later_call(int i, void (*call)(void)) {
+    if (__atomic_load_n(&g_later.f[i].full, __ATOMIC_ACQUIRE)) return 0;
+    g_later.f[i].call = call;
+    __atomic_store_n(&g_later.f[i].full, 1, __ATOMIC_RELEASE);
+    sem_post(&g_later.sem);
+    return 1;
+}
 
 /* What was handed over is written first */
 static void later_stop(void) {

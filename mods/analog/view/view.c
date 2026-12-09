@@ -655,6 +655,15 @@ static void flight_log(const char *f, ...) {
     later_to(LATER_FLIGHT, path, line, 1);
 }
 
+/* The settings file, read again every second on later.h's thread: the picture's threads do not wait for flash */
+static analog_settings_t g_set_next;
+static int g_set_read;                  /* atomic: g_set_next holds a reading not taken yet */
+static void settings_fetch(void) {
+    if (__atomic_load_n(&g_set_read, __ATOMIC_ACQUIRE)) return;
+    settings_read(TG_PATH_CONFIG "/" SETTINGS_FILE, &g_set_next);
+    __atomic_store_n(&g_set_read, 1, __ATOMIC_RELEASE);
+}
+
 static uint32_t g_flags;
 static void flight_pair(const struct iqp_pair_trace *p) {
     static const char *const reasons[] = {"active", "packing deadline", "missing lane", "ring backlog"};
@@ -786,8 +795,12 @@ int main(int argc, char **argv) {
         if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) {
             status(mhz); clock_keep(); last = t;
             /* the filters change at once; another bandwidth needs a new stream, which the service starts */
-            settings_read(TG_PATH_CONFIG "/" SETTINGS_FILE, &set);
-            settings_apply(&set, &D.despike, &g_calm);
+            if (__atomic_load_n(&g_set_read, __ATOMIC_ACQUIRE)) {
+                set = g_set_next;
+                __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
+                settings_apply(&set, &D.despike, &g_calm);
+            }
+            later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && settings_flags(&set) != flags) { flight_log("receiver set to %s MHz, %s: the picture starts again", set.wide ? "20" : "10", settings_flags(&set) & IQP_F_PAIR ? "two combined" : "one antenna"); rc = VIEW_RESTART; break; }
         }
         if (g_status) flight_report(mhz, t, start);
