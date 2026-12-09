@@ -11,9 +11,40 @@ always holds the newest zip and `STACK.txt` (what it was built from).
 | [#77](https://github.com/tinkerglass-org/tinkerglass/pull/77) | install, retirement and rollback on `/vendor` keep a version's files while something still runs or maps them, and the installer checks more before it swaps |
 | [#76](https://github.com/tinkerglass-org/tinkerglass/pull/76) | the goggles' five-key console (More → Tinkerglass) with a Home that mods declare |
 | [#79](https://github.com/tinkerglass-org/tinkerglass/pull/79) | Screen Cast over USB and Wi-Fi, and the Network mod (hotspot or join) |
-| glue (`users/dgalants/stack-home`) | Home rows and status files for Network and Screen Cast, which #79 lacks because it predates #76 |
-| [#84](https://github.com/tinkerglass-org/tinkerglass/pull/84) (MacieGx) with `users/dgalants/stack-analog` | Analog FPV, ported to #76's launch requests, with a channel page in the console and a Home row |
+| glue (`users/dgalants/stack-home`) | #76 and #79 merged, with Home rows and status files for Network and Screen Cast and the Apps paths in their texts |
+| [#84](https://github.com/tinkerglass-org/tinkerglass/pull/84) (MacieGx) with `users/dgalants/stack-analog` | Analog FPV, merged onto the glue (its files under `/data/tinkerglass`, its radio image in the schema 3 manifest), then our analog work: see below |
 | this commit | `STACK.md` and the workflow that builds the release |
+
+Each part is merged on `main` of [tinkerglass-org/tinkerglass](https://github.com/tinkerglass-org/tinkerglass) as it
+is at the build, which since #85 keeps settings and data in `/data/tinkerglass` (see Update).
+
+### Analog FPV in the stack
+
+On top of MacieGx's #84, `users/dgalants/stack-analog` adds, in this order:
+
+- the console: an Analog FPV entry in Apps, a channel page (it opens on Search again, lists only channels where the
+  last search found video, All channels shows the rest), a Home row and the mod's log in Logs, and a Channels row on
+  the mod's Settings page (`menu[].in_settings`);
+- a click filter in the demodulator (single-sample spikes of a weak signal), fused with the phase step on Arm;
+- full-rate recording: the decoded fields saved beside DJI's clip on the card, started and stopped by the stock
+  Record action, exported to a constant-rate H.264 video;
+- 20 MHz reception: the receive hook kept ahead of the ring, pauses counted at that rate, sample pairs averaged;
+- `radio.log`, one flight's picture and radio numbers every 10 s and every break of the stream;
+- the settings below;
+- two antennas combined at 10 MHz (experimental);
+- MacieGx's four antennas at 20 MHz and no antenna change a whole ring ahead (from his fork's branch
+  `feat/analog-20mhz-4ant`, his authorship kept);
+- the settings file read, and `radio.log` written, on the viewer's writing thread (`later.h`, from #84), so nothing on
+  the picture's threads waits for flash.
+
+| Setting (`./tg config analog ...`) | Default | What it does |
+|---|---|---|
+| `bandwidth` | 10 MHz | 20 MHz: less grain and stronger colour on a weak link; a gain change can freeze the picture for about half a second. The picture starts again within a second when it changes |
+| `antennas` | Best of 4 | `2 combined` adds two antennas' signals before FM detection, at 10 MHz only; a bench experiment. At 20 MHz the radio always picks the best of all four |
+| `click_filter` | on | replaces single-sample white and black dots of a weak signal; applies at once |
+| `temporal_filter` | on | mixes still parts of the picture with the frame before: less grain; applies at once |
+| `search_on_open` | on | the channel page searches the band by itself when the last search is old or found no video, never while a picture is on |
+| `record_fields` | on | full-rate recording beside DJI's clip, about 830 MB per minute; applies to the next recording |
 
 `git log --first-parent` on the branch shows each merge; `STACK.txt` in the release lists the same for that build.
 These are unreviewed, unmerged changes and three of the mods are experimental: read [docs/safety.md](docs/safety.md) first.
@@ -74,7 +105,9 @@ aircraft in the stock menu: middle button, Status, Switch, ANALOG (see [mods/ana
 
 ## Update
 
-Pull the branch, delete the old zip, download the newest one and install it again with the same command. The previous version is kept:
+Pull the branch, delete the old zip, download the newest one and install it again with the same command. Builds
+before #85 kept settings and data in `/data/vendor/tinkerglass`; the first install of a newer build moves that tree to
+`/data/tinkerglass` (Wi-Fi settings, analog channels and `radio.log` included) and removes the old one. The previous version is kept:
 `./tg rollback` swaps back and `./tg start` runs it. The stack is force-pushed, so use
 `git fetch origin && git reset --hard origin/stack` instead of `git pull` in a checkout you do not work in.
 
