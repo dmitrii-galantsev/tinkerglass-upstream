@@ -54,6 +54,13 @@ int main(void) {
     analog_settings_t s;
     settings_read("/nonexistent/analog.conf", &s);
     CHECK(s.wide == 0 && s.click_filter == 1 && s.temporal == 1);
+    CHECK(settings_flags(&s) == RADIO_FLAGS);
+    s = from("antennas=2 combined\nbandwidth=10 MHz\n");
+    CHECK(settings_flags(&s) == (RADIO_FLAGS | IQP_F_PAIR));
+    s = from("antennas=2 combined\nbandwidth=20 MHz\n");
+    CHECK(settings_flags(&s) == RADIO_FLAGS_20);
+    s = from("antennas=2 combined?\n");
+    CHECK(settings_flags(&s) == RADIO_FLAGS);
     s = from("record_fields=1\nbandwidth=20 MHz\nclick_filter=0\ntemporal_filter=0\n");
     CHECK(s.wide == 1 && s.click_filter == 0 && s.temporal == 0);
     s = from("bandwidth=10 MHz\nclick_filter=1\n");
