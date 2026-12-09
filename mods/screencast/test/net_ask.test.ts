@@ -1,18 +1,18 @@
 // The bridge's side of the network mod's CLI contract (bridge/net_ask.c), against the network program
-// itself built for the host with its dry run (mods/network/test).
+// itself built for the host with its dry run (mods/network/test): a conformance test that runs only
+// where the network mod's sources sit next to this mod's.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { linuxC } from "../../../host/testing.ts";
-
-const { after, before, test } = linuxC;
+import { gate, linuxC } from "../../../host/testing.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SDK = resolve(HERE, "../../../device/sdk");
 const NET = resolve(HERE, "../../network/src");
+const { after, before, test } = existsSync(NET) ? linuxC : gate(false, "needs the network mod's sources next to this mod");
 const TMP = mkdtempSync(join(tmpdir(), "net-ask-"));
 const ASK = join(TMP, "ask");
 const PROGRAM = join(TMP, "network");
