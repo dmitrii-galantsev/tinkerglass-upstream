@@ -39,6 +39,5 @@
     "order": 20, "glyph": "cast", "idle": "Off", "hint": "Switch it on to stream to a PC", "card": true,
     "footer": "Cast", "pills": ["cast"],
     "logs": [{ "label": "Screen Cast", "file": "bridge.log" }]
-  },
-  "web": { "panel": "web/Panel.svelte" }
+  }
 }
