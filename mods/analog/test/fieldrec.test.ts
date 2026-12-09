@@ -41,6 +41,7 @@ const SCENARIOS: [string, string][] = [
   ["djistop", "DJI's clip stops growing: the recording ends with it and its sidecar gets the end"],
   ["raw", "standalone raw takes the next TGA_ number, never one of DJI's, and needs no stock movie"],
   ["avc", "standalone MP4 owns its name, timer and end marker"],
+  ["woven", "woven frames: an upper field and the lower one after it make one picture, a lone field its own"],
   ["crash", "an encoder killed mid-take leaves the picture able to record again"],
   ["avc-backlog", "stopping drains every accepted field and reports those the ring rejected"],
 ];
@@ -52,6 +53,7 @@ for (const [scenario, what] of SCENARIOS) {
       const r = spawnSync(join(BIN, "fieldrec_test"), [scenario, dir], { encoding: "utf8", timeout: 15000 });
       assert.equal(r.status, 0, `${scenario} failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
       if (scenario === "avc") assert.match(r.stderr, /65 pictures[\s\S]+65 written, 0 dropped, ring peak [1-9]/);
+      if (scenario === "woven") assert.match(r.stderr, /34 pictures[\s\S]+65 written, 0 dropped/);
       if (scenario === "avc-backlog") assert.match(r.stderr, /32 pictures[\s\S]+request ended, 32 written, 8 dropped, ring peak 32 of 32/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -60,7 +62,7 @@ for (const [scenario, what] of SCENARIOS) {
 }
 
 const codecs = ["ffmpeg", "ffprobe"].every(p => spawnSync(p, ["-version"], { stdio: "ignore" }).status === 0);
-for (const [scenario, count] of [["avc", 65], ["crash", 30], ["torn", 30]] as const) {
+for (const [scenario, count] of [["avc", 65], ["woven", 34], ["crash", 30], ["torn", 30]] as const) {
   test(`playable ${scenario}: frame count, hole, geometry and decoded pixels`, { skip: !codecs }, () => {
     const dir = mkdtempSync(join(tmpdir(), "tg-mux-"));
     try {
@@ -86,9 +88,11 @@ for (const [scenario, count] of [["avc", 65], ["crash", 30], ["torn", 30]] as co
       const info = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_streams", "-show_packets", "-of", "json", file], { encoding: "utf8" }));
       assert.equal(info.streams[0].codec_name, "h264");
       assert.equal(info.streams[0].display_aspect_ratio, "4:3");
-      assert.equal(info.streams[0].time_base, "1/60000");
+      const woven = scenario === "woven";
+      assert.equal(info.streams[0].time_base, woven ? "1/30000" : "1/60000");
       assert.equal(info.packets.length, count);
-      assert.deepEqual(info.packets.map((p: { pts: number }) => p.pts), Array.from({ length: count }, (_, i) => (i + (i >= 9 ? 2 : 0)) * 1001));
+      // per field: the two-field hole after field 8 shows; woven: fields 8 and 9 are each a frame alone and fill it
+      assert.deepEqual(info.packets.map((p: { pts: number }) => p.pts), Array.from({ length: count }, (_, i) => (woven ? i : i + (i >= 9 ? 2 : 0)) * 1001));
       const hashes = ff("-i", file, "-fps_mode", "passthrough", "-f", "framemd5", "pipe:1").toString().split("\n").filter(l => l.startsWith("0,"));
       const expected = execFileSync("ffmpeg", ["-v", "error", "-f", "h264", "-i", "pipe:0", "-f", "framemd5", "pipe:1"], { input: au, encoding: "utf8" }).trim().split(",").at(-1)!.trim();
       assert.equal(hashes.length, count);
