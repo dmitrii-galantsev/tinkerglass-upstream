@@ -10,7 +10,8 @@
 
 #define FH_N 1024
 #define FH_BANK 3
-#define FH_SIGMA_MIN_DB 2.5         /* the floor of one antenna's spread: fading never averages to less over a 10 ms block */
+#define FH_SIGMA_MIN_DB 2.5         /* default floor of one antenna's spread: model error, not noise (data review 2.2) */
+#define FH_QUANT_VAR_DB2 0.09       /* integer dBm without dither: 0.3 dB rms that averaging does not remove */
 #define FH_PATTERN_VAR_DB2 2.25     /* what the learned pattern is wrong by (about 1.2 dB rms after a calibration) */
 
 typedef struct { float ell[FH_N], mu[FH_N], p, ev; } fh_filter;
@@ -20,6 +21,8 @@ typedef struct {
     float noise_db[FH_ANT];         /* the receivers' noise in z units */
     float rho[FH_BANK];
     int moving;                     /* 0: a still target (long memory), 1: a moving one */
+    float sigma_min_db;             /* FH_SIGMA_MIN_DB */
+    float quant_var_db2;            /* 0 here; FH_QUANT_VAR_DB2 for the integer dBm source */
     fh_v3 U[FH_N];
     fh_filter f[FH_BANK];
     fh_r3 R_prev;
@@ -27,12 +30,15 @@ typedef struct {
     float snr2_db;                  /* the second strongest antenna's SNR, smoothed */
     float chi2;                     /* normalised innovation at the winner, smoothed */
     uint32_t blocks;
+    int front;                      /* 1: take eta_t and qs from the blocks */
     float inc[FH_BANK][FH_N], A[FH_BANK][FH_N], Wn[FH_BANK][FH_N], chi[FH_BANK][FH_N];   /* scratch of one block */
 } fh_est;
 
 /* One block, about 10 ms: the means of the four meters in dB (raw, with the gain in them), the gain, and which
- * antennas read full scale (clip_z: the level in z units where the converter is full). */
-typedef struct { float m_db[FH_ANT]; float gain_db; float clip_z; uint8_t clipped[FH_ANT]; float dt; } fh_block;
+ * antennas read full scale (clip_z: the level in z units where the converter is full). eta_t (time part of the look
+ * weight) and qs (level process noise, dB^2/s) come from the front end; eta_t < 0 keeps the fixed dt/tau and qs, and
+ * so does a zeroed block unless fh_est.front is set. */
+typedef struct { float m_db[FH_ANT]; float gain_db; float clip_z; uint8_t clipped[FH_ANT]; float dt; float eta_t, qs; } fh_block;
 
 typedef struct {
     fh_v3 dir;                      /* world frame */
@@ -55,6 +61,7 @@ static inline void fh_est_init(fh_est *e, const fh_pattern *pat, const float noi
     e->pat = pat;
     for (int i = 0; i < FH_ANT; i++) e->noise_db[i] = noise_db[i];
     e->rho[0] = 0.05f; e->rho[1] = 0.2f; e->rho[2] = 0.6f;
+    e->sigma_min_db = FH_SIGMA_MIN_DB;
     for (int n = 0; n < FH_N; n++) {
         const double z = 1 - 2 * (n + 0.5) / FH_N, r = sqrt(1 - z * z), ph = n * 2.399963229728653;
         e->U[n] = fh_v(r * cos(ph), r * sin(ph), z);
@@ -97,8 +104,9 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
                         + e->R_prev.m[6] * R->m[6] + e->R_prev.m[7] * R->m[7] + e->R_prev.m[8] * R->m[8];
         dtheta = acos(fh_clamp((tr - 1) / 2, -1, 1));
     }
-    const double tau_c = e->moving ? 0.05 : 3.0, eta = fh_clamp(dtheta / (15 * FH_PI / 180) + dt / tau_c, 0.02, 1);
-    const double T_mem = e->moving ? 2.0 : 10.0, qs = e->moving ? 4.0 : 0.25;
+    const int fe = e->front && b->eta_t >= 0;
+    const double tau_c = e->moving ? 0.05 : 3.0, eta = fh_clamp(dtheta / (15 * FH_PI / 180) + (fe ? b->eta_t : dt / tau_c), 0.02, 1);
+    const double T_mem = e->moving ? 2.0 : 10.0, qs = fe ? b->qs : e->moving ? 4.0 : 0.25;
     const double keep = 1 - dt / T_mem;
 
     float (*inc)[FH_N] = e->inc, (*A)[FH_N] = e->A, (*Wn)[FH_N] = e->Wn, (*chi)[FH_N] = e->chi;
@@ -116,7 +124,7 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
                 const double fl = rho * e->pat->gbar[i];
                 const double pred = 10 * log10(gl[i] + fl);
                 const double K = gl[i] / fl;
-                double var = pow(fmax(FH_SIGMA_MIN_DB, 5.6 / sqrt(1 + K)), 2) + FH_PATTERN_VAR_DB2 + extra[i];
+                double var = pow(fmax(e->sigma_min_db, 5.6 / sqrt(1 + K)), 2) + FH_PATTERN_VAR_DB2 + e->quant_var_db2 + extra[i];
                 double nu = z[i] - pred - mu;
                 if (kind[i] == 1) nu = fmax(0, zc[i] - pred - mu);
                 else if (kind[i] == 2) nu = fmin(0, zc[i] - pred - mu);

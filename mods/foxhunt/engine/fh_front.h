@@ -13,6 +13,11 @@
 #define FH_FRONT_BLOCK_MS 10
 #define FH_FRONT_LATE_US 3000000            /* levels this far behind: "Radio log late" */
 #define FH_FRONT_GAP_US 500000              /* no samples this long: LOST or SEARCH */
+#define FH_FRONT_READ_N 1024                /* read history: 20 s at a 20 ms poll */
+#define FH_FRONT_NOIMU_US 500000            /* no IMU this long: blocks on the tick grid, without attitude */
+
+/* fh_fblock.valid: FH_FB_LVL set means the levels are usable; the other bits say why not, or that q is not */
+enum { FH_FB_LVL = 1, FH_FB_NOIMU = 2, FH_FB_LATE = 4, FH_FB_NOCHAN = 8, FH_FB_GAP = 16 };
 
 typedef struct { uint64_t tick_c; uint64_t t_us; uint32_t imu_seq; float q[4];
                  float mean_db[4], sd_db[4]; int8_t mn[4], mx[4]; uint8_t valid; float eta_t, r, s, qs; int mhz; } fh_fblock;
@@ -20,6 +25,7 @@ typedef struct { uint64_t tick_c; uint64_t t_us; uint32_t imu_seq; float q[4];
 typedef struct { uint64_t tick; int8_t dbm[4]; } fh_front_lvl_s;
 typedef struct { uint32_t seq; uint64_t hub_t_us, t_us; uint64_t mcu_us; float q[4]; } fh_front_imu_s;
 typedef struct { int64_t min_us; uint32_t sec; uint8_t used; } fh_front_env_s;
+typedef struct { uint64_t t_us; int64_t off_us; } fh_front_read_s;
 
 typedef struct {
     int align_ms;
@@ -50,9 +56,18 @@ typedef struct {
     float st_prev_db[4], st_mean_db[4], st_var_db2[4], st_cov1_db2[4];
     float st_level_prev_db, st_qs_var;
     uint8_t st_started;
+
+    /* the tick map in force at each read: a block uses the one of the last read before its IMU sample arrived,
+     * so live and replay cut the same blocks however the two streams interleave */
+    fh_front_read_s reads[FH_FRONT_READ_N]; uint64_t reads_n;
+    uint64_t tick_newest;                   /* unwrapped */
+    uint64_t grid_tick;                     /* centre of the next block without attitude */
+    uint64_t st_level_tick;
 } fh_front;
 
 void fh_front_init(fh_front *f, int align_ms);
+/* Call once per read of the source, also when it returned nothing (n 0); a channel change seen in that read goes to
+ * fh_front_channel first. */
 void fh_front_levels(fh_front *f, const fh_s2w_level *v, int n, uint64_t t_read_end_us);
 void fh_front_channel(fh_front *f, int mhz, uint64_t t_us);
 void fh_front_imu(fh_front *f, uint32_t seq, uint64_t hub_t_us, uint32_t mcu_us, const float q[4]);

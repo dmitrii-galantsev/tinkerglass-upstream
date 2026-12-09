@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/fh_math.h"
+#include "../log/fh_rec.h"
 
 #define SIM_ANT 4
 
@@ -238,5 +239,112 @@ static inline void sim_step(sim_t *s, sim_meter *m, sim_att *att, sim_truth *tr)
     tr->dir = fh_unit(s->tx);
     tr->dist = d;
     tr->R_true = R;
+}
+/* Unit quaternion (w, x, y, z) of a rotation matrix, the hub's convention. */
+static inline void sim_quat(const fh_r3 *R, float q[4]) {
+    const double *m = R->m, tr = m[0] + m[4] + m[8];
+    double w, x, y, z;
+    if (tr > 0) { const double s = 2 * sqrt(1 + tr); w = s / 4; x = (m[7] - m[5]) / s; y = (m[2] - m[6]) / s; z = (m[3] - m[1]) / s; }
+    else if (m[0] > m[4] && m[0] > m[8]) { const double s = 2 * sqrt(1 + m[0] - m[4] - m[8]); w = (m[7] - m[5]) / s; x = s / 4; y = (m[1] + m[3]) / s; z = (m[2] + m[6]) / s; }
+    else if (m[4] > m[8]) { const double s = 2 * sqrt(1 + m[4] - m[0] - m[8]); w = (m[2] - m[6]) / s; x = (m[1] + m[3]) / s; y = s / 4; z = (m[5] + m[7]) / s; }
+    else { const double s = 2 * sqrt(1 + m[8] - m[0] - m[4]); w = (m[3] - m[1]) / s; x = (m[2] + m[6]) / s; y = (m[5] + m[7]) / s; z = s / 4; }
+    if (w < 0) { w = -w; x = -x; y = -y; z = -z; }
+    q[0] = (float)w; q[1] = (float)x; q[2] = (float)y; q[3] = (float)z;
+}
+
+/* Session writer: the world as the app would record it. The radio's integer dBm samples go into a log file that
+ * the firmware flushes in bursts (now and then a second late), read every 20 ms; the head tracker's samples arrive
+ * with jitter, in order. Emits LVL, CHAN and IMU records (log/fh_rec.h) through `put`, with both counters wrapping. */
+typedef void (*sim_put_fn)(void *ctx, int type, uint64_t t_us, const void *payload, int len);
+
+#define SIM_SES_LVL_N 8192
+
+typedef struct {
+    sim_rng rng;
+    uint64_t t0_us;                     /* CLOCK_MONOTONIC of ms 0 */
+    uint16_t tick0;
+    uint32_t mcu0;
+    int ms;                             /* session time */
+    int8_t lv[SIM_SES_LVL_N][4];        /* by ms */
+    int flushed, read_to;
+    double flush_next, poll_next, hub_prev;
+    uint32_t seq;
+    struct { double t, hub; fh_r3 R; } q[64];
+    int qn, chan_sent;
+    int mhz;
+} sim_session;
+
+static inline void sim_session_init(sim_session *ss, uint64_t seed, int mhz) {
+    memset(ss, 0, sizeof *ss);
+    ss->rng.s = seed * 0x2545f4914f6cdd1dull + 99;
+    for (int i = 0; i < 8; i++) sim_next(&ss->rng);
+    ss->t0_us = 1000000000ull + (sim_next(&ss->rng) % 1000000000ull);
+    ss->tick0 = (uint16_t)(65536 - 2000 - sim_next(&ss->rng) % 3000);
+    ss->mcu0 = 0xffffffffu - 3000000u - (uint32_t)(sim_next(&ss->rng) % 1000000);
+    ss->flush_next = 30; ss->poll_next = 20 + 10 * sim_u(&ss->rng);
+    ss->mhz = mhz;
+}
+
+/* One millisecond of `w` (any scene; the session clock runs on across scenes). */
+static inline void sim_session_step(sim_session *ss, sim_t *w, sim_put_fn put, void *ctx, sim_truth *tr) {
+    sim_meter m; sim_att a;
+    sim_step(w, &m, &a, tr);
+    const int ms = ++ss->ms;
+    for (int i = 0; i < SIM_ANT; i++) {
+        long d = lround(m.db[i] - m.gain_db);
+        ss->lv[ms % SIM_SES_LVL_N][i] = (int8_t)(d < -126 ? -126 : d > 0 ? 0 : d);
+    }
+    if (ms % 10 == 3) {
+        const double jit = 0.2 + (sim_u(&ss->rng) < 0.05 ? 3 + 10 * sim_u(&ss->rng) : -log(sim_u(&ss->rng) + 1e-12) * 0.8);
+        ss->hub_prev = fmax(ss->hub_prev + 0.05, ms + jit);
+        if (ss->qn < 64) { ss->q[ss->qn].t = ms; ss->q[ss->qn].hub = ss->hub_prev; ss->q[ss->qn].R = a.R; ss->qn++; }
+    }
+    while (ss->qn && ss->q[0].hub <= ms) {
+        uint8_t buf[sizeof(fh_rec_imu) + sizeof(fh_rec_imu_s)];
+        fh_rec_imu h = { 1 };
+        fh_rec_imu_s s;
+        s.seq = ss->seq++;
+        s.hub_t_us = ss->t0_us + (uint64_t)llround(ss->q[0].hub * 1000);
+        s.mcu_us = (uint32_t)(ss->mcu0 + (uint64_t)llround(ss->q[0].t * 1000));
+        float q[4];
+        sim_quat(&ss->q[0].R, q);
+        memcpy(s.q, q, sizeof q);
+        s.recv_us = s.hub_t_us + 40;
+        memcpy(buf, &h, sizeof h); memcpy(buf + sizeof h, &s, sizeof s);
+        put(ctx, FH_REC_IMU, s.recv_us, buf, sizeof buf);
+        memmove(&ss->q[0], &ss->q[1], sizeof ss->q[0] * (size_t)(ss->qn - 1)); ss->qn--;
+    }
+    if (ms >= ss->flush_next) {
+        ss->flushed = ms;
+        ss->flush_next += sim_u(&ss->rng) < 0.02 ? 1000 + 500 * sim_u(&ss->rng) : 20 + 230 * sim_u(&ss->rng);
+    }
+    if (ms >= ss->poll_next) {
+        static _Thread_local uint8_t buf[sizeof(fh_rec_lvl) + FH_REC_LVL_MAX * sizeof(fh_rec_lvl_s)];
+        const double t0 = ss->poll_next, t1 = t0 + 0.03 + 0.17 * sim_u(&ss->rng);
+        if (ss->read_to < ss->flushed - SIM_SES_LVL_N + 100) ss->read_to = ss->flushed - SIM_SES_LVL_N + 100;
+        if (!ss->chan_sent) {
+            fh_rec_chan c = { (uint16_t)ss->mhz, 0x6041, (uint64_t)ss->tick0 + (uint64_t)ss->read_to };
+            put(ctx, FH_REC_CHAN, ss->t0_us + (uint64_t)llround(t0 * 1000), &c, sizeof c);
+            ss->chan_sent = 1;
+        }
+        do {
+            fh_rec_lvl h;
+            int n = 0;
+            const uint64_t off = (uint64_t)ss->read_to * 6;
+            while (ss->read_to < ss->flushed && n < FH_REC_LVL_MAX) {
+                ss->read_to++;
+                fh_rec_lvl_s s = { (uint16_t)(ss->tick0 + ss->read_to), { 0 } };
+                memcpy(s.dbm, ss->lv[ss->read_to % SIM_SES_LVL_N], 4);
+                memcpy(buf + sizeof h + (size_t)n * sizeof s, &s, sizeof s);
+                n++;
+            }
+            h.t_read0_us = ss->t0_us + (uint64_t)llround(t0 * 1000);
+            h.t_read1_us = ss->t0_us + (uint64_t)llround(t1 * 1000);
+            h.file_id = 1; h.file_off = off; h.n = (uint16_t)n;
+            memcpy(buf, &h, sizeof h);
+            put(ctx, FH_REC_LVL, h.t_read1_us, buf, (int)(sizeof h + (size_t)n * sizeof(fh_rec_lvl_s)));
+        } while (ss->read_to < ss->flushed);
+        ss->poll_next += 20 + 0.5 * sim_u(&ss->rng);
+    }
 }
 #endif

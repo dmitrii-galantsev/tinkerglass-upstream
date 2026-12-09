@@ -21,6 +21,7 @@ typedef struct {
     int n;
     fh_v3 u0;                       /* the beacon in the tracker's world: where the head pointed at the aim */
     float lambda;                   /* ridge weight per unit of look weight */
+    double coef[FH_ANT][FH_SH_N];   /* the fit, filled by fh_cal_solve (what the calibration file stores) */
     /* scores */
     float resid_front_db, split_db, discr_db, fb_db, cover_pct;
 } fh_cal;
@@ -118,6 +119,12 @@ static inline void fh_cal_bake(const double coef[FH_ANT][FH_SH_N], fh_pattern *o
     fh_pat_finish(out);
 }
 
+/* A pattern from stored coefficients and look mask (the calibration file). */
+static inline void fh_cal_from_coef(const double coef[FH_ANT][FH_SH_N], const uint8_t mask[FH_PAT_EL][FH_PAT_AZ], fh_pattern *out) {
+    fh_cal_bake(coef, out);
+    memcpy(out->mask, mask, sizeof out->mask);
+}
+
 /* Weighted look coverage over the sphere in 5 degree cells; returns the share of cells a look reached within 10 degrees. */
 static inline void fh_cal_mask(const fh_cal *c, fh_cal_par drift, fh_pattern *out) {
     memset(out->mask, 0, sizeof out->mask);
@@ -155,6 +162,7 @@ static inline int fh_cal_solve(fh_cal *c, fh_pattern *out) {
         }
     }
     bestr = fh_cal_fit_at(c, q, wt, -1, -1, best);
+    memcpy(c->coef, best, sizeof c->coef);
     fh_cal_bake(best, out);
     fh_cal_mask(c, q, out);
     static _Thread_local double ce[FH_ANT][FH_SH_N], co[FH_ANT][FH_SH_N];
