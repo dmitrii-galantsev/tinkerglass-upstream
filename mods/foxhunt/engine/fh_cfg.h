@@ -24,7 +24,7 @@ typedef struct {
     int log;            /* 1 */
     int log_raw;        /* 1 */
     int log_cap_gb;     /* 1..32 (8) */
-    int align_ms;       /* -3000..3000, step 5 (0) */
+    int align_ms;       /* -3000..3000, step 5 (40: what the fan sweeps of 2026-12-10 measured) */
     int noise_dbm;      /* -110..-70 (-95) */
     int horizon;        /* 0 */
     int freq_mhz;       /* the last channel taken, 5470..5969; 0 none (0) */

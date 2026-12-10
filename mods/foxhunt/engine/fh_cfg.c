@@ -6,7 +6,7 @@
 void fh_cfg_defaults(fh_cfg *out) {
     *out = (fh_cfg){ .arrow = FH_ARROW_3D, .minimap = FH_MAP_HEADING_UP, .peak_hold_s = 30, .bars = 1,
                      .target = FH_TARGET_STILL, .environment = FH_ENV_OPEN, .tx_power_mw = 0, .units = FH_UNITS_M,
-                     .profile = 1, .expert = 0, .log = 1, .log_raw = 1, .log_cap_gb = 8, .align_ms = 0,
+                     .profile = 1, .expert = 0, .log = 1, .log_raw = 1, .log_cap_gb = 8, .align_ms = 40,
                      .noise_dbm = -95, .horizon = 0, .freq_mhz = 0, .width = 10, .fps = 60 };
 }
 

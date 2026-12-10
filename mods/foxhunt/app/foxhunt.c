@@ -1284,6 +1284,7 @@ static int run_sim(double hunt_s, uint64_t seed) {
     setup_paths(&a, &cw);
     cfg_load(&cw, &a.cfg, 1);
     a.cfg.noise_dbm = -96;
+    a.cfg.align_ms = 0;
     cal_path_of(a.cal_path, sizeof a.cal_path, a.data_dir, a.cfg.profile);
     fh_log *log = open_log(&a.cfg, a.data_dir, 0);
     if (!log) return 2;
