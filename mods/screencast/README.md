@@ -113,6 +113,22 @@ them rather than a fake one.
   address and port (blue), casting (green, with the stream format beside each viewer). It removes the file when it exits; the Apps
   switch is on while the file's `pid` lives.
 
+## Several viewers
+
+A network bridge serves its viewers from one process and one subscription: each TCP connection
+gets a thread from `client_slots` (8) and reads the frames from a shared ring of reference-counted
+frames (`bridge/fanout.c`). `viewers_max` network viewers (4) watch at once, and a USB PC is one
+more. A slow viewer jumps to the next key frame alone, counted in its own `dropped`; the source
+stays open `linger_ms` (2 s) after the last viewer leaves, so a reconnecting page does not
+resubscribe, and a new viewer starts at the next key frame. A bridge serving the network takes a
+`usb` request file (`run/screencast/req-<writer>-<pid>-<n>`, one line `usb` or `net`) and serves a
+USB PC beside the network viewers, giving the interface back when it leaves; `bridge.lock` then
+says `usb+net`. The `status` file lists every viewer (`viewer=<address>\t<format> <USB|TCP|web>`)
+and its `value` is `USB`, `LAN` or `USB + LAN`. One source at a time: a drone (NV12) viewer is
+refused while the liveview runs and the other way round. NV12 viewers share one shape (the first
+fixes scale and fps, `nv12_viewers_max` 2). A new viewer is refused below `mem_floor_mb` (32 MB)
+of `MemAvailable`.
+
 ## Over the network
 
 The link is the [Network mod](../network/README.md)'s (Screen Cast requires it: a build or install
