@@ -40,8 +40,9 @@ const hook = registerHooks({
 });
 test.after(() => hook.deregister());
 
-const STATUS = (mods: { id: string; version: string; kind: "core" | "mod" }[], running = true) => JSON.stringify({
-  ok: true, tgd: "0.1.0", installed: true, version: "0.3.0", mods, other_versions: [],
+const DIR = "/vendor/tinkerglass/v";
+const STATUS = (mods: { id: string; version: string; kind: "core" | "mod" }[], running = true, dir: string | undefined = undefined) => JSON.stringify({
+  ok: true, tgd: "0.1.0", installed: true, version: "0.3.0", dir, mods, other_versions: [],
   boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
   build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
   session: { running, info: running ? "mode=start tgd=100 ui=200" : null, health: null },
@@ -84,6 +85,9 @@ function usbWith(devices: Usb[], seen: { requested: number } = { requested: 0 })
 }
 
 const RUN = "/data/tinkerglass/run/screencast/status";
+const LIVE = "pid=1234\nstart=99\ntone=green\nvalue=LAN\ndetail=2 watching\nshort=Casting\npill=cast green 2\n";
+/** /proc/<pid>/stat with a command that holds a space and a parenthesis; the start time is field 22 */
+const PROC = (start: number) => `1234 (screen cast) ) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 3 0 ${start} 1000 100 18446744073709551615`;
 
 test("a permitted device reads as ready, without requestDevice and with control 0 released", async (t) => {
   const { peek } = await import(url.href);
@@ -100,7 +104,7 @@ test("a permitted device reads as ready, without requestDevice and with control 
 
 test("a running bridge reads as live with the status file's count", async (t) => {
   const { peek } = await import(url.href);
-  const link = new FixtureLink(STATUS([SCREENCAST_MOD]), { [RUN]: "pid=1234\nstart=99\ntone=green\nvalue=LAN\ndetail=2 watching\nshort=Casting\npill=cast green 2\n" });
+  const link = new FixtureLink(STATUS([SCREENCAST_MOD]), { [RUN]: LIVE, "/proc/1234/stat": PROC(99) });
   Object.defineProperty(navigator, "usb", { configurable: true, value: usbWith([new Usb("a", true, link)]) });
   t.after(() => Reflect.deleteProperty(navigator, "usb"));
   const cast = await peek();
@@ -129,6 +133,15 @@ test("mods that do not answer read as plugged in, and control 0 is released anyw
   assert.equal(link.closed, 1);
 });
 
+test("with nothing permitted the peek asks for nothing: no requestDevice, no card", async (t) => {
+  const { peek } = await import(url.href);
+  const seen = { requested: 0 };
+  Object.defineProperty(navigator, "usb", { configurable: true, value: usbWith([], seen) });
+  t.after(() => Reflect.deleteProperty(navigator, "usb"));
+  assert.deepEqual(await peek(), { kind: "none" });
+  assert.equal(seen.requested, 0);
+});
+
 test("the peek never runs while the app is busy or connected", async (t) => {
   const { peek } = await import(url.href);
   let listed = 0;
@@ -144,8 +157,8 @@ test("the peek never runs while the app is busy or connected", async (t) => {
 
 test("the status file is read as its lines, and a dead one is no run", async () => {
   const { parseScreencastStatus } = await import(url.href);
-  assert.deepEqual(parseScreencastStatus("pid=7\nvalue=USB\npill=cast grey -\n"), { pid: 7, viewers: 0, value: "USB", detail: "" });
-  assert.deepEqual(parseScreencastStatus("pid=7\npill=cast green 3\n"), { pid: 7, viewers: 3, value: "", detail: "" });
+  assert.deepEqual(parseScreencastStatus("pid=7\nvalue=USB\npill=cast grey -\n"), { pid: 7, start: 0, viewers: 0, value: "USB", detail: "" });
+  assert.deepEqual(parseScreencastStatus("pid=7\npill=cast green 3\n"), { pid: 7, start: 0, viewers: 3, value: "", detail: "" });
   assert.equal(parseScreencastStatus(null), null);
   assert.equal(parseScreencastStatus(""), null);
   assert.equal(parseScreencastStatus("tone=red\nvalue=Off\n"), null);
@@ -159,22 +172,118 @@ test("the LAN look makes no request without the permission, or without a click w
   assert.deepEqual(await lookForGoggles({ permission: "prompt", fetch: never }), { kind: "none" });
 });
 
-test("a granted LAN look answers with the goggles and its viewer count", async () => {
-  const { lookForGoggles } = await import(url.href);
-  const asked: string[] = [];
-  const f = (async (u: string) => {
-    asked.push(u);
-    const body = u.endsWith("/api/services")
-      ? { name: "tinkerglass", address: "192.168.4.1", mode: "ap", services: [{ id: "screencast", title: "Screen Cast", port: 47802, path: "/" }] }
-      : { viewers: 2 };
+const SERVICES = { name: "tinkerglass", address: "192.168.4.1", mode: "ap", services: [{ id: "screencast", title: "Screen Cast", port: 47802, path: "/" }] };
+const CAST = (state: string, viewers: number) => ({ app: "screencast", version: "0.5.0", wire: 5, state, source: "h264", w: 1920, h: 1080, fps: 60,
+  viewers, viewers_max: 4, usb: false, stream: "/cast/stream", raw: "/cast/live.h264" });
+
+/** A fake network: `hosts` maps an address to what it serves; any other address hangs until aborted. */
+function network(hosts: Record<string, { portal?: unknown; cast?: unknown }>) {
+  const asked: { url: string; space: unknown }[] = [];
+  const f = (async (u: string, init?: { signal?: AbortSignal; targetAddressSpace?: string }) => {
+    asked.push({ url: u, space: init?.targetAddressSpace });
+    const m = /^http:\/\/([\d.]+)(?::(\d+))?(\/.*)$/.exec(u)!;
+    const host = hosts[m[1]];
+    if (!host) return new Promise<Response>((_ok, fail) => init?.signal?.addEventListener("abort", () => fail(new DOMException("t", "AbortError"))));
+    const body = m[3] === "/api/services" ? host.portal : host.cast;
+    if (body === undefined) throw new TypeError("connection refused");
     return { ok: true, json: async () => body } as Response;
   }) as unknown as typeof fetch;
-  const lan = await lookForGoggles({ permission: "granted", fetch: f });
+  return { f, asked };
+}
+
+test("a granted LAN look finds the goggles through the portal and reads state and viewers from the bridge", async () => {
+  const { lookForGoggles } = await import(url.href);
+  const net = network({ "192.168.4.1": { portal: SERVICES, cast: CAST("live", 2) } });
+  const lan = await lookForGoggles({ permission: "granted", fetch: net.f, timeoutMs: 80 });
   assert.equal(lan.kind, "found");
   assert.equal(lan.address, "192.168.4.1");
   assert.equal(lan.base, "http://192.168.4.1:47802");
+  assert.equal(lan.state, "live");
   assert.equal(lan.viewers, 2);
-  assert.deepEqual(asked, ["http://192.168.4.1/api/services", "http://192.168.4.1:47802/api/cast"]);
+  assert.deepEqual(net.asked.map((a) => a.url), ["http://192.168.4.1/api/services", "http://192.168.4.1:47802/api/cast"]);
+});
+
+test("with the portal off the bridge is asked on its own port", async () => {
+  const { lookForGoggles } = await import(url.href);
+  const net = network({ "192.168.4.1": { cast: CAST("idle", 0) } });
+  const lan = await lookForGoggles({ permission: "granted", fetch: net.f, timeoutMs: 80 });
+  assert.equal(lan.kind, "found");
+  assert.equal(lan.state, "idle");
+  assert.equal(lan.viewers, 0);
+  assert.equal(lan.base, "http://192.168.4.1:47802");
+});
+
+test("the portal's port is used for the bridge, and something that is not Screen Cast is not found", async () => {
+  const { lookForGoggles } = await import(url.href);
+  const portal = { ...SERVICES, services: [{ id: "screencast", title: "Screen Cast", port: 47900, path: "/" }] };
+  const net = network({ "192.168.4.1": { portal, cast: CAST("idle", 0) } });
+  assert.equal((await lookForGoggles({ permission: "granted", fetch: net.f, timeoutMs: 80 })).base, "http://192.168.4.1:47900");
+  const other = network({ "192.168.4.1": { cast: { app: "printer", state: "live" } } });
+  assert.equal((await lookForGoggles({ permission: "granted", fetch: other.f, timeoutMs: 80 })).kind, "none");
+  const html = (async () => ({ ok: true, json: async () => { throw new SyntaxError("<html>"); } }) as unknown as Response) as unknown as typeof fetch;
+  assert.equal((await lookForGoggles({ permission: "granted", fetch: html, timeoutMs: 80 })).kind, "none");
+});
+
+test("every request of a look names the local address space, remembered addresses included", async () => {
+  const { lookForGoggles } = await import(url.href);
+  const net = network({ "192.168.68.70": { portal: SERVICES, cast: CAST("idle", 0) } });
+  const lan = await lookForGoggles({ permission: "granted", fetch: net.f, timeoutMs: 40, remembered: ["192.168.68.70", "8.8.8.8"] });
+  assert.equal(lan.address, "192.168.68.70");
+  assert.ok(net.asked.length >= 4);
+  assert.ok(net.asked.every((a) => a.space === "local"), JSON.stringify(net.asked));
+  assert.ok(net.asked.every((a) => !a.url.includes("8.8.8.8")), "the tampered address was never asked");
+});
+
+test("a click is what lets a prompt look probe, and a typed address is kept only when private", async () => {
+  const { lookForGoggles, presence } = await import(url.href);
+  const net = network({ "192.168.4.1": { portal: SERVICES, cast: CAST("idle", 0) } });
+  assert.equal((await lookForGoggles({ permission: "prompt", fetch: net.f, timeoutMs: 40 })).kind, "none");
+  assert.equal(net.asked.length, 0);
+  assert.equal((await lookForGoggles({ permission: "prompt", clicked: true, fetch: net.f, timeoutMs: 40 })).kind, "found");
+  presence.permission = "denied";
+  assert.equal(await presence.add("8.8.8.8"), false);
+  assert.deepEqual(presence.remembered, []);
+  assert.equal(await presence.add("192.168.1.9"), true);
+  assert.deepEqual(presence.remembered, ["192.168.1.9"]);
+});
+
+test("a status file whose writer is gone is not a live cast", async (t) => {
+  const { peek } = await import(url.href);
+  for (const proc of [PROC(100), null]) {
+    const files: Record<string, string> = { [RUN]: LIVE };
+    if (proc) files["/proc/1234/stat"] = proc;
+    const link = new FixtureLink(STATUS([SCREENCAST_MOD]), files);
+    Object.defineProperty(navigator, "usb", { configurable: true, value: usbWith([new Usb("a", true, link)]) });
+    t.after(() => Reflect.deleteProperty(navigator, "usb"));
+    assert.equal((await peek()).kind, "ready", proc ? "a reused pid" : "no such process");
+  }
+});
+
+test("ready means the menu lists Screen Cast, and a stopped session is only plugged in", async (t) => {
+  const { peek } = await import(url.href);
+  const MENU = `${DIR}/menu`;
+  const kind = async (status: string, files: Record<string, string>) => {
+    Object.defineProperty(navigator, "usb", { configurable: true, value: usbWith([new Usb("a", true, new FixtureLink(status, files))]) });
+    return (await peek()).kind;
+  };
+  t.after(() => Reflect.deleteProperty(navigator, "usb"));
+  const entry = "screencast\t250\tScreen Cast\tsub\ticon\tmods/screencast/bin/screencast_bridge\t";
+  assert.equal(await kind(STATUS([SCREENCAST_MOD], true, DIR), { [MENU]: `home\t1\tHome\ts\ti\tx\t\n${entry}\n` }), "ready");
+  assert.equal(await kind(STATUS([SCREENCAST_MOD], true, DIR), { [MENU]: "home\t1\tHome\ts\ti\tx\t\n" }), "plugged");
+  assert.equal(await kind(STATUS([SCREENCAST_MOD], false, DIR), { [MENU]: entry }), "plugged");
+});
+
+test("the network state names the address only for a live holder, and a join code escapes", async () => {
+  const { readNetworkAddress } = await import(url.href);
+  const { wifiJoinCode } = await import(lanUrl.href);
+  const state = "state=up\nmode=join\npid=55\nstart=7\naddress=192.168.68.70\n";
+  const read = (stat: string | null) => async (p: string) => p.endsWith("network.state") ? state : p === "/proc/55/stat" ? stat : null;
+  assert.equal(await readNetworkAddress(read(PROC(7))), "192.168.68.70");
+  assert.equal(await readNetworkAddress(read(PROC(8))), null);
+  assert.equal(await readNetworkAddress(read(null)), null);
+  assert.equal(wifiJoinCode({ mode: "ap", ap_ssid: "tinkerglass", ap_psk: "pass;word" }), "WIFI:T:WPA;S:tinkerglass;P:pass\\;word;;");
+  assert.equal(wifiJoinCode({ mode: "ap", ap_ssid: "open", ap_psk: "" }), "WIFI:T:nopass;S:open;;");
+  assert.equal(wifiJoinCode({ mode: "join", ssid: "home", psk: "x" }), null);
 });
 
 test("ControlLink is only used through the link's own methods", () => {

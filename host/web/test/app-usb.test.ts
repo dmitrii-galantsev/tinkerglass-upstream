@@ -19,7 +19,9 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
         if (specifier === "./update.svelte.ts") return moduleUrl('export const BUSY_LOCK = "test";');
         if (specifier === "./connection.svelte.ts") return moduleUrl("export const connection = {};");
         if (specifier === "./presence.svelte.ts") return moduleUrl(
-          'export const presence = { usb: { kind: "none" }, watching: null, remember() {} }; export const peek = async () => ({ kind: "none" }); export const parseNetworkAddress = (s) => null;');
+          `export const presence = { usb: { kind: "none" }, watching: null, viewers: null, joinCode: null, remember() {} };
+           export const peek = async () => { globalThis.__peeks = (globalThis.__peeks ?? 0) + 1; await new Promise((ok) => setTimeout(ok, 20)); return { kind: "none" }; };
+           export const readCastRun = async () => null; export const readNetworkAddress = async () => null;`);
         if (specifier === "#core/link.ts") return moduleUrl(`export * from ${JSON.stringify(linkUrl.href)};
           export const connectControl = (usb) => usb.fixtureLink;`);
       }
@@ -135,5 +137,24 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
       await app.disconnect();
       assert.equal(adb.claimed, false);
     }
+  });
+
+  await t.test("the card's look never runs while the app is busy or holds the goggles, and never twice at once", async () => {
+    const peeks = () => (globalThis as { __peeks?: number }).__peeks ?? 0;
+    await app.disconnect();
+    app.disconnected = false;
+    const before = peeks();
+    app.usb = b as unknown as USBDevice;
+    await app.refreshCast();
+    assert.equal(peeks(), before, "connected: no look");
+    app.usb = null;
+    const hold = Promise.withResolvers<void>();
+    const connecting = (app as unknown as { guard(l: string, f: () => Promise<void>): Promise<void> }).guard("Installing", () => hold.promise);
+    await app.refreshCast();
+    assert.equal(peeks(), before, "busy: no look");
+    hold.resolve();
+    await connecting;
+    await Promise.all([app.refreshCast(), app.refreshCast(), app.refreshCast()]);
+    assert.equal(peeks(), before + 1, "three looks at once are one");
   });
 });
