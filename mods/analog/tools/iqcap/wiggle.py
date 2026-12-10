@@ -41,7 +41,7 @@ def burst(path, t0, t1, imu, tag, outdir):
     for p, v in ph.items():
         a, b = ya[inside], v[inside]
         r = np.corrcoef(a, b)[0, 1]; k, k0 = np.polyfit(a, b, 1)
-        bl = abs(k) * LAM / 360
+        bl = abs(k) * LAM / (2 * np.pi)
         res = np.std(b - (k * a + k0))
         print(f"  {p[0]}{p[1]}  {r:+.3f}  {k:+8.3f}  {bl:8.2f}{'' if 2 <= bl <= 20 else ' (outside 2-20)'}  {res:.1f}")
 
