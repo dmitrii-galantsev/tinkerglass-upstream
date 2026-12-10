@@ -4,7 +4,7 @@
 import { devPath } from "#core/contract.ts";
 import { LinkGoggles } from "#core/goggles.ts";
 import { connectControl, Role, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type ControlLink } from "#core/link.ts";
-import { candidates, castBase, DEFAULT_ADDRESS, localNetworkPermission, probe, rememberAddress, type LanGoggles,
+import { candidates, castBase, DEFAULT_ADDRESS, isPrivateIpv4, localNetworkPermission, probe, rememberAddress, type LanGoggles,
   type LanPermission, type LocalRequestInit, type Service } from "./lan.ts";
 
 /** The bridge's own status file: a pid while it runs, and the pill's count of viewers. */
@@ -24,6 +24,19 @@ export function parseScreencastStatus(text: string | null): CastRun | null {
   // pill=cast <tone> <count|->: the count of viewers, "-" when none
   const count = Number(/^cast\s+\w+\s+(\S+)/.exec(kv.pill ?? "")?.[1]);
   return { pid, viewers: Number.isFinite(count) && count > 0 ? count : 0, value: kv.value ?? "", detail: kv.detail ?? "" };
+}
+
+/** `run/network/network.state`: the goggles' address while their link is up, null otherwise. */
+export function parseNetworkAddress(text: string | null): string | null {
+  if (!text) return null;
+  const kv: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf("=");
+    if (at > 0) kv[line.slice(0, at)] = line.slice(at + 1);
+  }
+  const address = (kv.address ?? "").trim();
+  if (kv.state !== "up" || !address) return null;
+  return isPrivateIpv4(address) ? address : null;
 }
 
 export type UsbCast =

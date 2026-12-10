@@ -10,8 +10,6 @@ const SERVICES = { name: "tinkerglass", address: "192.168.4.1", mode: "ap",
 
 const answer = (body: unknown, ok = true) => (async () => ({ ok, json: async () => body }) as Response);
 
-const never = async () => { throw new Error("no request may be made"); };
-
 test("a probe asks /api/services with targetAddressSpace local", async () => {
   const seen: { url: string; init: LocalRequestInit }[] = [];
   const f = (async (url: string, init: LocalRequestInit) => { seen.push({ url, init }); return answer(SERVICES)(); }) as unknown as typeof fetch;
@@ -25,9 +23,12 @@ test("a probe asks /api/services with targetAddressSpace local", async () => {
 });
 
 test("a public address is refused before a request leaves", async () => {
-  assert.equal(await probe("93.184.216.34", { fetch: never as unknown as typeof fetch }), null);
-  assert.equal(await probe("192.168.4.1.evil.example", { fetch: never as unknown as typeof fetch }), null);
-  assert.equal(await probe("", { fetch: never as unknown as typeof fetch }), null);
+  let calls = 0;
+  const counting = (async () => { calls++; return answer(SERVICES)(); }) as unknown as typeof fetch;
+  assert.equal(await probe("93.184.216.34", { fetch: counting }), null);
+  assert.equal(await probe("192.168.4.1.evil.example", { fetch: counting }), null);
+  assert.equal(await probe("", { fetch: counting }), null);
+  assert.equal(calls, 0, "no request was made");
 });
 
 test("a timeout, a non-JSON answer and a foreign service list are not found, never an error", async () => {

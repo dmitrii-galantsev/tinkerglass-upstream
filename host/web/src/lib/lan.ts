@@ -57,7 +57,7 @@ export async function localNetworkPermission(nav: Navigator = navigator): Promis
   const query = nav.permissions?.query?.bind(nav.permissions);
   if (!query) return "unsupported";
   try {
-    const p = await query({ name: "local-network" } as PermissionDescriptor);
+    const p = await query({ name: "local-network" } as unknown as PermissionDescriptor);
     return p.state === "granted" || p.state === "prompt" || p.state === "denied" ? p.state : "unsupported";
   } catch {
     return "unsupported";

@@ -129,11 +129,17 @@ test("mods that do not answer read as plugged in, and control 0 is released anyw
   assert.equal(link.closed, 1);
 });
 
-test("the peek never runs while the app is busy or connected", async () => {
+test("the peek never runs while the app is busy or connected", async (t) => {
   const { peek } = await import(url.href);
-  const never = async () => { throw new Error("the devices must not be listed"); };
+  let listed = 0;
+  Object.defineProperty(navigator, "usb", { configurable: true, value: {
+    async getDevices() { listed++; return []; }, requestDevice() { throw new Error("requestDevice must not be called"); },
+  } });
+  t.after(() => Reflect.deleteProperty(navigator, "usb"));
+  const never = async () => { listed++; throw new Error("the devices must not be listed"); };
   assert.deepEqual(await peek({ busy: "Installing", devices: never }), { kind: "none" });
   assert.deepEqual(await peek({ connected: true, devices: never }), { kind: "none" });
+  assert.equal(listed, 0, "no device was listed");
 });
 
 test("the status file is read as its lines, and a dead one is no run", async () => {

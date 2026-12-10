@@ -5,6 +5,7 @@ import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
+import { presence } from "./presence.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 import { seam } from "#mods/screencast/web/cast.ts";
@@ -144,5 +145,30 @@ export async function demo(name: string) {
       break;
     }
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
+    case "castnow":
+      // the card's readings: ready on a permitted device, live with two watching, goggles that answer
+      // nothing, a found bridge on the LAN, and a browser that cannot look
+      presence.usb = { kind: "ready", device: {} as USBDevice };
+      presence.permission = "granted";
+      break;
+    case "castnow-live":
+      presence.usb = { kind: "live", device: {} as USBDevice, viewers: 2 };
+      presence.permission = "prompt";
+      break;
+    case "castnow-plugged":
+      presence.usb = { kind: "plugged", device: {} as USBDevice };
+      presence.permission = "denied";
+      break;
+    case "castnow-lan":
+      presence.usb = { kind: "none" };
+      presence.lan = { kind: "found", address: "192.168.4.1", base: "http://192.168.4.1:47802",
+        cast: { id: "screencast", title: "Screen Cast", port: 47802, path: "/" }, viewers: 2 };
+      presence.permission = "granted";
+      break;
+    case "castnow-impossible":
+      presence.usb = { kind: "none" };
+      presence.lan = { kind: "impossible" };
+      presence.permission = "unsupported";
+      break;
   }
 }

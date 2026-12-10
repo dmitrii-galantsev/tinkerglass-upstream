@@ -1,0 +1,90 @@
+<script lang="ts">
+  // "Watch the cast": what the page can see without being connected. A silent look at goggles the
+  // browser was already given over USB, a look for the goggles on the local network where the
+  // browser allows it, and everywhere the goggles' own address as a link and a QR code.
+  import { app } from "#web/app.svelte.ts";
+  import { presence, type UsbCast } from "#web/presence.svelte.ts";
+  import { DEFAULT_ADDRESS } from "#web/lan.ts";
+  import CastView from "#mods/screencast/web/CastView.svelte";
+  import Icon from "./Icon.svelte";
+  import Qr from "./Qr.svelte";
+
+  const usb = $derived(app.castHere ?? (presence.usb.kind !== "none" ? presence.usb : null));
+  const lan = $derived(presence.lan);
+  const watching = $derived(presence.watching);
+  const address = $derived(presence.address);
+
+  const usbText = (u: UsbCast) => u.kind === "live" ? (u.viewers > 1 ? `Live now, ${u.viewers} watching` : "Live now")
+    : u.kind === "ready" ? "Goggles on USB. Cast ready" : "Goggles plugged in";
+</script>
+
+<div class="castnow card">
+  <div class="head">
+    <span class="badge"><Icon name="monitor" size={26} /></span>
+    <div class="stack tight">
+      <span class="eyebrow">Screen Cast</span>
+      <h2>Watch the cast</h2>
+    </div>
+  </div>
+
+  {#if watching}
+    {#if watching.via === "lan"}
+      <CastView lan={watching.base} autostart />
+    {:else}
+      <CastView usb={watching.device} control={app.link} autostart />
+    {/if}
+    <button class="link" onclick={() => (presence.watching = null)}>Close the player</button>
+  {:else}
+    {#if usb}
+      <div class="row between tight">
+        <span class="line"><Icon name={usb.kind === "live" ? "play" : usb.kind === "ready" ? "check" : "plug"} size={17} /> {usbText(usb)}</span>
+        {#if usb.kind === "plugged"}
+          <button onclick={app.connect} disabled={!!app.busy}>Connect</button>
+        {:else}
+          <button class="primary" onclick={() => app.watchCast("usb")} disabled={!!app.busy}>{usb.kind === "live" ? "Join" : "Watch"}</button>
+        {/if}
+      </div>
+    {/if}
+
+    {#if lan.kind === "found"}
+      <div class="row between tight">
+        <span class="line"><Icon name="play" size={17} /> Live on {lan.address}{lan.viewers > 1 ? `, ${lan.viewers} watching` : ""}</span>
+        <button class="primary" onclick={() => app.watchCast("lan")}>Watch here</button>
+      </div>
+    {:else if lan.kind === "impossible"}
+      <p class="small muted">This browser cannot look at your network from here.</p>
+    {:else if presence.permission === "prompt"}
+      <div class="row between tight">
+        <span class="line"><Icon name="info" size={17} /> Goggles on this Wi-Fi?</span>
+        <button onclick={() => presence.look(true)}>Look for goggles on Wi-Fi</button>
+      </div>
+    {/if}
+
+    <div class="row between tight small">
+      <span class="line muted"><Icon name="goggles" size={16} /> On the goggles' Wi-Fi? Open
+        <a href="http://{DEFAULT_ADDRESS}">http://{DEFAULT_ADDRESS}</a></span>
+      <details class="qrbox">
+        <summary>QR code</summary>
+        <div class="qrwrap">
+          <Qr text={`http://${address}`} label={`QR code for http://${address}`} />
+          <span class="small mono">{address}</span>
+        </div>
+      </details>
+    </div>
+    <div class="row small">
+      <span class="muted">Remembered address</span>
+      <input class="addr" value={address} onchange={(e) => presence.remember(e.currentTarget.value)} aria-label="The goggles' address" />
+    </div>
+  {/if}
+</div>
+
+<style>
+  .castnow { max-width: 620px; margin-inline: auto; width: 100%; padding: 20px 24px; gap: 12px; }
+  .head { display: flex; gap: 14px; align-items: center; }
+  .badge { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); flex: none; }
+  .tight { gap: 4px; }
+  .line { display: inline-flex; gap: 7px; align-items: center; }
+  .qrbox summary { cursor: pointer; color: var(--muted); }
+  .qrwrap { display: grid; gap: 4px; justify-items: center; padding-top: 6px; }
+  .addr { max-width: 190px; }
+</style>
