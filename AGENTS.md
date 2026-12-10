@@ -93,6 +93,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | The web app's service worker | production builds only (`tg web` registers none); it serves every page, asset and the bundle of one build from its cache, so test offline/update behaviour with `./tg web --build` and a static server (docs/dev.md); new files the app fetches must be in the build (the site test fails otherwise) |
 | The MCU head-attitude stream (`0x15/0x31` to `imu:2`) | only `core.hub` switches it; a program subscribes through `tg_hub.h`. Recovery: `tinkerglass_hub -Z` (leaves a running hub's stream alone; `-f` forces). A forgotten stop floods `/blackbox` |
 | Shell patterns that match their own command line | `grep`/`case` over `/proc/*/cmdline` sees the shell running it: write the pattern so it can't match itself (`inje[c]t.sh`) |
+| No `awk` in the goggles' shell (toybox 0.7.6) | `/system/xbin/busybox` (1.26.2, on PATH, no applet links) has it: `busybox awk`; also `busybox fuser`, `lsof`, `pgrep`, `ps`, `top` (who holds `/dev/input/event0`: `busybox fuser /dev/input/event0`) |
 
 ## Definition of done
 
