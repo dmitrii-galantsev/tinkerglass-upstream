@@ -292,7 +292,7 @@ test("HTTP: nothing ever answers 204 to an Android probe; /release answers Apple
 
 test("policy: the answer table of section 3, one row per line", () => {
   const A = "192.168.4.1";
-  const rows: [string, string, string, string, boolean, number, number][] = [
+  const rows: [string, string, string, boolean, number, number][] = [
     // row 1: an Apple probe name (or the agent) and a released client gets Success
     ["captive.apple.com", "", "/hotspot-detect.html", true, 0, KIND.apple],
     ["Captive.Apple.Com.", "", "/", true, 3, KIND.apple],
