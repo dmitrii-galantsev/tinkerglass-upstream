@@ -32,7 +32,7 @@ WIN = np.dtype(R + [("seq", "<u4"), ("sample", "<u8"), ("stream", "<u8"), ("fr_t
 IMU = np.dtype(R + [("seq", "<u4"), ("mcu_t_us", "<u4"), ("pad", "<u4"), ("hub_t_us", "<u8"), ("recv_us", "<u8"),
                     ("q", "<f4", 4)])
 GAP = np.dtype(R + [("missing", "<u4"), ("sample", "<u8"), ("stream", "<u8"), ("t_us", "<u8"), ("lost", "<u4"),
-                    ("pad", "<u4")])
+                    ("flags", "<u4")])
 STAT = np.dtype(R + [("pad0", "<u4"), ("t_us", "<u8"), ("sample", "<u8"), ("stream", "<u8"), ("frames", "<u4"),
                      ("overruns", "<u4"), ("restarts", "<u4"), ("failed", "<u4"), ("ring_lost", "<u8"),
                      ("paused", "<u8"), ("pauses", "<u4"), ("gains", "<u4"), ("proc_cpu_us", "<u8"), ("cpu_us", "<u8"),
@@ -81,14 +81,25 @@ def read(d):
 
 def window_times(r):
     """Each window's middle on CLOCK_MONOTONIC (s from the header's t0): the sample clock, placed per segment by the
-    earliest frame arrival (arrivals are late by USB and scheduling, never early)."""
+    earliest frame arrivals (arrivals are late by USB and scheduling, never early). The radio's clock and the
+    goggles' differ by tens of ppm (milliseconds over a run of minutes), so a segment of 20 s or more gets a line
+    through the earliest arrival of every 2 s instead of one offset."""
     w, h = r["win"], r["hdr"]
     rate = float(h["rate_hz"])
     t = np.zeros(len(w))
     for s in np.unique(w["seg"]):
         m = w["seg"] == s
-        off = np.min(w["fr_t_us"][m].astype(float) - w["fr_end"][m].astype(float) / rate * 1e6)
-        t[m] = (w["stream"][m] + w["n"][m] / 2.0) / rate * 1e6 + off
+        ts = w["fr_end"][m].astype(float) / rate * 1e6
+        off = w["fr_t_us"][m].astype(float) - ts
+        corr = np.full(len(ts), off.min())
+        if ts[-1] - ts[0] >= 20e6:
+            b = ((ts - ts[0]) // 2e6).astype(int)
+            lo = np.array([off[b == k].min() for k in np.unique(b)])
+            at = np.array([ts[b == k][np.argmin(off[b == k])] for k in np.unique(b)])
+            co = np.polyfit(at - ts[0], lo, 1)
+            line = np.polyval(co, ts - ts[0])
+            corr = line - np.max(np.polyval(co, at - ts[0]) - lo)
+        t[m] = (w["stream"][m] + w["n"][m] / 2.0) / rate * 1e6 + corr
     return (t - float(h["t0_mono_us"])) * 1e-6
 
 
@@ -140,7 +151,7 @@ def summary(r, d):
         dt = np.diff(im["hub_t_us"].astype(float)) * 1e-3
         print(f"imu {len(im)} samples, {np.median(dt):.1f} ms apart (max {dt.max():.1f}), seq gaps {int(np.sum(np.diff(im['seq'].astype(np.int64)) - 1))}, "
               f"receive minus hub time median {np.median(im['recv_us'].astype(float) - im['hub_t_us']) * 1e-3:.2f} ms")
-    print(f"gaps {len(r['gap'])}, flips {len(r['flip'])}, snapshots {len(r['snap'])}, marks {int(np.sum(r['mark']['value'] == 1))}, "
+    print(f"gaps {len(r['gap'])} ({int(np.sum(r['gap']['flags'] & 1))} receiver pauses), flips {len(r['flip'])}, snapshots {len(r['snap'])}, marks {int(np.sum(r['mark']['value'] == 1))}, "
           f"events {len(r['events'])}, bins records {len(r['bins'])}, bytes after the last whole record {r['trailing']}")
     for f in r["flip"]:
         print(f"  flip at window {f['seq']}: pairs {f['pairs']:#04x}, chains {f['chains']:#x}, dphi {np.round(f['dphi']).tolist()}")

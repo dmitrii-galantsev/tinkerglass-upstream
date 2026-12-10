@@ -109,6 +109,9 @@ static void w_put(int file, const void *p, uint32_t n)
 {
     const uint8_t *s = p;
     pthread_mutex_lock(&W.mu);
+    /* whole or not at all: half a record would put a reader out of step for the rest of the file */
+    const uint32_t room = W.cur[file] ? BLK - W.curlen[file] : 0;
+    if (n > room && (n - room + BLK - 1) / BLK > W.nfree) { W.dropped[file] += n; pthread_mutex_unlock(&W.mu); return; }
     while (n) {
         if (!W.cur[file]) {
             if (!W.nfree) { W.dropped[file] += n; break; }
@@ -175,7 +178,7 @@ static void aux_event(const char *fmt, ...)
     aux_put(&e, sizeof e);
 }
 
-static uint64_t g_stream_now;
+static uint64_t g_stream_now, g_t0;
 static void event(const char *fmt, ...)         /* processing thread only */
 {
     cov4_event e; va_list ap; va_start(ap, fmt); event_rec(&e, g_stream_now, fmt, ap); va_end(ap);
@@ -229,6 +232,23 @@ static void *hub_main(void *arg)
         for (int i = 0; i < 10 && !g_stop; i++) usleep(100000);
     }
     return NULL;
+}
+
+/* What the hub and key threads queued, into the file; also while no frame comes, or the queue fills in 5 s */
+static void aux_drain(void)
+{
+    aux_t a;
+    for (;;) {
+        pthread_mutex_lock(&A.mu);
+        const int got = A.h != A.t;
+        if (got) { a = A.q[A.h % AUXQ]; A.h++; }
+        pthread_mutex_unlock(&A.mu);
+        if (!got) break;
+        if (a.r.type == COV4_EVENT) { a.ev.stream = g_stream_now; printf("event: %s\n", a.ev.text); }
+        else if (a.r.type == COV4_MARK && a.mark.value == 1)
+            printf("mark: key %u on event%u at %.3f s\n", a.mark.code, a.mark.dev, ((double)a.mark.ev_us - (double)g_t0) * 1e-6);
+        w_put(F_MAIN, &a, a.r.len);
+    }
 }
 
 /* Button presses as marks: every /dev/input/event* read only, never grabbed (evdev gives every reader its own copy),
@@ -310,7 +330,7 @@ static int parse(int c, char **v, int from, opt_t *o)
     }
     if (o->win < 64 || o->win > 1u << 22) { puts("--win: 64 .. 4194304 samples"); return -1; }
     if (o->dec > 256) { puts("--dec: 0 .. 256"); return -1; }
-    if (o->bins && (o->bins < 2 || o->bins > 1024 || (o->bins & (o->bins - 1)) || o->bins > o->win)) { puts("--bins: a power of two, 2 .. 1024, at most the window"); return -1; }
+    if (o->bins && (o->bins < 2 || o->bins > 512 || (o->bins & (o->bins - 1)) || o->bins > o->win)) { puts("--bins: a power of two, 2 .. 512 (a record holds 64 KiB), at most the window"); return -1; }
     if (o->snap_ms && (o->snap_ms > 400 || o->snap_period * 1000u < o->snap_ms * 4u)) { puts("--snap: at most 400 ms, the period at least 4 x the snapshot"); return -1; }
     if (o->gain_fixed && (o->gain < RADIO_GAIN_MIN || o->gain > RADIO_GAIN_MAX)) { puts("--gain: -40 .. 40"); return -1; }
     return 0;
@@ -365,7 +385,7 @@ static int gain_search(int mhz, int *gain, uint32_t target)
         if (radio_tune(mhz) < 0) return -1;
         if (radio_start(RADIO_ALL, flags) < 0) return -1;
         int pk = 0; const uint64_t t0 = mono_us();
-        while (mono_us() - t0 < 400000u) { radio_frame_t *f = radio_next(1000); if (!f) break; if (mono_us() - t0 > 200000u && f->u.h.peak > pk) pk = f->u.h.peak; radio_done(); }
+        while (mono_us() - t0 < 400000u) { radio_frame_t *f = radio_next(1000); if (!f) break; if (mono_us() - t0 > 200000u && f->u.h.peak > pk) pk = f->u.h.peak; radio_done(); aux_drain(); }
         radio_stop();
         const int step = pk >= 2000 ? -12 : (int)lrint(20 * log10((double)target / (pk < 16 ? 16 : pk)));
         event("radio: gain round %d at gain %d: peak %d (stream stopped)", round, *gain, pk);
@@ -448,7 +468,7 @@ int main(int c, char **v)
             if (f) { if (fgets(h.rev, sizeof h.rev, f)) h.rev[strcspn(h.rev, "\n")] = 0; fclose(f); }
         }
     }
-    h.t0_mono_us = mono_us(); h.t0_real_us = clock_us(CLOCK_REALTIME);
+    h.t0_mono_us = g_t0 = mono_us(); h.t0_real_us = clock_us(CLOCK_REALTIME);
     w_put(F_MAIN, &h, sizeof h);
     if (o.dec) { cov4_hdr hd = h; hd.kind = COV4_KIND_DEC; w_put(F_DEC, &hd, sizeof hd); }
     if (o.hub && pthread_create(&ht, NULL, hub_main, NULL) != 0) o.hub = 0;
@@ -503,6 +523,7 @@ int main(int c, char **v)
         if (rs.failed && !rs0.failed) { event("radio: stream failed, stopping"); rs0 = rs; rc = 1; break; }
         rs0 = rs;
         if (!f) {
+            aux_drain();
             if (++silent == 50) event("radio: no frames for 5 s");
             if (silent >= 300) { event("radio: no frames for 30 s, stopping"); rc = 1; break; }
             continue;
@@ -514,6 +535,9 @@ int main(int c, char **v)
             seg_pending = 0; have_seq = 0;
             if (snap_fill) { snap_fill = 0; snaps_skipped++; }
         }
+        /* a receiver pause is the search opening a new window, as a start does: the signs may have changed */
+        const int pause = p.frames && (f->u.h.fmt & IQP_FMT_PAUSE);
+        if (pause) cov4_proc_segment(&p, f->t_us);
         const uint32_t missing = have_seq ? (uint16_t)(f->u.h.seq - seq - 1u) : 0u;
         seq = f->u.h.seq; have_seq = 1;
         seq_missing += missing;
@@ -524,6 +548,7 @@ int main(int c, char **v)
             memset(&gr, 0, sizeof gr);
             gr.r.type = COV4_GAP; gr.r.len = sizeof gr;
             gr.missing = missing; gr.lost = f->u.h.lost; gr.sample = p.sample; gr.t_us = f->t_us;
+            gr.flags = pause ? COV4_GF_PAUSE : 0;
             gr.stream = p.stream + (f->u.h.lost ? f->u.h.lost : (uint64_t)missing * n);
             w_put(F_MAIN, &gr, sizeof gr);
             if (snap_fill) snap_lost += f->u.h.lost ? f->u.h.lost : missing * n;
@@ -555,17 +580,8 @@ int main(int c, char **v)
         cov4_proc_frame(&p, x, n, f->u.h.lost, missing, f->t_us, f->gain_epoch);
         radio_done();
 
-        aux_t a;
-        for (;;) {
-            pthread_mutex_lock(&A.mu);
-            const int got = A.h != A.t;
-            if (got) { a = A.q[A.h % AUXQ]; A.h++; }
-            pthread_mutex_unlock(&A.mu);
-            if (!got) break;
-            if (a.r.type == COV4_EVENT) { a.ev.stream = p.stream; printf("event: %s\n", a.ev.text); }
-            else if (a.r.type == COV4_MARK && a.mark.value == 1) printf("mark: key %u on event%u at %.3f s\n", a.mark.code, a.mark.dev, (a.mark.ev_us - t_start) * 1e-6);
-            w_put(F_MAIN, &a, a.r.len);
-        }
+        g_stream_now = p.stream;
+        aux_drain();
 
         if (now - last_stat >= 1000000u || g_stop) {
             last_stat = now;
@@ -609,6 +625,7 @@ int main(int c, char **v)
     g_stop = 1;
     if (o.hub) pthread_join(ht, NULL);          /* closes the hub connection: unsubscribed */
     if (o.keys) pthread_join(kt, NULL);
+    aux_drain();
     {
         cov4_stat s;
         memset(&s, 0, sizeof s);
@@ -643,7 +660,7 @@ int main(int c, char **v)
            dur, (unsigned long long)p.sample, p.sample / dur * 1e-6, p.seq, (unsigned long long)p.frames, (unsigned long long)frames_other, gain);
     printf("lost: radio overruns (we were late) %u frames, hook ring %llu samples, seq missing %llu frames, receiver paused %llu samples in %u pauses\n",
            rs.overruns, (unsigned long long)rs.ring_lost, (unsigned long long)seq_missing, (unsigned long long)rs.paused, rs.pauses);
-    printf("stream: restarts %u, gain changes %u, flips %u\n", rs.restarts, rs.gains, p.flips);
+    printf("stream: segments %u, restarts %u, gain changes %u, flips %u\n", p.seg + 1, rs.restarts, rs.gains, p.flips);
     printf("cpu: processing %.1f %% of a core, process %.1f %% (%s)\n", proc_cpu * 1e-4 / dur, clock_us(CLOCK_PROCESS_CPUTIME_ID) * 1e-4 / dur, impl_name(o.impl));
     printf("written %.1f MB (%.2f MB/s), write() busy %.1f %% (%.1f MB/s while writing, longest %u ms), queue max %u of %u, dropped %llu/%llu/%llu B, snapshots %u (%u skipped)\n",
            wr * 1e-6, wr / dur * 1e-6, W.write_us * 1e-4 / dur, W.write_us ? wr / (double)W.write_us : 0.0, W.write_max_us / 1000u, W.qmax, nblk,

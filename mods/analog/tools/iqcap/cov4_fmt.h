@@ -43,7 +43,8 @@ typedef struct {
     uint32_t n, lost;                   /* samples in the window, samples lost inside it */
     uint16_t gaps; int8_t gain; uint8_t flags;
     uint8_t peak[4];                    /* max |I|, |Q| per chain */
-    uint32_t seg;                       /* stream segment: + 1 at every restart of the radio's stream (a new sign epoch) */
+    uint32_t seg;                       /* stream segment: + 1 at every restart of the radio's stream and every receiver
+                                           pause (a new receive window: a new sign epoch) */
     uint32_t frame;                     /* frames received before the one with the window's last sample */
     uint16_t hseq, pad16; uint32_t pad; /* the hook's frame counter of that frame */
     uint32_t clip[4];                   /* components (I or Q) at |127| per chain */
@@ -61,11 +62,12 @@ typedef struct {
 } cov4_imu;
 _Static_assert(sizeof(cov4_imu) == 48, "cov4_imu");
 
+#define COV4_GF_PAUSE 1u                /* the receiver paused (the search was not held): a new segment starts here */
 typedef struct {
     cov4_rec r;
     uint32_t missing;                   /* frames missing from the sequence */
     uint64_t sample, stream, t_us;      /* where (received, stream index after the gap), frame arrival */
-    uint32_t lost, pad;                 /* samples the radio reports missing */
+    uint32_t lost, flags;               /* samples the radio reports missing; COV4_GF_* */
 } cov4_gap;
 _Static_assert(sizeof(cov4_gap) == 40, "cov4_gap");
 
