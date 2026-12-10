@@ -48,13 +48,15 @@ int main(int c, char **v) {
     if (!o || !g) { puts("cannot write the output"); radio_close(); return 1; }
     fprintf(g, "# sample (where the gap is, in the file's samples) lost (samples missing there, as the radio reports) frames_missing\n");
     if (radio_start(RADIO_ALL, flags) < 0) { puts("start failed"); radio_close(); return 1; }
-    uint64_t samples = 0, lost = 0; unsigned frames = 0, gaps = 0; uint16_t seq = 0;
+    uint64_t samples = 0, lost = 0, t_first = 0, t_last = 0; unsigned frames = 0, gaps = 0; uint16_t seq = 0;
+    struct timespec rt; clock_gettime(CLOCK_REALTIME, &rt);
     while (samples < want) {
         radio_frame_t *f = radio_next(1000); if (!f) { puts("stream stopped"); break; }
         if ((f->u.h.fmt & IQP_FMT_MASK) == IQP_FMT_IQ8X4) {
             const unsigned missing = frames ? (uint16_t)(f->u.h.seq - seq - 1u) : 0u;
             if (frames && (missing || f->u.h.lost)) { fprintf(g, "%llu %u %u\n", (unsigned long long)samples, (unsigned)f->u.h.lost, missing); gaps++; lost += f->u.h.lost; }
             seq = f->u.h.seq;
+            t_last = us(); if (!frames) t_first = t_last;
             const uint64_t room = want + 8192u - samples, n = f->u.h.n < room ? f->u.h.n : room;
             memcpy(mem + samples * 8u, f->u.bytes + sizeof f->u.h, n * 8u); samples += n; frames++;
         }
@@ -64,6 +66,7 @@ int main(int c, char **v) {
     fwrite(mem, 8, samples, o); fclose(o); fclose(g); free(mem);
     printf("stream: %llu samples (%.2f s at 15.36 MS/s), %u frames, %u gaps (%llu samples), gain %d\n",
            (unsigned long long)samples, samples / 15.36e6, frames, gaps, (unsigned long long)lost, gain);
+    printf("t_mono_us %llu %llu realtime_start_us %lld\n", (unsigned long long)t_first, (unsigned long long)t_last, (long long)rt.tv_sec * 1000000ll + rt.tv_nsec / 1000);
     for (int k = 0; c > 4 && k < 3; k++) {
         if (radio_start(RADIO_ALL, flags) < 0) break;
         const uint64_t t0 = us(); while (us() - t0 < 300000u) { if (radio_next(1000)) radio_done(); }

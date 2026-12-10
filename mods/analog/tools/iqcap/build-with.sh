@@ -38,4 +38,4 @@ size="$(wc -c < "$OUT/radio_hook.bin")"
 [ "$size" -le 24576 ] || { echo "radio_hook.bin: $size bytes, 24576 at most" >&2; exit 1; }
 echo "$REV" > "$OUT/REV"
 echo "built $OUT/radio_hook.bin ($size bytes) from ${REV:0:8}"
-sha256sum "$OUT/cap4" "$OUT/hold" "$OUT/radio_hook.bin"
+sha256sum "$OUT/cap4" "$OUT/hold" "$OUT/imulog" "$OUT/radio_hook.bin"

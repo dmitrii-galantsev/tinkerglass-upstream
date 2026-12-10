@@ -105,6 +105,21 @@ itself after `cap4` ends.
 `cap4` prints the gain rounds, then a line such as
 `stream: 7680000 samples (0.50 s at 15.36 MS/s), 1937 frames, 0 gaps (0 samples), gain 20`.
 
+## Four antennas against head attitude
+
+`cap4` also prints `t_mono_us <first> <last> realtime_start_us <t>`: CLOCK_MONOTONIC µs when the first and the last frame
+were received (a frame is a few ms of samples, so the span is the burst plus the radio's latency), and CLOCK_REALTIME at
+the start. `imulog <out.csv> [seconds]` (built with `cap4`) subscribes to the hub's IMU topic and writes
+`t_mono_us,hub_t,qw,qx,qy,qz,yaw,pitch,roll`; `t_mono_us` is the hub's receive time on the same monotonic clock. It only
+subscribes: the hub owns the MCU stream and stops it when imulog exits (SIGTERM, SIGINT, timeout or crash).
+Run it beside `run-with-hook.sh`, then `wiggle.py` (numpy, matplotlib) lines the phase of each pair up with yaw:
+
+```sh
+busybox setsid /data/local/tmp/iq4/imulog /mnt/media_rw/sdcard0/TINKERGLASS/IQ4W/imu.csv 120 > /data/local/tmp/iq4/imu.log 2>&1 < /dev/null &
+# run-with-hook.sh 5695 0.3 6 /mnt/media_rw/sdcard0/TINKERGLASS/IQ4W 0, while the goggles are swung side to side
+python3 wiggle.py imu.csv outdir b01.cs8:<t_start>:<t_end> b02.cs8:...    # the t_mono_us pairs from run.log
+```
+
 ## Preview
 
 ```sh

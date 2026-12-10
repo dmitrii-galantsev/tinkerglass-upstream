@@ -33,5 +33,6 @@ CFLAGS=(-O2 -Wall -Wextra -Wno-unused-parameter -std=gnu11 -fPIE -pie
 mkdir -p "$OUT"
 "${CC[@]}" "${CFLAGS[@]}" -o "$OUT/cap4" "$HERE/cap4.c" "$HERE/radio_dump.c" -lm
 "${CC[@]}" "${CFLAGS[@]}" -o "$OUT/hold" "$HERE/hold.c"
-"$BIN/llvm-strip" --strip-all "$OUT/cap4" "$OUT/hold"
-echo "built $OUT/cap4 $OUT/hold"
+"${CC[@]}" -O2 -Wall -Wextra -std=gnu11 -fPIE -pie -I"$ROOT/device/sdk" -o "$OUT/imulog" "$HERE/imulog.c" -lm
+"$BIN/llvm-strip" --strip-all "$OUT/cap4" "$OUT/hold" "$OUT/imulog"
+echo "built $OUT/cap4 $OUT/hold $OUT/imulog"
