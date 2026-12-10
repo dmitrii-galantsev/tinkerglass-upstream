@@ -92,6 +92,29 @@ const char *fh_cal_now_text(const fh_hud_in *in) {
     return in->cal.verdict > 0 ? "Done" : fh_cal_why_word(in->cal.why);
 }
 
+/* The line under it: what comes next, or why the count stands still (a look is not taken without a signal, in a
+ * fast turn, or in a Quick with the head tilted). */
+void fh_cal_next_text(const fh_hud_in *in, char *next, int n) {
+    const int ph = in->cal.phase, hint = in->cal.hint, pct = iround(in->cal.progress * 100);
+    if (ph == FH_CAL_READY) {
+        if (hint == FH_CAL_HINT_RADIO) snprintf(next, (size_t)n, "%s. Back leaves", fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(FH_CAL_WHY_RADIO));
+        else if (hint == FH_CAL_HINT_FAR) snprintf(next, (size_t)n, "%s. Back leaves", fh_cal_hint_text(hint));
+        else snprintf(next, (size_t)n, "Then turn slowly on the spot. Back leaves");
+    } else if (ph == FH_CAL_TURN) {
+        if (hint == FH_CAL_HINT_RADIO && fh_src_fix(in)) snprintf(next, (size_t)n, "%s. Back leaves", fh_src_fix(in));
+        else if (hint == FH_CAL_HINT_CLOSE) snprintf(next, (size_t)n, "%s. Keep turning: %d%%", fh_cal_hint_text(hint), pct);
+        else if (hint == FH_CAL_HINT_RADIO || hint == FH_CAL_HINT_SIGNAL || hint == FH_CAL_HINT_FAST || hint == FH_CAL_HINT_LEVEL)
+            snprintf(next, (size_t)n, "Paused at %d%%", pct);
+        else snprintf(next, (size_t)n, "Keep turning: %d%%. It ends by itself", pct);
+    } else if (in->cal.verdict > 0) {
+        if (in->cal.kept) snprintf(next, (size_t)n, "The saved Full is better and stays. OK hunts");
+        else snprintf(next, (size_t)n, in->cal.mode == FH_CAL_FULL ? "Full, saved. OK hunts" : "Quick, saved. OK hunts. Full gives a better arrow");
+    } else {
+        const char *fix = in->cal.why == FH_CAL_WHY_RADIO && fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(in->cal.why);
+        snprintf(next, (size_t)n, "Not saved. %s. OK tries again, Back leaves", fix);
+    }
+}
+
 /* an icon of hud/proto icons.js: segments in its 24 x 24 box */
 static void icon_segs(fh_canvas *c, const float (*s)[4], int n, float x, float y, float size, float lw, uint32_t col) {
     float k = size / 24;
@@ -291,30 +314,21 @@ static void rate_bar(fh_canvas *c, tg_ui *ui, float rate) {
 /* what to do now, and under it what comes next */
 static void lines(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
     char now[96], next[128];
-    const int ph = in->cal.phase, ok = in->cal.verdict > 0, full = in->cal.mode == FH_CAL_FULL;
+    const int ph = in->cal.phase, ok = in->cal.verdict > 0;
     const float *col = TEXT;
     snprintf(now, sizeof now, "%s", fh_cal_now_text(in));
+    fh_cal_next_text(in, next, sizeof next);
     if (ph == FH_CAL_READY) {
         if (in->cal.hint == FH_CAL_HINT_SIGNAL || in->cal.hint == FH_CAL_HINT_RADIO) col = AMBER;
-        if (in->cal.hint == FH_CAL_HINT_RADIO) snprintf(next, sizeof next, "%s. Back leaves", fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(FH_CAL_WHY_RADIO));
-        else snprintf(next, sizeof next, "Then turn slowly on the spot. Back leaves");
     } else if (ph == FH_CAL_TURN) {
         if (in->cal.hint != FH_CAL_HINT_NONE && in->cal.hint != FH_CAL_HINT_CLOSE) col = AMBER;
-        if (in->cal.hint == FH_CAL_HINT_RADIO && fh_src_fix(in)) snprintf(next, sizeof next, "%s. Back leaves", fh_src_fix(in));
-        else if (in->cal.hint == FH_CAL_HINT_CLOSE) snprintf(next, sizeof next, "%s. Keep turning: %d%%", fh_cal_hint_text(in->cal.hint), iround(in->cal.progress * 100));
-        else snprintf(next, sizeof next, "Keep turning: %d%%. It ends by itself", iround(in->cal.progress * 100));
     } else if (ok) {
         col = GREEN;
         snprintf(now, sizeof now, "Done: %s", fh_cal_grade_word(in->cal.verdict));
-        if (in->cal.kept) snprintf(next, sizeof next, "The saved Full is better and stays. OK hunts");
-        else snprintf(next, sizeof next, full ? "Full, saved. OK hunts" : "Quick, saved. OK hunts. Full gives a better arrow");
-    } else {
-        col = RED;
-        const char *fix = in->cal.why == FH_CAL_WHY_RADIO && fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(in->cal.why);
-        snprintf(next, sizeof next, "Not saved. %s. OK tries again, Back leaves", fix);
-    }
+    } else col = RED;
+    const int warn = (ph == FH_CAL_DONE && !ok) || (ph == FH_CAL_READY && in->cal.hint == FH_CAL_HINT_FAR);
     text(c, ui, TG_FONT_TITLE, FH_CAL_CX, 916, 0, now, argb(1, col));
-    text(c, ui, TG_FONT_BODY, FH_CAL_CX, 966, 0, next, argb(1, ph == FH_CAL_DONE && !ok ? AMBER : DIM));
+    text(c, ui, TG_FONT_BODY, FH_CAL_CX, 966, 0, next, argb(1, warn ? AMBER : DIM));
 }
 
 void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {

@@ -5,6 +5,8 @@
  * repository: the sessions are read from FH_FIELD_DIR (or the directory given), and the test is skipped without them.
  * With fan-los-20261210-031233-b046 there as well (the goggles on an oscillating fan, the beacon 3.05 m away in line
  * of sight, the fan's base turned to six positions), a full circle stitched from those positions is learned too.
+ * The drone switched off is in three recordings (the end of that session, ten minutes of fan-ed1f, and a fresh boot
+ * next to this directory in goggles-20261210): Learn antennas must not start on any of them.
  * Usage: fh_field_test [dir with 20261210-020210-6cc5 and 20261210-020813-ed1f] */
 #include <math.h>
 #include <stdio.h>
@@ -121,11 +123,15 @@ typedef struct { double t0, t1; } span;
 static fh_fblock *los_b;
 static int los_n;
 
-static int los_load(const char *dir) {
+/* a session's blocks from t0 to t1 (seconds of uptime), the tracker's creep taken out */
+static fh_fblock *blocks_of(const char *dir, const char *session, double t0, double t1, double creep_dps, int *count) {
     char path[1024];
-    snprintf(path, sizeof path, "%.900s/%s", dir, LOS);
+    snprintf(path, sizeof path, "%.900s/%s", dir, session);
+    *count = 0;
     fh_logread *lr = fh_logread_open(path);
-    if (!lr) return -1;
+    if (!lr) return NULL;
+    fh_fblock *out = NULL;
+    int n = 0;
     static fh_front f;
     fh_cfg cfg;
     fh_cfg_defaults(&cfg);
@@ -152,15 +158,64 @@ static int los_load(const char *dir) {
         } else continue;
         fh_fblock b;
         while (fh_front_next(&f, &b)) {
-            if (los_n == cap) { cap = cap ? cap * 2 : 65536; los_b = realloc(los_b, (size_t)cap * sizeof b); }
-            const double th = -LOS_CREEP_DPS * FH_PI / 180 * (b.t_us * 1e-6 - LOS_T0_S) / 2, cw = cos(th), sz = sin(th);
+            if (b.t_us < (uint64_t)(t0 * 1e6) || b.t_us > (uint64_t)(t1 * 1e6)) continue;
+            if (n == cap) { cap = cap ? cap * 2 : 65536; out = realloc(out, (size_t)cap * sizeof b); }
+            const double th = -creep_dps * FH_PI / 180 * (b.t_us * 1e-6 - LOS_T0_S) / 2, cw = cos(th), sz = sin(th);
             const double w = b.q[0], x = b.q[1], y = b.q[2], z = b.q[3];
             b.q[0] = (float)(cw * w - sz * z); b.q[1] = (float)(cw * x - sz * y); b.q[2] = (float)(cw * y + sz * x); b.q[3] = (float)(cw * z + sz * w);
-            los_b[los_n++] = b;
+            out[n++] = b;
         }
     }
     fh_logread_close(lr);
+    *count = n;
+    return out;
+}
+
+static int los_load(const char *dir) {
+    los_b = blocks_of(dir, LOS, 0, 1e9, LOS_CREEP_DPS, &los_n);
     return los_n > 70000 ? 0 : -1;
+}
+
+/* Learn antennas opened on a stretch and OK pressed every 5 s. gain_db is added to the levels (floor_dbm: nothing
+ * reads lower, the receiver's noise). Counts the runs that began, and how the wait for OK was labelled. */
+typedef struct { int starts, ready, signal, far, heard, blocks, saved, no_signal, too_far; fh_hud_in in; } quiet_t;
+static quiet_t press_ok(const fh_fblock *b, int n, float gain_db, float floor_dbm) {
+    static fh_log log;
+    quiet_t q;
+    memset(&q, 0, sizeof q);
+    fh_cfg cfg;
+    fh_cfg_defaults(&cfg);
+    fh_engine *e = fh_engine_new();
+    fh_engine_init(e, &cfg, NULL);
+    log.quiet = 1;
+    fh_engine_set_log(e, &log);
+    int turning = 0;
+    for (int i = 0; i < n; i++) {
+        fh_fblock x = b[i];
+        if (gain_db != 0 && (x.valid & FH_FB_LVL)) for (int k = 0; k < 4; k++) x.mean_db[k] = fmaxf(x.mean_db[k] + gain_db, floor_dbm);
+        fh_engine_block(e, &x);
+        if (i == 300) fh_engine_cmd(e, FH_CMD_CAL_START, 0);
+        if (i < 600) continue;
+        fh_engine_snapshot(e, &q.in);
+        if (!q.in.cal.active) {
+            q.saved += q.in.cal.shown && q.in.cal.verdict > 0;
+            q.no_signal += q.in.cal.shown && q.in.cal.verdict < 0 && q.in.cal.why == FH_CAL_WHY_SIGNAL;
+            q.too_far += q.in.cal.shown && q.in.cal.verdict < 0 && q.in.cal.why == FH_CAL_WHY_FAR;
+            fh_engine_cmd(e, FH_CMD_CAL_START, 0);
+        } else if (q.in.cal.phase == FH_CAL_READY) {
+            q.ready++;
+            q.signal += q.in.cal.hint == FH_CAL_HINT_SIGNAL;
+            q.far += q.in.cal.hint == FH_CAL_HINT_FAR;
+            if (i % 500 == 0) fh_engine_cmd(e, FH_CMD_CAL_AIM, 0);
+        }
+        const int t = q.in.cal.active && q.in.cal.phase == FH_CAL_TURN;
+        q.starts += t && !turning;
+        turning = t;
+        q.heard += q.in.state != FH_ST_SEARCH && q.in.state != FH_ST_LOST && q.in.state != FH_ST_CAL;
+        q.blocks++;
+    }
+    fh_engine_free(e);
+    return q;
 }
 
 static int los_at(double t_s) { int i = 0; while (i < los_n - 1 && los_b[i].t_us < (uint64_t)(t_s * 1e6)) i++; return i; }
@@ -272,7 +327,8 @@ int main(int argc, char **argv) {
           "levels that say nothing about direction: failed (why %d, xerr %.0f split %.2f discr %.2f)", in.cal.why, in.cal.xerr, in.cal.split, in.cal.discr);
     snprintf(cal, sizeof cal, "%s/cal-still.txt", tdir);
     learn(dir, &RUNS[1], FH_CAL_QUICK, STILL, cal, &in, NULL);
-    CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_TURN && !in.has_cal, "no turn: failed with Turn more (why %d, cover %.0f%%)", in.cal.why, in.cal.cover);
+    CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_TURN && !in.has_cal && in.cal.progress == 0,
+          "no turn: failed with Turn more, and the progress never left 0 (why %d, cover %.0f%%, progress %.0f%%)", in.cal.why, in.cal.cover, in.cal.progress * 100);
 
     snprintf(cal, sizeof cal, "%s/cal-away.txt", tdir);
     learn(dir, &RUNS[1], FH_CAL_QUICK, AWAY, cal, &in, NULL);
@@ -285,6 +341,31 @@ int main(int argc, char **argv) {
     if (in.cal.verdict >= in.cal_grade && in.cal.verdict > 0)
         CHECK(!in.cal.kept && in.cal_mode == FH_CAL_FULL, "a Full as good as the saved Quick replaces it");
     else CHECK(in.cal.verdict < 0 || in.cal.kept, "a Full worse than the saved Quick leaves it (verdict %d, saved grade %d)", in.cal.verdict, in.cal_grade);
+
+    static const struct { const char *what, *session; double t0, t1; } OFF[3] = {
+        { "after a drone at 3 m, on the fan and then a desk", "../goggles-20261210/FOXHUNT/20261210-031233-b046", 1400, 2290 },
+        { "ten minutes on a desk", "fan-ed1f", 20450, 21040 },
+        { "a fresh boot", "../goggles-20261210/still-boot-20261210-035228-8c34-to293s", 125, 293 },
+    };
+    for (int i = 0; i < 3; i++) {
+        int n;
+        fh_fblock *b = blocks_of(dir, OFF[i].session, OFF[i].t0, OFF[i].t1, 0, &n);
+        if (n < 10000) { printf("SKIP: no %s under %s\n", OFF[i].session, dir); free(b); continue; }
+        quiet_t q = press_ok(b, n, 0, 0);
+        /* some other radio held -76 dBm for 2 s once in the first recording: Too far for 0.4 s of 15 minutes */
+        CHECK(q.starts == 0 && q.far * 1000 <= q.ready && q.signal + q.far == q.ready && q.heard == 0,
+              "the drone off, %s (%d s): OK pressed %d times starts %d runs; Turn the drone on %.2f%% of the wait, Too far %.2f%%; the hunt hears a signal in %d blocks",
+              OFF[i].what, n / 100, q.ready / 500, q.starts, 100.0 * q.signal / q.ready, 100.0 * q.far / q.ready, q.heard);
+        if (!i) {
+            int m = 0;
+            while (m < n && b[m].t_us < 1890000000ull) m++;
+            q = press_ok(b, m, 20, -127);
+            CHECK(q.starts > 0 && q.saved == 0 && q.no_signal == q.starts - (q.in.cal.active && q.in.cal.phase == FH_CAL_TURN),
+                  "the same noise 20 dB up, as a receiver with its gain stuck would read it, on the fan: %d runs start, none saves, %d end with No signal",
+                  q.starts, q.no_signal);
+        }
+        free(b);
+    }
 
     if (los_load(dir)) printf("SKIP: no %s under %s\n", LOS, dir);
     else {
@@ -299,6 +380,14 @@ int main(int argc, char **argv) {
         los_learn(FH_CAL_FULL, cal, &in, &off);
         CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_TURN && access(cal, R_OK) != 0,
               "a fan does not look up or down: a Full on the same turn says Turn more (why %d, cover %.0f%%)", in.cal.why, in.cal.cover);
+        /* the same beacon as from further away: 32 dB down it is weak, 50 dB down it is under the noise */
+        const int i0 = los_at(420), n = los_at(600) - i0;
+        quiet_t q = press_ok(los_b + i0, n, -32, -92);
+        CHECK(q.far > q.ready * 9 / 10 && q.signal < q.ready / 20 && q.saved == 0 && q.too_far > 0 && q.no_signal == 0,
+              "the beacon 32 dB weaker: Too far %.0f%% of the wait (Turn the drone on %.0f%%), %d runs, %d end Too far, none saves", 100.0 * q.far / q.ready,
+              100.0 * q.signal / q.ready, q.starts, q.too_far);
+        q = press_ok(los_b + i0, n, -50, -92);
+        CHECK(q.starts == 0 && q.signal == q.ready, "the beacon 50 dB weaker: Turn the drone on, no run (%d starts)", q.starts);
     }
 
     puts(fails ? "fh_field: FAILED" : "fh_field: ok");
