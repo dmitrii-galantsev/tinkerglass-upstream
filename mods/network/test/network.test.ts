@@ -1844,3 +1844,130 @@ test("portal: the hotspot card says tag=public pw only while the default passwor
   assert.match(statusText(own), /^tag=AP$/m);
   cli(own, "down");
 });
+
+const PORTAL_PROC = (start = 4242): Record<string, Proc> => ({ "9101": { comm: "network_portal", start, conf: true } });
+const portalStarts = (e: Env) => commands(e).filter((l) => l.endsWith("network_portal <root>/run/network_portal.conf")).length;
+async function untilMs(what: string, ms: number, ok: () => boolean) {
+  for (let i = 0; i < ms / 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(ok(), what);
+}
+const portalState = (e: Env) => (existsSync(stateFile(e)) ? fields(readFileSync(stateFile(e), "utf8")) : {});
+
+test("portal off: the dnsmasq config and the command list are exactly 0.3.0's (the same bytes as before the portal)", () => {
+  const e = fakeRoot({ conf: "mode=ap\nap_ssid=Goggles 5\nap_psk=secret123\nhotspot_5g=0\nchannel=11\nportal=0\n" });
+  assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+  assert.equal(file(e, "dnsmasq.conf"),
+    "interface=wlan0\nbind-interfaces\nport=0\nuser=root\ndhcp-authoritative\nno-resolv\nno-hosts\n" +
+    "dhcp-range=192.168.4.50,192.168.4.150,255.255.255.0,12h\ndhcp-option=3\ndhcp-option=6\n" +
+    `dhcp-leasefile=${e.run}/dnsmasq.leases\npid-file=${e.run}/dnsmasq.pid\n`);
+  assert.deepEqual(commands(e), [
+    "/system/bin/ip addr flush dev wlan0",
+    "/system/bin/hostapd -B <root>/run/hostapd.conf",
+    "/system/bin/hostapd_cli -p <root>/run/sockets -s <root>/run/sockets -i wlan0 status",
+    "/system/bin/ip addr flush dev wlan0",
+    "/system/bin/ip addr add 192.168.4.1/24 dev wlan0",
+    "/system/bin/ip link set wlan0 up",
+    "/system/bin/dnsmasq -C <root>/run/dnsmasq.conf",
+  ]);
+  assert.deepEqual(readdirSync(e.run).filter((n) => n.includes("portal")), []);
+});
+
+test("portal on: the lease names the goggles as DNS and still no gateway; dnsmasq's own resolver stays off; the portal starts before dnsmasq", () => {
+  const e = fakeRoot({ conf: "mode=ap\n" });
+  drive(e, "up");
+  const conf = file(e, "dnsmasq.conf");
+  assert.match(conf, /^port=0$/m);
+  assert.match(conf, /^dhcp-option=3$/m, "option 3 is empty: no gateway is handed out");
+  assert.doesNotMatch(conf, /dhcp-option=3,|dhcp-option=(?:121|249|33|0x?)\b|dhcp-option=option:router/);
+  assert.match(conf, /^dhcp-option=6,192\.168\.4\.1$/m);
+  const cmds = commands(e);
+  assert.ok(cmds.findIndex((l) => l.includes("network_portal")) < cmds.findIndex((l) => l.includes("dnsmasq")));
+  assert.ok(!cmds.some((l) => /iptables|ip route|ip rule|sysctl|ip_forward/.test(l)), "no forwarding, NAT or route of ours");
+});
+
+test("portal on but not started: the lease does not name a DNS server that is not there, and the link is up", () => {
+  const e = fakeRoot({ conf: "mode=ap\n" });
+  writeFileSync(join(e.root, "dry/network_portal.exit"), "1\n");
+  assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+  assert.match(file(e, "dnsmasq.conf"), /^dhcp-option=3\ndhcp-option=6\ndhcp-leasefile=/m);
+  assert.ok(commands(e).some((l) => l.includes("dnsmasq")));
+});
+
+test("portal: the portal's config names the run root registrations are read from, not the network mod's own folder", () => {
+  const e = fakeRoot({ conf: "mode=ap\n" });
+  drive(e, "up");
+  const conf = file(e, "network_portal.conf");
+  assert.match(conf, new RegExp(`\\nrun=${e.root}/data/tinkerglass/run\\n$`));
+  assert.ok(!conf.includes(`run=${e.run}`));
+  assert.ok(!`${e.root}/data/tinkerglass/run`.endsWith("/network"));
+});
+
+test("portal: down stops the recorded portal and leaves no pidfile and no config of it", () => {
+  const e = fakeRoot({ conf: "mode=ap\n", procs: PORTAL_PROC() });
+  cli(e, "up");
+  assert.match(file(e, "network_portal.pid"), /^9101 4242\n$/);
+  assert.equal(cli(e, "down").code, 0);
+  assert.ok(commands(e).includes("kill network_portal 9101"));
+  assert.deepEqual(readdirSync(e.run).filter((n) => n.includes("portal")), []);
+});
+
+test("portal: the program that stays with the link is the holder; a portal that dies is gone from the state at once and back when restarted (at most every 5 s)", async () => {
+  const e = fakeRoot({ conf: "mode=ap\n", procs: PORTAL_PROC() });
+  try {
+    assert.equal(cli(e, "up").code, 0);
+    assert.equal(portalState(e).portal, "80");
+    await sleep(2200);
+    assert.equal(portalState(e).portal, "80", "a live portal keeps the state");
+    assert.equal(portalStarts(e), 1);
+    rmSync(join(e.root, "proc/9101"), { recursive: true });
+    await untilMs("the state no longer advertises the dead portal", 4000, () => portalState(e).portal === "");
+    assert.equal(portalState(e).state, "up", "the link itself is untouched");
+    await untilMs("the holder tried to start it again", 8000, () => portalStarts(e) >= 2);
+    const tries = portalStarts(e);
+    await sleep(2500);
+    assert.ok(portalStarts(e) <= tries + 1, "restarts are at least 5 s apart");
+    assert.equal(portalState(e).portal, "", "still gone: nothing recorded");
+    mkdirSync(join(e.root, "proc/9102"), { recursive: true });
+    for (const [f, text] of Object.entries({ comm: "network_portal\n", stat: `9102 (network_portal) S 1 ${Array.from({ length: 18 }, (_, i) => (i === 17 ? "5151" : "0")).join(" ")}\n`,
+                                              cmdline: ["/vendor/tinkerglass/current/mods/network/bin/network_portal", join(e.run, "network_portal.conf")].join("\0") + "\0" }))
+      writeFileSync(join(e.root, "proc/9102", f), text);
+    await untilMs("the restarted portal is advertised again", 9000, () => portalState(e).portal === "80");
+    assert.equal(portalState(e).state, "up");
+  } finally { cli(e, "down"); }
+});
+
+test("portal: a joined network that renews to another address gets the portal on that address (it is started again, not left on the old one)", async () => {
+  const e = fakeRoot({ conf: "mode=join\nssid=Home\npsk=hunter2hunter2\n", procs: PORTAL_PROC() });
+  writeFileSync(join(e.root, "dry/addr.wlan0"), "192.168.1.50\n");
+  try {
+    assert.equal(cli(e, "up").code, 0);
+    assert.match(file(e, "network_portal.conf"), /^address=192\.168\.1\.50\n/);
+    await sleep(2200);
+    assert.equal(portalStarts(e), 1, "the same address: nothing restarts");
+    writeFileSync(join(e.root, "dry/addr.wlan0"), "192.168.7.9\n");
+    await untilMs("the portal is told the new address", 8000, () => /^address=192\.168\.7\.9\n/.test(file(e, "network_portal.conf")));
+    assert.ok(commands(e).includes("kill network_portal 9101"), "the old one is stopped first");
+    assert.equal(portalStarts(e), 2);
+    assert.equal(portalState(e).address, "192.168.7.9");
+    assert.equal(portalState(e).portal, "80");
+  } finally { cli(e, "down"); }
+});
+
+test("portal: the default password is one source: mod.json's default, which the program compares the card's tag against", () => {
+  const def = manifest.config.ap_psk.default;
+  const e = fakeRoot({ conf: `mode=ap\nap_psk=${def}\n` });
+  cli(e, "up");
+  assert.match(statusText(e), /^tag=public pw$/m);
+  cli(e, "down");
+  const f = fakeRoot({ conf: `mode=ap\nap_psk=${def}2\n` });
+  cli(f, "up");
+  assert.match(statusText(f), /^tag=AP$/m);
+  cli(f, "down");
+  const open = fakeRoot({ conf: "mode=ap\nap_psk=\n" });
+  cli(open, "up");
+  assert.match(statusText(open), /^tag=AP$/m, "an open hotspot is not the public password");
+  cli(open, "down");
+  const sources = readFileSync(join(SRC, "net_cli.c"), "utf8");
+  assert.doesNotMatch(sources, /"tinkerglass"/, "no second literal of the default in the status code");
+  assert.deepEqual(drive(fakeRoot(), "config")[0].match(/psk=(\S*)/)![1], def);
+});
