@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "dns.h"
 #include "policy.h"
 #include "portal.h"
 
@@ -40,7 +41,67 @@ static int policy_table(void) {
     return 0;
 }
 
+static unsigned long long g_rng;
+static unsigned rnd(void) {
+    g_rng ^= g_rng << 13;
+    g_rng ^= g_rng >> 7;
+    g_rng ^= g_rng << 17;
+    return (unsigned)(g_rng >> 11);
+}
+
+/* dnsfuzz <count> <seed>: dns_handle on valid queries, mutated queries and random bytes. Every input and the
+ * output buffer are heap blocks of exactly their size, so the address sanitizer sees any read or write past
+ * them; every reply must be a well-formed answer to the packet it came from. */
+static int dns_fuzz(long count, unsigned long long seed) {
+    static const unsigned char VALID[] = {
+        0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
+        7, 'c', 'a', 'p', 't', 'i', 'v', 'e', 5, 'a', 'p', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1,
+    };
+    static const unsigned char IP[4] = { 192, 168, 4, 1 };
+    long replies = 0, drops = 0;
+    g_rng = seed ? seed : 88172645463325252ULL;
+    for (long i = 0; i < count; i++) {
+        size_t n;
+        unsigned char *in;
+        switch (rnd() % 4) {
+        case 0:
+            n = rnd() % 700;
+            in = malloc(n ? n : 1);
+            for (size_t j = 0; j < n; j++) in[j] = (unsigned char)rnd();
+            break;
+        default:
+            n = sizeof VALID;
+            if (rnd() % 3 == 0) n = rnd() % (sizeof VALID + 1);
+            in = malloc(n ? n : 1);
+            memcpy(in, VALID, n);
+            for (unsigned k = rnd() % 4; k && n; k--) in[rnd() % n] = (unsigned char)rnd();
+            if (n > 14 && rnd() % 3 == 0) {
+                in[12 + rnd() % (n - 12)] = (unsigned char)(0xc0 | (rnd() & 0x3f));
+                if (rnd() % 2) in[12 + rnd() % (n - 12)] = (unsigned char)rnd();
+            }
+            break;
+        }
+        unsigned char *out = malloc(512);
+        size_t olen = 0;
+        if (dns_handle(in, n, IP, out, 512, &olen)) {
+            if (olen < 12 || olen > 512 || n < 12 || !(out[2] & 0x80) || out[4] != 0 || out[5] != 1 || out[6] != 0 || out[7] > 1 ||
+                memcmp(out, in, 2) != 0 || (in[2] & 0x80)) {
+                fprintf(stderr, "bad reply for input %ld: %zu bytes\n", i, olen);
+                return 1;
+            }
+            replies++;
+        } else {
+            drops++;
+        }
+        free(in);
+        free(out);
+    }
+    printf("replies=%ld drops=%ld\n", replies, drops);
+    return replies > 0 && drops > 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && !strcmp(argv[1], "dnsfuzz")) return dns_fuzz(atol(argv[2]), strtoull(argv[3], NULL, 10));
     if (argc == 2 && !strcmp(argv[1], "policy")) return policy_table();
     if (argc == 8 && !strcmp(argv[1], "serve")) {
         portal_opts_t o;
