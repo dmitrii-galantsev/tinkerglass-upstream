@@ -89,7 +89,7 @@ export class MsePlayer {
   private readonly events: PlayerEvents;
   private source: MediaSource | null = null;
   private buffer: SourceBuffer | null = null;
-  private queue: Uint8Array[] = [];
+  private queue: Uint8Array<ArrayBuffer>[] = [];
   private url: string | null = null;
   private codec = "";
   private started = false;
@@ -130,7 +130,7 @@ export class MsePlayer {
   }
 
   /** The init segment first; then fragments in order. */
-  push(segment: Uint8Array): void {
+  push(segment: Uint8Array<ArrayBuffer>): void {
     this.queue.push(segment);
     this.pump();
   }
