@@ -169,6 +169,10 @@ requires the same nanopb generator as `./tg dev proto`.
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the
   value unless `--show-secrets`. That only masks it: the config file holds it in plain text,
   mode 0644, readable by any process on the goggles (and over ADB).
+- `"when": { "mode": "ap", "hotspot_5g": [true] }` shows a setting (on the goggles and in the
+  app's form) only while each named setting of the same mod holds that value or one of the listed
+  ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
+  are typed like them. A hidden setting keeps its value.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay

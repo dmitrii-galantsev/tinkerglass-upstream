@@ -172,7 +172,7 @@ active and the bridge logs the reason; choose a free port instead.
   broadcast reaches no other), but it answers only requests that arrive on the link's interface and
   address; `discovery=0` closes it.
 - Host tests: `test/net.test.ts` (discovery and the listener), `test/net_client.test.ts` (the PC
-  side), `test/net_ask.test.ts` (asking the Network mod for the link, against its program); `test/bridge.test.ts` covers `--network` and `--stop`, `host/cli/test/serve.test.ts` the CLI side.
+  side), `test/net_ask.test.ts` (reading the Network mod's link with `network status`, against its program); `test/bridge.test.ts` covers `--network` and `--stop`, `host/cli/test/serve.test.ts` the CLI side.
 
 ## Wire format
 

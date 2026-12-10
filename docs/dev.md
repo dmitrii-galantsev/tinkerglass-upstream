@@ -83,6 +83,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
 | `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Settings/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `./tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 
@@ -264,6 +265,12 @@ With a session running (`./tg dev push`):
   apps; DJI's menus stay `tg dev key` work.
 - **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
   key count back after the reconnect, so no key is pressed twice.
+- **MCP**: `tg mcp` serves the same commands (`ui_state`, `ui_go`, `ui_set`, `ui_press`,
+  `ui_expect`, `ui_wait`, `ui_run`, …) plus `snap` (an image), `status`, `logs`, `config_get` and
+  `config_set` to an agent over stdio. What the agent may do beyond the console is fixed when the
+  server starts: `--allow=<label>,...` for dangerous rows, `--allow-config` for `config_set`
+  (refused otherwise); no tool argument widens it. It keeps one connection, reconnects after the
+  goggles re-enumerate, and withdraws the state request when its input ends.
 
 The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
 request's token: a host trusts only its own), `pid`, `app`,

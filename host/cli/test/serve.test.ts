@@ -4,8 +4,8 @@ import type { Device } from "../../core/src/device.ts";
 import { serveNetwork, stopServing } from "../src/serve.ts";
 
 /** Goggles that take a launch request at once and then behave as `after` says. */
-function fake(opts: { log: { id: string; text: string }; status?: boolean; after: (line: string, state: { log: { id: string; text: string }; status: boolean }) => void }) {
-  const state = { log: opts.log, status: opts.status ?? false };
+function fake(opts: { log: { id: string; text: string }; locked?: boolean; after: (line: string, state: { log: { id: string; text: string }; locked: boolean }) => void }) {
+  const state = { log: opts.log, locked: opts.locked ?? false };
   const requests: string[] = [];
   const dev: Device = {
     label: "fake",
@@ -17,8 +17,8 @@ function fake(opts: { log: { id: string; text: string }; status?: boolean; after
         return { out: "", code: 0 };
       }
       if (cmd.includes("/menu/launch-host-")) return { out: "", code: 1 };
+      if (cmd.includes("/bridge.lock") && cmd.includes("/proc/locks")) return { out: "", code: state.locked ? 0 : 1 };
       if (cmd.startsWith("set -- $(ls -i")) return { out: `${state.log.id}\n${state.log.text}`, code: 0 };
-      if (cmd.includes("/status")) return { out: "", code: state.status ? 0 : 1 };
       throw new Error(`unexpected command: ${cmd}`);
     },
     async push() {},
@@ -45,18 +45,25 @@ test("--serve does not take an old bridge's log for the answer and times out wit
   await assert.rejects(serveNetwork(dev, () => {}, 600), /did not start listening/);
 });
 
+test("--serve throws at once the reason a launch appended to the running bridge's log", async () => {
+  const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "10", text: `${old.text}6 not serving: the running Screen Cast bridge does not exit\n` }; } });
+  const t0 = Date.now();
+  await assert.rejects(serveNetwork(dev, () => {}, 5000), /^Error: the running Screen Cast bridge does not exit$/);
+  assert.ok(Date.now() - t0 < 2000);
+});
+
 test("--serve refuses a bridge that chose USB (one that predates --network)", async () => {
   const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "13", text: "1 mode usb (asked)\n" }; } });
   await assert.rejects(serveNetwork(dev, () => {}, 2000), /does not know --network/);
 });
 
-test("--stop waits for the bridge to go, and says so when none ran", async () => {
-  const running = fake({ log: old, status: true, after: (l, s) => { if (l === "screencast --stop") setTimeout(() => { s.status = false; }, 300); } });
+test("--stop waits for the bridge's lock to go, and says so when none held it", async () => {
+  const running = fake({ log: old, locked: true, after: (l, s) => { if (l === "screencast --stop") setTimeout(() => { s.locked = false; }, 300); } });
   assert.equal(await stopServing(running.dev, 3000), true);
   assert.deepEqual(running.requests, ["screencast --stop"]);
   const none = fake({ log: old, after: () => {} });
   assert.equal(await stopServing(none.dev, 3000), false);
-  const stuck = fake({ log: old, status: true, after: () => {} });
+  const stuck = fake({ log: old, locked: true, after: () => {} });
   await assert.rejects(stopServing(stuck.dev, 500), /did not stop/);
 });
 

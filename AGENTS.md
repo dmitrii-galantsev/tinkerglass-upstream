@@ -48,7 +48,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ./tg status | ./tg doctor (tools + goggles) | ./tg dev snap [--scale=2]
 ./tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
 ./tg ui go "Settings/Button sounds" && ./tg ui set Volume 30   # drive our console by meaning (docs/dev.md)
-./tg ui state | ./tg ui expect "row:Volume=30" | ./tg ui run steps.txt
+./tg ui state | ./tg ui expect "row:Volume=30" | ./tg ui run steps.txt | ./tg mcp [--allow-config]
 ./tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 ./tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 ./tg dev shell <cmd>                 # stderr and exit code shown
@@ -102,10 +102,13 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 - Behaviour that changes safety (boot, supervisor, install) has a host test in
   `device/runtime/tgd/test` or `host/core/test`.
 - Anything validated on hardware says so in docs/safety.md; anything not, says that too.
+- Commit message: use a short imperative subject, preferably `<area>: <action>` with a
+  lowercase area (`mods:`, `tests:`, `docs:`, `tgd:`); use a bare imperative when no area fits.
+  Keep the subject ≤ 72 characters, with no trailing period. Body: at most three short
+  sentences stating *why* first, then any non-obvious *what* or constraint. No narratives,
+  measurements or log excerpts (those belong in the PR description or `docs/`). No co-author
+  trailers.
 - A pull request branch in this repository (not in a fork) is named
   `users/<username>/<feature>`.
-- Commit message: imperative subject, ≤ 72 characters, no trailing period; body at most three
-  short sentences — *why*, plus any non-obvious *what*. No narratives, measurements or log
-  excerpts (those belong in the PR description or `docs/`). No co-author trailers.
 - Code comments say what the code cannot: why, a constraint, a measured fact, a source. Don't
   restate the code, its arguments or the call sequence; a few lines at most, details in `docs/`.
