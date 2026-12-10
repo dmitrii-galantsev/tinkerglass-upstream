@@ -2,9 +2,9 @@
 /*
  * fanout.c — one source subscription, one ring, a cursor per viewer (see fanout.h).
  *
- * First pass of the multi-viewer cast plan: the source thread here takes the frames from
- * liveview.c's or drone.c's queue and publishes them into the ring (one more copy than the plan's
- * "the callback copies out once" wants; the plan's shape is the target of a later pass).
+ * Everything shared sits behind g_mu. The source states are CLOSED, OPENING (a first viewer is
+ * opening the source; frames may already arrive), OPEN and CLOSING; opening and closing call into
+ * liveview.c or drone.c and so run with g_mu released.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -23,6 +23,9 @@
 #define RING_BYTES  TG_LIMIT_LIVEVIEW_QUEUE_BYTES
 #define DRONE_DEFAULT_SCALE 2
 #define DRONE_DEFAULT_FPS 30
+#define SHAPE_WAIT_MS 1000
+
+enum { SRC_CLOSED, SRC_OPENING, SRC_OPEN, SRC_CLOSING };
 
 struct cast_viewer {
     char kind[8];
@@ -31,13 +34,10 @@ struct cast_viewer {
     uint32_t pixfmt;            /* served: H264 or NV12 */
     int scale, fps, w, h;
     uint32_t cursor;            /* last seq handed out */
-    int has_cursor;
     int need_key;
-    int alive;
-    int ended;
+    int pending;                /* counted against the caps, not yet returned by cast_join */
     char why[200];
     unsigned long sent, dropped, keys;
-    uint64_t lag_us;            /* sum of pts -> write delay the bridge reports */
     struct cast_viewer *next;
 };
 
@@ -47,17 +47,19 @@ static cast_frame *g_ring[RING_FRAMES];
 static int g_head, g_count;
 static size_t g_bytes;
 static uint32_t g_seq;          /* last published seq */
+static uint32_t g_keymin;       /* a viewer resumes only at a key frame newer than this (a gap came after it) */
 
-static int g_src_open, g_src_opening, g_src_stop;
+static int g_state;
+static int g_src_dead;
+static int g_shutdown;
 static uint32_t g_src_pixfmt;
 static int g_src_scale, g_src_fps, g_src_w, g_src_h;
-static int g_src_viewers;
-static char g_src_why[200];     /* why the source ended, for cast_why */
+static int g_nviewers;
+static char g_src_why[200];
 static uint64_t g_linger_until;
 static int g_linger_armed;
-static pthread_t g_source_thread, g_reaper_thread;
-static int g_threads_started;
-static int g_reaper_started;
+static pthread_t g_reaper;
+static int g_reaper_live;
 static cast_viewer *g_viewers;
 
 static uint64_t now_ms(void) {
@@ -66,17 +68,35 @@ static uint64_t now_ms(void) {
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-static void *xmalloc(size_t n) { return malloc(n); }
+/* g_mu held. A signal does not move a wait: every wait is a slice. */
+static void wait_slice_locked(int ms) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_nsec += (long)ms * 1000000L;
+    while (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
+    pthread_cond_timedwait(&g_cv, &g_mu, &ts);
+}
 
-static void frame_free(cast_frame *f) { free(f); }
+cast_frame *cast_frame_new(size_t n) {
+    cast_frame *f = malloc(sizeof *f + n);
+    if (!f) return NULL;
+    atomic_init(&f->refs, 1);
+    f->pts_us = 0;
+    f->seq = 0;
+    f->key = 0;
+    f->w = f->h = 0;
+    f->n = n;
+    return f;
+}
 
 void cast_unref(cast_frame *f) {
     if (!f) return;
-    if (atomic_fetch_sub(&f->refs, 1) == 1) frame_free(f);
+    if (atomic_fetch_sub(&f->refs, 1) == 1) free(f);
 }
 
 static void ring_evict_locked(void) {
     cast_frame *f = g_ring[g_head];
+    g_ring[g_head] = NULL;
     g_head = (g_head + 1) % RING_FRAMES;
     g_count--;
     g_bytes -= f->n;
@@ -85,32 +105,55 @@ static void ring_evict_locked(void) {
 
 static void ring_flush_locked(void) {
     while (g_count) ring_evict_locked();
+    g_head = 0;
     g_bytes = 0;
 }
 
+static cast_frame *ring_at(int i) { return g_ring[(g_head + i) % RING_FRAMES]; }
+
 static void set_why(cast_viewer *v, const char *why) {
-    if (v->why[0]) return;
-    snprintf(v->why, sizeof v->why, "%s", why);
-    v->ended = 1;
+    if (!v->why[0]) snprintf(v->why, sizeof v->why, "%s", why);
+}
+
+static void gap_locked(void) {
+    g_keymin = g_seq;
+    for (cast_viewer *v = g_viewers; v; v = v->next) v->need_key = 1;
+}
+
+void cast_gap(void) {
+    pthread_mutex_lock(&g_mu);
+    if (g_state == SRC_OPENING || g_state == SRC_OPEN) gap_locked();
+    pthread_mutex_unlock(&g_mu);
+}
+
+void cast_source_died(const char *why) {
+    pthread_mutex_lock(&g_mu);
+    if (g_state == SRC_OPENING || g_state == SRC_OPEN) {
+        g_src_dead = 1;
+        snprintf(g_src_why, sizeof g_src_why, "%s", why);
+        g_linger_armed = 1;
+        g_linger_until = 0;
+        pthread_cond_broadcast(&g_cv);
+    }
+    pthread_mutex_unlock(&g_mu);
 }
 
 void cast_publish(cast_frame *f) {
     if (!f) return;
     pthread_mutex_lock(&g_mu);
-    if (!g_src_open) {
+    if (g_state != SRC_OPENING && g_state != SRC_OPEN) {
         pthread_mutex_unlock(&g_mu);
         cast_unref(f);
         return;
     }
-    if (!f->seq) f->seq = ++g_seq;
-    else g_seq = f->seq;
-    /* the caps: the oldest frames go first; a frame larger than the whole ring is dropped */
-    while (g_count && (g_count >= RING_FRAMES || g_bytes + f->n > RING_BYTES)) ring_evict_locked();
+    f->seq = ++g_seq;
     if (f->n > RING_BYTES) {
+        gap_locked();           /* the stream has a hole: nothing in the ring is evicted for it */
         pthread_mutex_unlock(&g_mu);
         cast_unref(f);
         return;
     }
+    while (g_count && (g_count >= RING_FRAMES || g_bytes + f->n > RING_BYTES)) ring_evict_locked();
     if (!g_src_w && f->w > 0) { g_src_w = f->w; g_src_h = f->h; }
     g_ring[(g_head + g_count) % RING_FRAMES] = f;
     g_count++;
@@ -121,115 +164,11 @@ void cast_publish(cast_frame *f) {
 
 /* ---- the source ------------------------------------------------------------------------- */
 
-static void source_close_locked(void) {
-    if (!g_src_open) return;
-    g_src_open = 0;
-    g_src_stop = 1;
-    g_src_w = g_src_h = 0;
-    g_src_viewers = 0;
-    ring_flush_locked();
-    pthread_cond_broadcast(&g_cv);
-}
-
-static void *source_thread(void *unused) {
-    (void)unused;
-    for (;;) {
-        pthread_mutex_lock(&g_mu);
-        while (!g_src_open) {
-            struct timespec wts;
-            clock_gettime(CLOCK_REALTIME, &wts);
-            wts.tv_nsec += 500 * 1000000L;
-            if (wts.tv_nsec >= 1000000000L) { wts.tv_nsec -= 1000000000L; wts.tv_sec++; }
-            pthread_cond_timedwait(&g_cv, &g_mu, &wts);
-        }
-        uint32_t pixfmt = g_src_pixfmt;
-        pthread_mutex_unlock(&g_mu);
-        while (1) {
-            pthread_mutex_lock(&g_mu);
-            int stop = !g_src_open;
-            pthread_mutex_unlock(&g_mu);
-            if (stop) break;
-            if (pixfmt == SCREENCAST_PIXFMT_NV12) {
-                dframe_t fr;
-                int r = drone_next(&fr, 20);
-                if (r < 0) {
-                    pthread_mutex_lock(&g_mu);
-                    if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "drone: the media data service died"); source_close_locked(); }
-                    pthread_mutex_unlock(&g_mu);
-                    break;
-                }
-                if (r == 0) continue;
-                cast_frame *f = xmalloc(sizeof *f + fr.n);
-                if (f) {
-                    atomic_store(&f->refs, 1);
-                    f->pts_us = fr.pts_us;
-                    f->seq = 0;
-                    f->key = 1;
-                    f->w = fr.w;
-                    f->h = fr.h;
-                    f->n = fr.n;
-                    memcpy(f->data, fr.data, fr.n);
-                }
-                free(fr.data);
-                cast_publish(f);
-            } else {
-                au_t au;
-                int r = liveview_next(&au, 20);
-                if (r < 0) {
-                    pthread_mutex_lock(&g_mu);
-                    if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "liveview: the media data service died"); source_close_locked(); }
-                    pthread_mutex_unlock(&g_mu);
-                    break;
-                }
-                if (r == 0) continue;
-                cast_frame *f = xmalloc(sizeof *f + au.n);
-                if (f) {
-                    atomic_store(&f->refs, 1);
-                    f->pts_us = au.pts_us;
-                    f->seq = 0;
-                    f->key = au.key;
-                    f->w = 0;
-                    f->h = 0;
-                    f->n = au.n;
-                    memcpy(f->data, au.data, au.n);
-                }
-                free(au.data);
-                cast_publish(f);
-            }
-        }
-        /* the source's queues and the DJI subscription go with it; the ring's frames stay for the
-         * viewers that still hold a reference */
-        if (pixfmt == SCREENCAST_PIXFMT_NV12) drone_close();
-        else liveview_close();
-    }
-    return NULL;
-}
-
-static void *reaper_thread(void *unused) {
-    (void)unused;
-    pthread_mutex_lock(&g_mu);
-    for (;;) {
-        if (g_linger_armed) {
-            uint64_t t = now_ms();
-            if (t >= g_linger_until && g_src_viewers == 0 && g_src_open && !g_src_stop) {
-                g_linger_armed = 0;
-                source_close_locked();
-            }
-        }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 100 * 1000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-        pthread_cond_timedwait(&g_cv, &g_mu, &ts);
-    }
-    return NULL;
-}
-
 /* MemAvailable of /proc/meminfo in MB; TG_TEST_MEMINFO names another file (the host tests). */
 static long mem_available_mb(void) {
     const char *path = getenv("TG_TEST_MEMINFO");
-    char def[] = "/proc/meminfo", line[256];
-    int fd = open(path && *path ? path : def, O_RDONLY | O_CLOEXEC);
+    char line[256];
+    int fd = open(path && *path ? path : "/proc/meminfo", O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
     ssize_t n = read(fd, line, sizeof line - 1);
     close(fd);
@@ -238,48 +177,73 @@ static long mem_available_mb(void) {
     char *p = strstr(line, "MemAvailable:");
     if (!p) p = strstr(line, "MemFree:");
     if (!p) return 0;
-    p += strchr(p, ':') - p + 1;
-    long kb = strtol(p, NULL, 10);
-    return kb / 1024;
+    p = strchr(p, ':') + 1;
+    return strtol(p, NULL, 10) / 1024;
 }
 
-static int source_open(const char *kind, uint32_t pixfmt, int *scale, int *fps, char *why, size_t n) {
-    (void)kind;
-    if (pixfmt == SCREENCAST_PIXFMT_H264) {
-        if (liveview_open(why, n) < 0) return -1;
-        g_src_pixfmt = SCREENCAST_PIXFMT_H264;
-        g_src_scale = 1;
-        g_src_fps = TG_LIVEVIEW_FPS_HINT;
-        g_src_w = TG_SCREEN_W;
-        g_src_h = TG_SCREEN_H;
-        return 0;
-    }
-    if (drone_open(*scale, *fps, why, n) < 0) return -1;
-    g_src_pixfmt = SCREENCAST_PIXFMT_NV12;
-    g_src_scale = *scale;
-    g_src_fps = *fps;
-    g_src_w = g_src_h = 0;
-    return 0;
+static int source_open(uint32_t pixfmt, int scale, int fps, char *why, size_t n) {
+    if (pixfmt == SCREENCAST_PIXFMT_H264) return liveview_open(why, n);
+    return drone_open(scale, fps, why, n);
 }
 
-/* NV12: the first frame fixes the size INFO carries; the publisher learns it from that frame */
-static int wait_shape(int ms) {
-    uint64_t end = now_ms() + (uint64_t)ms;
-    pthread_mutex_lock(&g_mu);
-    while (g_src_w == 0 && g_src_open && !g_src_stop && now_ms() < end) {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 50 * 1000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-        pthread_cond_timedwait(&g_cv, &g_mu, &ts);
-    }
-    int ok = g_src_w > 0;
+static void source_close(uint32_t pixfmt) {
+    if (pixfmt == SCREENCAST_PIXFMT_NV12) drone_close();
+    else liveview_close();
+}
+
+/* g_mu held, state CLOSING or OPENING with a source to drop: closes it with g_mu released */
+static void close_from_locked(uint32_t pixfmt) {
+    g_state = SRC_CLOSING;
+    g_linger_armed = 0;
     pthread_mutex_unlock(&g_mu);
-    return ok ? 0 : -1;
+    source_close(pixfmt);
+    pthread_mutex_lock(&g_mu);
+    ring_flush_locked();
+    g_src_w = g_src_h = 0;
+    g_state = SRC_CLOSED;
+    pthread_cond_broadcast(&g_cv);
 }
 
-/* join is called on a connection thread; source opening happens outside the lock (drone_open waits
- * for its first frame, the publisher needs the lock to hand it over). */
+/* The source closes linger_ms after the last viewer, at once when it died, and when the bridge stops. */
+static void *reaper_thread(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&g_mu);
+    while (!g_shutdown && !(g_nviewers == 0 && g_src_dead) &&
+           !(g_nviewers == 0 && g_linger_armed && now_ms() >= g_linger_until))
+        wait_slice_locked(50);
+    close_from_locked(g_src_pixfmt);
+    pthread_mutex_unlock(&g_mu);
+    return NULL;
+}
+
+static void unlink_viewer_locked(cast_viewer *v) {
+    for (cast_viewer **pp = &g_viewers; *pp; pp = &(*pp)->next) {
+        if (*pp == v) { *pp = v->next; g_nviewers--; return; }
+    }
+}
+
+static void arm_linger_locked(void) {
+    if (g_nviewers == 0 && g_state == SRC_OPEN) {
+        g_linger_armed = 1;
+        g_linger_until = g_src_dead ? 0 : now_ms() + TG_CAST_NET_LINGER_MS;
+        pthread_cond_broadcast(&g_cv);
+    }
+}
+
+/* g_mu held, state OPEN or about to be: the viewer's first frame is the next key frame */
+static void finish_join_locked(cast_viewer *v) {
+    v->w = g_src_w;
+    v->h = g_src_h;
+    v->fps = g_src_fps;
+    v->scale = g_src_scale;
+    v->need_key = 1;
+    if (v->pixfmt == SCREENCAST_PIXFMT_NV12 && g_count) v->cursor = ring_at(g_count - 1)->seq - 1;   /* the newest picture is whole */
+    else v->cursor = g_seq;
+    v->pending = 0;
+}
+
+/* a viewer is placed before its source is open: the caps count it from the start, so two joins at
+ * once cannot both pass the cap */
 cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int scale, int fps, char *why, size_t n) {
     if (!pixfmt) pixfmt = SCREENCAST_PIXFMT_H264;
     int net = strcmp(kind, "TCP") == 0 || strcmp(kind, "HTTP") == 0;
@@ -291,122 +255,15 @@ cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int 
     } else if (pixfmt != SCREENCAST_PIXFMT_NV12) {
         snprintf(why, n, "unsupported request: format %u, scale %d, %d fps", pixfmt, scale, fps);
         return NULL;
-    }
-
-    pthread_mutex_lock(&g_mu);
-    while (g_src_opening) {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 50 * 1000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-        pthread_cond_timedwait(&g_cv, &g_mu, &ts);
-    }
-    int n_net = 0, n_nv12 = 0, n_h264 = 0;
-    for (cast_viewer *v = g_viewers; v; v = v->next) {
-        if (!v->alive) continue;
-        n_net += v->net;
-        n_nv12 += v->pixfmt == SCREENCAST_PIXFMT_NV12;
-        n_h264 += v->pixfmt == SCREENCAST_PIXFMT_H264;
+    } else if (strcmp(kind, "HTTP") == 0) {
+        snprintf(why, n, "a browser does not get the drone source: it is raw NV12");
+        return NULL;
     }
     long mem_mb = mem_available_mb();
     if (mem_mb && mem_mb < TG_CAST_NET_MEM_FLOOR_MB) {
         snprintf(why, n, "low memory: %ld MB available, a viewer needs %d MB", mem_mb, TG_CAST_NET_MEM_FLOOR_MB);
-        pthread_mutex_unlock(&g_mu);
         return NULL;
     }
-    if (net && n_net >= TG_CAST_NET_VIEWERS_MAX) {
-        snprintf(why, n, "%d viewers already watch: the network allows %d", n_net, TG_CAST_NET_VIEWERS_MAX);
-        pthread_mutex_unlock(&g_mu);
-        return NULL;
-    }
-    uint32_t wanted_pixfmt = pixfmt;
-    if (g_src_open) {
-        /* one source at a time, one shape */
-        if (wanted_pixfmt != g_src_pixfmt) {
-            snprintf(why, n, "the cast runs the %s for %d viewers: ask for that, or stop them",
-                     g_src_pixfmt == SCREENCAST_PIXFMT_NV12 ? "drone source" : "liveview",
-                     g_src_pixfmt == SCREENCAST_PIXFMT_NV12 ? n_nv12 : n_h264);
-            pthread_mutex_unlock(&g_mu);
-            return NULL;
-        }
-        if (wanted_pixfmt == SCREENCAST_PIXFMT_NV12) {
-            if (scale && scale != g_src_scale) {
-                snprintf(why, n, "the drone source runs at %dx%d, %d fps for another viewer: ask for that",
-                         g_src_w, g_src_h, g_src_fps);
-                pthread_mutex_unlock(&g_mu);
-                return NULL;
-            }
-            if (fps && fps != g_src_fps) {
-                snprintf(why, n, "the drone source runs at %dx%d, %d fps for another viewer: ask for that",
-                         g_src_w, g_src_h, g_src_fps);
-                pthread_mutex_unlock(&g_mu);
-                return NULL;
-            }
-        }
-    } else {
-        if (wanted_pixfmt == SCREENCAST_PIXFMT_NV12) {
-            if (net && scale && scale != 4) {
-                snprintf(why, n, "NV12 over the network needs --scale=4");
-                pthread_mutex_unlock(&g_mu);
-                return NULL;
-            }
-            scale = scale ? scale : net ? 4 : DRONE_DEFAULT_SCALE;
-            fps = fps ? fps : DRONE_DEFAULT_FPS;
-            static const int ok[] = TG_LIMIT_SCREENCAP_SCALES;
-            int valid = 0;
-            for (int i = 0; i < TG_LIMIT_SCREENCAP_SCALES_COUNT; i++) valid |= ok[i] == scale;
-            if (!valid || fps < 1 || fps > TG_LIMIT_SCREENCAST_FPS_MAX) {
-                snprintf(why, n, "unsupported request: scale %d, %d fps", scale, fps);
-                pthread_mutex_unlock(&g_mu);
-                return NULL;
-            }
-        }
-    }
-    if (wanted_pixfmt == SCREENCAST_PIXFMT_NV12 && n_nv12 >= TG_CAST_NET_NV12_VIEWERS_MAX) {
-        snprintf(why, n, "%d viewers already watch the drone source: at most %d", n_nv12, TG_CAST_NET_NV12_VIEWERS_MAX);
-        pthread_mutex_unlock(&g_mu);
-        return NULL;
-    }
-    int first = !g_src_open && !g_src_opening;
-    if (first) g_src_opening = 1;
-    pthread_mutex_unlock(&g_mu);
-
-    if (first) {
-        char owhy[200] = "";
-        int rc = source_open(kind, wanted_pixfmt, &scale, &fps, owhy, sizeof owhy);
-        pthread_mutex_lock(&g_mu);
-        g_src_opening = 0;
-        if (rc == 0) {
-            g_src_open = 1;
-            g_src_stop = 0;
-            g_src_pixfmt = wanted_pixfmt;
-            g_src_scale = wanted_pixfmt == SCREENCAST_PIXFMT_NV12 ? scale : 1;
-            g_src_fps = wanted_pixfmt == SCREENCAST_PIXFMT_NV12 ? fps : TG_LIVEVIEW_FPS_HINT;
-            g_seq = 0;
-            g_src_why[0] = 0;
-            g_linger_armed = 0;
-            ring_flush_locked();
-            if (!g_threads_started) {
-                pthread_create(&g_source_thread, NULL, source_thread, NULL);
-                g_threads_started = 1;
-            }
-            if (!g_reaper_started) {
-                pthread_create(&g_reaper_thread, NULL, reaper_thread, NULL);
-                g_reaper_started = 1;
-            }
-        }
-        pthread_cond_broadcast(&g_cv);
-        pthread_mutex_unlock(&g_mu);
-        if (rc < 0) {
-            snprintf(why, n, "%s", owhy);
-            return NULL;
-        }
-        if (wanted_pixfmt == SCREENCAST_PIXFMT_NV12 && wait_shape(TG_LIVEVIEW_CLEAN_FIRST_FRAME_MS + 1000) < 0) {
-            snprintf(why, n, "drone: the first frame went away");
-            return NULL;
-        }
-    }
-
     cast_viewer *v = calloc(1, sizeof *v);
     if (!v) {
         snprintf(why, n, "out of memory");
@@ -415,112 +272,195 @@ cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int 
     snprintf(v->kind, sizeof v->kind, "%s", kind);
     snprintf(v->addr, sizeof v->addr, "%s", addr ? addr : "");
     v->net = net;
-    v->pixfmt = wanted_pixfmt;
+    v->pixfmt = pixfmt;
+
     pthread_mutex_lock(&g_mu);
-    if (g_src_open) {
-        v->w = g_src_w;
-        v->h = g_src_h;
-        v->fps = g_src_fps;
-        v->scale = g_src_scale;
-    } else {
-        /* the source ended between the open and now */
-        free(v);
-        snprintf(why, n, "the source is gone");
-        pthread_mutex_unlock(&g_mu);
-        return NULL;
+    while (g_state == SRC_OPENING || g_state == SRC_CLOSING) wait_slice_locked(50);
+    char msg[200] = "";
+    if (g_shutdown) {
+        snprintf(msg, sizeof msg, "the bridge is stopping");
+        goto refuse;
     }
-    /* a new viewer starts at the next key frame */
-    v->cursor = g_seq;
-    v->has_cursor = 1;
-    v->need_key = 1;
-    v->alive = 1;
+    if (g_state == SRC_OPEN && g_src_dead) {
+        snprintf(msg, sizeof msg, "%s", g_src_why);
+        goto refuse;
+    }
+    int n_net = 0, n_nv12 = 0, n_h264 = 0;
+    for (cast_viewer *o = g_viewers; o; o = o->next) {
+        n_net += o->net;
+        n_nv12 += o->pixfmt == SCREENCAST_PIXFMT_NV12;
+        n_h264 += o->pixfmt == SCREENCAST_PIXFMT_H264;
+    }
+    if (net && n_net >= TG_CAST_NET_VIEWERS_MAX) {
+        snprintf(msg, sizeof msg, "%d viewers already watch: the network allows %d", n_net, TG_CAST_NET_VIEWERS_MAX);
+        goto refuse;
+    }
+    if (g_state == SRC_OPEN) {
+        if (pixfmt != g_src_pixfmt) {
+            snprintf(msg, sizeof msg, "the cast runs the %s for %d viewers: ask for that, or stop them",
+                     g_src_pixfmt == SCREENCAST_PIXFMT_NV12 ? "drone source" : "liveview",
+                     g_src_pixfmt == SCREENCAST_PIXFMT_NV12 ? n_nv12 : n_h264);
+            goto refuse;
+        }
+        if (pixfmt == SCREENCAST_PIXFMT_NV12 && ((scale && scale != g_src_scale) || (fps && fps != g_src_fps))) {
+            snprintf(msg, sizeof msg, "the drone source runs at %dx%d, %d fps for another viewer: ask for that",
+                     g_src_w, g_src_h, g_src_fps);
+            goto refuse;
+        }
+    } else if (pixfmt == SCREENCAST_PIXFMT_NV12) {
+        if (net && scale && scale != 4) {
+            snprintf(msg, sizeof msg, "NV12 over the network needs --scale=4");
+            goto refuse;
+        }
+        scale = scale ? scale : net ? 4 : DRONE_DEFAULT_SCALE;
+        fps = fps ? fps : DRONE_DEFAULT_FPS;
+        static const int ok[] = TG_LIMIT_SCREENCAP_SCALES;
+        int valid = 0;
+        for (int i = 0; i < TG_LIMIT_SCREENCAP_SCALES_COUNT; i++) valid |= ok[i] == scale;
+        if (!valid || fps < 1 || fps > TG_LIMIT_SCREENCAST_FPS_MAX) {
+            snprintf(msg, sizeof msg, "unsupported request: scale %d, %d fps", scale, fps);
+            goto refuse;
+        }
+    }
+    if (pixfmt == SCREENCAST_PIXFMT_NV12 && n_nv12 >= TG_CAST_NET_NV12_VIEWERS_MAX) {
+        snprintf(msg, sizeof msg, "%d viewers already watch the drone source: at most %d", n_nv12, TG_CAST_NET_NV12_VIEWERS_MAX);
+        goto refuse;
+    }
+
+    v->pending = 1;
     v->next = g_viewers;
     g_viewers = v;
-    g_src_viewers++;
+    g_nviewers++;
     g_linger_armed = 0;
+    if (g_state == SRC_OPEN) {
+        finish_join_locked(v);
+        pthread_mutex_unlock(&g_mu);
+        return v;
+    }
+
+    /* the first viewer opens the source */
+    int have_old = g_reaper_live;
+    pthread_t old = g_reaper;
+    g_reaper_live = 0;
+    g_state = SRC_OPENING;
+    g_src_dead = 0;
+    g_src_why[0] = 0;
+    g_seq = g_keymin = 0;
+    ring_flush_locked();
+    g_src_pixfmt = pixfmt;
+    g_src_scale = pixfmt == SCREENCAST_PIXFMT_NV12 ? scale : 1;
+    g_src_fps = pixfmt == SCREENCAST_PIXFMT_NV12 ? fps : TG_LIVEVIEW_FPS_HINT;
+    g_src_w = pixfmt == SCREENCAST_PIXFMT_NV12 ? 0 : TG_SCREEN_W;
+    g_src_h = pixfmt == SCREENCAST_PIXFMT_NV12 ? 0 : TG_SCREEN_H;
+    pthread_mutex_unlock(&g_mu);
+    if (have_old) pthread_join(old, NULL);
+
+    char owhy[200] = "";
+    int rc = source_open(pixfmt, g_src_scale, g_src_fps, owhy, sizeof owhy);
+
+    pthread_mutex_lock(&g_mu);
+    if (rc == 0 && pixfmt == SCREENCAST_PIXFMT_NV12) {
+        uint64_t end = now_ms() + SHAPE_WAIT_MS;
+        while (!g_src_w && !g_src_dead && !g_shutdown && now_ms() < end) wait_slice_locked(20);
+        if (!g_src_w) snprintf(owhy, sizeof owhy, "drone: the first frame went away");
+    }
+    if (rc == 0 && (g_src_dead || g_shutdown || !g_src_w)) {
+        if (g_src_dead) snprintf(owhy, sizeof owhy, "%s", g_src_why);
+        else if (g_shutdown) snprintf(owhy, sizeof owhy, "the bridge is stopping");
+        close_from_locked(pixfmt);
+        rc = -1;
+    } else if (rc == 0) {
+        g_state = SRC_OPEN;
+        if (pthread_create(&g_reaper, NULL, reaper_thread, NULL) != 0) {
+            snprintf(owhy, sizeof owhy, "cannot start the cast's source thread: %s", strerror(errno));
+            close_from_locked(pixfmt);
+            rc = -1;
+        } else {
+            g_reaper_live = 1;
+        }
+    } else {
+        g_state = SRC_CLOSED;
+        ring_flush_locked();
+    }
+    if (rc < 0) {
+        unlink_viewer_locked(v);
+        pthread_cond_broadcast(&g_cv);
+        pthread_mutex_unlock(&g_mu);
+        snprintf(why, n, "%s", owhy);
+        free(v);
+        return NULL;
+    }
+    finish_join_locked(v);
     pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_mu);
     return v;
+
+refuse:
+    pthread_mutex_unlock(&g_mu);
+    snprintf(why, n, "%s", msg);
+    free(v);
+    return NULL;
 }
 
-static void seek_cursor_locked(cast_viewer *v) {
-    /* the viewer fell out of the ring: count what it missed and start over at a key frame */
-    if (!g_count) return;
-    uint32_t oldest = g_ring[g_head]->seq, newest = g_ring[(g_head + g_count - 1) % RING_FRAMES]->seq;
-    if (!v->has_cursor) {
-        v->cursor = newest;
-        v->has_cursor = 1;
-        v->need_key = 1;
-        return;
-    }
-    if (v->cursor + 1 < oldest) {
-        v->dropped += oldest - 1 - v->cursor;
-        v->cursor = oldest - 1;
-        v->need_key = 1;
-    }
-    (void)newest;
-}
+/* ---- the viewers ---------------------------------------------------------------------------- */
 
 int cast_next(cast_viewer *v, cast_frame **out, int ms) {
     *out = NULL;
     uint64_t end = now_ms() + (uint64_t)(ms < 0 ? 0 : ms);
     pthread_mutex_lock(&g_mu);
     for (;;) {
-        if (!v->alive) {
-            set_why(v, v->why[0] ? v->why : "the bridge was stopped");
+        if (g_shutdown) {
+            set_why(v, "the bridge was stopped");
             pthread_mutex_unlock(&g_mu);
             return -1;
         }
-        if (!g_src_open && g_src_why[0]) {
-            set_why(v, g_src_why);
+        if (g_state != SRC_OPEN || g_src_dead) {
+            set_why(v, g_src_dead && g_src_why[0] ? g_src_why : "the source is gone");
             pthread_mutex_unlock(&g_mu);
             return -1;
         }
         int choose = -1;
-        int newest_i = g_count ? (g_head + g_count - 1) % RING_FRAMES : -1;
-        seek_cursor_locked(v);
-        for (int i = 0; i < g_count; i++) {
-            int idx = (g_head + i) % RING_FRAMES;
-            if (g_ring[idx]->seq > v->cursor) { choose = idx; break; }
-        }
-        if (choose >= 0 && v->need_key) {
-            /* the first key frame at or after the cursor; the non-key frames before it are dropped */
-            int key = -1;
-            unsigned skipped = 0;
+        if (g_count) {
+            uint32_t oldest = ring_at(0)->seq;
+            if (v->cursor + 1 < oldest) {
+                /* fell out of the ring: what it missed is its own, and it starts over at a key frame */
+                v->dropped += oldest - 1 - v->cursor;
+                v->cursor = oldest - 1;
+                v->need_key = 1;
+            }
+            int first = -1;
             for (int i = 0; i < g_count; i++) {
-                int idx = (g_head + i) % RING_FRAMES;
-                if (g_ring[idx]->seq <= v->cursor) continue;
-                if (g_ring[idx]->key) { key = idx; break; }
-                skipped++;
+                if (ring_at(i)->seq > v->cursor) { first = i; break; }
             }
-            if (key < 0) {
-                choose = -1;    /* wait for a key frame; the non-key ones are counted when it comes */
-            } else {
-                choose = key;
-                v->dropped += skipped;
-            }
-        }
-        if (choose >= 0 && !v->need_key && newest_i >= 0) {
-            cast_frame *newest = g_ring[newest_i];
-            cast_frame *cur = g_ring[choose];
-            if (newest->pts_us > cur->pts_us && newest->pts_us - cur->pts_us > (uint64_t)TG_CAST_NET_VIEWER_LAG_MS * 1000u) {
-                /* more than viewer_lag_ms behind a newer key frame: jump to it, count the skip */
+            if (first >= 0 && v->need_key) {
                 int key = -1;
-                for (int i = g_count - 1; i >= 0; i--) {
-                    int idx = (g_head + i) % RING_FRAMES;
-                    if (g_ring[idx]->seq > v->cursor && g_ring[idx]->key) { key = idx; break; }
+                for (int i = first; i < g_count; i++) {
+                    cast_frame *f = ring_at(i);
+                    if (f->key && f->seq > g_keymin) { key = i; break; }
                 }
-                if (key >= 0 && key != choose) {
-                    v->dropped += g_ring[key]->seq - v->cursor - 1;
+                if (key >= 0) {
+                    v->dropped += (unsigned long)(key - first);
                     choose = key;
+                }
+            } else if (first >= 0) {
+                choose = first;
+                cast_frame *newest = ring_at(g_count - 1), *cur = ring_at(first);
+                if (newest->pts_us > cur->pts_us && newest->pts_us - cur->pts_us > (uint64_t)TG_CAST_NET_VIEWER_LAG_MS * 1000u) {
+                    /* more than viewer_lag_ms behind while a newer key frame waits: jump to it */
+                    for (int i = g_count - 1; i > first; i--) {
+                        if (ring_at(i)->key) {
+                            v->dropped += (unsigned long)(i - first);
+                            choose = i;
+                            break;
+                        }
+                    }
                 }
             }
         }
         if (choose >= 0) {
-            cast_frame *f = g_ring[choose];
+            cast_frame *f = ring_at(choose);
             atomic_fetch_add(&f->refs, 1);
             v->cursor = f->seq;
-            v->has_cursor = 1;
             v->need_key = 0;
             v->sent++;
             if (f->key) v->keys++;
@@ -533,12 +473,7 @@ int cast_next(cast_viewer *v, cast_frame **out, int ms) {
             pthread_mutex_unlock(&g_mu);
             return 0;
         }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        uint64_t wait = end - t > 100 ? 100 : end - t;
-        ts.tv_nsec += (long)wait * 1000000L;
-        while (ts.tv_nsec >= 1000000000L) { ts.tv_nsec -= 1000000000L; ts.tv_sec++; }
-        pthread_cond_timedwait(&g_cv, &g_mu, &ts);
+        wait_slice_locked((int)(end - t > 100 ? 100 : end - t));
     }
 }
 
@@ -551,7 +486,7 @@ void cast_restart(cast_viewer *v) {
 void cast_counters(cast_viewer *v, lv_counters_t *c) {
     lv_counters_t src;
     memset(&src, 0, sizeof src);
-    if (g_src_pixfmt == SCREENCAST_PIXFMT_NV12) drone_counters(&src);
+    if (v->pixfmt == SCREENCAST_PIXFMT_NV12) drone_counters(&src);
     else liveview_counters(&src);
     pthread_mutex_lock(&g_mu);
     c->callbacks = src.callbacks;
@@ -572,18 +507,9 @@ const char *cast_why(const cast_viewer *v) { return v->why; }
 void cast_leave(cast_viewer *v) {
     if (!v) return;
     pthread_mutex_lock(&g_mu);
-    if (v->alive) {
-        v->alive = 0;
-        g_src_viewers--;
-        for (cast_viewer **pp = &g_viewers; *pp; pp = &(*pp)->next) {
-            if (*pp == v) { *pp = v->next; break; }
-        }
-        if (g_src_viewers == 0 && g_src_open) {
-            g_linger_armed = 1;
-            g_linger_until = now_ms() + TG_CAST_NET_LINGER_MS;
-        }
-        pthread_cond_broadcast(&g_cv);
-    }
+    unlink_viewer_locked(v);
+    arm_linger_locked();
+    pthread_cond_broadcast(&g_cv);
     pthread_mutex_unlock(&g_mu);
     free(v);
 }
@@ -592,7 +518,7 @@ int cast_peers(cast_peer *out, int max) {
     int n = 0;
     pthread_mutex_lock(&g_mu);
     for (cast_viewer *v = g_viewers; v && n < max; v = v->next) {
-        if (!v->alive) continue;
+        if (v->pending) continue;
         memset(&out[n], 0, sizeof out[n]);
         snprintf(out[n].kind, sizeof out[n].kind, "%s", v->kind);
         snprintf(out[n].addr, sizeof out[n].addr, "%s", v->addr);
@@ -601,4 +527,30 @@ int cast_peers(cast_peer *out, int max) {
     }
     pthread_mutex_unlock(&g_mu);
     return n;
+}
+
+void cast_state(cast_state_t *out) {
+    memset(out, 0, sizeof *out);
+    pthread_mutex_lock(&g_mu);
+    for (cast_viewer *v = g_viewers; v; v = v->next) out->viewers += !v->pending;
+    if (g_state == SRC_OPEN && !g_src_dead) {
+        out->live = 1;
+        out->pixfmt = g_src_pixfmt;
+        out->w = g_src_w;
+        out->h = g_src_h;
+        out->fps = g_src_fps;
+    }
+    pthread_mutex_unlock(&g_mu);
+}
+
+void cast_shutdown(void) {
+    pthread_mutex_lock(&g_mu);
+    g_shutdown = 1;
+    pthread_cond_broadcast(&g_cv);
+    while (g_state == SRC_OPENING) wait_slice_locked(20);
+    int have = g_reaper_live;
+    pthread_t t = g_reaper;
+    g_reaper_live = 0;
+    pthread_mutex_unlock(&g_mu);
+    if (have) pthread_join(t, NULL);
 }

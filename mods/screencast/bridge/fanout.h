@@ -4,11 +4,14 @@
  * reference-counted frames, a cursor per viewer. See HANDOFF-20261209.md, "Screen Cast for many
  * viewers", section 1.
  *
- * The source thread (fanout.c, this first pass; liveview.c/drone.c publish directly later) takes
- * the frames of the one open source (liveview.c's queue or drone.c's queue) and publishes them
- * here. Viewers join with a transport and a request; cast_next gives each of them the frames it has
- * not seen yet. A viewer that falls behind the ring or viewer_lag_ms behind a newer key frame jumps
- * to that key frame and counts the skipped ones as its own dropped; the others are not slowed.
+ * The source (liveview.c or drone.c) copies each frame out of DJI's mapping once, into a
+ * cast_frame, and publishes it from DJI's callback thread. Viewers join with a transport and a
+ * request; cast_next gives each of them the frames it has not seen yet. A viewer that falls out of
+ * the ring or viewer_lag_ms behind a newer key frame jumps to that key frame and counts the
+ * skipped ones as its own dropped; the others are not slowed.
+ *
+ * Locking: one mutex inside fanout.c. A source holds its own lock while it publishes, so fanout.c
+ * never calls a source (open, close, counters) with its mutex held.
  */
 #ifndef TG_SCREENCAST_FANOUT_H
 #define TG_SCREENCAST_FANOUT_H
@@ -33,6 +36,8 @@ typedef struct cast_frame {
 typedef struct cast_viewer cast_viewer;
 typedef struct { char kind[8]; char addr[INET_ADDRSTRLEN]; uint32_t pixfmt; } cast_peer;
 
+/* a frame with n bytes of data and one reference (the publisher's); NULL when out of memory */
+cast_frame *cast_frame_new(size_t n);
 void cast_publish(cast_frame *f);                 /* source threads; takes the reference */
 /* kind "USB", "TCP", "HTTP". NULL with the reason: the cap, low memory, another source or shape running,
  * or the source failed to open (the first viewer opens it). scale/fps 0: the default, or the running shape. */
@@ -45,5 +50,22 @@ void cast_info(const cast_viewer *v, int *w, int *h, int *fps);
 const char *cast_why(const cast_viewer *v);
 void cast_leave(cast_viewer *v);
 int  cast_peers(cast_peer *out, int max);         /* who watches now: status file and /api/cast */
+
+/* The cast as it is, for a reader that is not a viewer (/api/cast). */
+typedef struct {
+    int live;                   /* a source is open and not dead */
+    uint32_t pixfmt;            /* of the source; 0 when not live */
+    int w, h, fps;              /* the source's; 0 when not live */
+    int viewers;                /* joined, all transports */
+} cast_state_t;
+void cast_state(cast_state_t *out);
+
+/* For the sources and the bridge, beside the interface above. */
+/* A frame never reached the ring: every viewer resumes at the next key frame. */
+void cast_gap(void);
+/* The source's service died: every viewer ends with why. */
+void cast_source_died(const char *why);
+/* The bridge is stopping: every viewer ends, and the source closes now. Returns once it is closed. */
+void cast_shutdown(void);
 
 #endif
