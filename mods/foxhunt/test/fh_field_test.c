@@ -28,7 +28,7 @@ void fh_log_flush(fh_log *l) { (void)l; }
 void fh_log_stats(const fh_log *l, uint64_t *bytes, uint32_t drops[FH_REC_DROP_N], int *level) { (void)l; (void)bytes; (void)drops; (void)level; }
 void fh_log_close(fh_log *l) { (void)l; }
 
-enum { AS_IS, DRONE_OFF, SCRAMBLED, STILL, AWAY };
+enum { AS_IS, DRONE_OFF, SCRAMBLED, STILL, AWAY, LOG_STOPS };
 #define AWAY_US 9500000             /* run 2: the head is 200 degrees past the drone 9.5 s after the recorded start */
 typedef struct { const char *name, *session; uint64_t start_us, aim_us, end_us; } run_t;
 
@@ -41,7 +41,8 @@ static const run_t RUNS[3] = {
 /* One Learn antennas run: opened at the recorded start, begun where the owner pressed OK, left to end by itself or
  * ended where the recorded run ended. how: the levels as recorded, replaced by noise (the drone off), with the four
  * antennas' readings shuffled every 300 ms (a signal that says nothing about direction), the head held where it
- * was at the start, or the run begun late, with the drone behind. */
+ * was at the start, the run begun late, with the drone behind, or the radio log ending as it did later that night
+ * (DJI's log stopped at its file 99; the head tracker went on). */
 static int learn(const char *dir, const run_t *r, int mode, int how, const char *cal_path, fh_hud_in *out, double *took_s) {
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, r->session);
@@ -65,6 +66,7 @@ static int learn(const char *dir, const run_t *r, int mode, int how, const char 
         const uint8_t *pl = rec.payload;
         if (rec.type == FH_REC_LVL) {
             fh_rec_lvl h; memcpy(&h, pl, sizeof h);
+            if (how == LOG_STOPS && rec.t_us > r->start_us) continue;
             for (int i = 0; i < h.n; i++) {
                 fh_rec_lvl_s s; memcpy(&s, pl + sizeof h + (size_t)i * sizeof s, sizeof s);
                 v[i].tick = s.tick; memcpy(v[i].dbm, s.dbm, 4);
@@ -141,6 +143,9 @@ int main(int argc, char **argv) {
     learn(dir, &RUNS[0], FH_CAL_QUICK, DRONE_OFF, cal, &in, NULL);
     CHECK(in.cal.active && in.cal.phase == FH_CAL_READY && in.cal.hint == FH_CAL_HINT_SIGNAL && !in.has_cal,
           "the drone off: the run does not start and says so (phase %d, hint %d)", in.cal.phase, in.cal.hint);
+    learn(dir, &RUNS[0], FH_CAL_QUICK, LOG_STOPS, cal, &in, NULL);
+    CHECK(in.cal.active && in.cal.phase == FH_CAL_READY && in.cal.hint == FH_CAL_HINT_RADIO && !in.has_cal,
+          "the radio log stops: the run does not start and blames the radio, not the drone (phase %d, hint %d)", in.cal.phase, in.cal.hint);
     snprintf(cal, sizeof cal, "%s/cal-scr.txt", tdir);
     learn(dir, &RUNS[1], FH_CAL_QUICK, SCRAMBLED, cal, &in, NULL);
     CHECK(in.cal.verdict == -1 && !in.has_cal && access(cal, R_OK) != 0,

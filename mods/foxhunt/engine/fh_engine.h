@@ -38,9 +38,11 @@ enum { FH_CAL_QUICK, FH_CAL_FULL };
 enum { FH_CAL_READY, FH_CAL_TURN, FH_CAL_DONE };
 enum { FH_CAL_ROUGH = 1, FH_CAL_USABLE, FH_CAL_GOOD };
 enum { FH_CAL_WANT_LEVEL, FH_CAL_WANT_DOWN, FH_CAL_WANT_UP };
-/* what stops the looks right now, most urgent first */
-enum { FH_CAL_HINT_NONE, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL, FH_CAL_HINT_CLOSE };
-enum { FH_CAL_WHY_NONE, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
+/* what stops the looks right now, most urgent first. RADIO: the radio log gives no levels (not the drone's doing);
+ * SIGNAL: it does, and they are noise */
+enum { FH_CAL_HINT_NONE, FH_CAL_HINT_RADIO, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL,
+       FH_CAL_HINT_CLOSE };
+enum { FH_CAL_WHY_NONE, FH_CAL_WHY_RADIO, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
        FH_CAL_WHY_CLOSE, FH_CAL_WHY_UNSTEADY };
 
 /* Recorded in sessions as KEY records: append only. CAL_START opens Learn antennas in Quick, CAL_FULL in Full; CAL_AIM
