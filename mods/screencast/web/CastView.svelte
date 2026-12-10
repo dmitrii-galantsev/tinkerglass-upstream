@@ -44,10 +44,6 @@
   let destroyed = false;
   let pending: AbortController | null = null;
 
-  /** fetch with the private address space named: Local Network Access from the https page. */
-  const localFetch = ((url: string, init?: RequestInit) =>
-    fetch(url, { ...init, targetAddressSpace: "local" } as RequestInit)) as typeof fetch;
-
   function refresh() {
     if (player) h.decodeQueue(player.queue);
     snap = h.snapshot();
@@ -72,7 +68,7 @@
     try {
       if (lan) {
         const started = await openHttpCast({
-          base: lan, fetch: localFetch, signal: pending.signal,
+          base: lan, init: { targetAddressSpace: "local" }, signal: pending.signal,
           onFrame: (data, ptsUs) => { h.rx(data.length); h.frame(data.length, accessUnit(data).key, ptsUs); frame(data, ptsUs, null); },
           onStat: (stat) => h.stat(stat),
         });

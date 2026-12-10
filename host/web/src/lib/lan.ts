@@ -2,6 +2,7 @@
 // browser's local-network permission, and one probe of the portal's /api/services. A page cannot
 // scan a network, so this only ever asks known private addresses, and nothing here throws: an
 // unreachable goggles is a reading, not an error on the page.
+import { castState, type CastInfo, type CastRequestInit } from "#mods/screencast/web/httpcast.ts";
 
 /** The goggles' own hotspot address, always a candidate. */
 export const DEFAULT_ADDRESS = "192.168.4.1";
@@ -20,7 +21,7 @@ export type LanPermission = "granted" | "prompt" | "denied" | "unsupported";
 
 /** A request that names the private address space: Local Network Access (Chrome and Edge 142+,
  *  Firefox 153+) needs it from an https page, and ignores it elsewhere. */
-export type LocalRequestInit = RequestInit & { targetAddressSpace?: "local" | "private" | "public" };
+export type LocalRequestInit = CastRequestInit;
 
 /** Addresses the page may ask: IPv4 inside a private or link-local range. Anything else could
  *  point the page outside the LAN (a tampered remembered address, a typo), so it is refused
@@ -101,7 +102,54 @@ export async function probe(address: string, o: ProbeOptions = {}): Promise<LanG
   }
 }
 
+/** The bridge's own HTTP port (contract `screencast_net.http_port`): asked directly when the portal is off. */
+export const BRIDGE_PORT = 47802;
+
+/** A goggles whose bridge answered `GET /api/cast`. */
+export interface CastFound {
+  address: string;
+  base: string;
+  cast: Service;
+  state: "idle" | "live";
+  viewers: number;
+  viewersMax: number;
+}
+
+/** Ask one address for its cast: the portal names the bridge's port, and where the portal is off
+ *  (or names none) the bridge is asked on its own port. Null when nothing there answers as Screen
+ *  Cast, takes longer than `timeoutMs`, or answers something else; never an exception. */
+export async function probeCast(address: string, o: ProbeOptions = {}): Promise<CastFound | null> {
+  const a = address.trim();
+  if (!isPrivateIpv4(a)) return null;
+  const portal = await probe(a, o);
+  const service = portal?.cast ?? { id: "screencast", title: "Screen Cast", port: BRIDGE_PORT, path: "/" };
+  const base = `http://${a}:${service.port}`;
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), o.timeoutMs ?? PROBE_MS);
+  try {
+    const info: CastInfo = await castState(base, { fetch: o.fetch, init: { mode: "cors", signal: stop.signal, targetAddressSpace: "local" } });
+    if (info.app !== "screencast") return null;
+    const count = (n: unknown) => (typeof n === "number" && n > 0 ? n : 0);
+    return { address: a, base, cast: service, state: info.state === "live" ? "live" : "idle",
+      viewers: count(info.viewers), viewersMax: count(info.viewers_max) };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Where the bridge's HTTP answers for this goggles (`http://<address>:47802`). */
 export function castBase(lan: LanGoggles): string {
-  return `http://${lan.address.replace(/:\d+$/, "")}:${lan.cast?.port ?? 47802}`;
+  return `http://${lan.address.replace(/:\d+$/, "")}:${lan.cast?.port ?? BRIDGE_PORT}`;
+}
+
+const wifiEscape = (v: string) => v.replace(/([\\;,:"])/g, "\\$1");
+
+/** The text of a Wi-Fi join QR code (`WIFI:T:WPA;S:<name>;P:<password>;;`), for the Network mod's hotspot
+ *  settings; null unless the link is a hotspot with a name. An empty password is an open network. */
+export function wifiJoinCode(cfg: Record<string, string>): string | null {
+  if (cfg.mode !== "ap" || !cfg.ap_ssid) return null;
+  const psk = cfg.ap_psk ?? "";
+  return psk ? `WIFI:T:WPA;S:${wifiEscape(cfg.ap_ssid)};P:${wifiEscape(psk)};;` : `WIFI:T:nopass;S:${wifiEscape(cfg.ap_ssid)};;`;
 }

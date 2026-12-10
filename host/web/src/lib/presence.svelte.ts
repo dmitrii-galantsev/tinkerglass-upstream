@@ -1,14 +1,14 @@
 // What the page can know about a cast while it is not connected: a silent look at goggles the
 // browser was once given over USB (no requestDevice, no ADB), and the LAN half of the card.
 // Readings only; nothing here starts or stops anything on the goggles.
-import { devPath } from "#core/contract.ts";
+import { device, devPath } from "#core/contract.ts";
 import { LinkGoggles } from "#core/goggles.ts";
 import { connectControl, Role, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, type ControlLink } from "#core/link.ts";
-import { candidates, castBase, DEFAULT_ADDRESS, isPrivateIpv4, localNetworkPermission, probe, rememberAddress, type LanGoggles,
-  type LanPermission, type LocalRequestInit, type Service } from "./lan.ts";
+import { candidates, DEFAULT_ADDRESS, isPrivateIpv4, localNetworkPermission, probeCast, rememberAddress,
+  type LanPermission, type Service } from "./lan.ts";
 
 /** The bridge's own status file: a pid while it runs, and the pill's count of viewers. */
-export interface CastRun { pid: number; viewers: number; value: string; detail: string }
+export interface CastRun { pid: number; start: number; viewers: number; value: string; detail: string }
 
 /** `run/screencast/status` (tg_status.h): `key=value` lines. Null when there is no run (or it
  *  died: a page cannot check the pid, so a stale file reads as live until the next look). */
@@ -23,11 +23,41 @@ export function parseScreencastStatus(text: string | null): CastRun | null {
   if (!Number.isFinite(pid) || pid <= 0) return null;
   // pill=cast <tone> <count|->: the count of viewers, "-" when none
   const count = Number(/^cast\s+\w+\s+(\S+)/.exec(kv.pill ?? "")?.[1]);
-  return { pid, viewers: Number.isFinite(count) && count > 0 ? count : 0, value: kv.value ?? "", detail: kv.detail ?? "" };
+  const start = Number(kv.start);
+  return { pid, start: Number.isFinite(start) ? start : 0, viewers: Number.isFinite(count) && count > 0 ? count : 0,
+    value: kv.value ?? "", detail: kv.detail ?? "" };
 }
 
-/** `run/network/network.state`: the goggles' address while their link is up, null otherwise. */
-export function parseNetworkAddress(text: string | null): string | null {
+/** Field 22 of /proc/<pid>/stat (after the command, which may hold spaces and parentheses). */
+export function procStart(stat: string | null): number {
+  const tail = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return tail && tail.length > 19 ? Number(tail[19]) : 0;
+}
+
+/** The writer is still the process the status file names: its start time (tg_status.h) is the pin
+ *  against a reused pid. A file without `start=` is trusted, as the status readers do. */
+export type ReadText = (path: string) => Promise<string | null>;
+
+/** The bridge's status file, null when there is none or its writer is gone. */
+export async function readCastRun(read: ReadText): Promise<CastRun | null> {
+  const run = parseScreencastStatus(await read(devPath("run", "screencast/status")));
+  if (!run) return null;
+  if (!run.start) return run;
+  return procStart(await read(`/proc/${run.pid}/stat`)) === run.start ? run : null;
+}
+
+/** Screen Cast can be started from the goggles' menu: its entry is in the running version's menu file
+ *  (`<dir>/menu`, entry ids `<mod>` or `<mod>.<name>`). Falls back to "the mod is installed and a
+ *  session runs" where the status does not name its directory. */
+async function launchable(link: ControlLink, status: { dir?: string; mods?: { id: string }[] }): Promise<boolean> {
+  const menu = status.dir ? await readText(link, `${status.dir}/${device.files.menu}`) : null;
+  if (menu !== null) return menu.split("\n").some((l) => /^screencast(\.[^\t]*)?\t/.test(l));
+  return (status.mods ?? []).some((m) => m.id === "screencast");
+}
+
+/** `run/network/network.state`: the goggles' address while their link is up, null otherwise. A holder
+ *  that is gone leaves a stale file (network README): `alive` says whether pid and start still match. */
+export function parseNetworkAddress(text: string | null): { address: string; pid: number; start: number } | null {
   if (!text) return null;
   const kv: Record<string, string> = {};
   for (const line of text.split("\n")) {
@@ -35,8 +65,16 @@ export function parseNetworkAddress(text: string | null): string | null {
     if (at > 0) kv[line.slice(0, at)] = line.slice(at + 1);
   }
   const address = (kv.address ?? "").trim();
-  if (kv.state !== "up" || !address) return null;
-  return isPrivateIpv4(address) ? address : null;
+  if (kv.state !== "up" || !isPrivateIpv4(address)) return null;
+  return { address, pid: Number(kv.pid) || 0, start: Number(kv.start) || 0 };
+}
+
+/** The Network link's address when its holder still runs, else null. */
+export async function readNetworkAddress(read: ReadText): Promise<string | null> {
+  const n = parseNetworkAddress(await read(devPath("run", "network/network.state")));
+  if (!n) return null;
+  if (n.pid && n.start && procStart(await read(`/proc/${n.pid}/stat`)) !== n.start) return null;
+  return n.address;
 }
 
 export type UsbCast =
@@ -79,10 +117,10 @@ export async function peek(o: PeekOptions = {}): Promise<UsbCast> {
     link = await (o.control ? o.control(device) : connectControl(device, 0, Role.WEB_APP, o.client ?? "tinkerglass web app"));
     const status = await new LinkGoggles(link).status();
     if (!status) return { kind: "plugged", device };
-    const run = parseScreencastStatus(await readText(link, devPath("run", "screencast/status")));
+    if (!status.session.running) return { kind: "plugged", device };
+    const run = await readCastRun((p) => readText(link, p));
     if (run) return { kind: "live", device, viewers: run.viewers };
-    const casting = (status.mods ?? []).some((m) => m.id === "screencast") && status.session.running;
-    return casting ? { kind: "ready", device } : { kind: "plugged", device };
+    return await launchable(link, status) ? { kind: "ready", device } : { kind: "plugged", device };
   } catch {
     // the link is held by another tab, or the mods do not answer: still plugged in
     return { kind: "plugged", device };
@@ -98,7 +136,7 @@ async function readText(link: ControlLink, path: string): Promise<string | null>
 
 export type LanCast =
   | { kind: "none" }
-  | { kind: "found"; address: string; base: string; cast: Service; viewers: number }
+  | { kind: "found"; address: string; base: string; cast: Service; state: "idle" | "live"; viewers: number; viewersMax: number }
   /** detection is impossible in this browser: the card says so once */
   | { kind: "impossible" };
 
@@ -111,31 +149,14 @@ export interface LanLookOptions {
   timeoutMs?: number;
 }
 
-/** Ask the known addresses, in order, the first answer wins. No request at all without the
- *  permission (or without a click while it is still "prompt"). */
+/** Ask the known addresses together, the first in candidate order that answers wins. No request at
+ *  all without the permission (or without a click while it is still "prompt"). */
 export async function lookForGoggles(o: LanLookOptions): Promise<LanCast> {
-  if (o.permission === "denied") return { kind: "impossible" };
-  if (o.permission === "unsupported") return { kind: "impossible" };
+  if (o.permission === "denied" || o.permission === "unsupported") return { kind: "impossible" };
   if (o.permission === "prompt" && !o.clicked) return { kind: "none" };
-  const f = o.fetch ?? fetch;
-  for (const address of candidates(o.remembered ?? [])) {
-    const lan = await probe(address, { fetch: f, timeoutMs: o.timeoutMs });
-    if (!lan || !lan.cast) continue;
-    return { kind: "found", address, base: castBase(lan), cast: lan.cast, viewers: await viewersAt(lan, f) };
-  }
-  return { kind: "none" };
-}
-
-/** `GET /api/cast` for the count of viewers; a bridge that does not answer counts as none. */
-async function viewersAt(lan: LanGoggles, f: typeof fetch): Promise<number> {
-  try {
-    const r = await f(`${castBase(lan)}/api/cast`, { cache: "no-store", targetAddressSpace: "local" } as LocalRequestInit);
-    if (!r.ok) return 0;
-    const j = await r.json() as { viewers?: unknown };
-    return typeof j.viewers === "number" && j.viewers > 0 ? j.viewers : 0;
-  } catch {
-    return 0;
-  }
+  const found = await Promise.all(candidates(o.remembered ?? []).map((a) => probeCast(a, { fetch: o.fetch, timeoutMs: o.timeoutMs })));
+  const first = found.find((f) => f !== null);
+  return first ? { kind: "found", ...first } : { kind: "none" };
 }
 
 /** The page remembers the goggles' addresses it saw while connected (LAN only). */
@@ -158,6 +179,10 @@ class Presence {
   /** the goggles the page is playing here, when Watch was pressed */
   watching = $state<{ via: "usb"; device: USBDevice } | { via: "lan"; base: string; address: string } | null>(null);
   remembered = $state<string[]>(loadRemembered());
+  /** viewers of the cast while the app holds the goggles (null: not read, or no cast runs) */
+  viewers = $state<number | null>(null);
+  /** the Wi-Fi join code's text, shown on request only (it carries the password) */
+  joinCode = $state<string | null>(null);
 
   /** The address the card offers (the found one, else the remembered, else the hotspot one). */
   get address(): string {
@@ -168,6 +193,15 @@ class Presence {
 
   /** Look on the LAN; `clicked` for the button (the permission prompt needs that gesture). */
   async look(clicked = false) { this.lan = await lookForGoggles({ permission: this.permission, clicked, remembered: this.remembered }); }
+
+  /** An address typed into the card: kept when it is a private IPv4, then looked for. False when refused. */
+  async add(address: string): Promise<boolean> {
+    const a = address.trim();
+    if (!isPrivateIpv4(a)) return false;
+    this.remember(a);
+    if (this.permission === "granted") await this.look();
+    return true;
+  }
 
   /** Remember an address seen while connected over USB with the Network link up. */
   remember(address: string) {

@@ -14,6 +14,12 @@
   const watching = $derived(presence.watching);
   const address = $derived(presence.address);
 
+  let typed = $state("");
+  let refused = $state(false);
+  const add = async () => { refused = !(await presence.add(typed)); if (!refused) typed = ""; };
+  const connectedHere = $derived(!!app.usb && !!app.link);
+  const honest = $derived(presence.permission === "unsupported" || presence.permission === "denied");
+
   const usbText = (u: UsbCast) => u.kind === "live" ? (u.viewers > 1 ? `Live now, ${u.viewers} watching` : "Live now")
     : u.kind === "ready" ? "Goggles on USB. Cast ready" : "Goggles plugged in";
 </script>
@@ -48,10 +54,11 @@
 
     {#if lan.kind === "found"}
       <div class="row between tight">
-        <span class="line"><Icon name="play" size={17} /> Live on {lan.address}{lan.viewers > 1 ? `, ${lan.viewers} watching` : ""}</span>
+        <span class="line"><Icon name={lan.state === "live" ? "play" : "check"} size={17} />
+          {lan.state === "live" ? `Live on ${lan.address}` : `Cast ready on ${lan.address}`}{lan.viewers > 0 ? `, ${lan.viewers} watching` : ""}</span>
         <button class="primary" onclick={() => app.watchCast("lan")}>Watch here</button>
       </div>
-    {:else if lan.kind === "impossible"}
+    {:else if honest}
       <p class="small muted">This browser cannot look at your network from here.</p>
     {:else if presence.permission === "prompt"}
       <div class="row between tight">
@@ -62,7 +69,8 @@
 
     <div class="row between tight small">
       <span class="line muted"><Icon name="goggles" size={16} /> On the goggles' Wi-Fi? Open
-        <a href="http://{DEFAULT_ADDRESS}">http://{DEFAULT_ADDRESS}</a></span>
+        <a href="http://{DEFAULT_ADDRESS}">http://{DEFAULT_ADDRESS}</a>{#if presence.remembered[0]}
+          or <a href="http://{presence.remembered[0]}">http://{presence.remembered[0]}</a>{/if}</span>
       <details class="qrbox">
         <summary>QR code</summary>
         <div class="qrwrap">
@@ -71,10 +79,21 @@
         </div>
       </details>
     </div>
-    <div class="row small">
-      <span class="muted">Remembered address</span>
-      <input class="addr" value={address} onchange={(e) => presence.remember(e.currentTarget.value)} aria-label="The goggles' address" />
-    </div>
+    <form class="row small" onsubmit={(e) => { e.preventDefault(); void add(); }}>
+      <input class="addr" bind:value={typed} placeholder="Goggles' address, 192.168.x.x" aria-label="The goggles' address" inputmode="decimal" />
+      <button type="submit" disabled={!typed.trim()}>Add</button>
+      {#if refused}<span class="bad">Not a local address</span>{/if}
+    </form>
+    {#if connectedHere}
+      {#if presence.joinCode}
+        <div class="qrwrap">
+          <Qr text={presence.joinCode} label="QR code to join the goggles' Wi-Fi" />
+          <button class="link" onclick={() => (presence.joinCode = null)}>Hide join code</button>
+        </div>
+      {:else}
+        <button class="link small" onclick={app.showJoinCode}>Show join code</button>
+      {/if}
+    {/if}
   {/if}
 </div>
 
@@ -86,5 +105,6 @@
   .line { display: inline-flex; gap: 7px; align-items: center; }
   .qrbox summary { cursor: pointer; color: var(--muted); }
   .qrwrap { display: grid; gap: 4px; justify-items: center; padding-top: 6px; }
-  .addr { max-width: 190px; }
+  .addr { flex: 1 1 160px; min-width: 0; }
+  .bad { color: var(--bad); }
 </style>
