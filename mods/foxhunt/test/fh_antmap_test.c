@@ -17,7 +17,7 @@ enum { NOSE_A = 5, NOSE_B = 6, ELSE = 7 };      /* places beyond the five groups
 typedef struct {
     int at[4];                  /* each chain's place: FH_SPOT_FOLD_L..BROW_R, NOSE_A, NOSE_B, ELSE */
     float leak[8][8];           /* dB off a chain at [place] when [covered] is covered (12 on itself) */
-    int circular, skip[FH_MS_COUNT], jerk_step, gone_step, unclear_step;
+    int circular, roll_rev, skip[FH_MS_COUNT], jerk_step, gone_step, unclear_step;
     float floor_db;
 } world;
 
@@ -111,7 +111,7 @@ static void run(world *w, int src, double max_s) {
         if (step == w->jerk_step && ph == FH_MP_HOLD && !jerked) { p.yaw = 10; jerked = 1; }
         int ok = 1;
         if (step == w->gone_step && ph == FH_MP_ACT && !gone_done) { if (s - t_act < 3) ok = 0; else gone_done = 1; }
-        fh_amap_in in = { { 0 }, ok, p.yaw, 0, p.roll, w->floor_db, 1, 0, 0, 0 };
+        fh_amap_in in = { { 0 }, ok, p.yaw, 0, w->roll_rev ? -p.roll : p.roll, w->floor_db, 1, 0, 0, 0 };
         if (step == w->unclear_step && p.covered == 100) {
             /* the hand over the place and a neighbour alike */
             p.covered = c;
@@ -232,6 +232,13 @@ int main(void) {
     fh_amap_view_of(&M, &v);
     CHECK(M.rec[FH_MS_TILT_R].st == FH_MV_UNCLEAR && M.rec[FH_MS_TILT_L].st == FH_MV_UNCLEAR, "8: tilts unclear (%d %d)", M.rec[FH_MS_TILT_L].st, M.rec[FH_MS_TILT_R].st);
     { const int want[6] = { 2, 3, -1, -1, 0, 1 }; want_place("8", v.place, want); }
+
+    /* 8b: a tracker whose roll reads the other way: the tilts still trigger and name the same pair */
+    init(&w, NOSE_A, NOSE_B, FH_SPOT_FOLD_L, FH_SPOT_FOLD_R);
+    w.roll_rev = 1;
+    run(&w, FH_AMAP_SRC_LOG, 300);
+    CHECK(M.rec[FH_MS_TILT_R].st == FH_MV_SURE && M.rec[FH_MS_TILT_R].chains == 3 && M.rec[FH_MS_TILT_L].roll > 20 && M.rec[FH_MS_TILT_R].roll < -20,
+          "8b: reversed roll (%d, %x, %.0f, %.0f)", M.rec[FH_MS_TILT_R].st, M.rec[FH_MS_TILT_R].chains, M.rec[FH_MS_TILT_L].roll, M.rec[FH_MS_TILT_R].roll);
 
     /* 9: everything skipped: nothing placed, no Save; Back in the middle leaves with the log lines there */
     init(&w, NOSE_A, NOSE_B, FH_SPOT_FOLD_L, FH_SPOT_FOLD_R);

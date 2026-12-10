@@ -86,7 +86,7 @@ typedef struct {
     uint64_t t_phase, t_gone;
     int nbuf, trig_n, back_n, bad;
     float buf[4][FH_AMAP_BUF];
-    float base[4], att0[3], trig_roll, maxfall, fold_base[4];
+    float base[4], att0[3], trig_roll, tilt_side, maxfall, fold_base[4];
     int have_fold_base;
     float qleft[6], qright[6];
     int have_ql, have_qr;

@@ -381,10 +381,17 @@ void fh_amap_feed(fh_amap *m, uint64_t now, const fh_amap_in *in) {
             if (m->nbuf == FH_AMAP_TRIG_N && fall >= FH_AMAP_TRIG_DB) phase(m, FH_MP_HOLD, now);
             else if (now - m->t_phase >= FH_AMAP_ACT_MS) verdict_cover(m, now, 0);
         } else if (t == T_TILT) {
+            /* which way the tracker's roll reads is the Axes check's to say, not ours: the first tilt may go either way,
+             * the second has to go the other */
             const int left = m->step == FH_MS_TILT_L;
-            const int there = left ? in->roll <= m->att0[2] - FH_AMAP_TILT_DEG : in->roll >= m->att0[2] + FH_AMAP_TILT_DEG;
+            const float d = in->roll - m->att0[2], want = left ? 0 : -m->tilt_side;
+            const int there = want != 0 ? d * want >= FH_AMAP_TILT_DEG : fabsf(d) >= FH_AMAP_TILT_DEG;
             m->trig_n = there ? m->trig_n + 1 : 0;
-            if (m->trig_n >= FH_AMAP_TRIG_N) { m->trig_roll = in->roll; phase(m, FH_MP_HOLD, now); }
+            if (m->trig_n >= FH_AMAP_TRIG_N) {
+                if (left) m->tilt_side = d < 0 ? -1 : 1;
+                m->trig_roll = in->roll;
+                phase(m, FH_MP_HOLD, now);
+            }
             else if (now - m->t_phase >= FH_AMAP_ACT_MS) { r->st = FH_MV_UNCLEAR; snprintf(r->res, sizeof r->res, "?"); finish(m, now); }
         } else if (t == T_SWEEP) {
             if (now - m->t_phase >= FH_AMAP_SWEEP_MS) { r->st = FH_MV_OK; snprintf(r->res, sizeof r->res, "ok"); finish(m, now); }

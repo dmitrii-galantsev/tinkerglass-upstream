@@ -203,7 +203,8 @@ running: it ends by itself and the runner loads our hook back. Left/Right and Up
 
 A guided run that finds which chain is which place (`app/fh_antmap.c`, no drawing; thresholds `FH_AMAP_*` in
 `fh_antmap.h`, first values, none measured). Steps: Still, cover Fold L, Fold R, Brow L, Brow R, Nose, Fold down,
-Unfold, Tilt left, Tilt right, and Sweep only in a log. Each step: base (2 s steady), act (the prompt, 10 s for its
+Unfold, Tilt left, Tilt right, and Sweep only in a log (the first tilt triggers on 20 degrees of roll either way, the
+second on the other way: the roll's sign is the Axes check's to judge). Each step: base (2 s steady), act (the prompt, 10 s for its
 trigger), hold (2 s, the bar), release (back within 3 dB for 1 s), verdict (1 s), then the next by itself. A step that
 fails (`Keep still`, `Hands off`, `Only that spot`) starts again once, then stays unclear. `Again`, `Skip`, and `Done`
 on the fold steps; Back leaves Map at once, nothing saved. Covers, folding and the tilts give points per chain and
