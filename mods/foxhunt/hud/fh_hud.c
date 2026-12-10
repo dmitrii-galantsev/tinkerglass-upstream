@@ -441,12 +441,18 @@ static float conf_for(const fh_hud *h, const fh_hud_in *in) { return h->state ==
 /* ---- the elements --------------------------------------------------------------------------------------------- */
 
 static void el_chan(fh_hud *h, const fh_hud_in *in, double t) {
-    uint32_t k = hk(2166136261u, (uint32_t)in->mhz);
+    uint32_t k = hk(hk(hk(2166136261u, (uint32_t)in->mhz), (uint32_t)h->radio_mhz), (uint32_t)h->radio_bw);
     if (!due(h, FH_EL_CHAN, k, t, 0)) return;
     begin(h, FH_EL_CHAN);
     plate(h, 176, 106, 420, 56, 14, EDGE);
     char nm[8], f[16];
-    if (in->mhz > 0) {
+    if (h->radio_mhz > 0 && (in->mhz <= 0 || abs(in->mhz - h->radio_mhz) <= 3)) {
+        int x = 196;
+        if (race_name(h->radio_mhz, nm)) x += txt(h, TG_FONT_STRONG, x, 135, nm, col3(C_CYAN, 1), 0, 0) + 14;
+        snprintf(f, sizeof f, "%d  \xc2\xb7  %d", h->radio_mhz, h->radio_bw);
+        txt(h, TG_FONT_STRONG, x, 135, f, INK, 0, 0);
+    } else if (h->radio_mhz > 0) txt(h, TG_FONT_STRONG, 196, 135, "No channel", col3(C_AMBER, 1), 0, 0);
+    else if (in->mhz > 0) {
         int x = 196;
         if (race_name(in->mhz, nm)) x += txt(h, TG_FONT_STRONG, x, 135, nm, col3(C_CYAN, 1), 0, 0) + 14;
         snprintf(f, sizeof f, "%d", in->mhz);
@@ -1216,4 +1222,21 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     fh_dirty_clear(&h->frame);
     fh_dirty_clear(&h->force);
     out->draw_us = (uint32_t)(mono_us() - t0);
+}
+
+void fh_hud_rebind(fh_hud *h, tg_ui *ui) {
+    h->ui = ui;
+    h->cv.px = tg_ui_pixels(ui);
+    fh_hud_invalidate(h);
+}
+
+void fh_icon_paths(fh_canvas *c, uint8_t *buf, const char *const *strokes, int x, int y, int size, float lw, uint32_t argb) {
+    const float sc = size / 24.0f;
+    int mg = (int)ceilf(lw * sc / 2) + 2, side = size + 2 * mg;
+    if (side > FH_ICON_BUF) { side = FH_ICON_BUF; mg = (side - size) / 2; }
+    fh_canvas lay;
+    fh_cv_init_a8(&lay, buf, x - mg, y - mg, side, side);
+    memset(buf, 0, (size_t)side * side);
+    for (int i = 0; i < 4 && strokes[i]; i++) run_path(&lay, strokes[i], (float)x, (float)y, sc, iround(lw * sc * FH_Q4), 0);
+    fh_blit_a8(c, &lay, argb, (int)(argb >> 24));
 }

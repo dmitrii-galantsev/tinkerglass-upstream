@@ -4,10 +4,10 @@
 #include <stdio.h>
 
 #define ROW_Y0 (FH_PANEL_BY + 92)
-#define ROW_H 68
+#define ROW_H 62
 
 static const char *const LABEL[FH_PANEL_ROWS] = {
-    "Learn antennas", "Sync wiggle", "Lag check", "Arrow", "Minimap", "Target", "Logging", "Close",
+    "Channel", "Width", "Learn antennas", "Sync wiggle", "Lag check", "Arrow", "Minimap", "Target", "Logging", "Close",
 };
 static const char *const ARROW[] = { "3D", "Flat", "Off" };
 static const char *const MAP[] = { "Heading up", "North up", "Off" };
@@ -26,6 +26,7 @@ static int change(fh_cfg *cfg, int row, int dir) {
     case FH_ROW_MINIMAP: cfg->minimap = cycle(cfg->minimap, 3, dir); return 1;
     case FH_ROW_TARGET: cfg->target = cycle(cfg->target, 2, dir); return 1;
     case FH_ROW_LOGGING: cfg->log = !cfg->log; return 1;
+    case FH_ROW_WIDTH: cfg->width = cfg->width == 20 ? 10 : 20; return 1;
     default: return 0;
     }
 }
@@ -42,7 +43,7 @@ int fh_panel_key(fh_panel *p, fh_cfg *cfg, int key, int *row) {
         return FH_PANEL_CHANGED;
     case TG_UI_OK:
         if (p->sel == FH_ROW_CLOSE) { p->open = 0; return FH_PANEL_CLOSED; }
-        if (p->sel == FH_ROW_LEARN || p->sel == FH_ROW_WIGGLE || p->sel == FH_ROW_LAG) {
+        if (p->sel == FH_ROW_CHANNEL || p->sel == FH_ROW_LEARN || p->sel == FH_ROW_WIGGLE || p->sel == FH_ROW_LAG) {
             p->open = 0;
             if (row) *row = p->sel;
             return FH_PANEL_RUN;
@@ -74,6 +75,11 @@ void fh_panel_draw(const fh_panel *p, fh_canvas *c, tg_ui *ui, const fh_cfg *cfg
         const int y = ROW_Y0 + i * ROW_H, sel = i == p->sel;
         char val[64] = "";
         switch (i) {
+        case FH_ROW_CHANNEL:
+            if (cfg->freq_mhz) snprintf(val, sizeof val, "%d", cfg->freq_mhz);
+            else snprintf(val, sizeof val, "Pick");
+            break;
+        case FH_ROW_WIDTH: snprintf(val, sizeof val, "%d MHz", cfg->width == 20 ? 20 : 10); break;
         case FH_ROW_LEARN: snprintf(val, sizeof val, "%s", in->has_cal ? "Saved" : "None"); break;
         case FH_ROW_WIGGLE: snprintf(val, sizeof val, "5 s"); break;
         case FH_ROW_LAG:

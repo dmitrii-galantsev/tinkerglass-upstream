@@ -1,8 +1,8 @@
 # Fox Hunt (`foxhunt`)
 
 Status: **alpha, host-tested only.** The app builds for the goggles (`./tg dev build --only=foxhunt --experimental`)
-and runs end to end on the host (simulated sessions, replays, scripted keys), but it has not run on the goggles yet:
-see "Not verified on hardware" below.
+and runs end to end on the host (simulated sessions, replays, scripted keys, the radio lease against Analog FPV's real
+service with a pretended radio), but it has not run on the goggles yet: see "Not verified on hardware" below.
 
 Find where a transmitter is from the goggles' four receive antennas and the head tracker: tune the radio to a visible
 frequency, do not decode, read the four per-antenna power meters, and turn them with the head attitude into a direction, a
@@ -10,8 +10,8 @@ distance band and a 360 degree heat map. A full-screen Tinkerglass app (console 
 
 ## Running it
 
-On the goggles: put Analog FPV on the transmitter's channel first (the app only reads the channel the radio is parked
-on), then open Apps, Fox Hunt, or `./tg dev open foxhunt`. Logs: `./tg logs --mod=foxhunt` (the app's own lines are in
+On the goggles: open Apps, Fox Hunt, or `./tg dev open foxhunt`. The app needs Analog FPV installed: it asks Analog
+FPV's radio service to hold the radio on a channel while it runs (below). Logs: `./tg logs --mod=foxhunt` (the app's own lines are in
 `run/foxhunt/foxhunt.log`). Settings are the `config` of `mod.json` (`./tg config foxhunt key=value`); the app re-reads
 them while it runs, except `profile`, `log` and `log_raw`, which apply from the next start.
 
@@ -21,22 +21,57 @@ them while it runs, except `profile`, `log` and `log_raw`, which apply from the 
 | Down | re-zero yaw, clear the ring and the peak hold | row down | |
 | Left / Right | expert overlay off / on | change the row's value | |
 | OK | open the panel | run the row | first: confirm the aim at the beacon; then: end early |
-| Back | leave | close | cancel, nothing saved |
+| Back | leave (the radio goes back) | close | cancel, nothing saved |
 | Back held | leave | leave | leave |
 
-Panel rows: Learn antennas, Sync wiggle, Lag check, Arrow, Minimap, Target, Logging, Close. Learn antennas uses a
+Panel rows: Channel (PICK with the radio kept), Width (10 or 20 MHz, retunes at once), Learn antennas, Sync wiggle, Lag check, Arrow, Minimap, Target, Logging, Close. Learn antennas uses a
 transmitter you can see as the beacon: aim at it, OK, then four slow body turns; a usable fit is saved to
 `data/foxhunt/cal-<profile>.txt` and the next start shows the 3D arrow.
 
 What it does while open (`app/foxhunt.c`): a tail thread reads DJI's `/blackbox/<flight>/sdrs/S2Whole-*.log` read-only
 every 20 ms; a hub thread takes the head attitude from `core.hub` (reconnects every second when it is gone); an engine
 thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at the `fps`
-setting (60 by default, 30 in the overlay) with `tg_ui_present_rects`, and a map thread draws the minimap; the recorder's thread writes the session. It writes `run/foxhunt/status` for Home. On leaving it
-stops the threads, closes the session (final `meta.txt`), gives the screen back and removes the status file. Without a
-radio log, a channel or the head tracker it keeps running and says which is missing.
+setting (60 by default, 30 in the overlay) with `tg_ui_present_rects`, and a map thread draws the minimap; the recorder's
+thread writes the session; `app/fh_flow.c`'s thread keeps the radio lease. PICK, TAKE and the note are static: drawn
+only when what they show changes. It writes `run/foxhunt/status` for Home: grey `Pick` with the last channel, amber
+`Radio` with the seconds of a take, green `5695 · 10` with the level while hunting, and a note's tone and text. On
+leaving it lets the radio go, gives the screen back, stops the threads, closes the session (final `meta.txt`) and leaves
+a grey `Off` row with the last channel (no `pid=`, so Home keeps it). Without a radio log, a channel or the head tracker
+it keeps running and says which is missing. `foxhunt --hunt` skips the radio and hunts on whatever channel the radio is
+on (the old way); `--overlay` does that over Analog FPV's picture.
 
 `FH_PROF=1` in the environment logs frame times, draw time per element and the present's parts to `foxhunt.log` and TXT
 records every 2 s; `FH_PROF=2` also feeds a moving fix, to measure the arrow and the minimap without a transmitter.
+
+## The flow
+
+| Screen | Shows | Keys |
+|---|---|---|
+| PICK | Last (clock, `5695 · 10`, when remembered), Search (radar; `4 s` while running; `Search off` while the radio is held or Analog FPV shows a picture), Found with the age of the search, the found channels by level (`R2 5695`, a bar, `-48`, a picture icon where the search saw video), Type, Width | Up/Down row, OK take or search, Left/Right width, Back leave (or back to the hunt when opened from it) |
+| Type, editing | `5695`, the digit under change in cyan | Left/Right digit, Up/Down value (5470 to 5969), OK take, Back cancel |
+| TAKE | radio icon, `Radio`, seconds, `5695 · 10` | Back: let go, PICK (over a picture: leave) |
+| HUNT | the HUD; the channel chip says `R2 5695 · 10` from `analog.status`, `No channel` when the radio log's channel differs | as in the table above |
+| note | `Radio busy` (another mod holds the radio) | OK or Back leaves |
+
+- Opening with the radio O4's (or Analog FPV's search) shows PICK and touches nothing until OK. Opening while Analog FPV
+  shows its picture takes the radio on the picture's channel at once, with the configured width. Opening while another
+  mod holds the radio shows the note.
+- TAKE waits for `state=holding` for Fox Hunt on the asked channel and width, then shows the hunt. A status older than the
+  request does not count; `failed`, `digital` or `foxhunt_take_s` (45 s) without the hold: PICK with `Radio failed` (or
+  `O4 armed`).
+- HUNT: losing the hold (another `set-mode`, the service killed or failed) lets the lease go and shows PICK with `Radio
+  lost` or `Radio failed`. A `starting` while the lease is held is a retune (the panel's Width, a new pick).
+- Search appends `search all` (only while the radio is not held and no picture is on); the list follows
+  `scan-results.txt`. Leaving after our own search that nothing took sends `set-mode digital`, so the radio is not left
+  hooked in `searched`.
+- Leaving closes the lease and the screen at once; the radio goes back in the background (Analog FPV's Home row shows
+  it), to O4 or to the picture the hold replaced.
+- Notes, two words, in a chip on PICK: `O4 armed` (amber; the take is refused), `Radio failed`, `Radio lost` (red),
+  `Analog off` (Analog FPV missing from the installed index; the take is refused), `Radio busy`.
+- The screen: full screen whenever the plane is free. Over Analog FPV's picture the app opens as an overlay and, once
+  the hold has stopped the picture, closes it and opens full screen, keeping the HUD (`full screen in N ms` in the log;
+  23 ms on the host). If the full screen is refused the overlay stays for that session (logged).
+- The channel taken and the width are remembered in Fox Hunt's own config (`freq_mhz`, `width`) for Last.
 
 ## Holding the radio
 
@@ -44,8 +79,9 @@ records every 2 s; `FH_PROF=2` also feeds a moving fix, to measure the arrow and
 lease"): `fh_hold_take` refuses while an O4 aircraft is armed, takes `hold.lock` and appends `hold freq <MHz> bw <10|20>
 holder foxhunt`; `fh_hold_renew` touches the lock once a second; `fh_hold_status` reads `analog.status` (`ours` while it
 says `holding` for Fox Hunt); `fh_hold_release` closes the lock, and the radio goes back to O4 or to the analog picture
-it replaced. Dying gives it back too: the kernel drops the lock. Not wired into the app yet; tested against analog's
-real service on the host (`test/fh_hold_test.c`).
+it replaced. Dying gives it back too: the kernel drops the lock. `app/fh_flow.c` drives it from a thread of its own
+(renew and a status read every 200 ms), so a slow frame cannot let the lease go stale. Tested against analog's real
+service on the host (`test/fh_hold_test.c`, and the app itself with `test/fh_analog_stub.c`).
 
 ## Sessions
 
@@ -55,7 +91,7 @@ while `log_raw` is on), `meta.txt` (key=value, rewritten every 10 s and at the e
 `log_cap_gb`; a session holding a file named `keep` is never pruned. The record layouts are in `log/fh_rec.h`, their
 meaning in the data review. Two conventions of the app: a KEY record with bit 0x80 set is an engine command (`FH_CMD_*`)
 applied at that point of the inputs, the others are tg_ui keys with the UI mode before and after (0 hunt, 1 panel,
-2 Learn antennas); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
+2 Learn antennas; 16 + the flow's screen for PICK, TAKE and the note: 16 PICK, 17 TAKE, 18 note, 19 hunt, 20 leave); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
 
 ```sh
 cc -O2 -o fhlog mods/foxhunt/tools/fhlog.c mods/foxhunt/log/fh_logread.c
@@ -77,12 +113,14 @@ antennas, then the hunt with a mark every 5 s) written through the recorder.
 
 `pnpm test` (or `npx tsx --test mods/foxhunt/test/foxhunt.test.ts`, about 30 s) builds and runs every C test in
 `test/` and the app end to end: `--sim 20`, `fhlog check`, `--replay` with `TG_UI_CHECK_RECTS=1` and checks on a
-dumped frame, then a run with `TG_UI_KEYS=UP,OK,DOWN,OK,BACK`. `TG_ASAN=1` builds them under ASan and UBSan. A host
-build of the app by hand:
+dumped frame, a `--hunt` run with scripted keys, and the radio lease against Analog FPV's real service
+(`test/fh_analog_stub.c`): search, pick, width, a new pick from the panel and leave; opening over the picture; another
+holder and Analog FPV missing; a radio that fails to load. `TG_ASAN=1` builds them under ASan and UBSan. A host build of
+the app by hand:
 
 ```sh
 cc -O2 -ffp-contract=off -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I device/runtime/common -pthread -o /tmp/foxhunt \
-  mods/foxhunt/{app/foxhunt.c,radio/*.c,log/*.c,engine/*.c,hud/*.c} device/lib/ui/{ui,draw}.c device/runtime/common/tgc.c -lm
+  mods/foxhunt/{app/*.c,radio/*.c,log/*.c,engine/*.c,hud/*.c} device/lib/ui/{ui,draw}.c device/runtime/common/tgc.c -lm
 TG_ROOT=/tmp/fhroot TG_UI_FONTS=device/lib/ui/font TG_UI_DUMP=/tmp/f-%03d.ppm /tmp/foxhunt --sim 20
 ```
 
@@ -118,6 +156,9 @@ Nothing of the app has run on the goggles. Open: whether the app's SELinux domai
 write latency in use; whether the channel message repeats (the tail starts at the end of the newest file, so until one
 arrives the channel chip says "No channel" while levels still work); frame time and pixel counts on the A55 (HUD
 records); the estimator's cost per block (STAT); free space and the pruning on the real card; the tick to IMU offset.
+The radio lease from the app: the time from OK to `holding` and back to O4, whether the radio log's channel message
+follows a hold (else the chip says "No channel"), the overlay to full screen switch over a picture (a flash of DJI's UI
+between the two is expected), and whether Fox Hunt's SELinux domain may write `analog.cmd` and lock `hold.lock`.
 
 ## What the simulator says
 
@@ -152,6 +193,7 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | `core/fh_ring.h`, `fh_range.h` | the day-one yaw ring, and distance bands with an honest interval |
 | `sim/fh_sim.h` | the simulated world: antennas, head shadow, fading, gain steps, clipping, tracker drift |
 | `app/foxhunt.c` | the program: threads, keys, status file, replay, simulated sessions |
+| `app/fh_flow.c`, `hud/fh_pick.c` | PICK, TAKE and the note over the radio lease; the screens' model, keys and drawing |
 | `radio/`, `log/`, `engine/`, `hud/` | radio log parser and tail; session recorder and reader; front end, engine, calibration file, settings; the HUD |
 | `tools/fhlog.c` | host tool for sessions |
 | `test/` | `foxhunt.test.ts` builds and runs every C test there and the app; `fh_trace.c` writes a hunt for the HUD prototype |
@@ -205,4 +247,4 @@ Learn antennas with a beacon, meter linearity, noise floors, tracker drift.
 
 ## Known issue
 
-While ANALOG shows its picture the video plane is taken, so the app opens as a full-screen overlay (`tg_ui_open_overlay`, a popup shown by core.display). In that mode the app does not receive the buttons yet (checked with `tg dev key` and by hand); in stock O4 mode, with the full-screen path, they work. Cause not found.
+While ANALOG shows its picture the video plane is taken, so the app opens as a full-screen overlay (`tg_ui_open_overlay`, a popup shown by core.display). In that mode the app does not receive the buttons yet (checked with `tg dev key` and by hand); in stock O4 mode, with the full-screen path, they work. Cause not found. Opening over the picture now takes the radio at once and switches to full screen once the hold has stopped the picture, so the overlay lasts only through TAKE (Back there cannot work until this is fixed; the take still ends by itself after 45 s at most).

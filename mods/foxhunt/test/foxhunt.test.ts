@@ -3,7 +3,7 @@
 // Run: pnpm test (or tsx --test mods/foxhunt/test/foxhunt.test.ts)
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killAll, tmpDir } from "../../../host/leftovers.ts";
@@ -67,7 +67,10 @@ before(() => {
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
   const engine = readdirSync(join(MOD, "engine")).filter((f) => f.endsWith(".c")).map((f) => `engine/${f}`);
   C("foxhunt", [...UI_FLAGS, "-pthread", "-lm"],
-    ...m("app/foxhunt.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c", ...engine, ...hud), ...UI_SRC);
+    ...m("app/foxhunt.c", "app/fh_flow.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
+      ...engine, ...hud), ...UI_SRC);
+  C("fh_pick_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_pick_test.c", ...hud), ...UI_SRC);
+  C("fh_analog_stub", ["-D_GNU_SOURCE", "-I", join(REPO, "device/sdk")], join(DIR, "fh_analog_stub.c"));
   C("fh_s2w_feed", ["-I", DIR], ...m("test/fh_s2w_feed.c"));
   buildHostHub(REPO, bin("tinkerglass_hub"));
   for (const f of engine) execFileSync("cc", [...CC, "-c", "-o", bin(`${f.replace("/", "_")}.o`), join(MOD, f)]);
@@ -82,6 +85,7 @@ before(() => {
   start("fh_replay_test", ["1", "20"], { TMPDIR: BIN });
   start("fh_hud_test", [], { TG_UI_FONTS: FONTS });
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
+  start("fh_pick_test", [], { TG_UI_FONTS: FONTS });
   start("fh_blend_test", []);
 });
 after(async () => {
@@ -99,6 +103,7 @@ test("calibration file and settings text", () => passes("fh_calfile_test"));
 test("engine replay reproduces BLK and EST and finds the transmitter", () => passes("fh_replay_test"));
 test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
+test("PICK: scan results, rows, keys and the digit editor", () => passes("fh_pick_test"));
 
 // libm rounds exp, log, pow and the trigonometry differently on the goggles (Android 9) and on a PC, so a replay there
 // would not match the live session bit for bit: the engine uses core/fh_dmath.h instead.
@@ -171,7 +176,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.ok(drawn(700, 150, 1220, 510) > 20000, "the arrow is drawn during the hunt");
   assert.ok(drawn(660, 900, 1260, 924) > 2000, "the level bar is drawn");
 
-  const keys = run([], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,OK,BACK" });
+  const keys = run(["--hunt"], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,DOWN,DOWN,OK,BACK" });
   assert.equal(keys.status, 0, `the keys run failed:\n${keys.stdout}${keys.stderr}`);
   const base = dirname(ses);
   const live = readdirSync(base).map((d) => join(base, d)).filter((d) => d !== ses);
@@ -199,7 +204,7 @@ test("a live run with the hub, a growing radio log and commands mid-session repl
   procs.push(feed);
   for (let i = 0; i < 80 && !existsSync(join(run, "hub/hub.sock")); i++) await sleep(25);
 
-  const app = spawn(bin("foxhunt"), [], { env, stdio: ["pipe", "pipe", "pipe"] });
+  const app = spawn(bin("foxhunt"), ["--hunt"], { env, stdio: ["pipe", "pipe", "pipe"] });
   procs.push(app);
   let out = "";
   app.stdout.on("data", (d) => { out += d; });
@@ -207,8 +212,9 @@ test("a live run with the hub, a growing radio log and commands mid-session repl
   const done = new Promise<number | null>((res) => app.on("close", res));
   // mark, re-zero, expert overlay on and off, Target changed in the panel, Learn antennas started and cancelled,
   // the sync wiggle, the lag check, a mark, leave
-  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK", "OK", "OK",
-    "+1500", "BACK", "OK", "DOWN", "OK", "+1000", "OK", "DOWN", "DOWN", "OK", "+1000", "UP", "+1000", "BACK"];
+  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK",
+    "OK", "DOWN", "DOWN", "OK", "+1500", "BACK", "OK", "DOWN", "DOWN", "DOWN", "OK", "+1000", "OK", "DOWN", "DOWN", "DOWN", "DOWN",
+    "OK", "+1000", "UP", "+1000", "BACK"];
   await sleep(2500);
   for (const k of script) {
     if (k.startsWith("+")) await sleep(Number(k.slice(1)));
@@ -237,4 +243,152 @@ test("fh_hold against Analog FPV's radio service", () => {
     "-o", bin("fh_hold_test"), join(DIR, "fh_hold_test.c"), join(MOD, "radio/fh_hold.c"), "-lpthread"]);
   const r = spawnSync(bin("fh_hold_test"), { env: { ...process.env, TMPDIR: BIN }, encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, `fh_hold_test failed:\n${r.stdout}${r.stderr}`);
+});
+
+// The app against Analog FPV's real radio service (test/fh_analog_stub.c: service.c with a pretended radio, started by
+// a stand-in for the preload's worker), keys on stdin as they come.
+type Rig = { root: string; analog: string; status: string; env: Record<string, string>; worker?: ChildProcess };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const read = (p: string) => (existsSync(p) ? readFileSync(p, "utf8") : "");
+
+function rig(name: string, workerEnv: Record<string, string> = {}): Rig {
+  const root = join(BIN, name);
+  const analog = join(root, "data/tinkerglass/data/analog");
+  for (const d of ["mnt/media_rw/sdcard0", "data/tinkerglass/log", "data/tinkerglass/config", "data/tinkerglass/run/display",
+    "vendor/tinkerglass/current"])
+    mkdirSync(join(root, d), { recursive: true });
+  mkdirSync(analog, { recursive: true });
+  writeFileSync(join(root, "vendor/tinkerglass/current/settings"),
+    "enum\tfoxhunt\twidth\t10\tReceive width (MHz)\t10|20\nlive\tfoxhunt\twidth\n" +
+    "int\tfoxhunt\tfreq_mhz\t0\tLast channel\nlive\tfoxhunt\tfreq_mhz\n");
+  const run = join(root, "data/tinkerglass/run");
+  const env = { ...process.env, TG_ROOT: root, TG_RUN_ROOT: run, TG_UI_FONTS: FONTS, TG_UI_KEYS: "-", TG_UI_CHECK_RECTS: "1" } as Record<string, string>;
+  const r: Rig = { root, analog, status: join(run, "foxhunt/status"), env };
+  if (workerEnv.none !== "1") {
+    r.worker = spawn(bin("fh_analog_stub"), ["worker", analog], { env: { ...env, ...workerEnv }, stdio: "ignore" });
+    procs.push(r.worker);
+  }
+  return r;
+}
+
+async function until(what: string, ok: () => boolean, ms = 10000): Promise<void> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) if (ok()) return;
+  assert.fail(`waited ${ms} ms for ${what}`);
+}
+
+function app(r: Rig, extra: Record<string, string> = {}) {
+  const p = spawn(bin("foxhunt"), [], { env: { ...r.env, ...extra }, stdio: ["pipe", "pipe", "pipe"] });
+  procs.push(p);
+  let out = "";
+  p.stdout.on("data", (d) => { out += d; });
+  p.stderr.on("data", (d) => { out += d; });
+  const done = new Promise<number | null>((res) => p.on("close", res));
+  return {
+    keys: async (...k: string[]) => { for (const x of k) { p.stdin.write(`${x}\n`); await sleep(150); } },
+    done, out: () => out,
+  };
+}
+
+const home = (r: Rig) => read(r.status);
+const radio = (r: Rig) => read(join(r.analog, "analog.status"));
+const seen = (r: Rig) => read(join(r.analog, "analog.cmd.seen"));
+const stub = (r: Rig) => read(join(r.analog, "stub.log"));
+
+test("the radio lease: search, pick, hunt, width, a new pick, leave", { timeout: 60_000 }, async () => {
+  const r = rig("lease");
+  writeFileSync(join(r.analog, "scan-results.txt"), "# band ch freq_mhz nf_hex rms est_dbm hit\nR 2 5695 0 900.00 -48 1\nF 1 5740 0 300.00 -60 0\n");
+  const dump = join(BIN, "lease-dump");
+  mkdirSync(dump);
+  const a = app(r, { TG_UI_DUMP: join(dump, "f-%03d.ppm") });
+  await until("PICK", () => /^value=Pick$/m.test(home(r)));
+  await sleep(300);
+  assert.equal(seen(r), "", "nothing is sent before OK");
+  assert.ok(!existsSync(join(r.analog, "analog.cmd")));
+
+  await a.keys("UP", "OK");                                   // Search: the radio is O4's, so it may
+  await until("the search's results", () => read(join(r.analog, "scan-results.txt")).includes("5705"));
+  await until("the search done", () => /^state=searched$/m.test(radio(r)));
+  await sleep(500);
+  await a.keys("DOWN", "OK");                                 // R2 5695, the strongest
+  await until("HUNT on 5695", () => /^value=5695  ·  10$/m.test(home(r)), 15000);
+  assert.match(radio(r), /^state=holding\nlink=0\nholder=foxhunt\nfreq_mhz=5695\nbw_mhz=10\n/);
+
+  await a.keys("OK", "DOWN", "RIGHT", "BACK");                // the panel's Width: 20 MHz, the radio retuned
+  await until("20 MHz", () => /^bw_mhz=20$/m.test(radio(r)) && /^value=5695  ·  20$/m.test(home(r)));
+  await a.keys("OK", "OK");                                   // the panel's Channel: PICK, the radio kept
+  await until("PICK with the radio kept", () => /^value=Pick$/m.test(home(r)));
+  assert.match(radio(r), /^state=holding$/m);
+  await sleep(1500);
+  assert.match(radio(r), /^state=holding$/m, "the lease is touched while PICK is open");
+  await a.keys("DOWN", "DOWN", "DOWN", "OK");                 // Last, Search off, R2, F1 5740
+  await until("HUNT on 5740", () => /^value=5740  ·  20$/m.test(home(r)), 15000);
+  await sleep(11000);                                         // longer than the lease's 10 s staleness
+  assert.match(radio(r), /^state=holding\nlink=0\nholder=foxhunt\nfreq_mhz=5740\nbw_mhz=20\n/, "still held");
+
+  await a.keys("BACK");
+  assert.equal(await a.done, 0, a.out());
+  await until("the radio back on O4", () => /^state=digital$/m.test(radio(r)));
+  assert.equal(seen(r), "search all\nhold freq 5695 bw 10 holder foxhunt\nhold freq 5695 bw 20 holder foxhunt\n" +
+    "hold freq 5740 bw 20 holder foxhunt\n");
+  assert.equal(stub(r), "load\nstock\n", "one load for the search and the hold, one stock at the end");
+  assert.match(home(r), /^tone=grey\nvalue=Off\ndetail=5740  ·  20\n/, "Home keeps the channel");
+  assert.doesNotMatch(home(r), /^pid=/m);
+  const conf = read(join(r.root, "data/tinkerglass/config/foxhunt.conf"));
+  assert.match(conf, /^freq_mhz=5740$/m);
+  assert.match(conf, /^width=20$/m);
+  assert.ok(readdirSync(dump).length >= 5, "screens were drawn");
+  writeFileSync(join(BIN, "lease-dump.txt"), readdirSync(dump).sort().join("\n"));
+});
+
+test("the radio lease: opening over Analog FPV's picture takes its channel and gives the picture back", { timeout: 30_000 }, async () => {
+  const r = rig("picture");
+  appendFileSync(join(r.analog, "analog.cmd"), "set-mode analog band R ch 5 freq 5806\n");
+  await until("the picture", () => /^state=viewing$/m.test(radio(r)));
+  const a = app(r);
+  await until("HUNT on the picture's channel", () => /^value=5806  ·  10$/m.test(home(r)), 15000);
+  const log = read(join(r.root, "data/tinkerglass/run/foxhunt/foxhunt.log"));
+  assert.match(log, /full screen in \d+ ms/, "the overlay gives way to the full screen");
+  await a.keys("BACK");
+  assert.equal(await a.done, 0, a.out());
+  await until("the picture back", () => /^state=viewing$/m.test(radio(r)) && /^freq_mhz=5806$/m.test(radio(r)));
+  assert.equal(seen(r), "set-mode analog band R ch 5 freq 5806\nhold freq 5806 bw 10 holder foxhunt\n");
+  assert.equal(stub(r), "load\n", "no reload and no stock: the picture comes back");
+});
+
+test("the radio lease: another holder, and Analog FPV not installed", { timeout: 30_000 }, async () => {
+  const r = rig("busy", { none: "1" });
+  const lock = spawn(bin("fh_analog_stub"), ["lock", join(r.analog, "hold.lock")], { stdio: "ignore" });
+  procs.push(lock);
+  writeFileSync(join(r.analog, "analog.status"), "state=holding\nlink=0\nholder=other\nfreq_mhz=5740\nbw_mhz=10\n");
+  writeFileSync(join(r.analog, "service.lock"), "");
+  await sleep(300);
+  const a = app(r);
+  await until("the note", () => /^tone=amber\nvalue=Radio busy\n/m.test(home(r).replace(/^(pid|start)=.*\n/gm, "")));
+  await a.keys("OK");
+  assert.equal(await a.done, 0, a.out());
+  assert.ok(!existsSync(join(r.analog, "analog.cmd")), "nothing sent");
+  lock.kill("SIGTERM");
+
+  writeFileSync(join(r.root, "vendor/tinkerglass/current/index"), "tinkerglass-index 1\nmod foxhunt 0.1.0 mod\n");
+  const b = app(r);
+  await until("Analog off", () => /^detail=Analog off$/m.test(home(r)));
+  await b.keys("OK", "BACK");                                 // OK takes nothing, Back leaves
+  assert.equal(await b.done, 0, b.out());
+  assert.ok(!existsSync(join(r.analog, "analog.cmd")), "nothing sent");
+});
+
+test("the radio lease: the radio fails while it is taken", { timeout: 30_000 }, async () => {
+  const r = rig("fails", { STUB_LOAD_FAIL: "1" });
+  writeFileSync(join(r.analog, "analog.status"), "state=failed\nlink=0\n");     // an old failure is not this one
+  const a = app(r);
+  await until("PICK", () => /^value=Pick$/m.test(home(r)));
+  await a.keys("DOWN", "OK", "OK");                          // no results: Search, Type, Width; OK on Type, OK takes 5695
+  await until("TAKE", () => /^value=Radio$/m.test(home(r)));
+  await until("the failure", () => /^tone=red\nvalue=Pick\ndetail=Radio failed\n/m.test(home(r).replace(/^(pid|start)=.*\n/gm, "")), 15000);
+  assert.equal(stub(r), "load failed\n".repeat(4) + "stock\n", "four tries, then the stock radio");
+  assert.match(radio(r), /^state=failed$/m);
+  await a.keys("BACK");
+  assert.equal(await a.done, 0, a.out());
+  assert.equal(seen(r), "hold freq 5695 bw 10 holder foxhunt\n");
+  assert.equal(home(r), "", "a failed take is not remembered");
 });

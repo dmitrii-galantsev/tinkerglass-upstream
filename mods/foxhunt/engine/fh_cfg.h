@@ -27,6 +27,8 @@ typedef struct {
     int align_ms;       /* -3000..3000, step 5 (0) */
     int noise_dbm;      /* -110..-70 (-95) */
     int horizon;        /* 0 */
+    int freq_mhz;       /* the last channel taken, 5470..5969; 0 none (0) */
+    int width;          /* receive filter, 10 or 20 MHz (10) */
     int fps;            /* HUD frames a second: 30, 60 (60) */
 } fh_cfg;
 

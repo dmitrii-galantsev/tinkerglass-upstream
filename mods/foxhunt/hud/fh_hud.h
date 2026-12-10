@@ -89,6 +89,7 @@ typedef struct {
     uint8_t flash_prev;
     uint32_t frame_no;
     int cur;                                /* the element being drawn */
+    int radio_mhz, radio_bw;                /* the radio's hold (analog.status); 0: the log's channel alone */
     int throttled;                          /* throttled elements redrawn in this frame */
     fh_hud_prof prof;
     fh_hud_mapw mapw;
@@ -112,5 +113,10 @@ void fh_hud_invalidate(fh_hud *h);
 int fh_hud_panel_key(fh_hud *h, int key, int *row);
 /* The text boxes drawn now, for layout tests. Returns the count. */
 int fh_hud_text_boxes(const fh_hud *h, tg_ui_box *out, int max);
+/* Another tg_ui for the same HUD (overlay to full screen): the next frame draws everything. */
+void fh_hud_rebind(fh_hud *h, tg_ui *ui);
+/* Path icons in hud/proto/icons.js syntax (24 units, NULL-ended, 4 at most) stroked at (x, y), size pixels;
+ * buf: FH_ICON_BUF * FH_ICON_BUF bytes of scratch. For the screens beside the hunt. */
+void fh_icon_paths(fh_canvas *c, uint8_t *buf, const char *const *strokes, int x, int y, int size, float lw, uint32_t argb);
 
 #endif

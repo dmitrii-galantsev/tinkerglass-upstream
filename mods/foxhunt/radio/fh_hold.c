@@ -64,6 +64,22 @@ void fh_hold_init(fh_hold *h, const char *dir, const char *holder) {
 
 int fh_hold_held(const fh_hold *h) { return h->fd >= 0; }
 
+int fh_hold_append(const fh_hold *h, const char *line) { return append(h, line); }
+
+static int locked(const fh_hold *h, const char *name) {
+    char p[300];
+    path(h, name, p, sizeof p);
+    const int fd = open(p, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const int busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
+    close(fd);
+    return busy;
+}
+
+int fh_hold_busy(const fh_hold *h) { return h->fd < 0 && locked(h, TG_FILE_ANALOG_HOLD_LOCK); }
+
+int fh_hold_service(const fh_hold *h) { return locked(h, TG_FILE_ANALOG_SERVICE_LOCK); }
+
 int fh_hold_armed(const fh_hold *h) {
     char p[300];
     path(h, TG_FILE_ANALOG_FLYING, p, sizeof p);
@@ -134,6 +150,9 @@ int fh_hold_status(const fh_hold *h, fh_radio *r) {
     memset(r, 0, sizeof *r);
     path(h, TG_FILE_ANALOG_STATUS, p, sizeof p);
     const int fd = open(p, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd >= 0 && fstat(fd, &st) == 0)
+        r->stamp = (uint64_t)st.st_ino * 1000003u ^ (uint64_t)st.st_mtim.tv_sec * 1000000000u ^ (uint64_t)st.st_mtim.tv_nsec;
     const ssize_t k = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
     if (fd >= 0) close(fd);
     if (k <= 0) return -1;
@@ -141,6 +160,7 @@ int fh_hold_status(const fh_hold *h, fh_radio *r) {
     r->state = FH_RADIO_OTHER;
     if (!strncmp(b, "state=", 6)) {
         const size_t len = strcspn(b + 6, "\n");
+        snprintf(r->word, sizeof r->word, "%.*s", (int)(len < sizeof r->word ? len : sizeof r->word - 1), b + 6);
         for (unsigned i = 0; i < sizeof states / sizeof *states; i++)
             if (strlen(states[i].name) == len && !strncmp(b + 6, states[i].name, len)) r->state = states[i].state;
     }
