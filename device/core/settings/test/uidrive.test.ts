@@ -56,6 +56,16 @@ test("every key is acknowledged: a key that changes nothing on screen still move
   });
 });
 
+test("a screen that does not change is not written again while a host asks", async () => {
+  await withRig(async (rig, d) => {
+    await d.open();
+    await d.press(["DOWN"]);
+    const before = readFileSync(rig.run(device.files.ui_state), "utf8");
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(readFileSync(rig.run(device.files.ui_state), "utf8"), before);
+  });
+});
+
 test("go, set and back: a live choice, a toggle, a slider and a picker, each checked and saved", async () => {
   await withRig(async (rig, d) => {
     const s = await d.go("Settings/Background");

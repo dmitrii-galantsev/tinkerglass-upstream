@@ -273,7 +273,8 @@ static const char *st_field(char out[ST_FIELD + 1], const char *s) {
 
 static const char *st_request(tg_ui *ui);
 
-static int st_ready(tg_ui *ui) {    if (ui->st_out) return 1;
+static int st_ready(tg_ui *ui) {
+    if (ui->st_out) return 1;
     ui->st_view = malloc(ST_CAP);
     ui->st_modal = malloc(ST_CAP);
     ui->st_last = malloc(ST_CAP);
@@ -457,21 +458,19 @@ static void st_write(tg_ui *ui, int shown) {
     const char *token = st_request(ui);
     if (!*token || !st_ready(ui)) return;
     st_build(ui, shown);
-    const int same = ui->st_struct_n == ui->st_last_struct_n &&
-                     !memcmp(ui->st_struct, ui->st_last_struct, ui->st_struct_n);
-    const int64_t now = tgc_mono_ms();
-    if (same && now - ui->st_field_ms < ST_FIELD_MS) return;   /* only the live fields moved: not yet */
-    size_t n = 0;
-    char head[64];
-    const int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ui->st_seq + 1);
-    if (hn < 0 || (size_t)hn + ui->st_struct_n + (ui->st_app_on && shown ? ui->st_fields_n : 0) >= ST_CAP) return;
-    memcpy(ui->st_out, head, (size_t)hn);
-    n = (size_t)hn;
-    memcpy(ui->st_out + n, ui->st_struct, ui->st_struct_n);
-    n += ui->st_struct_n;
-    if (shown && ui->st_app_on) { memcpy(ui->st_out + n, ui->st_fields, ui->st_fields_n); n += ui->st_fields_n; }
+    const size_t fn = shown && ui->st_app_on ? ui->st_fields_n : 0;
+    if (ui->st_struct_n + fn >= ST_CAP) return;
+    size_t n = ui->st_struct_n;
+    memcpy(ui->st_out, ui->st_struct, n);
+    memcpy(ui->st_out + n, ui->st_fields, fn);
+    n += fn;
     if (n == ui->st_last_n && !memcmp(ui->st_out, ui->st_last, n)) return;
-    ui->st_seq++;
+    const int64_t now = tgc_mono_ms();
+    if (ui->st_struct_n == ui->st_last_struct_n && !memcmp(ui->st_struct, ui->st_last_struct, ui->st_struct_n) &&
+        now - ui->st_field_ms < ST_FIELD_MS)
+        return;
+    char head[64];
+    const int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
     memcpy(ui->st_last, ui->st_out, n);
     ui->st_last_n = n;
     memcpy(ui->st_last_struct, ui->st_struct, ui->st_struct_n);
@@ -483,7 +482,7 @@ static void st_write(tg_ui *ui, int shown) {
     /* no fsync: what is on screen now, worthless after a power cut */
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
-    int ok = write(fd, ui->st_out, n) == (ssize_t)n;
+    int ok = hn > 0 && write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
     fchmod(fd, 0644);
     close(fd);
     if (!ok || rename(tmp, p) < 0) unlink(tmp);
