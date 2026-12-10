@@ -33,7 +33,7 @@ const synthetic = accessUnits(Uint8Array.from([
 
 const aus = recorded ? accessUnits(recorded) : synthetic;
 const converted = annexBToSamples(aus.map((data, i) => ({ data, ptsUs: 7_000_000 + i * 33_333 })));
-const init = initSegment({ sps: converted.sps!, pps: converted.pps!, w: 1920, h: 1080, fps: 30 });
+const init = initSegment({ sps: converted.sps!, pps: converted.pps!, w: 1920, h: 1080 });
 const GROUP = 15;
 const segments = Array.from({ length: Math.ceil(converted.samples.length / GROUP) }, (_, i) =>
   mediaSegment(converted.samples.slice(i * GROUP, (i + 1) * GROUP), i + 1, { epochUs: 7_000_000 }));

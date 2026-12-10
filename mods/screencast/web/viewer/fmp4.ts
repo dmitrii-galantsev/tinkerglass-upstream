@@ -150,8 +150,7 @@ export interface InitOptions {
   pps: Uint8Array;
   w: number;
   h: number;
-  /** only sets the default fragment duration; the bridge's stamps set the real one */
-  fps?: number;
+  /** the init and every fragment of one player must share it, or tfdt drifts */
   timescale?: number;
 }
 
