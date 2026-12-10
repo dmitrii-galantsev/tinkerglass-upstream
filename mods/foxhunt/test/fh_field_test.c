@@ -28,7 +28,8 @@ void fh_log_flush(fh_log *l) { (void)l; }
 void fh_log_stats(const fh_log *l, uint64_t *bytes, uint32_t drops[FH_REC_DROP_N], int *level) { (void)l; (void)bytes; (void)drops; (void)level; }
 void fh_log_close(fh_log *l) { (void)l; }
 
-enum { AS_IS, DRONE_OFF, SCRAMBLED, STILL };
+enum { AS_IS, DRONE_OFF, SCRAMBLED, STILL, AWAY };
+#define AWAY_US 9500000             /* run 2: the head is 200 degrees past the drone 9.5 s after the recorded start */
 typedef struct { const char *name, *session; uint64_t start_us, aim_us, end_us; } run_t;
 
 static const run_t RUNS[3] = {
@@ -39,8 +40,8 @@ static const run_t RUNS[3] = {
 
 /* One Learn antennas run: opened at the recorded start, begun where the owner pressed OK, left to end by itself or
  * ended where the recorded run ended. how: the levels as recorded, replaced by noise (the drone off), with the four
- * antennas' readings shuffled every 300 ms (a signal that says nothing about direction), or the head held where it
- * was at the start. */
+ * antennas' readings shuffled every 300 ms (a signal that says nothing about direction), the head held where it
+ * was at the start, or the run begun late, with the drone behind. */
 static int learn(const char *dir, const run_t *r, int mode, int how, const char *cal_path, fh_hud_in *out, double *took_s) {
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, r->session);
@@ -90,7 +91,7 @@ static int learn(const char *dir, const run_t *r, int mode, int how, const char 
         while (fh_front_next(&f, &b)) fh_engine_block(e, &b);
         fh_engine_snapshot(e, out);
         if (step == 0 && rec.t_us >= r->start_us) { fh_engine_cmd(e, mode == FH_CAL_FULL ? FH_CMD_CAL_FULL : FH_CMD_CAL_START, 0); step = 1; }
-        else if (step == 1 && rec.t_us >= r->aim_us) { fh_engine_cmd(e, FH_CMD_CAL_AIM, 0); step = 2; }
+        else if (step == 1 && rec.t_us >= r->aim_us + (how == AWAY ? AWAY_US : 0)) { fh_engine_cmd(e, FH_CMD_CAL_AIM, 0); step = 2; }
         else if (step == 2 && out->cal.phase == FH_CAL_TURN && rec.t_us >= r->end_us) fh_engine_cmd(e, FH_CMD_CAL_END, 0);
         if (step == 2 && (!out->cal.active || rec.t_us > r->end_us + 1000000)) { done_us = rec.t_us; step = 3; }
     }
@@ -147,6 +148,11 @@ int main(int argc, char **argv) {
     snprintf(cal, sizeof cal, "%s/cal-still.txt", tdir);
     learn(dir, &RUNS[1], FH_CAL_QUICK, STILL, cal, &in, NULL);
     CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_TURN && !in.has_cal, "no turn: failed with Turn more (why %d, cover %.0f%%)", in.cal.why, in.cal.cover);
+
+    snprintf(cal, sizeof cal, "%s/cal-away.txt", tdir);
+    learn(dir, &RUNS[1], FH_CAL_QUICK, AWAY, cal, &in, NULL);
+    CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_FACE && !in.has_cal,
+          "OK pressed with the drone behind: failed with Wrong way (why %d, fb %.1f dB, cover %.0f%%)", in.cal.why, in.cal.fb, in.cal.cover);
 
     /* a Quick never replaces a better Full; a Full replaces a Quick */
     snprintf(cal, sizeof cal, "%s/cal-0-0.txt", tdir);

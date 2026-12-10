@@ -248,7 +248,8 @@ static int cal_count(const fh_engine *e, int n[3]) {
 
 /* Why a run gave nothing: what the looks were lost to, else that the turn was not finished. */
 static int cal_why_short(const fh_engine *e) {
-    if (e->cr.n_nosig > e->cr.n_ok) return e->cr.hint == FH_CAL_HINT_FAR ? FH_CAL_WHY_FAR : FH_CAL_WHY_SIGNAL;
+    const int heard = e->sig_us && e->last.t_us <= e->sig_us + FH_FRONT_GAP_US;
+    if (e->cr.n_nosig > e->cr.n_ok) return heard ? FH_CAL_WHY_FAR : FH_CAL_WHY_SIGNAL;
     return e->cr.n_fast > e->cr.n_ok ? FH_CAL_WHY_FAST : FH_CAL_WHY_TURN;
 }
 
