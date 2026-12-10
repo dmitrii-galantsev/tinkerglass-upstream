@@ -312,7 +312,7 @@ static void test_nv12(void) {
     assert(atomic_load(&g_drone_opens) == 1 && g_drone_scale == 4);
     int w = 0, hh = 0, fps = 0;
     cast_info(a, &w, &hh, &fps);
-    assert(w == (int)(TG_SCREEN_W / 4 & ~1u) && hh == (int)(TG_SCREEN_H / 4 & ~1u) && fps == 30);
+    assert(w == (int)(FAKE_DRONE_W / 4 & ~1u) && hh == (int)(FAKE_DRONE_H / 4 & ~1u) && fps == 30);
     cast_frame *f = NULL;
     assert(cast_next(a, &f, 2000) == 1 && f->key && f->w == w && f->h == hh);
     cast_unref(f);

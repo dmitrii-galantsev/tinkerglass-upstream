@@ -47,6 +47,7 @@ void cast_unref(cast_frame *f);
 void cast_restart(cast_viewer *v);                /* resume at the next key frame */
 void cast_counters(cast_viewer *v, lv_counters_t *c);
 void cast_info(const cast_viewer *v, int *w, int *h, int *fps);
+int  cast_scale(const cast_viewer *v);            /* the drone source's scale it was served at; 1 for H.264 */
 const char *cast_why(const cast_viewer *v);
 void cast_leave(cast_viewer *v);
 int  cast_peers(cast_peer *out, int max);         /* who watches now: status file and /api/cast */
@@ -67,5 +68,7 @@ void cast_gap(void);
 void cast_source_died(const char *why);
 /* The bridge is stopping: every viewer ends, and the source closes now. Returns once it is closed. */
 void cast_shutdown(void);
+/* A source was ever asked to open: DJI's client library may be loaded, so the process must leave with _exit. */
+int  cast_source_tried(void);
 
 #endif

@@ -72,7 +72,7 @@ interface Goggles {
 let runs = 0;
 /** A bridge serving the network on loopback, with the HTTP listener on its own port. `network` is
  *  the Network mod's status text after the link lines (for portal=). */
-async function bridge(o: { network?: string; httpPort?: number; extra?: string } = {}): Promise<Goggles> {
+async function bridge(o: { network?: string; httpPort?: number; extra?: string; env?: Record<string, string> } = {}): Promise<Goggles> {
   const dir = join(TMP, `run${runs++}`);
   mkdirSync(join(dir, "network"), { recursive: true });
   const [port, http] = await freePorts(2);
@@ -91,7 +91,7 @@ case "$1" in
  *) echo "$*" >> "$TG_RUN_DIR/unexpected"; exit 1;;
 esac\n`, { mode: 0o700 });
   const env = { ...process.env, TG_CONFIG_FILE: conf, TG_NETWORK_BIN: network, TG_RUN_ROOT: dir, TG_RUN_DIR: dir, TG_LAUNCHED_BY: "menu",
-    TG_TEST_HTTP: "1", TG_TEST_CLIP: CLIP, TG_VIEWER_FILE: ASSET, TG_TEST_PERIOD_US: "20000" };
+    TG_TEST_HTTP: "1", TG_TEST_CLIP: CLIP, TG_VIEWER_FILE: ASSET, TG_TEST_PERIOD_US: "20000", ...o.env };
   const proc = spawn(BIN, ["--serve"], { env, stdio: STDIO });
   const exited = once(proc, "exit");
   const logPath = join(dir, "bridge.log");
@@ -450,6 +450,18 @@ test("GET /cast/stream is the wire: INFO with the nonce, a key frame first, STAT
     assert.equal(end.type === "done" ? end.reason : "", "the bridge was stopped");
     await g.exited;
   });
+});
+
+test("a bridge whose only viewers were browsers still leaves without running exit handlers (DJI's library is loaded)", async () => {
+  const marker = join(TMP, `atexit-${runs}`);
+  await withBridge(async (g) => {
+    const w = await watch(g, "/cast/stream?nonce=7", 7);
+    await w.until("frames", () => w.records().filter((r) => r.type === "frame").length >= 2, 6000);
+    g.proc.kill("SIGTERM");
+    await w.closed;
+    assert.equal((await g.exited)[0], 0, g.log());
+    assert.ok(!existsSync(marker), "exit handlers ran: the bridge left through exit(), not _exit()");
+  }, { env: { TG_TEST_ATEXIT_FILE: marker } });
 });
 
 test("GET /cast/live.h264 is Annex B from an SPS with no record framing", async () => {

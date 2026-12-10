@@ -3,11 +3,17 @@
  * frames into the fan-out the way DJI's callback does, each close joins it. The test sets what the
  * next open does (fails, how big the frames are, whether they flow) and reads how often each source
  * was opened and closed. Needs now_us() and the fan-out's declarations before it. */
+#include <fcntl.h>
 #include <pthread.h>
+#include <stdlib.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+/* the air units' decoded picture (mods/screencast/README.md), not the goggles' screen */
+#define FAKE_DRONE_W 1440u
+#define FAKE_DRONE_H 1080u
 
 static atomic_int g_lv_opens, g_lv_closes, g_drone_opens, g_drone_closes;
 static atomic_int g_fake_open_now;          /* sources open right now (never above 1) */
@@ -29,7 +35,7 @@ static void fake_publish_one(int nv12, unsigned long n) {
     int bytes = atomic_load(&g_fake_frame_bytes);
     cast_frame *f;
     if (nv12) {
-        int w = (int)(TG_SCREEN_W / (unsigned)g_drone_scale & ~1u), h = (int)(TG_SCREEN_H / (unsigned)g_drone_scale & ~1u);
+        int w = (int)(FAKE_DRONE_W / (unsigned)g_drone_scale & ~1u), h = (int)(FAKE_DRONE_H / (unsigned)g_drone_scale & ~1u);
         f = cast_frame_new((size_t)w * h * 3 / 2);
         if (!f) return;
         memset(f->data, (int)n, f->n);
@@ -81,7 +87,15 @@ static void fake_close(void) {
     atomic_fetch_sub(&g_fake_open_now, 1);
 }
 
+/* TG_TEST_ATEXIT_FILE: the process ran its exit handlers after a source was opened, which DJI's library does not survive */
+static void fake_atexit(void) {
+    int fd = open(getenv("TG_TEST_ATEXIT_FILE"), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0) close(fd);
+}
+
 int liveview_open(char *why, size_t n) {
+    static atomic_int registered;
+    if (getenv("TG_TEST_ATEXIT_FILE") && !atomic_exchange(&registered, 1)) atexit(fake_atexit);
     int rc = fake_open(0, why, n);
     if (rc == 0) atomic_fetch_add(&g_lv_opens, 1);
     return rc;

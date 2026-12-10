@@ -298,7 +298,7 @@ int main(int argc, char **argv) {
     char tag[5];
     uint8_t body[64];
     next_record(tag, body, sizeof body);
-    assert(!strcmp(tag, "INFO") && get32(body + 4) == 444 && get32(body + 8) == TG_SCREEN_W / 2 && get32(body + 12) == TG_SCREEN_H / 2);
+    assert(!strcmp(tag, "INFO") && get32(body + 4) == 444 && get32(body + 8) == FAKE_DRONE_W / 2 && get32(body + 12) == FAKE_DRONE_H / 2);
     helo(555, SCREENCAST_PIXFMT_H264, 0, 0);
     why = until_done(555, &frames);
     done(t);
@@ -309,6 +309,14 @@ int main(int argc, char **argv) {
     helo(666, SCREENCAST_PIXFMT_NV12, 0, 0);
     helo(777, SCREENCAST_PIXFMT_NV12, 2, 30);
     why = until_done(777, &frames);
+    done(t);
+    assert(frames >= 3 && !strcmp(why, "the PC quit"));
+
+    /* the same at scale 4, where the drone's picture is not a whole fraction of the screen's width */
+    t = start();
+    helo(668, SCREENCAST_PIXFMT_NV12, 4, 30);
+    helo(778, SCREENCAST_PIXFMT_NV12, 4, 30);
+    why = until_done(778, &frames);
     done(t);
     assert(frames >= 3 && !strcmp(why, "the PC quit"));
 

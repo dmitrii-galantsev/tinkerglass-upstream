@@ -59,6 +59,7 @@ static char g_src_why[200];
 static uint64_t g_linger_until;
 static int g_linger_armed;
 static cast_viewer *g_viewers;
+static atomic_int g_source_tried;
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -191,6 +192,7 @@ static long mem_available_mb(void) {
 }
 
 static int source_open(uint32_t pixfmt, int scale, int fps, char *why, size_t n) {
+    atomic_store(&g_source_tried, 1);
     if (pixfmt == SCREENCAST_PIXFMT_H264) return liveview_open(why, n);
     return drone_open(scale, fps, why, n);
 }
@@ -508,6 +510,10 @@ void cast_info(const cast_viewer *v, int *w, int *h, int *fps) {
     if (h) *h = v->h;
     if (fps) *fps = v->fps;
 }
+
+int cast_scale(const cast_viewer *v) { return v->scale; }
+
+int cast_source_tried(void) { return atomic_load(&g_source_tried); }
 
 const char *cast_why(const cast_viewer *v) { return v->why; }
 

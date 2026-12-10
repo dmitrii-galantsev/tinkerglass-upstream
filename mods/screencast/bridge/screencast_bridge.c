@@ -167,7 +167,10 @@ void vlog(const char *fmt, ...) {
 
 static char g_status[TG_HOME_STATUS_MAX];
 static int g_status_closed;             /* the bridge is leaving: no thread writes the file again */
+static uint64_t g_status_at;            /* when the file was last written */
 static pthread_mutex_t g_status_mu = PTHREAD_MUTEX_INITIALIZER;
+/* I7: viewers come and go at the rate of connections; the main loop's next pass writes what changed since */
+#define STATUS_MIN_US 1000000u
 
 static void status_put(int tone, const char *value, const char *detail, const char *shortv, int viewers, const char *peers) {
     static const char *const tones[] = { "grey", "green", "amber", "red", "blue" };
@@ -180,10 +183,12 @@ static void status_put(int tone, const char *value, const char *detail, const ch
     if (n < 0 || (size_t)n >= sizeof text - (size_t)self) return;
     n += self;
     pthread_mutex_lock(&g_status_mu);
-    if (g_status_closed || !strcmp(text, g_status)) {
+    uint64_t t = now_us();
+    if (g_status_closed || !strcmp(text, g_status) || (g_status_at && t - g_status_at < STATUS_MIN_US)) {
         pthread_mutex_unlock(&g_status_mu);
         return;
     }
+    g_status_at = t;
     if (tg_status_store(tmp_path(TG_HOME_STATUS), text) == 0) memcpy(g_status, text, (size_t)n + 1);
     else vlog("cannot write the status: %s", strerror(errno));
     pthread_mutex_unlock(&g_status_mu);
@@ -416,7 +421,7 @@ static int rx_record(conn_t *c, char tag[4], uint8_t *body, size_t cap, size_t *
 /* 1: this connection is over (its DONE went out here) */
 static int second_hello(conn_t *c, const uint8_t *body) {
     uint32_t pixfmt = get32(body + 8) ? get32(body + 8) : SCREENCAST_PIXFMT_H264, scale = get32(body + 12), fps = get32(body + 16);
-    uint32_t run_scale = c->w ? (uint32_t)(TG_SCREEN_W / c->w) : (uint32_t)(c->pixfmt == SCREENCAST_PIXFMT_NV12 ? 1 : 0);
+    uint32_t run_scale = (uint32_t)cast_scale(c->cv);
     int same = get32(body) == SCREENCAST_VERSION && pixfmt == c->pixfmt &&
                (pixfmt == SCREENCAST_PIXFMT_H264 ? !scale && !fps
                 : (!scale || scale == run_scale) && (!fps || fps == (uint32_t)c->fps));
@@ -675,9 +680,8 @@ static void lock_mode_update(void) {
 static pthread_mutex_t g_ready_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_ready_users;
 static char g_ready[300];
-/* ---- the USB video interface ---------------------------------------------------------------- */
 
-static char g_ready[300];
+/* ---- the USB video interface ---------------------------------------------------------------- */
 
 static pid_t read_pid(const char *path) {
     char b[16] = "";
@@ -928,15 +932,28 @@ static const char *run_dir(void) {
 
 /* `run/screencast/req-<writer>-<pid>-<n>`, one line: usb or net. Read, then renamed away: a writer
  * never sees half a request and a request is taken once. */
+static int ends_with(const char *s, const char *tail) {
+    size_t n = strlen(s), t = strlen(tail);
+    return n >= t && !strcmp(s + n - t, tail);
+}
+
 static void handle_request(const char *name, int *asked_usb, int *asked_net) {
+    /* core.link's write_file writes <name>.part and renames it: taking that file would fail the writer's rename */
+    if (ends_with(name, ".part") || ends_with(name, ".taken")) return;
     char path[400], line[32] = "";
     snprintf(path, sizeof path, "%s/%s", run_dir(), name);
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return;
     struct stat st;
-    ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, line, sizeof line - 1) : -1;
+    int regular = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    ssize_t n = regular ? read(fd, line, sizeof line - 1) : -1;
     close(fd);
-    if (n <= 0) return;   /* the writer has not written it yet: leave it for the next pass */
+    if (n <= 0) {
+        /* not yet written: left for the next pass, unless it is not a request at all or its writer is long gone */
+        if ((!regular || time(NULL) - st.st_mtime > REQ_MAX_AGE_S) && unlink(path) == 0)
+            vlog("removed a request file that %s: %s", regular ? "stayed empty" : "is not a regular file", name);
+        return;
+    }
     line[n] = 0;
     char *nl = strchr(line, '\n');
     if (nl) *nl = 0;
@@ -1356,8 +1373,11 @@ static int launch_failed(const char *fmt, ...) {
 /* The DJI library: leaving without running exit handlers (it keeps binder threads). */
 static int finish(int rc) {
     status_remove();
+    pthread_mutex_lock(&g_log_mu);
     if (g_log) fclose(g_log);
-    if (g_live_used) _exit(rc);
+    g_log = NULL;
+    pthread_mutex_unlock(&g_log_mu);
+    if (g_live_used || cast_source_tried()) _exit(rc);
     return rc;
 }
 

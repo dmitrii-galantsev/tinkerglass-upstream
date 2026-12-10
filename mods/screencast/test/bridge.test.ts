@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { copyFileSync, existsSync, openSync, readdirSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, openSync, readdirSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -417,7 +417,7 @@ test("the drone source has one shape and one source runs at a time, over TCP", {
     socks.push(nv.sock);
     await nv.until(() => nv.frames > 0, `NV12 frames: ${g.logText()}`);
     const info = nv.msgs.find((m) => m.type === "info");
-    assert.ok(info && info.type === "info" && info.info.pixfmt === 2 && info.info.w === 480 && info.info.h === 270, JSON.stringify(info));
+    assert.ok(info && info.type === "info" && info.info.pixfmt === 2 && info.info.w === 360 && info.info.h === 270, JSON.stringify(info));
     const refused = async (nonce: number, want: Parameters<typeof hello>[1]) => {
       const v = await viewer(port, nonce, want);
       socks.push(v.sock);
@@ -426,7 +426,7 @@ test("the drone source has one shape and one source runs at a time, over TCP", {
       return v.done!;
     };
     assert.match(await refused(2, { format: "h264" }), /the cast runs the drone source for 1 viewers: ask for that, or stop them/);
-    assert.match(await refused(3, { format: "nv12", scale: 2 }), /the drone source runs at 480x270, 30 fps for another viewer: ask for that/);
+    assert.match(await refused(3, { format: "nv12", scale: 2 }), /the drone source runs at 360x270, 30 fps for another viewer: ask for that/);
     const same = await viewer(port, 4, { format: "nv12" });
     socks.push(same.sock);
     await same.until(() => same.frames > 0, "the default shape joins the running one");
@@ -744,9 +744,10 @@ test("every transport's connections draw on the same client_slots", { timeout: 4
     await last.until(() => last.frames > 0, "the last slot serves a viewer");
     const over = connect(port, loop);
     socks.push(over);
+    const overClosed = once(over, "close");
     await once(over, "connect");
     await g.until("a connection over the pool is dropped", () => g.logText().includes("too many connections: dropped one"));
-    await once(over, "close");
+    await overClosed;
   } finally {
     for (const c of socks) c.destroy();
     bridge.kill();
@@ -819,6 +820,62 @@ test("connections at any rate write at most the per-minute quota of log lines (I
     await pause(500);
     // each connection makes two or three lines: the quota, not the connections, sets how many reach the file
     assert.equal(lines(), device.screencast_net.log_lines_per_min, g.logText());
+  } finally {
+    bridge.kill();
+    await exited;
+  }
+});
+
+test("a request file still being written (core.link's .part) is left to its writer; a FIFO or a stale empty file does not stop the loop", { timeout: 20000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const bridge = g.tap();
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    const part = join(g.dir, "req-web-1-1.part");
+    writeFileSync(part, "usb\n");
+    execFileSync("mkfifo", [join(g.dir, "req-fifo-1-1")]);
+    writeFileSync(join(g.dir, "req-test-1-2"), "bogus\n");
+    await g.until("the next request read", () => g.logText().includes("ignored a request file: bogus"));
+    assert.ok(existsSync(part), `the writer's file is still there to rename: ${g.logText()}`);
+    assert.ok(!g.logText().includes("USB video interface"), g.logText());
+    assert.ok(!existsSync(join(g.dir, "req-fifo-1-1")), g.logText());
+    renameSync(part, join(g.dir, "req-web-1-1"));
+    await g.until("the renamed request taken", () => !existsSync(join(g.dir, "req-web-1-1")) && g.logText().includes("USB video interface"));
+  } finally {
+    bridge.kill();
+    await exited;
+  }
+});
+
+test("viewers that come and go at the rate of connections write Home's status at most once a second (I7)", { timeout: 30000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const bridge = g.tap();
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    const warm = await viewer(port, 99);
+    await warm.until(() => warm.frames > 0, "frames");
+    warm.sock.destroy();
+    let writes = 0;
+    const watcherOfDir = watch(g.dir, (_e, name) => { if (name === "status") writes++; });
+    const t0 = Date.now();
+    try {
+      for (let n = 1; n <= 20; n++) {
+        const v = await viewer(port, n);
+        await v.until(() => v.frames > 0, "frames");
+        v.sock.destroy();
+        await once(v.sock, "close");
+      }
+      await pause(1500);
+    } finally { watcherOfDir.close(); }
+    const seconds = (Date.now() - t0) / 1000;
+    assert.ok(writes <= Math.ceil(seconds) + 2, `${writes} status writes in ${seconds.toFixed(1)} s for 20 viewers`);
+    await g.until("the status settles on no viewer", () => g.status().includes("pill=cast blue -"));
   } finally {
     bridge.kill();
     await exited;
