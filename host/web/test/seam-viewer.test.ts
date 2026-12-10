@@ -96,3 +96,13 @@ test("the ping and state calls carry no header of their own (no preflight from a
     assert.ok(seen.every((i) => !i?.headers), "no headers on the requests");
   } finally { await server.close(); }
 });
+
+test("the viewer test server closes while a stream is still open", async () => {
+  const server = await startViewerServer();
+  const abort = new AbortController();
+  const cast = await openHttpCast({ base: server.url, signal: abort.signal });
+  try {
+    const closed = await Promise.race([server.close().then(() => "closed"), sleep(3000).then(() => "hung")]);
+    assert.equal(closed, "closed");
+  } finally { abort.abort(); void cast.ended; }
+});
