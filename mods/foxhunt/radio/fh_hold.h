@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* A thin client of Analog FPV's radio lease (mods/analog/README.md, "The radio for another mod"). hold.lock is the
+ * lease: taken before the first line, touched by fh_hold_renew, closed by fh_hold_release or by the kernel when this
+ * process dies; the service then puts back what was before. Writes in the analog dir only the lock files and one
+ * whole line appended to analog.cmd; never analog.conf. Not thread-safe. */
+#ifndef FH_HOLD_H
+#define FH_HOLD_H
+#include <stdint.h>
+
+enum { FH_HOLD_OK = 0, FH_HOLD_ARMED = -1, FH_HOLD_BAD = -2, FH_HOLD_BUSY = -3, FH_HOLD_IO = -4 };
+
+typedef enum {
+    FH_RADIO_NONE,          /* no status: Analog FPV never ran, or is not installed */
+    FH_RADIO_DIGITAL,       /* O4's, or on its way back */
+    FH_RADIO_STARTING,      /* the service loads the radio */
+    FH_RADIO_HOLDING,
+    FH_RADIO_FAILED,        /* the service gave up: the radio is O4's again */
+    FH_RADIO_OTHER          /* Analog FPV's own picture or search: the lease ended */
+} fh_radio_state;
+
+/* ours: state=holding with our holder id */
+typedef struct { fh_radio_state state; int ours, freq_mhz, bw_mhz, gain, signal_db, ant; } fh_radio;
+
+typedef struct { char dir[200], holder[32]; int fd; uint64_t touched_ms; } fh_hold;
+
+/* dir NULL: the contract's analog_dir. holder: the mod's id, [a-z0-9._-], shown on Home while it holds the radio */
+void fh_hold_init(fh_hold *h, const char *dir, const char *holder);
+/* The lease if not held yet, then `hold freq <mhz> bw <bw> holder <id>`; again for another channel or width. BUSY:
+ * another process holds the lease; IO: nothing was sent (the lease is let go when this call took it). */
+int  fh_hold_take(fh_hold *h, int mhz, int bw);
+int  fh_hold_renew(fh_hold *h);                         /* call at least once a second; touches when due */
+int  fh_hold_held(const fh_hold *h);
+int  fh_hold_armed(const fh_hold *h);                   /* an O4 aircraft is armed: the service refuses */
+int  fh_hold_status(const fh_hold *h, fh_radio *r);     /* 0, or -1 without a status file (r->state FH_RADIO_NONE) */
+void fh_hold_release(fh_hold *h);
+#endif

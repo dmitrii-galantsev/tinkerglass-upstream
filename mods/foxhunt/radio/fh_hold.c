@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+#include "fh_hold.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "tg_contract.h"
+
+#ifndef FH_HOLD_TOUCH_MS
+#define FH_HOLD_TOUCH_MS (TG_LIMIT_ANALOG_HOLD_TOUCH_S * 1000)
+#endif
+
+static uint64_t mono_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
+}
+
+static void path(const fh_hold *h, const char *name, char *out, size_t n) { snprintf(out, n, "%s/%s", h->dir, name); }
+
+/* The service and Analog FPV's own writers only look for a moment. 0, FH_HOLD_BUSY or FH_HOLD_IO */
+static int lock_nb(int fd) {
+    for (int i = 0; i < 50; i++) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return 0;
+        if (errno != EWOULDBLOCK && errno != EINTR) return FH_HOLD_IO;
+        usleep(10000);
+    }
+    return FH_HOLD_BUSY;
+}
+
+/* As Analog FPV's cmd_append (files_lock.h): one whole line under files.lock, or the file as it was */
+static int append(const fh_hold *h, const char *line) {
+    char p[300], b[96];
+    const int n = snprintf(b, sizeof b, "%s\n", line);
+    if (n <= 0 || n >= (int)sizeof b) return -1;
+    path(h, TG_FILE_ANALOG_FILES_LOCK, p, sizeof p);
+    const int lock = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lock < 0) return -1;
+    if (lock_nb(lock) < 0) { close(lock); return -1; }
+    path(h, TG_FILE_ANALOG_CMD, p, sizeof p);
+    const int fd = open(p, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    struct stat st;
+    int ok = fd >= 0 && fstat(fd, &st) == 0;
+    if (ok && write(fd, b, (size_t)n) != n) {
+        ok = 0;
+        if (ftruncate(fd, st.st_size) != 0) unlink(p);
+    }
+    if (fd >= 0) close(fd);
+    close(lock);
+    return ok ? 0 : -1;
+}
+
+void fh_hold_init(fh_hold *h, const char *dir, const char *holder) {
+    snprintf(h->dir, sizeof h->dir, "%s", dir ? dir : TG_PATH_ANALOG_DIR);
+    snprintf(h->holder, sizeof h->holder, "%s", holder);
+    h->fd = -1;
+    h->touched_ms = 0;
+}
+
+int fh_hold_held(const fh_hold *h) { return h->fd >= 0; }
+
+int fh_hold_armed(const fh_hold *h) {
+    char p[300];
+    path(h, TG_FILE_ANALOG_FLYING, p, sizeof p);
+    return access(p, F_OK) == 0;
+}
+
+static int lease(fh_hold *h, int *taken) {
+    char p[300];
+    *taken = 0;
+    if (h->fd >= 0) return FH_HOLD_OK;
+    if (fh_hold_armed(h)) return FH_HOLD_ARMED;
+    path(h, TG_FILE_ANALOG_HOLD_LOCK, p, sizeof p);
+    const int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return FH_HOLD_IO;
+    const int rc = lock_nb(fd);
+    if (rc != 0) { close(fd); return rc; }
+    h->fd = fd;
+    futimens(fd, NULL);
+    h->touched_ms = mono_ms();
+    *taken = 1;
+    return FH_HOLD_OK;
+}
+
+int fh_hold_take(fh_hold *h, int mhz, int bw) {
+    char line[96];
+    if (mhz < 5470 || mhz > 5969 || (bw != 10 && bw != 20) || !h->holder[0] || h->holder[strspn(h->holder, "abcdefghijklmnopqrstuvwxyz0123456789._-")])
+        return FH_HOLD_BAD;
+    snprintf(line, sizeof line, "hold freq %d bw %d holder %s", mhz, bw, h->holder);
+    int taken;
+    const int rc = lease(h, &taken);
+    if (rc != FH_HOLD_OK) return rc;
+    if (append(h, line) == 0) return FH_HOLD_OK;
+    if (taken) fh_hold_release(h);
+    return FH_HOLD_IO;
+}
+
+int fh_hold_renew(fh_hold *h) {
+    if (h->fd < 0) return -1;
+    const uint64_t now = mono_ms();
+    if (now - h->touched_ms < FH_HOLD_TOUCH_MS) return 0;
+    if (futimens(h->fd, NULL) != 0) return -1;
+    h->touched_ms = now;
+    return 0;
+}
+
+void fh_hold_release(fh_hold *h) {
+    if (h->fd >= 0) close(h->fd);
+    h->fd = -1;
+}
+
+static int kv(const char *text, const char *key, int dflt) {
+    const size_t n = strlen(key);
+    for (const char *p = text; *p;) {
+        if (!strncmp(p, key, n) && p[n] == '=') return atoi(p + n + 1);
+        const char *nl = strchr(p, '\n');
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return dflt;
+}
+
+int fh_hold_status(const fh_hold *h, fh_radio *r) {
+    static const struct { const char *name; fh_radio_state state; } states[] = {
+        { "digital", FH_RADIO_DIGITAL }, { "starting", FH_RADIO_STARTING }, { "holding", FH_RADIO_HOLDING },
+        { "failed", FH_RADIO_FAILED },
+    };
+    char p[300], b[512];
+    memset(r, 0, sizeof *r);
+    path(h, TG_FILE_ANALOG_STATUS, p, sizeof p);
+    const int fd = open(p, O_RDONLY | O_CLOEXEC);
+    const ssize_t k = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+    if (fd >= 0) close(fd);
+    if (k <= 0) return -1;
+    b[k] = 0;
+    r->state = FH_RADIO_OTHER;
+    if (!strncmp(b, "state=", 6)) {
+        const size_t len = strcspn(b + 6, "\n");
+        for (unsigned i = 0; i < sizeof states / sizeof *states; i++)
+            if (strlen(states[i].name) == len && !strncmp(b + 6, states[i].name, len)) r->state = states[i].state;
+    }
+    const char *by = strstr(b, "\nholder=");
+    const size_t n = strlen(h->holder);
+    r->ours = r->state == FH_RADIO_HOLDING && by && n && !strncmp(by + 8, h->holder, n) && (by[8 + n] == '\n' || !by[8 + n]);
+    r->freq_mhz = kv(b, "freq_mhz", 0);
+    r->bw_mhz = kv(b, "bw_mhz", 0);
+    r->gain = kv(b, "gain", 0);
+    r->signal_db = kv(b, "signal_db", 0);
+    r->ant = kv(b, "ant", -1);
+    return 0;
+}

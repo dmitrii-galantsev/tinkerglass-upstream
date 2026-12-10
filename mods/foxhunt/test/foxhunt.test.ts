@@ -153,3 +153,10 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.equal(spawnSync(bin("fhlog"), ["check", live[0]], { encoding: "utf8" }).status, 0);
   assert.ok(!existsSync(join(root, "data/tinkerglass/run/foxhunt/status")), "the status file is removed on exit");
 });
+
+test("fh_hold against Analog FPV's radio service", () => {
+  execFileSync("cc", [...CC, "-D_GNU_SOURCE", "-DFH_HOLD_TOUCH_MS=20", "-I", join(REPO, "device/sdk"), "-I", join(MOD, "radio"),
+    "-o", bin("fh_hold_test"), join(DIR, "fh_hold_test.c"), join(MOD, "radio/fh_hold.c"), "-lpthread"]);
+  const r = spawnSync(bin("fh_hold_test"), { env: { ...process.env, TMPDIR: BIN }, encoding: "utf8", timeout: 60_000 });
+  assert.equal(r.status, 0, `fh_hold_test failed:\n${r.stdout}${r.stderr}`);
+});

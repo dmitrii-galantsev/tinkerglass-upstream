@@ -35,6 +35,15 @@ thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; th
 stops the threads, closes the session (final `meta.txt`), gives the screen back and removes the status file. Without a
 radio log, a channel or the head tracker it keeps running and says which is missing.
 
+## Holding the radio
+
+`radio/fh_hold.c` is a thin client of Analog FPV's radio lease ([mods/analog/README.md](../analog/README.md), "The radio
+lease"): `fh_hold_take` refuses while an O4 aircraft is armed, takes `hold.lock` and appends `hold freq <MHz> bw <10|20>
+holder foxhunt`; `fh_hold_renew` touches the lock once a second; `fh_hold_status` reads `analog.status` (`ours` while it
+says `holding` for Fox Hunt); `fh_hold_release` closes the lock, and the radio goes back to O4 or to the analog picture
+it replaced. Dying gives it back too: the kernel drops the lock. Not wired into the app yet; tested against analog's
+real service on the host (`test/fh_hold_test.c`).
+
 ## Sessions
 
 Every run records to `<SD card>/tinkerglass/foxhunt/<YYYYMMDD-HHMMSS-xxxx>/` (without a card:
