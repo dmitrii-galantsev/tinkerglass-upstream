@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:f
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../host/leftovers.ts";
-import { linuxC } from "../../../host/testing.ts";
+import { arm64C, arm64Cmd, ccArm64, linuxC } from "../../../host/testing.ts";
 
 const { after, before, test } = linuxC;
 
@@ -59,6 +59,7 @@ before(() => {
   C("fh_replay_test", ["-lm"], ...m("test/fh_replay_test.c", "engine/fh_front.c", "engine/fh_engine.c", "engine/fh_calfile.c", "engine/fh_cfg.c"));
   C("fh_hud_test", [...UI_FLAGS, "-pthread", "-lm"],
     ...m("test/fh_hud_test.c", "hud/fh_hud.c", "hud/fh_raster.c", "hud/fh_dirty.c", "hud/fh_panel.c"), ...UI_SRC);
+  C("fh_blend_test", [...UI_FLAGS, "-lm"], ...m("test/fh_blend_test.c", "hud/fh_raster.c", "hud/fh_dirty.c"));
   C("fh_arrow_test", [...UI_FLAGS, "-DFH_TEST_REAL_RASTER", "-pthread", "-lm"],
     ...m("test/fh_arrow_test.c", "hud/fh_arrow.c", "hud/fh_map.c", "hud/fh_screens.c", "hud/fh_raster.c", "hud/fh_dirty.c"), ...UI_SRC);
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
@@ -76,6 +77,7 @@ before(() => {
   start("fh_replay_test", ["1", "20"], { TMPDIR: BIN });
   start("fh_hud_test", [], { TG_UI_FONTS: FONTS });
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
+  start("fh_blend_test", []);
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
@@ -89,6 +91,14 @@ test("calibration file and settings text", () => passes("fh_calfile_test"));
 test("engine replay reproduces BLK and EST and finds the transmitter", () => passes("fh_replay_test"));
 test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
+test("HUD: row blends equal fh_blend_px", () => passes("fh_blend_test"));
+arm64C.test("HUD: the NEON row blends equal fh_blend_px (goggles' CPU under qemu)", () => {
+  const out = join(BIN, "fh_blend_test-arm64");
+  ccArm64(out, m("test/fh_blend_test.c", "hud/fh_raster.c", "hud/fh_dirty.c"), [...CC, ...UI_FLAGS, "-lm"]);
+  const r = spawnSync(arm64Cmd, [out], { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^PASS/m);
+});
 
 function ppm(path: string): { w: number; h: number; px: Buffer } {
   const b = readFileSync(path);

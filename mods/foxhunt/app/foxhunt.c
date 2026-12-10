@@ -643,6 +643,97 @@ static void cal_path_of(char *out, size_t n, const char *data_dir, int profile) 
 
 static int g_overlay;
 
+/* FH_PROF=1: every 2 s, the frame times (draw plus present: p50, p95, max), the interval between frames, the draw time
+ * per element and where the present's time went, as TXT records and lines in foxhunt.log. */
+#define PROF_MAX 256
+typedef struct {
+    int on, n;
+    uint32_t frame_us[PROF_MAX], gap_us[PROF_MAX];
+    uint64_t last_us;
+    tg_ui_present_stat sum, max;
+    uint32_t presents;
+} prof_t;
+
+static int cmp_u32(const void *a, const void *b) {
+    const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void prof_frame(prof_t *p, uint32_t frame_us, uint64_t now, const tg_ui_present_stat *ps) {
+    if (!p->on) return;
+    if (p->n < PROF_MAX) {
+        p->frame_us[p->n] = frame_us;
+        p->gap_us[p->n] = p->last_us ? (uint32_t)(now - p->last_us) : 0;
+        p->n++;
+    }
+    p->last_us = now;
+    if (!ps->px) return;
+    p->presents++;
+#define S(f) p->sum.f += ps->f; if (ps->f > p->max.f) p->max.f = ps->f
+    S(conv_us); S(wait_us); S(copy_us); S(push_us); S(px);
+#undef S
+}
+
+/* FH_PROF=2: a hunt with a fix that moves, for measuring the arrow and the minimap without a transmitter */
+static void prof_demo(fh_hud_in *in, const float q[4], double t) {
+    const double yaw = atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
+    const double az = yaw + 50 * M_PI / 180 * sin(0.4 * t), el = 10 * M_PI / 180 * sin(0.23 * t), alt = az + 2.6;
+    in->state = FH_ST_FIX; in->has_cal = 1; in->src_state = FH_SRC_ST_OK; in->ambiguous = 1;
+    in->fix_u[0] = (float)(cos(el) * cos(az)); in->fix_u[1] = (float)(cos(el) * sin(az)); in->fix_u[2] = (float)-sin(el);
+    in->alt_u[0] = (float)cos(alt); in->alt_u[1] = (float)sin(alt); in->alt_u[2] = 0;
+    in->sigma_deg = 12; in->conf = (float)(65 + 20 * sin(0.3 * t));
+    for (int i = 0; i < 4; i++) in->ant_db[i] = (float)(-60 + 8 * sin(0.7 * t + i));
+    in->level_db = (float)(-55 + 6 * sin(0.5 * t)); in->peak_db = -50;
+    const double azd = fmod(az * 180 / M_PI + 720, 360);
+    for (int b = 0; b < 72; b++) {
+        double d = fabs(b * 5 - azd);
+        if (d > 180) d = 360 - d;
+        in->heat_az[b] = (float)exp(-d * d / 800);
+        in->ring_db[b] = (float)(-70 + 14 * exp(-d * d / 1800));
+        in->ring_seen[b] = 1;
+    }
+    in->ring_az_deg = (float)azd; in->ring_quality = 0.5f;
+    in->dist_m = 120; in->dist_f = 2; in->trend = -1; in->mhz = 5695;
+}
+
+static void prof_flush(prof_t *p, fh_hud *hud, fh_log *log) {
+    static const char *const EL[FH_PROF_N] = { "chan", "state", "notes", "stage", "msg", "dist", "level", "map", "bars",
+                                               "lvltxt", "ladder", "expert", "panel", "cal", "text", "arrow", "mapdraw", "diff" };
+    if (!p->on || !p->n) return;
+    uint32_t f[PROF_MAX], g[PROF_MAX];
+    memcpy(f, p->frame_us, sizeof f[0] * p->n);
+    memcpy(g, p->gap_us, sizeof g[0] * p->n);
+    qsort(f, (size_t)p->n, sizeof f[0], cmp_u32);
+    qsort(g, (size_t)p->n, sizeof g[0], cmp_u32);
+    const int n = p->n, d = p->presents ? (int)p->presents : 1;
+    char line[256];
+    snprintf(line, sizeof line, "prof frames %d frame_us p50 %u p95 %u max %u gap_us p50 %u p95 %u max %u", n, f[n / 2],
+             f[n * 95 / 100], f[n - 1], g[n / 2], g[n * 95 / 100], g[n - 1]);
+    put_txt(log, "%s", line);
+    say('I', "%s", line);
+    snprintf(line, sizeof line, "prof present %u conv %u/%u wait %u/%u copy %u/%u push %u/%u px %u/%u (mean/max)", p->presents,
+             p->sum.conv_us / d, p->max.conv_us, p->sum.wait_us / d, p->max.wait_us, p->sum.copy_us / d, p->max.copy_us,
+             p->sum.push_us / d, p->max.push_us, p->sum.px / d, p->max.px);
+    put_txt(log, "%s", line);
+    say('I', "%s", line);
+    int k = 0;
+    for (int i = 0; i <= FH_PROF_N; i++) {
+        if (k > 180 || (i == FH_PROF_N && k)) {
+            put_txt(log, "%s", line);
+            say('I', "%s (count/mean/max us)", line);
+            k = 0;
+        }
+        if (i == FH_PROF_N || !hud->prof.n[i]) continue;
+        if (!k) k = snprintf(line, sizeof line, "prof draw");
+        k += snprintf(line + k, sizeof line - (size_t)k, " %s %u/%u/%u", EL[i], hud->prof.n[i],
+                      hud->prof.sum_us[i] / hud->prof.n[i], hud->prof.max_us[i]);
+    }
+    memset(&hud->prof, 0, sizeof hud->prof);
+    p->n = 0;
+    p->presents = 0;
+    p->sum = p->max = (tg_ui_present_stat){ 0 };
+}
+
 static int run_live(void) {
     static app_t a;
     static cfg_watch cw;
@@ -678,6 +769,7 @@ static int run_live(void) {
     fh_cfg hcfg = a.cfg;
     int expert = a.cfg.expert;
     fh_hud_init(&hud, ui, &hcfg);
+    fh_hud_async(&hud, 1);
 
     pthread_t th[3];
     int started[3] = { 0 };
@@ -693,6 +785,8 @@ static int run_live(void) {
     uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0;
     char last_status[640] = "";
     static fh_hud_in in;
+    static prof_t prof;
+    prof.on = getenv("FH_PROF") ? atoi(getenv("FH_PROF")) : 0;
     while (!quit && started[2]) {
         uint64_t now = mono_us();
         float q[4];
@@ -700,6 +794,7 @@ static int run_live(void) {
         in = a.in;
         memcpy(q, a.q_now, sizeof q);
         pthread_mutex_unlock(&a.mu);
+        if (prof.on == 2 && !in.cal.active) prof_demo(&in, q, (now - t0) / 1e6);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
         if (!in.cal.active && !cal_pending) aimed = 0;
         mode = mode_of(&hud, &in, cal_pending);
@@ -710,7 +805,11 @@ static int run_live(void) {
             int r = 0;
             if (out.nboxes < 0) r = tg_ui_present_rects(ui, NULL, 0);
             else if (out.nboxes > 0) r = tg_ui_present_rects(ui, out.boxes, out.nboxes);
-            const uint32_t conv = (uint32_t)(mono_us() - tp);
+            const uint64_t te = mono_us();
+            const uint32_t conv = (uint32_t)(te - tp);
+            tg_ui_present_stat ps = { 0 };
+            if (out.nboxes) tg_ui_present_stats(ui, &ps);
+            prof_frame(&prof, out.draw_us + conv, te, &ps);
             if (r < 0) {
                 fh_hud_invalidate(&hud);
                 if (++present_fail >= 3) { say('E', "the screen is gone (present failed three times)"); rc = 1; break; }
@@ -726,6 +825,7 @@ static int run_live(void) {
                                        (uint8_t)boxes_max, (uint8_t)(dropped > 255 ? 255 : dropped) };
                 fh_log_put(a.log, FH_REC_HUD, &h, sizeof h);
                 hud_frames = draw_sum = conv_sum = px_sum = boxes_max = dropped = 0;
+                prof_flush(&prof, &hud, a.log);
                 t_hud = now + 2000000;
             }
         }
@@ -794,6 +894,7 @@ static int run_live(void) {
     }
 
     atomic_store(&a.stop, 1);
+    fh_hud_async(&hud, 0);
     for (int i = 0; i < 3; i++) if (started[i]) pthread_join(th[i], NULL);
     put_txt(a.log, "leaving");
     fh_log_close(a.log);

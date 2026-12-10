@@ -3,7 +3,6 @@
 #include <math.h>
 #include <string.h>
 
-#define DIV255(x) ((((x) + 128) * 257) >> 16)
 
 static inline int imin(int a, int b) { return a < b ? a : b; }
 static inline int imax(int a, int b) { return a > b ? a : b; }
@@ -95,28 +94,8 @@ void fh_cv_mark(fh_canvas *c, int x, int y, int w, int h) {
     if (x0 < x1 && y0 < y1) fh_dirty_add(c->dirty, x0, y0, x1 - x0, y1 - y0);
 }
 
-static inline size_t at(const fh_canvas *c, int x, int y) { return (size_t)(y - c->oy) * c->stride + (size_t)(x - c->ox); }
-
-/* the destination is opaque; an A8 destination takes the source alpha as coverage, over what is there */
-static inline void put(fh_canvas *c, int x, int y, uint32_t argb, unsigned cov) {
-    unsigned a = argb >> 24;
-    if (cov != 255) a = (unsigned)DIV255(a * cov);
-    if (!a) return;
-    const size_t i = at(c, x, y);
-    if (c->a8) {
-        const unsigned d = c->a8[i];
-        c->a8[i] = (uint8_t)(a == 255 ? 255 : d + DIV255(a * (255 - d)));
-        return;
-    }
-    if (a == 255) { c->px[i] = argb | 0xff000000u; return; }
-    const uint32_t s = c->px[i];
-    const unsigned ia = 255 - a;
-    const unsigned r = (unsigned)DIV255(((argb >> 16) & 255) * a + ((s >> 16) & 255) * ia);
-    const unsigned g = (unsigned)DIV255(((argb >> 8) & 255) * a + ((s >> 8) & 255) * ia);
-    const unsigned b = (unsigned)DIV255((argb & 255) * a + (s & 255) * ia);
-    c->px[i] = 0xff000000u | r << 16 | g << 8 | b;
-}
-
+#define at fh_cv_at
+#define put fh_cv_put
 static inline int inside(const fh_canvas *c, int x, int y) { return x >= c->cx0 && x < c->cx1 && y >= c->cy0 && y < c->cy1; }
 
 void fh_blend_px(fh_canvas *c, int x, int y, uint32_t argb) {
@@ -423,6 +402,76 @@ void fh_arc(fh_canvas *c, int cx, int cy, int r0, int r1, int a0, int a1, uint32
     ring_core(c, cx, cy, r0, r1, argb, a0, a1, 1);
 }
 
+static inline void blend_run(uint32_t *px, const uint8_t *cov, int n, unsigned cr, unsigned cg, unsigned cb, unsigned alpha) {
+    for (int i = 0; i < n; i++) {
+        const unsigned a = (unsigned)DIV255(cov[i] * alpha), ia = 255 - a;
+        const uint32_t p = px[i];
+        px[i] = (a ? 0xff000000u : p & 0xff000000u) | (uint32_t)DIV255(cr * a + ((p >> 16) & 255) * ia) << 16 |
+                (uint32_t)DIV255(cg * a + ((p >> 8) & 255) * ia) << 8 | (uint32_t)DIV255(cb * a + (p & 255) * ia);
+    }
+}
+
+#ifdef __aarch64__
+#include <arm_neon.h>
+
+/* DIV255 of eight 16 bit values, exactly: (x + 128 + ((x + 128) >> 8)) >> 8 */
+static inline uint8x8_t div255_8(uint16x8_t x) { return vrshrn_n_u16(vrsraq_n_u16(x, x, 8), 8); }
+
+/* eight pixels at alpha a, colour (r, g, b) per pixel: fh_cv_put's arithmetic */
+static inline void blend8(uint32_t *px, uint8x8_t a, uint8x8_t r, uint8x8_t g, uint8x8_t b) {
+    uint8x8x4_t d = vld4_u8((const uint8_t *)px);          /* b, g, r, a */
+    const uint8x8_t ia = vmvn_u8(a);
+    d.val[0] = div255_8(vmlal_u8(vmull_u8(b, a), d.val[0], ia));
+    d.val[1] = div255_8(vmlal_u8(vmull_u8(g, a), d.val[1], ia));
+    d.val[2] = div255_8(vmlal_u8(vmull_u8(r, a), d.val[2], ia));
+    d.val[3] = vorr_u8(d.val[3], vtst_u8(a, a));
+    vst4_u8((uint8_t *)px, d);
+}
+#endif
+
+/* runs of 8 empty coverage bytes are skipped */
+void fh_blend_row_a8(uint32_t *px, const uint8_t *cov, int n, uint32_t rgb, int alpha) {
+    const unsigned cr = (rgb >> 16) & 255, cg = (rgb >> 8) & 255, cb = rgb & 255;
+    int i = 0;
+#ifdef __aarch64__
+    const uint8x8_t vr = vdup_n_u8((uint8_t)cr), vg = vdup_n_u8((uint8_t)cg), vb = vdup_n_u8((uint8_t)cb),
+                    va = vdup_n_u8((uint8_t)alpha);
+    for (; i + 8 <= n; i += 8) {
+        const uint8x8_t c = vld1_u8(cov + i);
+        if (!vget_lane_u64(vreinterpret_u64_u8(c), 0)) continue;
+        blend8(px + i, div255_8(vmull_u8(c, va)), vr, vg, vb);
+    }
+#else
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, cov + i, 8);
+        if (w) blend_run(px + i, cov + i, 8, cr, cg, cb, (unsigned)alpha);
+    }
+#endif
+    blend_run(px + i, cov + i, n - i, cr, cg, cb, (unsigned)alpha);
+}
+
+void fh_blend_row_ids(uint32_t *px, const uint8_t *ids, int n, const uint32_t pal[16]) {
+    int i = 0;
+#ifdef __aarch64__
+    uint8_t t[4][16];
+    for (int k = 0; k < 16; k++)
+        for (int c = 0; c < 4; c++) t[c][k] = (uint8_t)(pal[k] >> (8 * c));
+    const uint8x16_t tb = vld1q_u8(t[0]), tg = vld1q_u8(t[1]), tr = vld1q_u8(t[2]), ta = vld1q_u8(t[3]);
+    for (; i + 8 <= n; i += 8) {
+        const uint8x8_t id = vld1_u8(ids + i);
+        if (!vget_lane_u64(vreinterpret_u64_u8(id), 0)) continue;
+        blend8(px + i, vqtbl1_u8(ta, id), vqtbl1_u8(tr, id), vqtbl1_u8(tg, id), vqtbl1_u8(tb, id));
+    }
+#endif
+    for (; i < n; i++) {
+        if (!ids[i]) continue;
+        const uint32_t c = pal[ids[i] & 15];
+        const uint8_t a = (uint8_t)(c >> 24);
+        blend_run(px + i, &a, 1, (c >> 16) & 255, (c >> 8) & 255, c & 255, 255);
+    }
+}
+
 void fh_blit_a8(fh_canvas *c, const fh_canvas *layer, uint32_t rgb, int alpha) {
     const int x0 = imax(c->cx0, layer->cx0), y0 = imax(c->cy0, layer->cy0);
     const int x1 = imin(c->cx1, layer->cx1), y1 = imin(c->cy1, layer->cy1);
@@ -431,6 +480,7 @@ void fh_blit_a8(fh_canvas *c, const fh_canvas *layer, uint32_t rgb, int alpha) {
     const uint32_t col = rgb & 0x00ffffffu;
     for (int y = y0; y < y1; y++) {
         const uint8_t *src = layer->a8 + at(layer, x0, y);
+        if (c->px) { fh_blend_row_a8(c->px + at(c, x0, y), src, x1 - x0, col, alpha); continue; }
         for (int x = x0; x < x1; x++, src++) {
             if (!*src) continue;
             const unsigned a = (unsigned)DIV255(*src * alpha);

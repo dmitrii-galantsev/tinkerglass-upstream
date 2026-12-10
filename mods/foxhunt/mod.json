@@ -18,7 +18,7 @@
   ],
   "build": {
     "bins": {
-      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2"] }
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-mcpu=cortex-a55"] }
     }
   },
   "config": {
