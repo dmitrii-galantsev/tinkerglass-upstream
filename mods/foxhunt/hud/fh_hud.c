@@ -19,7 +19,7 @@
 #define ARROW_SIZE 1.3f
 #define SWAY_MIN_HZ 25
 #define AMBIG_FADE 0.55f
-#define MAP_MIN_S 0.1
+#define MAP_MIN_S 0.2
 #define BARS_MIN_S 0.1
 #define CAL_MIN_S (1.0 / 15)
 #define MARK_FLASH_S 1.0
@@ -924,7 +924,7 @@ static void map_show(fh_hud *h, uint32_t key, double t) {
 static void el_map(fh_hud *h, const fh_hud_in *in, double t) {
     const int off = h->cfg.minimap == FH_MAP_OFF;
     uint32_t k = hk(hk(hk(2166136261u, (uint32_t)h->state), (uint32_t)h->cfg.minimap), (uint32_t)(int)floor(t / MAP_MIN_S));
-    k = hk(hk(k, (uint32_t)(int)floorf(h->yaw_deg)), (uint32_t)h->cfg.peak_hold_s);
+    k = hk(hk(k, (uint32_t)(int)floorf(h->yaw_deg / 2)), (uint32_t)h->cfg.peak_hold_s);
     if (off) k = hk(2166136261u, 99);
     fh_hud_mapw *w = &h->mapw;
     if (w->on && !off) {
@@ -940,7 +940,7 @@ static void el_map(fh_hud *h, const fh_hud_in *in, double t) {
         pthread_mutex_unlock(&w->mu);
         if (st == FH_MAPW_DONE) map_show(h, w->key, w->t);
         else if (!h->el[FH_EL_MAP].valid && w->have) map_show(h, h->el[FH_EL_MAP].key, t);
-        if (st != FH_MAPW_BUSY && k != w->key && due(h, FH_EL_MAP, k, t, MAP_MIN_S * 0.5)) {
+        if (st != FH_MAPW_BUSY && k != w->key && due(h, FH_EL_MAP, k, t, MAP_MIN_S)) {
             pthread_mutex_lock(&w->mu);
             w->in = *in;
             w->yaw = h->yaw_deg; w->zero = h->zero_yaw_deg;
@@ -952,7 +952,7 @@ static void el_map(fh_hud *h, const fh_hud_in *in, double t) {
         }
         return;
     }
-    if (!due(h, FH_EL_MAP, k, t, off ? 0 : MAP_MIN_S * 0.5)) return;
+    if (!due(h, FH_EL_MAP, k, t, off ? 0 : MAP_MIN_S)) return;
     begin(h, FH_EL_MAP);
     if (!off) {
         reg(h, MAP_X - 1, MAP_Y - 1, FH_MAP_BOX + 3, FH_MAP_BOX + 3);
