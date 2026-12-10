@@ -82,7 +82,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
-| `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Settings/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `./tg ui <command>` | drive the console, or an app's own screens (`open foxhunt`), by meaning, each step checked against the state the goggles report: `state`, `open`, `go Settings/Background`, `set Volume 35`, `expect screen=hunt field:channel=5695`, `run script.txt` (below, "Driving the UI") |
 | `./tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
@@ -253,10 +253,11 @@ With a session running (`./tg dev push`):
 - **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
   `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
 - **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,
-  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
-  `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
-  `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
-  matches `1`). A failure prints what is on screen.
+  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value`, `key<number`, `key<=`, `key>` and
+  `key>=` with the keys `path`, `screen` (an app's own screen), `title`, `note`, `focus` (rail or
+  content), `sel` (the selected row's label), `modal` (its kind), `option`, `rail`, `app`, `view`,
+  `row:<label>` (that row's value; `40` matches `40%`, `on` matches `1`) and `field:<key>` (an
+  app's live value; `level_db<-40`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
@@ -270,7 +271,14 @@ With a session running (`./tg dev push`):
   `config_set` to an agent over stdio. What the agent may do beyond the console is fixed when the
   server starts: `--allow=<label>,...` for dangerous rows, `--allow-config` for `config_set`
   (refused otherwise); no tool argument widens it. It keeps one connection, reconnects after the
-  goggles re-enumerate, and withdraws the state request when its input ends.
+  goggles re-enumerate, and withdraws the state request when its input ends. `ui_open` takes an
+  `app` (a menu entry's program, e.g. `foxhunt`), as `tg ui open foxhunt` does.
+- **Apps that draw their own screens** (Fox Hunt, PC Display's panel) report them in the same
+  format through `tg_ui_report_screen`/`tg_ui_report_fields` (docs/mods.md): `tg ui open <app>`
+  starts such a program as a menu tap does, `tg ui state` then shows `view app`, its `screen`,
+  rows and `field` values instead of a rail, and `select`, `set`, `ok`, `back` and the predicates
+  work on them as on a pane. An app has no rail or path: `tab` refuses it, `go <row>` selects
+  that row, and `close` presses back until it leaves.
 
 The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
 request's token: a host trusts only its own), `pid`, `app`,
@@ -279,9 +287,13 @@ request's token: a host trusts only its own), `pid`, `app`,
 and `item <i> <kind> <flags> <label> <value> <detail> <tag>` (flags: `s` selectable, `d`
 dangerous); for a message `view message`, `title`, `text`; an open dropdown, dialog or detail
 adds `modal <kind>`, `mtitle`, `mtext`, `msel`, `mcurrent`, `mdanger`, `mlines` and
-`option <i> <label>`. Tabs and line breaks in text become spaces; a field is cut at 240 bytes.
+`option <i> <label>`. An app's own screen is `view app`, `screen <name>`, the same `title`,
+`note`, `sel` and `item` lines, `opt <row> <i> <label>` and `range <row> <min> <max>` for a
+row's choices and a slider's ends, and `field <key> <value>` for its live values. Tabs and line
+breaks in text become spaces; a field is cut at 240 bytes.
 It is not synced to flash: it describes the screen, nothing survives a power cut. Writes happen
-only on a change while requested, at most one per key or frame drawn.
+only on a change while requested, at most one per key or frame drawn; an app's live fields
+alone, at most four times a second.
 
 Raw keys, for DJI's own UI or a screen `tg ui` cannot read:
 

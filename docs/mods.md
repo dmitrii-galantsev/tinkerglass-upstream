@@ -193,6 +193,17 @@ requires the same nanopb generator as `./tg dev proto`.
   (clipped, grown to even coordinates); only those rows are converted and copied. Host builds run
   with `TG_UI_CHECK_RECTS=1` abort, naming the first pixel, when the canvas differs from what the
   declared boxes say.
+- An app that draws its own screens (not `tg_ui_pane`) can say what they show, so `tg ui` and
+  `tg mcp` drive it without a screenshot: `tg_ui_report_screen(ui, &r)` with `r.screen` (its name
+  for the host, e.g. `"hunt"`), `title`, `note`, `sel` and `rows` (label, value, a
+  `tg_ui_item_kind`, a choice's `options`, a slider's `min`/`max`, `danger`), and
+  `tg_ui_report_fields(ui, fields, n)` for live `key=value` readings (level, bearing). Labels and
+  values are what the screen shows, so the host's `set <row> <value>` and `<row>=<value>`
+  predicates work on them. Formatted once per screen change, the live fields at most four times
+  a second; while no host asks (`tg_ui_report_wanted(ui)`) nothing is formatted or written, so a
+  60 fps app pays nothing. A key acknowledgement and a screen change are written at once. The
+  format is `docs/dev.md` "Driving the UI"; Fox Hunt (`mods/foxhunt/app/fh_report.c`) is the
+  example, and its README has the host commands.
 - Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
