@@ -260,6 +260,64 @@ static void test_attach2(void) {
     CHECK(fh_plog_running(&P, 1000, &mhz, &bw) == 0, "a live file that stands still is not a running log");
 }
 
+/* The radio is asked for only on the runner's word, or once its lock is gone: never by a timeout while it may load */
+static void test_handover_safe(void) {
+    char st[400];
+    to_rec();                                                   /* cov4 hangs: alive, its live file stands */
+    ticks(25);
+    CHECK(P.state == FH_PLOG_STOPPING && P.step == 1 && W.stops == 1 && W.stop_pid == 4321, "a hanging cov4 is ended (stops %d)", W.stops);
+    W.alive = 0;
+    ticks(2);
+    CHECK(P.step == 2, "then the runner restores");
+    ticks(1200);
+    CHECK(P.state == FH_PLOG_STOPPING && W.retakes == 0, "two minutes without a word, the lock standing: nothing asked (%d)", W.retakes);
+    W.locked = 0;
+    W.ours = 0;
+    ticks(2);
+    CHECK(W.retakes == 1 && P.step == 3, "the lock gone without a word: the radio is taken back");
+    W.ours = 1;
+    ticks(2);
+    CHECK(P.state == FH_PLOG_FAILED && P.why == FH_PLOG_WHY_RUNNER && !W.paused, "and the run failed (%d, %d)", P.state, P.why);
+
+    to_rec();                                                   /* the hunt gave the radio up: cov4 is not left recording */
+    fh_plog_abort(&P, T);
+    CHECK(W.stops == 1 && W.stop_pid == 4321, "abort ends cov4");
+
+    /* the app comes back while the runner loads a hook: before cov4 (no live file) and after it (cov4 over) */
+    int mhz = 0, bw = 0;
+    for (int after = 0; after < 2; after++) {
+        world_reset();
+        fh_plog_init(&P, &IO, "/card/phase", "/run", 600);
+        put("/run/phase.run", "dir=/card/phase/y\nmhz=5695\nbw=20\n");
+        put("/card/phase/y/STATUS", "recording%s\n", after ? "" : " (starting)");
+        put("/run/phase.live", "%s", "");
+        if (after) { live("ended", "", 600000, ""); W.alive = 0; }
+        CHECK(fh_plog_running(&P, 1000, &mhz, &bw) == 0, "case %d: no lock, no log", after);
+        W.locked = 1;
+        CHECK(fh_plog_running(&P, 1000, &mhz, &bw) == 1 && mhz == 5695, "case %d: the runner holds the lock: its log is ours to wait for", after);
+        T = 1000;
+        W.ours = 0;
+        fh_plog_open(&P, T, 0, 1);
+        CHECK(P.state == (after ? FH_PLOG_STOPPING : FH_PLOG_STARTING) && P.step == 2 && P.lent && W.paused, "case %d: state %d step %d", after, P.state, P.step);
+        ticks(50);
+        CHECK(W.retakes == 0 && W.lends == 0 && W.starts == 0, "case %d: nothing asked while it loads", after);
+        if (!after) { live("recording", "", 1000, ""); ticks(1); CHECK(P.state == FH_PLOG_REC, "case 0: REC once cov4 records"); live("ended", "", 600000, ""); W.alive = 0; ticks(1); }
+        snprintf(st, sizeof st, "%s/STATUS", P.dir);
+        put(st, "restored\n");
+        ticks(2);
+        CHECK(W.retakes == 1, "case %d: taken back on the runner's word", after);
+        W.ours = 1;
+        ticks(2);
+        CHECK(P.state == FH_PLOG_SAVED, "case %d: saved (%d, why %d)", after, P.state, P.why);
+    }
+    world_reset();
+    fh_plog_init(&P, &IO, "/card/phase", "/run", 600);
+    put("/run/phase.run", "dir=/card/phase/z\nmhz=5695\nbw=20\n");
+    put("/card/phase/z/STATUS", "done ok, state=viewing\n");
+    W.locked = 1;
+    CHECK(fh_plog_running(&P, 1000, &mhz, &bw) == 0, "a finished log is not waited for, whoever holds the lock");
+}
+
 static void test_find(void) {
     begin_ready();
     fh_plog_key(&P, TG_UI_RIGHT, T, 5695, 20);
@@ -775,6 +833,7 @@ int main(void) {
     test_failures();
     test_attach2();
     test_find();
+    test_handover_safe();
     test_map();
     test_axes();
     tg_ui *ui = tg_ui_open("fh_plog_test");

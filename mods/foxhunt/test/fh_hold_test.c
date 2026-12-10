@@ -121,6 +121,12 @@ static void what_it_writes(void) {
     fh_hold_release(&h);
     CHECK(!fh_hold_held(&h) && fh_hold_renew(&h) < 0 && flock(probe, LOCK_SH | LOCK_NB) == 0);
     close(probe);
+    snprintf(p, sizeof p, "%s/list.lock", d);                        /* a tool that has the radio to itself (run-cov4.sh's hold) */
+    CHECK(!fh_hold_listed(&h));
+    const int list = open(p, O_RDWR | O_CREAT, 0644);
+    CHECK(list >= 0 && !fh_hold_listed(&h) && flock(list, LOCK_EX | LOCK_NB) == 0 && fh_hold_listed(&h));
+    close(list);
+    CHECK(!fh_hold_listed(&h));
     snprintf(p, sizeof p, "%s/flying", d);
     close(open(p, O_WRONLY | O_CREAT, 0644));
     CHECK(fh_hold_armed(&h) && fh_hold_take(&h, 5695, 10) == FH_HOLD_ARMED && !fh_hold_held(&h));

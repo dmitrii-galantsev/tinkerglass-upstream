@@ -78,6 +78,8 @@ static int locked(const fh_hold *h, const char *name) {
 
 int fh_hold_busy(const fh_hold *h) { return h->fd < 0 && locked(h, TG_FILE_ANALOG_HOLD_LOCK); }
 
+int fh_hold_listed(const fh_hold *h) { return locked(h, TG_FILE_ANALOG_LIST_LOCK); }
+
 int fh_hold_service(const fh_hold *h) { return locked(h, TG_FILE_ANALOG_SERVICE_LOCK); }
 
 int fh_hold_armed(const fh_hold *h) {

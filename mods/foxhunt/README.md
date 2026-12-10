@@ -172,8 +172,8 @@ covariance logger of `mods/analog/tools/iqcap` (`cov4`, `cov.bin` with the head 
 | Saving | steps 1 to 3: the file closed, our hook loading back, the radio taken back | none |
 | Saved, Failed | the run, or the reason and what to do | `New log` or `Retry`, `Done` |
 
-Back leaves the screen (a running log ends by itself; the runner loads our hook back). Left/Right and Up/Down move
-between the buttons.
+Back leaves the screen, but not from Starting to Saving; leaving Fox Hunt then (EXIT) leaves the log
+running: it ends by itself and the runner loads our hook back. Left/Right and Up/Down move between the buttons.
 
 - Start writes `phase.run` (dir, mhz, bw) in the run dir, pauses the engine and the radio log reader, and starts
   `sh run-cov4.sh <mhz> 600 <dir> --handover 20 -- --no-keys --live <run dir>/phase.live` detached (stdout to
@@ -183,6 +183,12 @@ between the buttons.
 - Logs go to `<card>/tinkerglass/foxhunt/phase/YYYYMMDD-HHMMSS/` (cov.bin, run.log, STATUS, start.log, marks.txt).
   `marks.txt` is `mark <n> <CLOCK_MONOTONIC us>` per wearer's mark, and `mark <n> <us> map <step> <phase>` per Map phase.
 - Opening Fox Hunt while a log runs (`phase.run`, a moving `seq` in the live file, its pid `cov4`) attaches to it.
+  So does opening it while that log's runner still holds `list.lock` without cov4 (it is loading a hook, `STATUS` not
+  yet `done` or `failed`): Starting before cov4, Saving after it.
+- The radio is asked for again only on the runner's `restored`, or once `list.lock` is free without that word (the
+  runner died); never after a time alone, since the runner may be in a hook load. A cov4 whose live file stands for
+  2 s, or that has not recorded 120 s after the start, gets SIGTERM. While anyone holds `list.lock` the channel
+  screen refuses a take with `Radio busy` (Analog FPV's service would start a hold beside the loading tool).
 - `foxhunt_phase_max_s` 600, `foxhunt_phase_min_free_mb` 300, `foxhunt_phase_handover_s` 20 (contract limits).
 - The capture hook `radio4_hook.bin` is MacieGx's, vendored byte for byte from 6d7fe2ca (`phaselog/radio4/SOURCE`;
   sha256 `b1aadff1…757d868f`, checked by the runner). It stays out of anything published.

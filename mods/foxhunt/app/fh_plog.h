@@ -86,7 +86,8 @@ typedef struct {
     char base[256], live_path[256], run_path[256], dir[320];
     int state, why, step, sel;
     int lent, stopped_by_us, marks, mhz, bw, max_s, hunting, over, attach;
-    uint64_t t_state, t_seq, t_poll, t_written;
+    uint64_t t_state, t_seq, t_poll, t_written, t_status;
+    int late;
     uint64_t written_prev;
     float card_mbs;
     fh_plog_live live;
@@ -107,7 +108,8 @@ typedef struct {
 void fh_plog_init(fh_plog *p, const fh_plog_io *io, const char *base, const char *run_dir, int max_s);
 /* The screen opens: on a log that runs (phase.run, a moving live file, its pid cov4) it attaches; else Ready. */
 void fh_plog_open(fh_plog *p, uint64_t now_ms, int hunting, int over_picture);
-/* A log that runs now, from the app's start (before the radio is asked for): 1 and its channel and width. */
+/* A log that runs now, from the app's start (before the radio is asked for): 1 and its channel and width. Also a
+ * log whose runner still holds list.lock without cov4 (it loads a hook): the app then waits for it as for its own. */
 int  fh_plog_running(fh_plog *p, uint64_t now_ms, int *mhz, int *bw);
 /* Every frame: hunting is the lease held and ours, over_picture Analog FPV's picture was there before it. */
 void fh_plog_tick(fh_plog *p, uint64_t now_ms, int hunting, int over_picture, int mhz, int bw);

@@ -35,6 +35,9 @@ int  fh_hold_armed(const fh_hold *h);                   /* an O4 aircraft is arm
 int  fh_hold_status(const fh_hold *h, fh_radio *r);     /* 0, or -1 without a status file (r->state FH_RADIO_NONE) */
 void fh_hold_release(fh_hold *h);
 int  fh_hold_busy(const fh_hold *h);                    /* another process holds the lease; nothing is created */
+/* Someone holds Analog FPV's list.lock: its channel list, or a tool that has the radio to itself (the Phase log's
+ * runner loading a hook). The service would still start a hold then, so nothing is to be asked for. */
+int  fh_hold_listed(const fh_hold *h);
 int  fh_hold_service(const fh_hold *h);                 /* Analog FPV's service runs */
 int  fh_hold_append(const fh_hold *h, const char *line);   /* one whole line to analog.cmd, as the lease's own; 0 or -1 */
 #endif

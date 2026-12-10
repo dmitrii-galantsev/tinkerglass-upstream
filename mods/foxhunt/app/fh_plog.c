@@ -16,6 +16,8 @@
 #define END_MS 25000                    /* cov4 has 15 s to let go of the radio in the runner */
 #define RESTORE_MS 90000                /* our hook loads back */
 #define RETAKE_MS 60000                 /* the hold is ours again */
+#define GONE_MS 3000                    /* the runner's lock gone without a word: it died */
+#define STATUS_MS 1000                  /* STATUS is on the card: seldom while cov4 writes there */
 
 
 static void say(fh_plog *p, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -149,7 +151,14 @@ static void map_leave(fh_plog *p, const char *why);
 static void map_feed_live(fh_plog *p, uint64_t now);
 static void to_saving(fh_plog *p, uint64_t now) {
     if (p->map.on && p->map.src == FH_AMAP_SRC_PHASE) map_leave(p, "the log ended");
-    enter(p, FH_PLOG_STOPPING, p->live.state == FH_LIVE_ENDED || !p->io.is_cov4(p->io.ctx, p->live.pid) ? 2 : 1, now);
+    const int runs = p->live.state != FH_LIVE_ENDED && p->io.is_cov4(p->io.ctx, p->live.pid);
+    /* a cov4 that hangs or never records keeps the radio until its time is up: end it, the runner then restores */
+    if (runs && p->live.state < FH_LIVE_ENDING && !status_back(p)) {
+        say(p, "phase log: ending cov4 (pid %d)", p->live.pid);
+        p->io.stop(p->io.ctx, p->live.pid);
+    }
+    enter(p, FH_PLOG_STOPPING, runs ? 1 : 2, now);
+    p->late = 0;
 }
 
 static int outcome(const fh_plog *p) {
@@ -213,6 +222,7 @@ void fh_plog_abort(fh_plog *p, uint64_t now) {
     if (!fh_plog_busy(p)) return;
     if (p->map.on && p->map.src == FH_AMAP_SRC_PHASE) map_leave(p, "the log ended");
     say(p, "phase log: the hunt lost the radio");
+    if (p->live.state != FH_LIVE_ENDED && p->io.is_cov4(p->io.ctx, p->live.pid)) p->io.stop(p->io.ctx, p->live.pid);
     end_run(p, FH_PLOG_WHY_RADIO, now);
 }
 
@@ -233,7 +243,7 @@ void fh_plog_tick(fh_plog *p, uint64_t now, int hunting, int over_picture, int m
     if (now - p->t_poll < POLL_MS) return;
     p->t_poll = now;
     poll_live(p, now);
-    poll_status(p);
+    if (p->state != FH_PLOG_REC || now - p->t_status >= STATUS_MS) { p->t_status = now; poll_status(p); }
     if (p->state == FH_PLOG_REC) map_feed_live(p, now);
     const uint64_t in_state = now - p->t_state;
     switch (p->state) {
@@ -271,11 +281,16 @@ void fh_plog_tick(fh_plog *p, uint64_t now, int hunting, int over_picture, int m
         if (p->step == 1) {
             if (p->live.state == FH_LIVE_ENDED || !p->io.is_cov4(p->io.ctx, p->live.pid) || in_state > END_MS) { p->step = 2; p->t_state = now; }
         } else if (p->step == 2) {
-            if (status_back(p) || in_state > RESTORE_MS) {
-                if (!status_back(p)) say(p, "phase log: no word from the runner in %d s: taking the radio back", RESTORE_MS / 1000);
+            /* never while the runner's lock stands without its word: it may be loading a hook */
+            const int back = status_back(p), gone = !back && in_state > GONE_MS && !p->io.list_locked(p->io.ctx);
+            if (back || gone) {
+                if (gone) say(p, "phase log: the runner is gone without a word: taking the radio back");
                 p->io.retake(p->io.ctx);
                 p->step = 3;
                 p->t_state = now;
+            } else if (in_state > RESTORE_MS && !p->late) {
+                p->late = 1;
+                say(p, "phase log: no word from the runner in %d s and its lock stands: waiting", RESTORE_MS / 1000);
             }
         } else if (p->io.ours(p->io.ctx)) end_run(p, outcome(p), now);
         else if (in_state > RETAKE_MS) end_run(p, FH_PLOG_WHY_RADIO, now);
@@ -299,9 +314,8 @@ int fh_plog_running(fh_plog *p, uint64_t now, int *mhz, int *bw) {
     char dir[320], b[1024];
     fh_plog_live a, c;
     if (read_run(p, dir, sizeof dir, mhz, bw) < 0) return 0;
-    if (read_text(p, p->live_path, b, sizeof b) <= 0 || fh_plog_parse_live(b, &a) < 0 || a.state >= FH_LIVE_ENDED) return 0;
-    if (!p->io.is_cov4(p->io.ctx, a.pid)) return 0;
-    for (int i = 0; i < 6; i++) {
+    const int have = read_text(p, p->live_path, b, sizeof b) > 0 && fh_plog_parse_live(b, &a) == 0;
+    for (int i = 0; i < 6 && have && a.state < FH_LIVE_ENDED && p->io.is_cov4(p->io.ctx, a.pid); i++) {
         struct timespec ts = { 0, 100000000 };
         nanosleep(&ts, NULL);
         if (read_text(p, p->live_path, b, sizeof b) > 0 && fh_plog_parse_live(b, &c) == 0 && c.seq != a.seq) {
@@ -313,12 +327,25 @@ int fh_plog_running(fh_plog *p, uint64_t now, int *mhz, int *bw) {
             return 1;
         }
     }
-    return 0;
+    /* no cov4, but the runner of that log still has the picture paused: it loads a hook (the capture one before cov4,
+     * ours after). The radio is not to be asked for until it says so. */
+    char st[400], sb[64];
+    snprintf(st, sizeof st, "%s/STATUS", dir);
+    if (!p->io.list_locked(p->io.ctx)) return 0;
+    if (read_text(p, st, sb, sizeof sb) > 0 && (!strncmp(sb, "done", 4) || !strncmp(sb, "failed", 6))) return 0;
+    snprintf(p->dir, sizeof p->dir, "%s", dir);
+    p->mhz = *mhz; p->bw = *bw;
+    memset(&p->live, 0, sizeof p->live);
+    if (have) p->live = a;
+    p->t_seq = now;
+    p->attach = have ? 3 : 2;
+    return 1;
 }
 
 void fh_plog_open(fh_plog *p, uint64_t now, int hunting, int over_picture) {
     if (fh_plog_busy(p)) return;
     if (p->attach) {
+        const int kind = p->attach;
         p->attach = 0;
         char path[400], b[4096];
         snprintf(path, sizeof path, "%s/marks.txt", p->dir);
@@ -328,8 +355,11 @@ void fh_plog_open(fh_plog *p, uint64_t now, int hunting, int over_picture) {
             for (const char *s = b; (s = strstr(s, "mark ")); s += 5) { p->mark_n++; if (!strstr(s, " map ") || strchr(s, '\n') < strstr(s, " map ")) p->marks++; }
         p->lent = 1;
         p->io.pause(p->io.ctx, 1);
-        enter(p, p->live.state == FH_LIVE_REC ? FH_PLOG_REC : FH_PLOG_STARTING, p->live.state == FH_LIVE_REC ? 0 : 3, now);
-        say(p, "phase log: attached to the log in %s (cov4 pid %d)", p->dir, p->live.pid);
+        p->status[0] = 0;
+        if (kind == 3) to_saving(p, now);                       /* cov4 is over or hangs: the runner loads our hook */
+        else if (kind == 2) enter(p, FH_PLOG_STARTING, 2, now); /* cov4 is to come: the runner loads the capture hook */
+        else enter(p, p->live.state == FH_LIVE_REC ? FH_PLOG_REC : FH_PLOG_STARTING, p->live.state == FH_LIVE_REC ? 0 : 3, now);
+        say(p, "phase log: attached to the log in %s (cov4 pid %d, %s)", p->dir, p->live.pid, fh_plog_state_word(p->state));
         return;
     }
     p->t_poll = 0;

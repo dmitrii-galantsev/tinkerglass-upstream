@@ -73,6 +73,7 @@ static int ask(fh_flow *f, int mhz, int bw) {
 
 static int take(fh_flow *f, int mhz, int bw, uint64_t now) {
     if (!f->analog) { note(f, "Analog off", FH_TONE_AMBER); return 0; }
+    if (fh_hold_listed(&f->hold)) { note(f, "Radio busy", FH_TONE_AMBER); return 0; }
     pthread_mutex_lock(&f->mu);
     const int rc = ask(f, mhz, bw);
     pthread_mutex_unlock(&f->mu);
