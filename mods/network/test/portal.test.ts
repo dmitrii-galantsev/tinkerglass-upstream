@@ -430,6 +430,7 @@ function held(port: number, first: string, from?: string) {
     c.on("data", (d) => (data += d));
     c.on("close", () => ok(Date.now() - t0));
     c.on("error", () => {});
+    setTimeout(() => { c.destroy(); ok(99999); }, 6000).unref();
   });
   c.on("connect", () => c.write(first));
   return { c, closed, data: () => data };

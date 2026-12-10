@@ -166,10 +166,19 @@ settings (the holder brings it up again with those within a second).
 ### Captive portal (`portal=on`, the default)
 
 `mods/network/bin/network_portal` is started as the fourth recorded daemon, on the link's address
-only: `up` starts it before dnsmasq (hotspot) or after the lease (join), the holder restarts it at
-most every 5 s if it died, and `down` stops it with the other daemons. It writes no file (the network
-program writes `network_portal.conf` in the run directory) and logs to stderr. A portal that cannot
-bind does not fail the link; `portal=` in the state file then stays empty.
+only: `up` starts it before dnsmasq (hotspot) or after the lease (join), and `down` stops it with the
+other daemons. It binds its sockets, forks into the background and the starter's command returns
+(the exit status is the answer: 1 when a socket it needs cannot be bound, with the reason on stderr).
+It writes no file (the network program writes `network_portal.conf` in the run directory: `address=`,
+`mode=`, `port=`, `dns=` the UDP port or 0, `run=` the run root the registrations are read from) and
+logs to stderr.
+
+The link never depends on it. A portal that cannot start leaves the link up, `portal=` in the state
+file empty and, in hotspot mode, option 6 of the lease empty as it is with the portal off (no lease
+names a DNS server that is not there). The holder looks at it every poll: a portal that died is
+removed from `portal=` at once and started again, at most every 5 s (a lease handed out before that
+has no DNS option until it is renewed); in join mode a portal started for an address the network has
+since renewed is stopped and started again for the current one.
 
 | Request on port 80 | Answer |
 |---|---|
@@ -184,7 +193,20 @@ bind does not fail the link; `portal=` in the state file then stays empty.
 
 In hotspot mode it also answers UDP 53 for `wifi.portal_names` (contract): `A` with the link's
 address and TTL 0, an empty answer for `AAAA`, `REFUSED` at once for every other name, at most
-`network.portal_dns_per_s` packets a second. Truncated, oversized or looping packets are dropped.
+`network.portal_dns_per_s` answers a second. A packet that is truncated, oversized, a response, has
+more than one question, a name with a dot or a NUL inside a label, or a compression pointer that
+does not point back into the question is dropped without a reply.
+
+Limits and rules (section 5 of the plan): 8 connections, one request head of at most 2048 bytes and
+2 s in total (a client that drips bytes is closed too, with no answer); header names are read
+case-blind and only up to the blank line; a second `Host` or a malformed head is `400`; the
+`Location` of a redirect is always the link's own address, never the client's `Host`; a `Host` that
+is not the link's address (a slash, an at sign, another suffix) is a foreign host. CORS is the cast
+bridge's rule and is on every answer to a parsed request: `https://` origins and `http://localhost`
+or `http://127.0.0.1` (any port) are echoed with `Vary: Origin`, nothing else is. `/release`
+keeps 32 addresses; a 33rd pushes out the oldest, so a client that releases late still gets in.
+Registrations are regular files only (no link, no FIFO), at most eight, listed by mod id, with a
+title of printable ASCII and a path of `[A-Za-z0-9/_.~%?=-]`.
 
 **Registering an app** (no mod is known by name): a mod that serves HTTP on the link writes
 `run/<mod>/portal` (`files.portal_entry` in the contract), `key=value` lines beginning with
@@ -300,7 +322,11 @@ command order, refusals, board ini, stale daemons, down, the command runner (exi
 stop), udhcpc's script and the lease renewal, band (scan lists, the out-of-band verdict, the
 hotspot toggle and country, roaming out), `signal`, and the CLI contract (state file, holder,
 `changed`, exit codes, toggle, `status --json`), the portal's start order, `portal=` and the off
-case. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
-the portal program built for the host, its policy table, DNS on loopback sockets (with a fuzz loop),
-the registration reader and `/release`. Screen Cast's `test/net_ask.test.ts` runs its side against
+case byte for byte, a portal that dies or a joined address that changes under the holder, the
+default password's single source. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
+the portal program built for the host (under the address and undefined-behaviour sanitizers when the
+compiler has them), its policy table row by row, DNS on loopback sockets and a seeded in-process fuzz
+of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its
+bound, the sockets bound to the link's address only, no file written, and the real program's
+detach and failed binds. Screen Cast's `test/net_ask.test.ts` runs its side against
 this program.
