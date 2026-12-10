@@ -128,7 +128,7 @@ static void test_conn(int fd, const char *peer) {
     char line[64];
     int n = snprintf(line, sizeof line, "hello %s\n", peer);
     (void)!write(fd, line, (size_t)n);
-    usleep(50000);
+    usleep(getenv("TG_TEST_LISTEN_HOLD_MS") ? (useconds_t)atoi(getenv("TG_TEST_LISTEN_HOLD_MS")) * 1000 : 50000);
     close(fd);
 }
 
