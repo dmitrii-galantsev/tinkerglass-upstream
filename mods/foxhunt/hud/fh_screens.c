@@ -167,7 +167,7 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
     float fill[3][FH_CAL_SECTORS][4];
     int full[3][FH_CAL_SECTORS];
     for (int s = 0; s < FH_CAL_SECTORS; s++) {
-        float a = (s * 15 - 7.5f + GAP_DEG) * DEG, b = (s * 15 + 7.5f - GAP_DEG) * DEG;
+        float a = (-s * 15 - 7.5f + GAP_DEG) * DEG, b = (-s * 15 + 7.5f - GAP_DEG) * DEG;
         ea[s][0] = sinf(a); ea[s][1] = -cosf(a);
         eb[s][0] = sinf(b); eb[s][1] = -cosf(b);
         for (int band = 0; band < nb; band++) {
@@ -192,7 +192,7 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
             float r = sqrtf(r2);
             int band = 0;
             while (band < nb - 1 && r >= bands[band][1]) band++;
-            int s = (int)(fh_atan2_ang(iround(dx * 16), iround(dy * 16)) * (360.f / FH_ANG_TURN) + 7.5f) / 15 %
+            int s = (int)(360.f - fh_atan2_ang(iround(dx * 16), iround(dy * 16)) * (360.f / FH_ANG_TURN) + 7.5f) / 15 %
                     FH_CAL_SECTORS;
             float da = ea[s][0] * dy - ea[s][1] * dx, db = dx * eb[s][1] - dy * eb[s][0];
             float dr = fminf(r - (bands[band][0] + 2), (bands[band][1] - 2) - r);
@@ -212,18 +212,19 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
     fh_cv_mark(c, FH_CAL_CX - R, FH_CAL_CY - R, 2 * R, 2 * R);
 }
 
-static void head_icon(fh_canvas *c, const fh_hud_in *in, float k) {
+static void head_icon(fh_canvas *c, const fh_hud_in *in, float k, float psi) {
     static const float DISC[3] = { 8, 16, 28 }, EDGE[3] = { 200, 230, 250 }, TICK[3] = { 235, 248, 255 };
     for (int i = 0; i < 4; i++) {
         float v = clampf((in->ant_db[i] + 95) / 65, 0, 1);
         int lit = i == in->best;
-        arc_deg(c, FH_CAL_CX, FH_CAL_CY, iround(26 * k), iround((34 + 12 * v) * k), ANT_AZ[i] - 25, ANT_AZ[i] + 25,
+        arc_deg(c, FH_CAL_CX, FH_CAL_CY, iround(26 * k), iround((34 + 12 * v) * k), psi + ANT_AZ[i] - 25, psi + ANT_AZ[i] + 25,
                 argb(lit ? 1 : 0.4f, ANT_COL[i]));
     }
     int r = iround(19 * k);
     fh_fill_disc(c, FH_CAL_CX, FH_CAL_CY, r, argb(0.95f, DISC));
     fh_ring(c, FH_CAL_CX, FH_CAL_CY, r - 1, r + 2, argb(0.9f, EDGE));
-    fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - r) * FH_Q4, FH_CAL_CX * FH_Q4, iround((FH_CAL_CY - 25 * k) * FH_Q4),
+    fh_line_aa(c, iround((FH_CAL_CX + sinf(psi * DEG) * r) * FH_Q4), iround((FH_CAL_CY - cosf(psi * DEG) * r) * FH_Q4),
+               iround((FH_CAL_CX + sinf(psi * DEG) * 25 * k) * FH_Q4), iround((FH_CAL_CY - cosf(psi * DEG) * 25 * k) * FH_Q4),
                4 * FH_Q4, argb(0.95f, TICK));
 }
 
@@ -343,11 +344,23 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
     ring(c, in);
     fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - r_in + 10) * FH_Q4, FH_CAL_CX * FH_Q4,
                (FH_CAL_CY - r_out - 18) * FH_Q4, 3 * FH_Q4, argb(0.5f, LINE));
-    head_icon(c, in, 1.6f);
+    const float psi = turning ? -in->cal.beacon_az : 0;
+    head_icon(c, in, 1.6f, psi);
+    if (turning) {
+        const float pr = r_out + 4, s0 = sinf(psi * DEG), c0 = cosf(psi * DEG);
+        const float tip[3][2] = { { 0, -pr }, { 10, -pr - 18 }, { -10, -pr - 18 } };
+        int q[6];
+        for (int i = 0; i < 3; i++) {
+            q[2 * i] = iround((FH_CAL_CX + tip[i][0] * c0 - tip[i][1] * s0) * FH_Q4);
+            q[2 * i + 1] = iround((FH_CAL_CY + tip[i][0] * s0 + tip[i][1] * c0) * FH_Q4);
+        }
+        fh_fill_tri(c, q[0], q[1], q[2], q[3], q[4], q[5], argb(1, CYAN));
+        fh_line_aa(c, iround((FH_CAL_CX + s0 * 40) * FH_Q4), iround((FH_CAL_CY - c0 * 40) * FH_Q4), q[0], q[1], 3 * FH_Q4, argb(0.8f, CYAN));
+    }
 
     if (in->cal.phase != FH_CAL_DONE && in->cal.hint != FH_CAL_HINT_SIGNAL && in->cal.hint != FH_CAL_HINT_RADIO) {
-        float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f, ba = in->cal.beacon_az * DEG;
-        int bx = iround(FH_CAL_CX + sinf(ba) * br), by = iround(FH_CAL_CY - cosf(ba) * br);
+        float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f;
+        int bx = FH_CAL_CX, by = iround(FH_CAL_CY - br);
         float pulse = 0.5f + 0.5f * sinf((float)t_s * 5);
         int pr = iround(20 + 5 * pulse);
         fh_fill_disc(c, bx, by, pr + 4, 0xb004070cu);
@@ -368,7 +381,7 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
         int right = best < 0;
         for (int i = 0; i < 3; i++) {
             float al = 0.3f + 0.7f * fmaxf(0, sinf((float)t_s * 6 - i * 0.9f));
-            float x = right ? FH_CAL_CX + 338 + i * 20 : FH_CAL_CX - 338 - i * 20;
+            float x = right ? FH_CAL_CX + 360 + i * 20 : FH_CAL_CX - 360 - i * 20;
             icon_segs(c, right ? CHEV_R : CHEV_L, 2, x - 28, FH_CAL_CY - 28, 56, 2.8f, argb(al, CYAN));
         }
     } else if (in->cal.phase == FH_CAL_DONE && in->cal.verdict > 0) check(c, FH_CAL_CX + 366, FH_CAL_CY, 2.4f, argb(1, GREEN));

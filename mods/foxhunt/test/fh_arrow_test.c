@@ -494,14 +494,20 @@ static void test_cal(void) {
     fh_screens_cal(&cv, ui, &hin, 1.0);
     double us = now_us() - t0;
     account("calibration screen", 0, 0, us);
-    uint32_t full = at(75, 195), empty = at(270, 195), part = at(45, 105), gap = at(7.5, 195);
+    uint32_t full = at(-75, 195), empty = at(90, 195), part = at(-45, 105), gap = at(-7.5, 195);
     CHECK(((full >> 16) & 255) > 120 && (full & 255) > 230, "full cell filled light cyan (%06x)", full);
     CHECK(((empty >> 16) & 255) < 20 && (empty & 255) < 40, "empty cell left dark (%06x)", empty);
     CHECK((part & 255) > ((part >> 16) & 255) + 60 && (part & 255) < (full & 255) + 1 && part != full,
           "half-filled cell in a blue step (%06x)", part);
     CHECK(gap == 0, "the gap between sectors stays clear (%06x)", gap);
-    const box boxes[] = { { 168, 100, 468, 500 }, { 1344, 106, 400, 56 }, { 636, 176, 648, 668 }, { 580, 460, 70, 120 },
-                          { 1270, 460, 120, 120 }, { 1496, 372, 248, 240 }, { 660, 850, 600, 24 }, { 260, 886, 1400, 104 } };
+    CHECK(((at(-15, 195) >> 16) & 255) > 120 && at(15, 195) == 0 && ((at(-165, 195) >> 16) & 255) > 120,
+          "cells 0, 1, 11 sit at 0, -15, -165 degrees: they fill clockwise as the head turns right");
+    uint32_t nose = at(40, 334), drone = at(0, fh_cal_el_to_r(5));
+    CHECK((nose >> 16 & 255) < 90 && (nose >> 8 & 255) > 180 && (nose & 255) > 220,
+          "turning right moves the nose marker clockwise: head at -beacon_az = 40 degrees (%06x)", nose);
+    CHECK(at(-40, 334) == 0 && (drone >> 16 & 255) > 200, "the ring is fixed: the drone stays at the top, nothing at the mirrored place (%06x)", drone);
+    const box boxes[] = { { 168, 100, 468, 500 }, { 1344, 106, 400, 56 }, { 636, 176, 648, 668 }, { 520, 460, 130, 120 },
+                          { 1270, 460, 130, 120 }, { 1496, 372, 248, 240 }, { 660, 850, 600, 24 }, { 260, 886, 1400, 104 } };
     long out = outside(boxes, 8);
     CHECK(out == 0, "calibration screen: nothing outside its boxes (%ld)", out);
     CHECK(!strcmp(fh_cal_now_text(&hin), "Look down a little, keep turning") && fh_cal_step(&hin) == 3, "a Full with the level band done asks for the turn looking down");
@@ -510,7 +516,7 @@ static void test_cal(void) {
     hin.cal.mode = FH_CAL_QUICK; hin.cal.want = 0; hin.cal.hint = FH_CAL_HINT_FAST;
     reset();
     fh_screens_cal(&cv, ui, &hin, 1.1);
-    uint32_t quick = at(75, 230), inner = at(75, 110);
+    uint32_t quick = at(-75, 230), inner = at(-75, 110);
     CHECK(((quick >> 16) & 255) > 120 && (quick & 255) > 230 && inner == 0, "Quick draws one band (%06x, %06x inside it)", quick, inner);
     CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Too fast: slow down"), "a hint takes the line that says what to do");
     char next[128];
