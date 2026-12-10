@@ -110,8 +110,8 @@ static void pick_rows(tg_ui_report *r, const fh_pick *p) {
             value(row(r, "Last", TG_ITEM_ACTION), "%d  \xc2\xb7  %d", p->last_mhz, p->width);
             break;
         case FH_PR_SEARCH: {
-            tg_ui_report_row *w = row(r, p->search_off ? "Search off" : "Search", TG_ITEM_ACTION);
-            if (p->search_s >= 0) value(w, "%d s", p->search_s);
+            if (p->search_s >= 0) value(row(r, "Search", TG_ITEM_ACTION), "%d s", p->search_s);
+            else row(r, p->search_off ? "Search off" : "Search", TG_ITEM_ACTION);
             break;
         }
         case FH_PR_CHAN: {
