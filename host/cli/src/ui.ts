@@ -19,8 +19,10 @@ async function snapTo(dev: Device, file: string, scale = 2) {
 
 register("ui", {
   summary: "drive the goggles' console by meaning, each step checked against the state the goggles report (no screenshots): " +
-    "state, open, close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
-    "wait <predicate> [--timeout=ms], expect <predicate>, run <script|->. OK on a row or dialog marked dangerous needs --allow=<label>. docs/dev.md \"Driving the UI\"",
+    "state, open [app], close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
+    "wait <predicate> [--timeout=ms], expect <predicate>, run <script|->. open <app> starts a menu entry's program (e.g. foxhunt); " +
+    "its screens are predicates like screen=hunt field:channel=5695 field:level_db<-40. OK on a row or dialog marked dangerous needs " +
+    "--allow=<label>. docs/dev.md \"Driving the UI\"",
   usage: "tg ui <command> [args] [--allow=label,...] [--snap=file.png] [--verbose]",
   run: async (a, out) => {
     const [sub, ...rest] = a.pos;

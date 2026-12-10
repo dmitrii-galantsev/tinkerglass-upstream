@@ -15,6 +15,11 @@ export interface UiItem {
   value: string;
   detail: string;
   tag: string;
+  /** a choice's values, in the order it cycles them */
+  options: string[];
+  /** a slider's range (both undefined when it has none) */
+  min?: number;
+  max?: number;
 }
 
 export interface UiModal {
@@ -39,11 +44,13 @@ export interface UiState {
   alive: boolean;
   keys: number;
   dropped: number;
-  view: "pane" | "message" | "none";
+  view: "pane" | "message" | "app" | "none";
   focus: "rail" | "content";
   page: boolean;
   tab: number;
   rail: { label: string; value: string }[];
+  /** an app's own screen name (`view app`) */
+  screen: string;
   title: string;
   /** a message's text */
   text: string;
@@ -53,15 +60,18 @@ export interface UiState {
   hint: string;
   sel: number;
   items: UiItem[];
+  /** an app's live values: state, level_db, az, ... */
+  fields: Record<string, string>;
   modal: UiModal | null;
-  /** the rail's tab, then the page's title when a page is open: "Settings/Background" */
+  /** the rail's tab, then the page's title when a page is open: "Settings/Background"; an app's screen */
   path: string[];
 }
 
 export function parseUiState(text: string, alive = true): UiState | null {
   const s: UiState = {
     req: "", seq: 0, pid: 0, app: "", open: false, alive, keys: 0, dropped: 0, view: "none", focus: "rail", page: false, tab: 0,
-    rail: [], title: "", text: "", note: "", noteFailed: false, status: "", hint: "", sel: -1, items: [], modal: null, path: [],
+    rail: [], screen: "", title: "", text: "", note: "", noteFailed: false, status: "", hint: "", sel: -1, items: [], fields: {},
+    modal: null, path: [],
   };
   let seen = false;
   for (const line of text.split("\n")) {
@@ -76,11 +86,12 @@ export function parseUiState(text: string, alive = true): UiState | null {
       case "open": s.open = f[1] === "1"; break;
       case "keys": s.keys = n(1); break;
       case "dropped": s.dropped = n(1); break;
-      case "view": s.view = f[1] === "pane" || f[1] === "message" ? f[1] : "none"; break;
+      case "view": s.view = f[1] === "pane" || f[1] === "message" || f[1] === "app" ? f[1] : "none"; break;
       case "focus": s.focus = f[1] === "content" ? "content" : "rail"; break;
       case "page": s.page = f[1] === "1"; break;
       case "tab": s.tab = n(1); break;
       case "rail": s.rail[n(1)] = { label: f[2] ?? "", value: f[3] ?? "" }; break;
+      case "screen": s.screen = f[1] ?? ""; break;
       case "title": s.title = f[1] ?? ""; break;
       case "text": s.text = f[1] ?? ""; break;
       case "note": s.note = f[1] ?? ""; s.noteFailed = f[2] === "1"; break;
@@ -89,8 +100,19 @@ export function parseUiState(text: string, alive = true): UiState | null {
       case "sel": s.sel = n(1); break;
       case "item":
         s.items.push({ index: n(1), kind: f[2] ?? "", selectable: (f[3] ?? "").includes("s"), danger: (f[3] ?? "").includes("d"),
-          label: f[4] ?? "", value: f[5] ?? "", detail: f[6] ?? "", tag: f[7] ?? "" });
+          label: f[4] ?? "", value: f[5] ?? "", detail: f[6] ?? "", tag: f[7] ?? "", options: [] });
         break;
+      case "opt": {
+        const it = s.items.find((i) => i.index === n(1));
+        if (it) it.options[n(2)] = f[3] ?? "";
+        break;
+      }
+      case "range": {
+        const it = s.items.find((i) => i.index === n(1));
+        if (it) { it.min = n(2); it.max = n(3); }
+        break;
+      }
+      case "field": if (f[1] !== undefined) s.fields[f[1]] = f[2] ?? ""; break;
       case "modal":
         s.modal = { kind: f[1] === "dialog" || f[1] === "detail" ? f[1] : "dropdown", title: "", text: "", sel: 0, current: -1, danger: false, lines: 0, options: [] };
         break;
@@ -106,6 +128,7 @@ export function parseUiState(text: string, alive = true): UiState | null {
   if (!seen) return null;
   if (s.view === "pane") s.path = [s.rail[s.tab]?.label ?? "", ...(s.page ? [s.title] : [])];
   else if (s.view === "message") s.path = [s.title];
+  else if (s.view === "app") { s.path = [s.screen]; s.focus = "content"; s.page = false; }
   return s;
 }
 
@@ -114,6 +137,20 @@ export function describeUi(s: UiState | null): string {
   if (!s) return "no app has the screen (no UI state: is the session running a build with tg ui support?)";
   if (!s.open || !s.alive) return `${s.app || "the app"} is closed`;
   if (s.view === "message") return `${s.app}: message "${s.title}"${s.text ? `: ${s.text}` : ""}`;
+  if (s.view === "app") {
+    const L = [`${s.app}: screen "${s.screen}"${s.title ? ` (${s.title})` : ""}${s.note ? `, note "${s.note}"${s.noteFailed ? " failed" : ""}` : ""}`];
+    for (const it of s.items) {
+      const mark = it.index === s.sel ? ">" : " ";
+      const val = it.value ? ` = ${it.value}` : "";
+      const flags = `${it.danger ? " !danger" : ""}${it.tag ? ` (${it.tag})` : ""}`;
+      const opts = it.options.length ? `  [${it.kind}: ${it.options.join(", ")}]` : it.selectable ? `  [${it.kind}]` : "";
+      L.push(`${mark} ${it.label}${val}${flags}${opts}`);
+    }
+    const fields = Object.entries(s.fields);
+    if (fields.length) L.push(`fields: ${fields.map(([k, v]) => `${k}=${v}`).join("  ")}`);
+    if (s.modal) L.push(`modal ${s.modal.kind}: ${s.modal.title}`);
+    return L.join("\n");
+  }
   const L = [`${s.app}: ${s.path.join(" / ")}  (focus ${s.focus}${s.note ? `, note "${s.note}"${s.noteFailed ? " failed" : ""}` : ""})`];
   if (s.focus === "rail") L.push(...s.rail.map((r, i) => `${i === s.tab ? ">" : " "} [${r.label}]${r.value ? ` ${r.value}` : ""}`));
   for (const it of s.items) {
@@ -153,8 +190,10 @@ const norm = (s: string) => s.trim().toLowerCase();
 
 function field(s: UiState, key: string): string | undefined {
   if (key.startsWith("row:")) return findRow(s, key.slice(4), false)?.value;
+  if (key.startsWith("field:")) return s.fields[key.slice(6)];
   switch (key) {
     case "path": return s.path.join("/");
+    case "screen": return s.screen;
     case "title": return s.title;
     case "note": return s.note;
     case "focus": return s.focus;
@@ -165,7 +204,7 @@ function field(s: UiState, key: string): string | undefined {
     case "option": return s.modal?.options[s.modal.sel] ?? "";
     case "rail": return s.rail[s.tab]?.label ?? "";
   }
-  throw new Error(`unknown state key "${key}" (path title note focus app view modal sel option rail row:<label>)`);
+  throw new Error(`unknown state key "${key}" (path screen title note focus app view modal sel option rail row:<label> field:<key>)`);
 }
 
 /** Why the predicate does not hold, or null when it does. */
@@ -177,14 +216,22 @@ export function checkUi(s: UiState | null, pred: string | string[]): string | nu
     const open = !!s && s.open && s.alive;
     if (t === "open" || t === "closed") { if ((t === "open") !== open) fails.push(`${t}: the app is ${open ? "open" : "closed"}`); continue; }
     if (t === "modal" || t === "nomodal") { if ((t === "modal") !== !!s?.modal) fails.push(`${t}: ${s?.modal ? `a ${s.modal.kind} is open` : "no modal"}`); continue; }
-    const m = /^(row:.+?|[a-z]+)(!=|=|~)(.*)$/.exec(t);
-    if (!m) throw new Error(`not a predicate term: ${t} (open, closed, modal, nomodal, key=value, key~text, key!=value)`);
+    const m = /^(row:.+?|field:.+?|[a-z]+)(<=|>=|!=|=|<|>|~)(.*)$/.exec(t);
+    if (!m) throw new Error(`not a predicate term: ${t} (open, closed, modal, nomodal, key=value, key~text, key!=value, key<number)`);
     const [, key, op, want] = m;
     if (!s || !open) { fails.push(`${t}: the app is closed`); continue; }
     const got = field(s, key);
+    if (op === "<" || op === ">" || op === "<=" || op === ">=") {
+      const a = got === undefined ? NaN : Number(got), b = Number(want);
+      if (!Number.isFinite(b)) throw new Error(`${t}: "${want}" is not a number`);
+      if (!Number.isFinite(a)) { fails.push(`${key} is ${JSON.stringify(got)}, not a number`); continue; }
+      const ok = op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b;
+      if (!ok) fails.push(`${key} is ${JSON.stringify(got)}, not ${op} ${want}`);
+      continue;
+    }
     const eq = got !== undefined && (key === "path" ? norm(got) === norm(want) : valueMatches(got, want));
     const ok = op === "=" ? eq : op === "!=" ? !eq : got !== undefined && norm(got).includes(norm(want));
-    if (!ok) fails.push(`${key} is ${got === undefined ? "(no such row)" : JSON.stringify(got)}`);
+    if (!ok) fails.push(`${key} is ${got === undefined ? "(no such row or field)" : JSON.stringify(got)}`);
   }
   return fails.length ? fails.join("; ") : null;
 }
@@ -362,19 +409,21 @@ export class UiDriver {
 
   private isOpen(s = this.state): boolean { return !!s && s.open && s.alive; }
 
-  /** The console, opened when it is not. */
-  async open(timeoutMs = 4000): Promise<UiState> {
+  /** The console, or `app` (a menu entry's run, e.g. "foxhunt"), opened when it is not. */
+  async open(app?: string, timeoutMs = 4000): Promise<UiState> {
+    const name = app ?? this.opt.app ?? CONSOLE;
     const s = await this.read();
-    if (s && this.isOpen(s)) return s;
+    if (s && this.isOpen(s) && (!app || s.app === app)) return s;
+    if (app && s && this.isOpen(s)) this.fail(`${s.app} has the screen, not ${app}: close it first (tg ui close)`);
     const before = s ? `${s.pid}:${s.seq}` : "";
-    await this.t.launch(this.opt.app ?? CONSOLE);
+    await this.t.launch(name);
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       await sleep(60);
       const n = await this.read();
-      if (n && this.isOpen(n) && `${n.pid}:${n.seq}` !== before && n.view === "pane") return n;
+      if (n && this.isOpen(n) && `${n.pid}:${n.seq}` !== before && (n.view === "pane" || n.view === "app")) return n;
     }
-    this.fail(`${this.opt.app ?? CONSOLE} did not open within ${timeoutMs} ms`);
+    this.fail(`${name} did not open within ${timeoutMs} ms`);
   }
 
   private guard(keys: KeyName[], s: UiState) {
@@ -426,10 +475,12 @@ export class UiDriver {
     return this.state;
   }
 
-  /** Close whatever modal is open, leave a page (applying its edits, as Back does) and return to the rail. */
+  /** Close whatever modal is open, leave a page (applying its edits, as Back does) and return to the rail.
+   *  An app that draws its own screens has no rail: its current screen is the root. */
   async toRail(): Promise<UiState> {
     for (let i = 0; i < 6; i++) {
       const s = this.need();
+      if (s.view === "app") return s;
       if (s.view === "pane" && s.focus === "rail" && !s.modal && !s.page) return s;
       if (s.view !== "pane") this.fail("the app shows a message, not a pane");
       await this.press(["BACK"], { guard: false });
@@ -439,23 +490,29 @@ export class UiDriver {
 
   async back(): Promise<UiState | null> {
     const s = this.need();
+    if (s.view === "app") return this.press(["BACK"], { guard: false });
     if (s.view === "pane" && s.focus === "rail" && !s.modal && !s.page) this.fail("on the rail Back closes the console: use close");
     return this.press(["BACK"], { guard: false });
   }
 
   async close(): Promise<UiState | null> {
-    const s = await this.read();
-    if (!this.isOpen(s)) return s;
-    await this.toRail();
-    await this.press(["BACK"], { guard: false });
+    const st = await this.read();
+    if (!this.isOpen(st)) return st;
+    if (st!.view === "app") {
+      for (let i = 0; i < 4 && this.isOpen(this.state); i++) await this.press(["BACK"], { guard: false });
+    } else {
+      await this.toRail();
+      await this.press(["BACK"], { guard: false });
+    }
     for (let i = 0; i < 50 && this.isOpen(this.state); i++) { await sleep(60); await this.read(); }
-    if (this.isOpen(this.state)) this.fail("the console did not close");
+    if (this.isOpen(this.state)) this.fail(`${st!.app} did not close`);
     return this.state;
   }
 
   /** Move the rail to `name` (label or #index). */
   async tab(name: string): Promise<UiState> {
     let s = await this.toRail();
+    if (s.view === "app") this.fail(`${s.app} has no rail: it shows its own screen "${s.screen}"`);
     const to = findIndex(s.rail.map((r) => r.label), name);
     if (to < 0) this.fail(`no tab "${name}" (tabs: ${s.rail.map((r) => r.label).join(", ")})`);
     if (to !== s.tab) await this.press(Array(Math.abs(to - s.tab)).fill(to > s.tab ? "DOWN" : "UP"), { guard: false });
@@ -500,11 +557,17 @@ export class UiDriver {
   /** OK, refused on a row or dialog button marked dangerous unless allowed. */
   async ok(): Promise<UiState | null> { return this.press(["OK"]); }
 
-  /** Navigate by labels: "Settings/Background" is the Settings tab, then OK on the row "Background". */
+  /** Navigate by labels: "Settings/Background" is the Settings tab, then OK on the row "Background".
+   *  An app's own screens have no such path: its current screen is its name. */
   async go(path: string): Promise<UiState> {
     const segs = path.split("/").map((p) => p.trim()).filter(Boolean);
     if (!segs.length) this.fail("empty path");
     let s = this.state && this.isOpen(this.state) ? this.state : await this.open();
+    if (s.view === "app") {
+      if (segs.length === 1 && norm(segs[0]) === norm(s.screen)) return s;
+      if (segs.length === 1 && findRow(s, segs[0])) return this.select(segs[0]);
+      this.fail(`${s.app} shows its own screen "${s.screen}"; it has no path to ${JSON.stringify(path)} (a row's name selects it)`);
+    }
     const here = s.view === "pane" && !s.modal ? s.path : [];
     const prefix = here.length <= segs.length && here.every((h, i) => norm(h) === norm(segs[i]));
     if (prefix && here.length === segs.length) return s;
@@ -636,7 +699,7 @@ export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: 
   if (!d.state && cmd !== "state" && cmd !== "open") await d.read();
   switch (cmd) {
     case "state": return describeUi(await d.read());
-    case "open": return describeUi(await d.open());
+    case "open": return describeUi(await d.open(rest[0]));
     case "close": await d.close(); return "closed";
     case "back": return describeUi(await d.back());
     case "home": return describeUi(await d.tab("#0"));

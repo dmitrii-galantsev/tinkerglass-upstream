@@ -20,7 +20,7 @@ export const MCP_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const str = { type: "string" };
 const TOOLS: { name: string; description: string; props: Json; required?: string[] }[] = [
   { name: "ui_state", description: "What the goggles' console shows: path, focus, rows with values, the selected row, any modal.", props: {} },
-  { name: "ui_open", description: "Open the console (as a menu tap does) if it is not open.", props: {} },
+  { name: "ui_open", description: "Open an app if it is not open: the console, or a menu entry's program (app: \"foxhunt\").", props: { app: str } },
   { name: "ui_close", description: "Back to the rail and close the console.", props: {} },
   { name: "ui_go", description: "Navigate by labels, e.g. \"Settings/Background\" (tab, then OK on each row).", props: { path: str }, required: ["path"] },
   { name: "ui_select", description: "Select a row of the content, or an option of an open list or dialog.", props: { row: str }, required: ["row"] },
@@ -58,7 +58,7 @@ export function mcpServer(connect: () => Promise<Device>, opts: McpOptions) {
     const cmd = async (argv: string[]) => text(await runUiCommand(ui!, argv));
     switch (name) {
       case "ui_state": return cmd(["state"]);
-      case "ui_open": return cmd(["open"]);
+      case "ui_open": return cmd(["open", ...(p.app ? [String(p.app)] : [])]);
       case "ui_close": return cmd(["close"]);
       case "ui_back": return cmd(["back"]);
       case "ui_go": return cmd(["go", String(p.path)]);
