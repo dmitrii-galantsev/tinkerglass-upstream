@@ -15,6 +15,7 @@ static int stub_unlink(const char *p);
 #define unlink(p) stub_unlink(p)
 #include "../../analog/view/service.c"
 #undef unlink
+#include "../../analog/view/settings.c"
 
 static char g_dir[260];
 
