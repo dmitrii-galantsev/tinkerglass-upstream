@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { accessUnits } from "../web/replay.ts";
-import { annexBToSamples, avcC, boxTree, initSegment, mediaSegment, parseBoxes, patchAvcCLevel, patchInitLevel, type Box } from "../web/viewer/fmp4.ts";
+import { annexBToSamples, avcC, boxTree, findBox, initSegment, mediaSegment, parseBoxes, patchAvcCLevel, patchInitLevel, type Box } from "../web/viewer/fmp4.ts";
 
 /** A real H.264 Annex B clip, or null where ffmpeg is missing. */
 function clip(): Uint8Array | null {
@@ -70,11 +70,12 @@ function samples(data: Uint8Array) {
   const trun = kids(data, traf).find((b) => b.type === "trun")!;
   const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const n = dv.getUint32(trun.data + 4);
-  const firstFlags = dv.getUint32(trun.data + 12 + 12);
+  const firstFlags = dv.getUint32(trun.data + 12 + 8);
+  const firstCto = dv.getUint32(trun.data + 12 + 12);
   let at = trun.data + 12 + 4;
   const sizes: number[] = [];
   for (let i = 0; i < n; i++) { sizes.push(dv.getUint32(at)); at += 16; }
-  return { n, firstFlags, sizes, dataOffset: dv.getInt32(trun.data + 8) };
+  return { n, firstFlags, firstCto, sizes, dataOffset: dv.getInt32(trun.data + 8) };
 }
 
 test("the init and every fragment parse back as boxes whose sizes add up", () => {
@@ -114,6 +115,7 @@ test("every access unit is one sample and the stamps of tfdt strictly increase",
 test("the first sample of the first fragment is a sync sample", () => {
   assert.equal(samples(segments[0]).firstFlags, 0x02000000);
   assert.ok(samples(segments[1]).firstFlags === 0x02000000, "each fragment starts at a key frame here");
+  assert.equal(samples(segments[0]).firstCto, 0, "the composition offset is zero, not the flags");
 });
 
 test("one fragment can carry every sample: the count matches", () => {
@@ -166,3 +168,19 @@ test("ffprobe reads the remuxed stream with the right frame count", { skip: !hav
   assert.equal(Number(stream.nb_read_frames), converted.samples.length);
 });
 
+
+test("tkhd has its spec size and reads back the picture size", () => {
+  const tkhd = findBox(init, "moov", "trak", "tkhd")!;
+  assert.equal(tkhd.size, 92, "version 0 tkhd is 92 bytes");
+  const dv = new DataView(init.buffer, init.byteOffset);
+  assert.equal(dv.getUint32(tkhd.start + 84) >>> 16, 1920);
+  assert.equal(dv.getUint32(tkhd.start + 88) >>> 16, 1080);
+});
+
+test("a delta sample is flagged as depending on others, in the flags field", () => {
+  const one = mediaSegment(converted.samples.slice(1, 3), 1, { epochUs: 7_000_000 });
+  const moof = parseBoxes(one).find((b) => b.type === "moof")!;
+  const traf = kids(one, moof).find((b) => b.type === "traf")!;
+  const trun = kids(one, traf).find((b) => b.type === "trun")!;
+  assert.equal(new DataView(one.buffer, one.byteOffset).getUint32(trun.data + 12 + 8), 0x01010000);
+});
