@@ -146,14 +146,14 @@ export async function demo(name: string) {
     }
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
     case "castnow":
-      // the card's readings: ready on a permitted device, live with two watching, goggles that answer
-      // nothing, a found bridge on the LAN, and a browser that cannot look
+      // ready on a permitted device, and the browser is asked for the local-network permission by a click
       presence.usb = { kind: "ready", device: {} as USBDevice };
-      presence.permission = "granted";
+      presence.permission = "prompt";
       break;
     case "castnow-live":
       presence.usb = { kind: "live", device: {} as USBDevice, viewers: 2 };
-      presence.permission = "prompt";
+      presence.permission = "granted";
+      presence.remembered = ["192.168.68.70"];
       break;
     case "castnow-plugged":
       presence.usb = { kind: "plugged", device: {} as USBDevice };
@@ -162,13 +162,25 @@ export async function demo(name: string) {
     case "castnow-lan":
       presence.usb = { kind: "none" };
       presence.lan = { kind: "found", address: "192.168.4.1", base: "http://192.168.4.1:47802",
-        cast: { id: "screencast", title: "Screen Cast", port: 47802, path: "/" }, viewers: 2 };
+        cast: { id: "screencast", title: "Screen Cast", port: 47802, path: "/" }, state: "live", viewers: 2, viewersMax: 4 };
       presence.permission = "granted";
       break;
     case "castnow-impossible":
       presence.usb = { kind: "none" };
-      presence.lan = { kind: "impossible" };
       presence.permission = "unsupported";
       break;
+    case "castnow-connected": {
+      // connected over USB with the Network hotspot up: the count of viewers and the join code behind a click
+      connect();
+      const s = status();
+      for (const id of ["screencast", "network"]) s.mods = [...(s.mods ?? []), { id, version: "0.5.0", kind: "mod" as const }];
+      app.status = s; app.screen = "overview";
+      app.g!.getConfig = async () => ({ mode: "ap", ap_ssid: "tinkerglass", ap_psk: "example-passphrase" });
+      app.usb = {} as USBDevice;
+      app.link = {} as unknown as typeof app.link;
+      presence.viewers = 2;
+      presence.permission = "prompt";
+      break;
+    }
   }
 }

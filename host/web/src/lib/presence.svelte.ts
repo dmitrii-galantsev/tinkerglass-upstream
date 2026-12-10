@@ -118,9 +118,10 @@ export async function peek(o: PeekOptions = {}): Promise<UsbCast> {
     const status = await new LinkGoggles(link).status();
     if (!status) return { kind: "plugged", device };
     if (!status.session.running) return { kind: "plugged", device };
-    const run = await readCastRun((p) => readText(link, p));
+    const open = link;
+    const run = await readCastRun((p) => readText(open, p));
     if (run) return { kind: "live", device, viewers: run.viewers };
-    return await launchable(link, status) ? { kind: "ready", device } : { kind: "plugged", device };
+    return await launchable(open, status) ? { kind: "ready", device } : { kind: "plugged", device };
   } catch {
     // the link is held by another tab, or the mods do not answer: still plugged in
     return { kind: "plugged", device };
