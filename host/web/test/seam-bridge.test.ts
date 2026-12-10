@@ -208,6 +208,7 @@ test("Join: the card's USB Watch asks the running network bridge for the interfa
     const n1 = await networkViewer(port, 1);
     net.push(n1);
     await g.until("a network viewer", () => n1.frames > 0);
+    await g.until("Home counts it (the status is written at most once a second)", () => g.status().includes("pill=cast green 1"));
 
     const before = await peekBridge(g);
     assert.equal(before.kind, "live");
@@ -259,6 +260,7 @@ test("Watch: with no bridge running the launch starts a USB bridge and the same 
     });
     await pause(500);
     assert.equal(health.snapshot().state, "live");
+    await g.until("Home counts it (the status is written at most once a second)", () => g.status().includes("pill=cast green 1"));
     const run = await peekBridge(g);
     assert.equal(run.kind, "live");
     assert.equal(run.viewers, 1, g.status());
