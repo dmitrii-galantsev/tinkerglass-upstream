@@ -47,6 +47,7 @@
 
 #include "bridge.h"
 #include "fanout.h"
+#include "http.h"
 #include "net.h"
 #include "net_ask.h"
 #include "tg_contract.h"
@@ -1035,6 +1036,8 @@ static int serve_net(net_link_t link) {
         return g_exit ? 0 : 1;
     }
     g_net_port = l.port;
+    char hwhy[200] = "";
+    if (http_serve(g_link_ip, hwhy, sizeof hwhy) < 0) vlog("HTTP: %s", hwhy);
     ready_write();
     watch_run_dir();
     int asked_usb = 0, asked_net = 0;
@@ -1108,6 +1111,7 @@ static int serve_net(net_link_t link) {
     vlog("stopping");
     g_exit = 1;              /* every viewer thread gets its DONE within stop_ms */
     ready_remove();
+    http_stop();
     status_remove();
     if (l.udp >= 0) close(l.udp);
     close(l.tcp);

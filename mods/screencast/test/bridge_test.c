@@ -52,6 +52,14 @@ int drone_next(dframe_t *out, int ms) {
 }
 void drone_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->t = now_us() - g_sample_age; }
 void drone_close(void) {}
+/* the bridge registers its HTTP listener when it serves the network; its own test drives it
+ * (test/http_driver.c), so here it stays off and writes no portal entry */
+int http_serve(const char *ip, char *why, size_t n) {
+    (void)ip;
+    snprintf(why, n, "no HTTP listener in this test");
+    return -1;
+}
+void http_stop(void) {}
 int bulk_ready(void) { return 1; }
 static int g_busy;                      /* bulk_open says EBUSY this many times, naming g_busy_by */
 static const char *g_busy_by = "";
