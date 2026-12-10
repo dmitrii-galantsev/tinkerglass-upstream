@@ -234,6 +234,14 @@ test("every request of a look names the local address space, remembered addresse
   assert.ok(net.asked.every((a) => !a.url.includes("8.8.8.8")), "the tampered address was never asked");
 });
 
+test("goggles that never answer are not found within the timeout, and nothing throws", async () => {
+  const { lookForGoggles } = await import(url.href);
+  const started = Date.now();
+  const lan = await lookForGoggles({ permission: "granted", fetch: network({}).f, timeoutMs: 50, remembered: ["10.0.0.2"] });
+  assert.deepEqual(lan, { kind: "none" });
+  assert.ok(Date.now() - started < 1500);
+});
+
 test("a click is what lets a prompt look probe, and a typed address is kept only when private", async () => {
   const { lookForGoggles, presence } = await import(url.href);
   const net = network({ "192.168.4.1": { portal: SERVICES, cast: CAST("idle", 0) } });
