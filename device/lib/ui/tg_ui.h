@@ -169,4 +169,42 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level);
 /* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. */
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger);
 
+/* ---- an app's own screens, for tg ui (docs/mods.md, "Driving the UI") -------------------------------- */
+/* An app that draws screens of its own (not tg_ui_pane) says what they show in the same
+ * run/ui.state format, so `tg ui` and `tg mcp` can drive it without a screenshot. Report after
+ * drawing; while no host asks nothing is written and nothing is formatted. */
+
+/* One row as shown. `kind` is a tg_ui_item_kind (names `tg ui` knows: "toggle", "choice",
+ * "slider", "action", ...); a choice's `options` are the values it cycles, in order; a
+ * slider's `min`/`max` its range (min > max: none); `danger` keeps OK away until --allow. */
+typedef struct {
+    const char *label;
+    const char *value;
+    int kind;
+    const char *const *options;
+    int noptions;
+    int min, max;
+    int danger;
+} tg_ui_report_row;
+
+typedef struct {
+    const char *screen;       /* the screen's name for `tg ui`, e.g. "pick" or "hunt" */
+    const char *title;        /* its heading, NULL for none */
+    const char *note;         /* a message or modal line, NULL for none */
+    int note_failed;          /* draws the note as a failure */
+    int sel;                  /* the selected row, -1 for none */
+    const tg_ui_report_row *rows;
+    int nrows;
+} tg_ui_report;
+
+typedef struct { const char *key, *value; } tg_ui_report_field;
+
+/* Report the screen; the next present or key wait writes it at once. Live fields start over. */
+void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r);
+/* Report live values (`state`, `level_db`, ...) as key=value pairs: written at most four times a
+ * second, and only while a host asks. A once-a-frame caller costs nothing without one. */
+void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n);
+/* 1 while a host asks for the state (its request is fresh). Costs a stat at most every 250 ms. */
+int tg_ui_report_wanted(tg_ui *ui);
+
 #endif
