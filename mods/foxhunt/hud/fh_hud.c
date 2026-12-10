@@ -89,6 +89,12 @@ static uint64_t mono_us(void) {
     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
+static void prof_add(fh_hud *h, int i, uint32_t us) {
+    h->prof.sum_us[i] += us;
+    if (us > h->prof.max_us[i]) h->prof.max_us[i] = us;
+    h->prof.n[i]++;
+}
+
 /* ---- elements: erase what was drawn, draw, remember the boxes -------------------------------------------------- */
 
 static void reg(fh_hud *h, int x, int y, int w, int hh) {
@@ -99,11 +105,15 @@ static void reg(fh_hud *h, int x, int y, int w, int hh) {
     }
 }
 
-static int due(const fh_hud *h, int e, uint32_t key, double t, double min_dt) {
+/* Elements that redraw at most every min_dt take turns: at most THROTTLED_PER_FRAME of them in one frame, so their
+ * redraws spread over the frames instead of piling onto one. */
+#define THROTTLED_PER_FRAME 2
+static int due(fh_hud *h, int e, uint32_t key, double t, double min_dt) {
     const fh_hud_el *el = &h->el[e];
     if (!el->valid) return 1;
-    if (el->key == key) return 0;
-    return t - el->t_drawn >= min_dt;
+    if (el->key == key || t - el->t_drawn < min_dt) return 0;
+    if (min_dt > 0 && h->throttled++ >= THROTTLED_PER_FRAME) return 0;
+    return 1;
 }
 
 static void begin(fh_hud *h, int e) {
@@ -135,7 +145,9 @@ static int txt(fh_hud *h, int font, int x, int cy, const char *s, uint32_t argb,
     if (align == 1) x -= w;
     else if (align == 2) x -= w / 2;
     const int y = cy - lh / 2;
+    const uint64_t t0 = mono_us();
     tg_ui_text(h->ui, font, x, y, s, argb);
+    prof_add(h, FH_PROF_TEXT, (uint32_t)(mono_us() - t0));
     fh_cv_mark(&h->cv, x, y, w, lh);
     fh_hud_el *el = &h->el[h->cur];
     if (el->ntext < FH_EL_TEXTS) {
@@ -672,9 +684,17 @@ static void el_stage(fh_hud *h, const fh_hud_in *in, const float q[4], double t)
         icon(h, IC_SEARCH, 960 - 80, 330 - 80, 160, 1.3f, col(120, 170, 200, 0.32f));
         reg(h, FH_ARROW_BOX_X, FH_ARROW_BOX_Y, FH_ARROW_BOX_W, FH_ARROW_BOX_H);
     }
-    if (draw_arrow || draw_alt) reg(h, FH_ARROW_BOX_X, FH_ARROW_BOX_Y, FH_ARROW_BOX_W, FH_ARROW_BOX_H);
-    if (draw_alt) fh_arrow_draw(&h->arrow, &h->cv, &alt);
-    if (draw_arrow) fh_arrow_draw(&h->arrow, &h->cv, &a);
+    if (draw_alt || draw_arrow) {
+        const uint64_t t0 = mono_us();
+        h->arrow.drawn.w = 0;
+        if (draw_alt) fh_arrow_draw(&h->arrow, &h->cv, &alt);
+        if (draw_arrow) fh_arrow_draw(&h->arrow, &h->cv, &a);
+        /* only what the arrows covered is erased next time (an arrow that reports nothing: the whole box) */
+        const tg_ui_box d = h->arrow.drawn;
+        if (d.w > 0) { reg(h, d.x, d.y, d.w, d.h); fh_dirty_add(&h->force, d.x, d.y, d.w, d.h); }
+        else reg(h, FH_ARROW_BOX_X, FH_ARROW_BOX_Y, FH_ARROW_BOX_W, FH_ARROW_BOX_H);
+        prof_add(h, FH_PROF_ARROW, (uint32_t)(mono_us() - t0));
+    }
     if (hint_on) {
         const int up = wel > 0, x = 1256, y = 330;
         const uint32_t c1 = col3(h->colour[1], 0.95f), c2 = col3(h->colour[1], 0.55f);
@@ -823,17 +843,107 @@ static void el_level(fh_hud *h, double t) {
     end(h, k, t);
 }
 
+#define MAP_X (1740 - 140 - FH_MAP_BOX / 2)
+#define MAP_Y (970 - 140 - FH_MAP_BOX / 2)
+
+static void map_into(fh_map *m, uint32_t *buf, const fh_hud_in *in, float yaw, float zero, int north_up, int peak, double t) {
+    fh_canvas c;
+    fh_cv_init(&c, buf, FH_MAP_BOX, FH_MAP_BOX, NULL);
+    c.ox = c.cx0 = MAP_X; c.oy = c.cy0 = MAP_Y;
+    c.cx1 = MAP_X + FH_MAP_BOX; c.cy1 = MAP_Y + FH_MAP_BOX;
+    for (int i = 0; i < FH_MAP_BOX * FH_MAP_BOX; i++) buf[i] = BG;
+    fh_map_draw(m, &c, in, yaw, zero, north_up, peak, t);
+}
+
+static void *map_main(void *arg) {
+    fh_hud *h = arg;
+    fh_hud_mapw *w = &h->mapw;
+    pthread_mutex_lock(&w->mu);
+    for (;;) {
+        while (!w->quit && w->state != FH_MAPW_BUSY) pthread_cond_wait(&w->cv, &w->mu);
+        if (w->quit) break;
+        pthread_mutex_unlock(&w->mu);
+        const uint64_t t0 = mono_us();
+        map_into(&h->map, w->back, &w->in, w->yaw, w->zero, w->north_up, w->peak, w->t);
+        const uint32_t us = (uint32_t)(mono_us() - t0);
+        pthread_mutex_lock(&w->mu);
+        w->us = us;
+        w->state = FH_MAPW_DONE;
+    }
+    pthread_mutex_unlock(&w->mu);
+    return NULL;
+}
+
+void fh_hud_async(fh_hud *h, int on) {
+    fh_hud_mapw *w = &h->mapw;
+    if (on == w->on) return;
+    if (on) {
+        pthread_mutex_init(&w->mu, NULL);
+        pthread_cond_init(&w->cv, NULL);
+        w->front = w->buf[0]; w->back = w->buf[1];
+        w->quit = 0; w->state = FH_MAPW_IDLE; w->have = 0;
+        if (pthread_create(&w->th, NULL, map_main, h) != 0) return;
+        w->on = 1;
+        h->el[FH_EL_MAP].valid = 0;
+        return;
+    }
+    pthread_mutex_lock(&w->mu);
+    w->quit = 1;
+    pthread_cond_signal(&w->cv);
+    pthread_mutex_unlock(&w->mu);
+    pthread_join(w->th, NULL);
+    w->on = 0;
+    h->el[FH_EL_MAP].valid = 0;
+}
+
+static void map_show(fh_hud *h, uint32_t key, double t) {
+    begin(h, FH_EL_MAP);
+    reg(h, MAP_X - 1, MAP_Y - 1, FH_MAP_BOX + 3, FH_MAP_BOX + 3);
+    const uint32_t *src = h->mapw.front;
+    for (int y = 0; y < FH_MAP_BOX; y++)
+        memcpy(&h->cv.px[(size_t)(MAP_Y + y) * TG_UI_W + MAP_X], src + (size_t)y * FH_MAP_BOX, FH_MAP_BOX * 4);
+    fh_cv_mark(&h->cv, MAP_X, MAP_Y, FH_MAP_BOX, FH_MAP_BOX);
+    end(h, key, t);
+}
+
 static void el_map(fh_hud *h, const fh_hud_in *in, double t) {
     const int off = h->cfg.minimap == FH_MAP_OFF;
     uint32_t k = hk(hk(hk(2166136261u, (uint32_t)h->state), (uint32_t)h->cfg.minimap), (uint32_t)(int)floor(t / MAP_MIN_S));
     k = hk(hk(k, (uint32_t)(int)floorf(h->yaw_deg)), (uint32_t)h->cfg.peak_hold_s);
     if (off) k = hk(2166136261u, 99);
+    fh_hud_mapw *w = &h->mapw;
+    if (w->on && !off) {
+        pthread_mutex_lock(&w->mu);
+        const int st = w->state;
+        if (st == FH_MAPW_DONE) {
+            uint32_t *f = w->front;
+            w->front = w->back; w->back = f;
+            w->state = FH_MAPW_IDLE;
+            w->have = 1;
+            prof_add(h, FH_PROF_MAP, w->us);
+        }
+        pthread_mutex_unlock(&w->mu);
+        if (st == FH_MAPW_DONE) map_show(h, w->key, w->t);
+        else if (!h->el[FH_EL_MAP].valid && w->have) map_show(h, h->el[FH_EL_MAP].key, t);
+        if (st != FH_MAPW_BUSY && k != w->key && due(h, FH_EL_MAP, k, t, MAP_MIN_S * 0.5)) {
+            pthread_mutex_lock(&w->mu);
+            w->in = *in;
+            w->yaw = h->yaw_deg; w->zero = h->zero_yaw_deg;
+            w->north_up = h->cfg.minimap == FH_MAP_NORTH_UP; w->peak = h->cfg.peak_hold_s;
+            w->t = t; w->key = k;
+            w->state = FH_MAPW_BUSY;
+            pthread_cond_signal(&w->cv);
+            pthread_mutex_unlock(&w->mu);
+        }
+        return;
+    }
     if (!due(h, FH_EL_MAP, k, t, off ? 0 : MAP_MIN_S * 0.5)) return;
     begin(h, FH_EL_MAP);
     if (!off) {
-        const int mx = 1740 - 140, my = 970 - 140;
-        reg(h, mx - FH_MAP_BOX / 2 + 1 - 2, my - FH_MAP_BOX / 2 - 1, FH_MAP_BOX + 3, FH_MAP_BOX + 3);
+        reg(h, MAP_X - 1, MAP_Y - 1, FH_MAP_BOX + 3, FH_MAP_BOX + 3);
+        const uint64_t t0 = mono_us();
         fh_map_draw(&h->map, &h->cv, in, h->yaw_deg, h->zero_yaw_deg, h->cfg.minimap == FH_MAP_NORTH_UP, h->cfg.peak_hold_s, t);
+        prof_add(h, FH_PROF_MAP, (uint32_t)(mono_us() - t0));
     }
     end(h, k, t);
 }
@@ -975,20 +1085,26 @@ static void el_cal(fh_hud *h, const fh_hud_in *in, double t) {
 }
 
 /* Keeps only the tiles whose pixels differ from what was last presented: a redraw that gives the same pixels pushes
- * nothing. After fh_hud_invalidate, and on the first frame, everything is pushed. */
+ * nothing. After fh_hud_invalidate, and on the first frame, everything is pushed. Tiles of the moving arrow are pushed
+ * without comparing (they change every frame); their shadow is brought up to date when they are next compared. */
 static void diff_tiles(fh_hud *h) {
     if (h->send_all) {
         fh_dirty_all(&h->frame);
         memcpy(h->shadow, h->cv.px, sizeof h->shadow);
+        fh_dirty_clear(&h->stale);
+        fh_dirty_clear(&h->force);
         h->send_all = 0;
         return;
     }
     for (int ty = 0; ty < FH_TILES_Y; ty++) {
+        const uint32_t forced = h->frame.row[ty] & h->force.row[ty];
+        h->stale.row[ty] |= forced;
         for (int tx = 0; tx < FH_TILES_X; tx++) {
-            if (!(h->frame.row[ty] >> tx & 1)) continue;
+            if (!(h->frame.row[ty] >> tx & 1) || (forced >> tx & 1)) continue;
             const int x0 = tx * FH_TILE, y0 = ty * FH_TILE;
             const int w = x0 + FH_TILE > TG_UI_W ? TG_UI_W - x0 : FH_TILE, hh = y0 + FH_TILE > TG_UI_H ? TG_UI_H - y0 : FH_TILE;
-            int same = 1;
+            int same = !(h->stale.row[ty] >> tx & 1);
+            h->stale.row[ty] &= ~(1u << tx);
             for (int y = y0; y < y0 + hh && same; y++)
                 same = !memcmp(&h->cv.px[(size_t)y * TG_UI_W + x0], &h->shadow[(size_t)y * TG_UI_W + x0], (size_t)w * 4);
             if (same) { h->frame.row[ty] &= ~(1u << tx); continue; }
@@ -1060,12 +1176,15 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     h->started = 1;
     h->t_last = t_s;
     h->frame_no++;
+    h->throttled = 0;
 
     const int cal = in->state == FH_ST_CAL || in->cal.active;
     if (cal != h->screen) { h->screen = cal; clear_all(h); }
-    if (cal) el_cal(h, in, t_s);
+#define TIMED(e, call) do { const uint64_t t_ = mono_us(); const uint32_t k_ = h->el[e].key, v_ = (uint32_t)h->el[e].valid; \
+        call; if (h->el[e].key != k_ || (uint32_t)h->el[e].valid != v_) prof_add(h, e, (uint32_t)(mono_us() - t_)); } while (0)
+    if (cal) TIMED(FH_EL_CAL, el_cal(h, in, t_s));
     else if (h->panel.open) {
-        el_panel(h, in, t_s);
+        TIMED(FH_EL_PANEL, el_panel(h, in, t_s));
         h->panel_was_open = 1;
     } else {
         if (h->panel_was_open) {
@@ -1074,23 +1193,27 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
             invalidate_hunt(h);
             h->panel_was_open = 0;
         }
-        el_chan(h, in, t_s);
-        el_state(h, in, t_s);
-        el_notes(h, in, t_s);
-        el_stage(h, in, q_now, t_s);
-        el_msg(h, in, t_s);
-        el_dist(h, in, t_s);
-        el_level(h, t_s);
-        el_map(h, in, t_s);
-        el_bars(h, t_s);
-        el_lvltxt(h, t_s);
-        el_ladder(h, t_s);
-        el_expert(h, in, t_s);
+        TIMED(FH_EL_CHAN, el_chan(h, in, t_s));
+        TIMED(FH_EL_STATE, el_state(h, in, t_s));
+        TIMED(FH_EL_NOTES, el_notes(h, in, t_s));
+        TIMED(FH_EL_STAGE, el_stage(h, in, q_now, t_s));
+        TIMED(FH_EL_MSG, el_msg(h, in, t_s));
+        TIMED(FH_EL_DIST, el_dist(h, in, t_s));
+        TIMED(FH_EL_LEVEL, el_level(h, t_s));
+        TIMED(FH_EL_MAP, el_map(h, in, t_s));
+        TIMED(FH_EL_BARS, el_bars(h, t_s));
+        TIMED(FH_EL_LVLTXT, el_lvltxt(h, t_s));
+        TIMED(FH_EL_LADDER, el_ladder(h, t_s));
+        TIMED(FH_EL_EXPERT, el_expert(h, in, t_s));
     }
+#undef TIMED
 
+    const uint64_t td = mono_us();
     diff_tiles(h);
+    prof_add(h, FH_PROF_DIFF, (uint32_t)(mono_us() - td));
     out->nboxes = fh_dirty_boxes(&h->frame, out->boxes, FH_HUD_BOXES);
     out->px = out->nboxes < 0 ? (uint32_t)(TG_UI_W * TG_UI_H) : (uint32_t)fh_dirty_pixels(out->boxes, out->nboxes);
     fh_dirty_clear(&h->frame);
+    fh_dirty_clear(&h->force);
     out->draw_us = (uint32_t)(mono_us() - t0);
 }

@@ -18,7 +18,7 @@
   ],
   "build": {
     "bins": {
-      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off"] }
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off", "-mcpu=cortex-a55"] }
     }
   },
   "config": {
@@ -37,7 +37,8 @@
     "log_cap_gb": { "type": "int", "label": "Recording space", "default": 8, "min": 1, "max": 32, "unit": "GB", "live": true },
     "align_ms": { "type": "int", "label": "Radio time offset", "default": 0, "min": -3000, "max": 3000, "step": 5, "unit": "ms", "live": true },
     "noise_dbm": { "type": "int", "label": "Receiver noise", "default": -95, "min": -110, "max": -70, "unit": "dBm", "live": true },
-    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true }
+    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true },
+    "fps": { "type": "enum", "label": "Frame rate", "default": "60", "options": ["30", "60"], "live": true }
   },
   "menu": [
     { "label": "Fox Hunt", "subtitle": "Find a transmitter", "run": "foxhunt", "priority": 210, "in_settings": "Open" }

@@ -30,10 +30,13 @@ transmitter you can see as the beacon: aim at it, OK, then four slow body turns;
 
 What it does while open (`app/foxhunt.c`): a tail thread reads DJI's `/blackbox/<flight>/sdrs/S2Whole-*.log` read-only
 every 20 ms; a hub thread takes the head attitude from `core.hub` (reconnects every second when it is gone); an engine
-thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at 30 Hz with
-`tg_ui_present_rects`; the recorder's thread writes the session. It writes `run/foxhunt/status` for Home. On leaving it
+thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at the `fps`
+setting (60 by default, 30 in the overlay) with `tg_ui_present_rects`, and a map thread draws the minimap; the recorder's thread writes the session. It writes `run/foxhunt/status` for Home. On leaving it
 stops the threads, closes the session (final `meta.txt`), gives the screen back and removes the status file. Without a
 radio log, a channel or the head tracker it keeps running and says which is missing.
+
+`FH_PROF=1` in the environment logs frame times, draw time per element and the present's parts to `foxhunt.log` and TXT
+records every 2 s; `FH_PROF=2` also feeds a moving fix, to measure the arrow and the minimap without a transmitter.
 
 ## Holding the radio
 

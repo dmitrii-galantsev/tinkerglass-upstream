@@ -27,6 +27,7 @@ typedef struct {
     int align_ms;       /* -3000..3000, step 5 (0) */
     int noise_dbm;      /* -110..-70 (-95) */
     int horizon;        /* 0 */
+    int fps;            /* HUD frames a second: 30, 60 (60) */
 } fh_cfg;
 
 void fh_cfg_defaults(fh_cfg *out);

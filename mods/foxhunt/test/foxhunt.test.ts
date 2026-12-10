@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killAll, tmpDir } from "../../../host/leftovers.ts";
-import { linuxC } from "../../../host/testing.ts";
+import { arm64C, arm64Cmd, ccArm64, linuxC } from "../../../host/testing.ts";
 import { buildHostHub } from "../../../device/runtime/tgd/test/hostbuild.ts";
 
 const { after, before, test } = linuxC;
@@ -61,6 +61,7 @@ before(() => {
   C("fh_replay_test", ["-lm"], ...m("test/fh_replay_test.c", "engine/fh_front.c", "engine/fh_engine.c", "engine/fh_calfile.c", "engine/fh_cfg.c"));
   C("fh_hud_test", [...UI_FLAGS, "-pthread", "-lm"],
     ...m("test/fh_hud_test.c", "hud/fh_hud.c", "hud/fh_raster.c", "hud/fh_dirty.c", "hud/fh_panel.c"), ...UI_SRC);
+  C("fh_blend_test", [...UI_FLAGS, "-lm"], ...m("test/fh_blend_test.c", "hud/fh_raster.c", "hud/fh_dirty.c"));
   C("fh_arrow_test", [...UI_FLAGS, "-DFH_TEST_REAL_RASTER", "-pthread", "-lm"],
     ...m("test/fh_arrow_test.c", "hud/fh_arrow.c", "hud/fh_map.c", "hud/fh_screens.c", "hud/fh_raster.c", "hud/fh_dirty.c"), ...UI_SRC);
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
@@ -81,6 +82,7 @@ before(() => {
   start("fh_replay_test", ["1", "20"], { TMPDIR: BIN });
   start("fh_hud_test", [], { TG_UI_FONTS: FONTS });
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
+  start("fh_blend_test", []);
 });
 after(async () => {
   await killAll(procs);
@@ -108,6 +110,14 @@ test("the engine calls no libm function that rounds differently between platform
     const used = execFileSync("nm", ["-u", bin(o)], { encoding: "utf8" }).split("\n").map((l) => l.trim().split(/\s+/).pop() ?? "");
     assert.deepEqual(used.filter((n) => banned.test(n.replace(/@.*/, ""))), [], o);
   }
+});
+test("HUD: row blends equal fh_blend_px", () => passes("fh_blend_test"));
+arm64C.test("HUD: the NEON row blends equal fh_blend_px (goggles' CPU under qemu)", () => {
+  const out = join(BIN, "fh_blend_test-arm64");
+  ccArm64(out, m("test/fh_blend_test.c", "hud/fh_raster.c", "hud/fh_dirty.c"), [...CC, ...UI_FLAGS, "-lm"]);
+  const r = spawnSync(arm64Cmd, [out], { encoding: "utf8", timeout: 120000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^PASS/m);
 });
 
 function ppm(path: string): { w: number; h: number; px: Buffer } {
@@ -161,7 +171,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.ok(drawn(700, 150, 1220, 510) > 20000, "the arrow is drawn during the hunt");
   assert.ok(drawn(660, 900, 1260, 924) > 2000, "the level bar is drawn");
 
-  const keys = run([], { TG_UI_KEYS: "UP,OK,DOWN,OK,BACK" });
+  const keys = run([], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,OK,BACK" });
   assert.equal(keys.status, 0, `the keys run failed:\n${keys.stdout}${keys.stderr}`);
   const base = dirname(ses);
   const live = readdirSync(base).map((d) => join(base, d)).filter((d) => d !== ses);
@@ -169,7 +179,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   const meta = readFileSync(join(live[0], "meta.txt"), "utf8");
   assert.match(meta, /^running=0$/m, meta);
   const marks = spawnSync(bin("fhlog"), ["csv", "MARK", live[0]], { encoding: "utf8" }).stdout.trim().split("\n").slice(1);
-  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "a user mark, then the sync wiggle's start");
+  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "one user mark for a held UP, then the sync wiggle's start");
   assert.equal(spawnSync(bin("fhlog"), ["check", live[0]], { encoding: "utf8" }).status, 0);
   assert.ok(!existsSync(join(root, "data/tinkerglass/run/foxhunt/status")), "the status file is removed on exit");
 });
