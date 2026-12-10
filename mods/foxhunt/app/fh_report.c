@@ -170,9 +170,37 @@ static void map_fields(int *nf, const fh_plog_view *v) {
     else field(nf, "map.last", "--");
 }
 
+/* Axes check as axes.* fields (README.md, "Axes check") */
+static void axes_fields(int *nf, const fh_plog_view *v) {
+    const fh_axes_view *x = &v->axes;
+    field(nf, "axes.on", "%d", x->on);
+    if (!x->on) return;
+    field(nf, "axes.step", "%s", FH_AXES_STEP_KEY[x->summary ? FH_AX_SUMMARY : x->cur]);
+    field(nf, "axes.phase", "%s", FH_AXES_PHASE_KEY[x->phase >= 0 && x->phase <= FH_AP_DONE ? x->phase : 0]);
+    field(nf, "axes.bar", "%d", (int)lroundf(x->bar * 100));
+    field(nf, "axes.yaw", "%d", (int)lroundf(x->d[0]));
+    field(nf, "axes.pitch", "%d", (int)lroundf(x->d[1]));
+    field(nf, "axes.roll", "%d", (int)lroundf(x->d[2]));
+    field(nf, "axes.verdict", "%s", x->summary ? "none" : FH_AXES_VERDICT_KEY[x->st[x->cur]]);
+    field(nf, "axes.result", "%s", x->summary || !x->res[x->cur][0] ? "--" : x->res[x->cur]);
+    if (x->have_rest) field(nf, "axes.rest_drift", "%.3f", (double)x->rest_drift); else field(nf, "axes.rest_drift", "--");
+    if (x->have_rounds) { field(nf, "axes.drift", "%.2f", (double)x->drift); field(nf, "axes.scale", "%.3f", (double)x->scale); }
+    else { field(nf, "axes.drift", "--"); field(nf, "axes.scale", "--"); }
+    field(nf, "axes.passed", "%d", x->passed);
+    field(nf, "axes.saved", "%d", x->saved);
+    static const char *const AX[] = { "pending", "now", "ok", "rough", "reversed", "mixed" };
+    field(nf, "axes.axes", "roll=%s pitch=%s yaw=%s", AX[x->axis[0] <= FH_AV_MIXED ? x->axis[0] : 0],
+          AX[x->axis[1] <= FH_AV_MIXED ? x->axis[1] : 0], AX[x->axis[2] <= FH_AV_MIXED ? x->axis[2] : 0]);
+    char b[160] = "";
+    int n = 0;
+    for (int i = 0; i < FH_AX_COUNT; i++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", i ? " " : "", FH_AXES_VERDICT_KEY[x->st[i]]);
+    field(nf, "axes.steps", "%s", b);
+    if (x->mark) field(nf, "axes.mark", "%d %d", (int)lroundf(v->mark_az), (int)lroundf(v->mark_el)); else field(nf, "axes.mark", "--");
+}
+
 /* The Phase log: its buttons as rows (none while Starting, Saving or Blocked), its numbers as plog.* fields */
 static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plog_view *v) {
-    static const char *const KEYS[][3] = { [FH_PLOG_READY] = { "Start", "Find", "Map" }, [FH_PLOG_REC] = { "Mark", "Stop", "Map" },
+    static const char *const KEYS[][4] = { [FH_PLOG_READY] = { "Start", "Find", "Map", "Axes" }, [FH_PLOG_REC] = { "Mark", "Stop", "Map" },
                                            [FH_PLOG_SAVED] = { "New log", "Done" }, [FH_PLOG_FAILED] = { "Retry", "Done" } };
     char now[96], hint[160];
     fh_screens_plog_lines(v, now, sizeof now, hint, sizeof hint);
@@ -180,7 +208,11 @@ static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plo
     r->title = "Phase log";
     r->note = now;
     r->note_failed = v->state == FH_PLOG_FAILED;
-    if (v->map.on) {
+    if (v->axes.on) {
+        r->title = "Axes check";
+        for (int i = 0; i < v->axes.nbtn; i++) row(r, v->axes.btn[i], TG_ITEM_ACTION);
+        r->sel = v->axes.sel;
+    } else if (v->map.on) {
         r->title = "Map antennas";
         for (int i = 0; i < v->map.nbtn; i++) row(r, v->map.btn[i], TG_ITEM_ACTION);
         r->sel = v->map.sel;
@@ -191,9 +223,10 @@ static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plo
     } else if (v->state == FH_PLOG_BLOCKED) {
         row(r, "Find", TG_ITEM_ACTION);
         row(r, "Map", TG_ITEM_ACTION);
+        row(r, "Axes", TG_ITEM_ACTION);
         r->sel = v->sel;
     } else if (v->state == FH_PLOG_READY || v->state == FH_PLOG_REC || v->state == FH_PLOG_SAVED || v->state == FH_PLOG_FAILED) {
-        for (int i = 0; i < 3 && KEYS[v->state][i]; i++) row(r, KEYS[v->state][i], TG_ITEM_ACTION);
+        for (int i = 0; i < 4 && KEYS[v->state][i]; i++) row(r, KEYS[v->state][i], TG_ITEM_ACTION);
         r->sel = v->sel;
     }
     const int rec = v->state == FH_PLOG_REC && !v->no_levels, lv = !v->no_levels;
@@ -228,6 +261,7 @@ static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plo
         field(nf, "plog.find_chain", "%d", v->find_chain);
     }
     map_fields(nf, v);
+    axes_fields(nf, v);
     field(nf, "plog.yaw", "%d", (int)lroundf(v->yaw));
     field(nf, "plog.pitch", "%d", (int)lroundf(v->pitch));
     field(nf, "plog.roll", "%d", (int)lroundf(v->roll));

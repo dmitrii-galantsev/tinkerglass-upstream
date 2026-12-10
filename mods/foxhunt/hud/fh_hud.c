@@ -312,6 +312,13 @@ static int has_fix_state(int ds) { return ds == FH_ST_FIX || ds == FH_ST_BEHIND 
 
 /* ---- the HUD's own logic ---------------------------------------------------------------------------------------- */
 
+void fh_hud_rel(const float q[4], const float u[3], float *az, float *el) {
+    const fh_r3 R = rot_from_q(q);
+    const fh_v3 hv = fh_unrot(&R, fh_v(u[0], u[1], u[2]));
+    *az = (float)(atan2(hv.y, hv.x) / DEG);
+    *el = (float)(asin(clampf((float)-hv.z, -1, 1)) / DEG);
+}
+
 static void update(fh_hud *h, const fh_hud_in *in, const float q[4], double t, double dt) {
     const fh_r3 R = rot_from_q(q);
     h->yaw_deg = (float)(atan2(R.m[3], R.m[0]) / DEG);
@@ -335,9 +342,7 @@ static void update(fh_hud *h, const fh_hud_in *in, const float q[4], double t, d
     } else if (!h->started) { h->u_s[0] = 1; h->u_s[1] = h->u_s[2] = 0; }
 
     if (raw != h->prev_state || !h->started) { h->t_state = t; h->prev_state = raw; }
-    const fh_v3 hv = fh_unrot(&R, fh_v(h->u_s[0], h->u_s[1], h->u_s[2]));
-    h->rel_az = (float)(atan2(hv.y, hv.x) / DEG);
-    h->rel_el = (float)(asin(clampf((float)-hv.z, -1, 1)) / DEG);
+    fh_hud_rel(q, h->u_s, &h->rel_az, &h->rel_el);
 
     if (fixlike && raw != FH_ST_NEAR) {
         const float a = fabsf(h->rel_az);

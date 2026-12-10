@@ -114,6 +114,9 @@ void fh_hud_async(fh_hud *h, int on);
 void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t_s, fh_hud_out *out);
 /* The next frame erases and draws everything (after a popup, a cfg change from outside, a lost present). */
 void fh_hud_invalidate(fh_hud *h);
+/* A world direction (unit, x north-ish forward, y right, z down) against the head q: azimuth right and elevation up,
+ * degrees, as the hunt's arrow takes it */
+void fh_hud_rel(const float q[4], const float u[3], float *az, float *el);
 /* A tg_ui key while the panel is open: the panel's result (FH_PANEL_*), and cfg changes are applied. */
 int fh_hud_panel_key(fh_hud *h, int key, int *row);
 /* The text boxes drawn now, for layout tests. Returns the count. */

@@ -223,8 +223,9 @@ void fh_plog_tick(fh_plog *p, uint64_t now, int hunting, int over_picture, int m
     if (p->state == FH_PLOG_READY || p->state == FH_PLOG_BLOCKED) {
         if (now - p->t_poll < 500 && p->t_poll) return;
         p->t_poll = now;
-        const int why = blocked(p, hunting, over_picture);
-        p->state = why ? FH_PLOG_BLOCKED : FH_PLOG_READY;
+        const int why = blocked(p, hunting, over_picture), st = why ? FH_PLOG_BLOCKED : FH_PLOG_READY;
+        if (st != p->state) p->sel = 0;
+        p->state = st;
         p->why = why;
         return;
     }
@@ -419,9 +420,40 @@ void fh_plog_map_paths(fh_plog *p, const char *data_dir, const char *sess_dir) {
     snprintf(p->sess_dir, sizeof p->sess_dir, "%s", sess_dir);
 }
 
-void fh_plog_attitude(fh_plog *p, float yaw, float pitch, float roll, float floor_dbm) {
+static void axes_drain(fh_plog *p) {
+    char l[8][256];
+    int n;
+    while ((n = fh_axes_drain(&p->axes, l, 8)) > 0) for (int i = 0; i < n; i++) say(p, "%s", l[i]);
+}
+
+void fh_plog_attitude(fh_plog *p, uint64_t now, float yaw, float pitch, float roll, int imu_hz, float floor_dbm) {
     p->att[0] = yaw; p->att[1] = pitch; p->att[2] = roll;
     p->floor_db = floor_dbm;
+    p->imu_hz = imu_hz;
+    if (p->axes.on) { fh_axes_feed(&p->axes, now, yaw, pitch, roll, imu_hz); axes_drain(p); }
+}
+
+static void axes_start(fh_plog *p, uint64_t now) {
+    p->find.phase = FH_FIND_OFF;
+    fh_axes_start(&p->axes, now);
+    axes_drain(p);
+}
+
+static void axes_save(fh_plog *p) {
+    static char t[2048];
+    char made[32], path[400];
+    const time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(made, sizeof made, "%Y-%m-%dT%H:%M:%S", &tm);
+    struct timespec bt;
+    clock_gettime(CLOCK_BOOTTIME, &bt);
+    snprintf(path, sizeof path, "%s/%s", p->data_dir, TG_FILE_FOXHUNT_AXES);
+    const int ok = p->data_dir[0] && fh_axes_file(&p->axes, made, (long)bt.tv_sec, t, sizeof t) > 0 && p->io.write(p->io.ctx, path, t) == 0;
+    fh_axes_saved(&p->axes, ok);
+    if (ok) { p->axes_saves++; say(p, "axes: saved %s", path); }
+    axes_drain(p);
+    p->sel = 0;
 }
 
 static uint64_t mono_us_(void) {
@@ -559,6 +591,13 @@ static int sel_key(fh_plog *p, int key, int n) {
 }
 
 int fh_plog_key(fh_plog *p, int key, uint64_t now, int mhz, int bw) {
+    if (p->axes.on) {
+        const int r = fh_axes_key(&p->axes, key, now);
+        if (r == 2) axes_save(p);
+        else if (r == 1) p->sel = 0;
+        axes_drain(p);
+        return 0;
+    }
     if (p->map.on) {
         const int r = fh_amap_key(&p->map, key, now);
         if (r == 2) map_save(p, mhz, bw);
@@ -573,15 +612,17 @@ int fh_plog_key(fh_plog *p, int key, uint64_t now, int mhz, int bw) {
         return 0;
     }
     switch (p->state) {
-    case FH_PLOG_READY:                                                                 /* Start, Find, Map */
-        if (sel_key(p, key, 3)) return 0;
+    case FH_PLOG_READY:                                                                 /* Start, Find, Map, Axes */
+        if (sel_key(p, key, 4)) return 0;
         if (key == TG_UI_OK && p->sel == 1) find_start(p, now);
         else if (key == TG_UI_OK && p->sel == 2) map_start(p, now);
+        else if (key == TG_UI_OK && p->sel == 3) axes_start(p, now);
         else if (key == TG_UI_OK) start(p, now, p->hunting, p->over, mhz, bw);
         return key == TG_UI_BACK;
-    case FH_PLOG_BLOCKED:                                                               /* Find, Map */
-        if (sel_key(p, key, 2)) return 0;
+    case FH_PLOG_BLOCKED:                                                               /* Find, Map, Axes */
+        if (sel_key(p, key, 3)) return 0;
         if (key == TG_UI_OK && p->sel == 1) map_start(p, now);
+        else if (key == TG_UI_OK && p->sel == 2) axes_start(p, now);
         else if (key == TG_UI_OK) find_start(p, now);
         return key == TG_UI_BACK;
     case FH_PLOG_REC:                                                                   /* Mark, Stop, Map */
@@ -640,6 +681,7 @@ void fh_plog_view_of(const fh_plog *p, fh_plog_view *v) {
     v->find = (p->state == FH_PLOG_READY || p->state == FH_PLOG_BLOCKED) ? p->find.phase : FH_FIND_OFF;
     v->find_chain = v->find ? fh_find_result(&p->find, v->drop, NULL) : -1;
     fh_amap_view_of(&p->map, &v->map);
+    fh_axes_view_of(&p->axes, &v->axes);
     if (p->last_t_s || p->last_mb > 0)
         snprintf(v->last, sizeof v->last, "%02d:%02d, %.0f MB", p->last_t_s / 60, p->last_t_s % 60, (double)p->last_mb);
 }

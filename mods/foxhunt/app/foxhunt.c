@@ -941,6 +941,10 @@ static void plog_view(const fh_plog *p, const fh_hud_in *in, const float q[4], f
     v->roll = (float)(atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * 180 / M_PI);
     v->imu_hz = imu_hz;
     v->free_gb = free_mb / 1024.0f;
+    if (v->axes.mark) {
+        const float wy = (v->axes.mark_yaw + zero) * (float)M_PI / 180, u[3] = { cosf(wy), sinf(wy), 0 };
+        fh_hud_rel(q, u, &v->mark_az, &v->mark_el);
+    }
 }
 
 /* Once the hold has stopped Analog FPV's picture the plane is free: the overlay gives way to the full screen */
@@ -1235,7 +1239,7 @@ static int run_live(void) {
             fh_plog_tick(&plog, now / 1000, hunting, over_pic, fl ? fl->hunt_mhz : 0, fl ? fl->hunt_bw : 0);
             fh_plog_levels(&plog, now / 1000, in.ant_db, in.level_db > -127 && in.src_state == FH_SRC_ST_OK);
             plog_view(&plog, &in, q, pl_zero, atomic_load(&a.hub) == HUB_OK ? imu_hz : 0, pl_free, &pv);
-            fh_plog_attitude(&plog, pv.yaw, pv.pitch, pv.roll, (float)a.cfg.noise_dbm);
+            fh_plog_attitude(&plog, now / 1000, pv.yaw, pv.pitch, pv.roll, pv.imu_hz, (float)a.cfg.noise_dbm);
             if (plog.map_saves != pl_saves) { pl_saves = plog.map_saves; spots_load(&a); }
             hud.plog = &pv;
         } else hud.plog = NULL;

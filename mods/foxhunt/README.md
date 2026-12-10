@@ -207,6 +207,23 @@ log, cov4's), whole, by rename; `Redo` starts again. Every phase is a line in `f
 (`map <step> <phase> t=<us>`), every verdict its base, hold, release, drops, attitude and points; the whole table goes
 to `antmap-HHMMSS.txt` in the session (and the log) at the end.
 
+### Axes check
+
+A guided run (`app/fh_axes.c`, no drawing; thresholds `FH_AXES_*` in `fh_axes.h`) that says whether yaw, pitch and roll
+move the way the code assumes (`tg_hub.h`: yaw right, pitch up, roll right ear down) and how much the tracker drifts.
+Button `Axes` on Ready and Blocked; it needs no radio. Steps: Still (5 s: yaw within 0.05 deg/s, pitch and roll within
+1 degree, 90 samples a second; else `Drift`, `Shaky`, `No tracker`), Tilt right, Tilt left, Look up, Look down (15 to
+70 degrees against Still's attitude), Turn right, Turn left (45 to 135), Aim (OK on a fixed mark), Round right, Round
+left (OK facing the mark after 300 degrees or more, else `Turn more`). A move the wrong way past Still's attitude is
+`reversed`; a move whose other two angles change more than half as much repeats once, then reads `mixed` (the sign
+still counts). 15 s without the move: `Again`, `Skip`. From the two rounds, `c` the yaw gained minus 360 and `T` their
+times: drift `(c_R/T_R + c_L/T_L)/2`, yaw scale error `(c_R - c_L)/720`; pass within 0.15 deg/s and 2 %. From Aim on
+the middle of the screen shows the mark against the head as the hunt's arrow takes it (`fh_hud_rel`, the same
+function the arrow uses). The end: `Axes: N of 3`, the drift and scale, `Done` and `Wrong` (the arrow or a figure moved
+the wrong way); either writes `axes.txt` in the data dir, whole, by rename; Back writes nothing. Nothing is corrected:
+a reversed axis is a code fix. Every step's start, verdict and angles before and after go to `foxhunt.log` and the
+session.
+
 tg ui: screen `phase`; rows are the buttons. Fields `plog.state` (`ready`, `blocked`, `starting`, `rec`, `saving`,
 `saved`, `failed`), `plog.why`, `plog.step`, `plog.t_s`, `plog.seg`, `plog.restarts`, `plog.pauses`, `plog.flips`,
 `plog.lost`, `plog.gain`, `plog.marks`, `plog.dir`, `plog.imu_hz`, `plog.level`, `plog.unit` (`dBm` or `dB`),
@@ -214,9 +231,13 @@ tg ui: screen `phase`; rows are the buttons. Fields `plog.state` (`ready`, `bloc
 Map runs `map.on`, `map.step`, `map.n`, `map.phase`, `map.bar`, `map.src`, `map.base`, `map.drop` (dB under the base
 now; the step's drops at its verdict), `map.roll`, `map.verdict`, `map.result`, `map.hit`, `map.place` and `map.conf`
 (six words in the places' order), `map.placed`, `map.saved`, `map.steps` (every step's verdict) and `map.last` (the
-step decided last, its four drops and verdict).
+step decided last, its four drops and verdict). While Axes runs: `axes.on`, `axes.step` (`still`, `tilt_r`,
+`tilt_l`, `up`, `down`, `turn_r`, `turn_l`, `aim`, `round_r`, `round_l`, `summary`), `axes.phase`, `axes.bar`,
+`axes.yaw`, `axes.pitch`, `axes.roll` (against Still's), `axes.verdict` (`ok`, `rough`, `reversed`, `mixed`, `small`,
+`skipped`, `drift`, `shaky`, `none`, `more`), `axes.result`, `axes.rest_drift`, `axes.drift`, `axes.scale`,
+`axes.passed`, `axes.saved`, `axes.axes`, `axes.steps`, `axes.mark` (the mark's azimuth and elevation against the head).
 
-Not run on the goggles at all: the runner from the app, the lend and take back, attach, the live file, Find and Map
+Not run on the goggles at all: the runner from the app, the lend and take back, attach, the live file, Find, Map and Axes
 (the host tests run the real `run-cov4.sh` with fakes of cov4, the hold and `analog_view`, against Analog FPV's real
 service with a pretended radio). The hook loads need SELinux permissive (`Needs laptop`).
 
@@ -452,7 +473,7 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | `sim/fh_sim.h` | the simulated world: antennas, head shadow, fading, gain steps, clipping, tracker drift |
 | `app/foxhunt.c` | the program: threads, keys, status file, replay, simulated sessions |
 | `app/fh_flow.c`, `hud/fh_pick.c` | PICK, TAKE and the note over the radio lease; the screens' model, keys and drawing |
-| `app/fh_plog.c`, `app/fh_antmap.c` | the Phase log's state machine and Find; Map antennas' steps, verdicts and points (drawn by `hud/fh_screens.c`) |
+| `app/fh_plog.c`, `app/fh_antmap.c`, `app/fh_axes.c` | the Phase log's state machine and Find; Map antennas; Axes check (all drawn by `hud/fh_screens.c`) |
 | `phaselog/` | cov4 and its hold built for the goggles from `mods/analog/tools/iqcap`, and the vendored capture hook (`radio4/`) |
 | `radio/`, `log/`, `engine/`, `hud/` | radio log parser and tail; session recorder and reader; front end, engine, calibration file, settings; the HUD |
 | `tools/fhlog.c` | host tool for sessions |

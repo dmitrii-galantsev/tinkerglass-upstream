@@ -345,6 +345,39 @@ static void test_map(void) {
     CHECK(!P.map.on && P.state == FH_PLOG_STOPPING, "the log ends: Map with it");
 }
 
+/* Axes check through the Phase log: from Ready and from Blocked, nothing written before Done, Done writes axes.txt */
+static void test_axes(void) {
+    begin_ready();
+    fh_plog_map_paths(&P, "/data", "/sess");
+    for (int i = 0; i < 3; i++) key(TG_UI_RIGHT);
+    key(TG_UI_OK);
+    CHECK(P.axes.on && P.axes.step == FH_AX_STILL && W.starts == 0, "Axes starts from Ready");
+    for (int i = 0; i < 12 && !P.axes.summary; i++) { key(TG_UI_RIGHT); key(TG_UI_OK); }
+    fh_plog_view v;
+    fh_plog_view_of(&P, &v);
+    CHECK(v.axes.summary && v.axes.nbtn == 2 && !strcmp(v.axes.btn[0], "Done") && !strcmp(v.axes.btn[1], "Wrong"), "skipped through: Done, Wrong");
+    CHECK(!file("/data/axes.txt", 0), "nothing written before Done");
+    key(TG_UI_BACK);
+    CHECK(!P.axes.on && !file("/data/axes.txt", 0) && P.state == FH_PLOG_READY, "Back: nothing written, the screen stays");
+    for (int i = 0; i < 3; i++) key(TG_UI_RIGHT);
+    key(TG_UI_OK);
+    for (int i = 0; i < 12 && !P.axes.summary; i++) { key(TG_UI_RIGHT); key(TG_UI_OK); }
+    key(TG_UI_RIGHT);
+    key(TG_UI_OK);
+    const char *f = file("/data/axes.txt", 0);
+    CHECK(f && strstr(f, "made ") && strstr(f, "rest skipped\n") && strstr(f, "arrow wrong\n") && !P.axes.on && P.axes_saves == 1,
+          "Wrong writes axes.txt: %s", f ? f : "(none)");
+    /* Blocked: Find, Map, Axes */
+    W.perm = 0;
+    ticks(6);
+    CHECK(P.state == FH_PLOG_BLOCKED, "blocked");
+    key(TG_UI_RIGHT); key(TG_UI_RIGHT); key(TG_UI_OK);
+    CHECK(P.axes.on, "Axes from Blocked");
+    fh_plog_attitude(&P, T, 10, 0, 0, 100, -90);
+    CHECK(P.axes.have, "the attitude reaches it");
+    key(TG_UI_BACK);
+}
+
 /* ---- the screen ---- */
 static fh_hud H;
 static const uint32_t BG = 0xff03060bu;
@@ -510,6 +543,94 @@ static void test_map_screen(void) {
     }
 }
 
+static void q_of(float yaw, float pitch, float roll, float q[4]) {
+    const double cy = cos(yaw * M_PI / 360), sy = sin(yaw * M_PI / 360), cp = cos(pitch * M_PI / 360), sp = sin(pitch * M_PI / 360),
+                 cr = cos(roll * M_PI / 360), sr = sin(roll * M_PI / 360);
+    q[0] = (float)(cr * cp * cy + sr * sp * sy); q[1] = (float)(sr * cp * cy - cr * sp * sy);
+    q[2] = (float)(cr * sp * cy + sr * cp * sy); q[3] = (float)(cr * cp * sy - sr * sp * cy);
+}
+
+/* Axes check drawn at every step and phase of a scripted run, the mark's arrow turning against the head, and
+ * incremental frames equal a full redraw */
+static void test_axes_screen(void) {
+    static fh_axes x;
+    uint64_t now = 1000;
+    fh_axes_start(&x, now);
+    float ty = 0, tp = 0, tr = 0, from = 0;
+    uint64_t t_step = 0;
+    double ts = 0, t = 80;
+    int last = -1, shots = 0, ok_at = -1;
+    static uint32_t inc[TG_UI_W * TG_UI_H];
+    fh_hud_invalidate(&H);
+    for (int i = 0; i < 20000 && !x.summary; i++) {
+        now += 10; t += 0.01;
+        const double s = i * 0.01;
+        if (x.t_step != t_step) { t_step = x.t_step; ts = s; from = ty; ok_at = -1; }
+        const double e = s - ts;
+        float gp = 0, gr = 0, gy = ty;
+        if (x.step == FH_AX_TILT_R || x.step == FH_AX_TILT_L) gr = e > 0.5 && e < 2 ? (x.step == FH_AX_TILT_R ? 30 : -30) : 0;
+        if (x.step == FH_AX_UP || x.step == FH_AX_DOWN) gp = e > 0.5 && e < 2 ? (x.step == FH_AX_UP ? 30 : -30) : 0;
+        if (x.step == FH_AX_TURN_R && e > 0.5) gy = 90;
+        if (x.step == FH_AX_TURN_L && e > 0.5) gy = -90;
+        if (x.step <= FH_AX_TURN_L) ty += (gy - ty) * 0.1f;
+        if (x.step == FH_AX_ROUND_R || x.step == FH_AX_ROUND_L) {
+            const float dir = x.step == FH_AX_ROUND_R ? 1 : -1;
+            if ((ty - from) * dir < 360) ty += dir * 0.3f; else if (ok_at < 0) ok_at = i;
+        }
+        tp += (gp - tp) * 0.1f;
+        tr += (gr - tr) * 0.1f;
+        if (x.step == FH_AX_AIM && e > 0.5) { x.sel = 0; fh_axes_key(&x, TG_UI_OK, now); }
+        else if ((x.step == FH_AX_ROUND_R || x.step == FH_AX_ROUND_L) && ok_at >= 0 && i - ok_at > 30) { x.sel = 0; fh_axes_key(&x, TG_UI_OK, now); }
+        float yw = fmodf(ty + 540.0f, 360.0f) - 180;
+        fh_axes_feed(&x, now, yw, tp, tr, 100);
+        if (i % 2) continue;
+        fh_plog_view v = base_view();
+        v.state = FH_PLOG_READY; dbm(&v);
+        v.yaw = yw; v.pitch = tp; v.roll = tr;
+        fh_axes_view_of(&x, &v.axes);
+        if (v.axes.mark) {
+            float q[4];
+            q_of(yw, tp, tr, q);
+            const float wy = v.axes.mark_yaw * (float)M_PI / 180, u[3] = { cosf(wy), sinf(wy), 0 };
+            fh_hud_rel(q, u, &v.mark_az, &v.mark_el);
+        }
+        const int ph = x.summary ? 100 : x.step * 10 + x.phase;
+        if (ph != last) {
+            char n[48];
+            snprintf(n, sizeof n, "axes-%02d-%s-%s", x.step + 1, FH_AXES_STEP_KEY[x.step], FH_AXES_PHASE_KEY[x.phase]);
+            check_shot(n, &v);
+            shots++;
+            last = ph;
+        } else frame(&v, t);
+    }
+    CHECK(x.summary && shots >= 20, "the screen's axes run: %d shots, %s", shots, x.now);
+    fh_plog_view v = base_view();
+    v.state = FH_PLOG_READY; dbm(&v);
+    fh_axes_view_of(&x, &v.axes);
+    check_shot("axes-summary", &v);
+    for (int i = 0; i < 30; i++) { t += 1.0 / 60; frame(&v, t); }
+    memcpy(inc, H.cv.px, sizeof inc);
+    fh_hud_invalidate(&H);
+    frame(&v, t);
+    int diff = 0;
+    for (size_t i = 0; i < (size_t)TG_UI_W * TG_UI_H; i++) diff += inc[i] != H.cv.px[i];
+    CHECK(diff == 0, "Axes: incremental frames differ from a full redraw in %d pixels", diff);
+
+    /* the arrow fed with the mark: the head turns right, it turns left by as much; the head looks up, it points down */
+    float q[4], az, el;
+    const float u[3] = { 1, 0, 0 };
+    q_of(30, 0, 0, q);
+    fh_hud_rel(q, u, &az, &el);
+    CHECK(fabsf(az + 30) < 0.01f && fabsf(el) < 0.01f, "head right 30: the mark at %.2f, %.2f", (double)az, (double)el);
+    q_of(0, 20, 0, q);
+    fh_hud_rel(q, u, &az, &el);
+    CHECK(fabsf(az) < 0.01f && fabsf(el + 20) < 0.01f, "head up 20: the mark at %.2f, %.2f", (double)az, (double)el);
+    /* rolling the head leaves a mark straight ahead where it is */
+    q_of(0, 0, 25, q);
+    fh_hud_rel(q, u, &az, &el);
+    CHECK(fabsf(az) < 0.01f && fabsf(el) < 0.01f, "roll 25: the mark stays ahead (%.2f, %.2f)", (double)az, (double)el);
+}
+
 static void test_screen(tg_ui *ui) {
     fh_cfg cfg;
     fh_cfg_defaults(&cfg);
@@ -566,6 +687,7 @@ static void test_screen(tg_ui *ui) {
     check_shot("15-mapped", &v);
 
     test_map_screen();
+    test_axes_screen();
 
     /* incremental frames equal a full redraw */
     static uint32_t inc[TG_UI_W * TG_UI_H];
@@ -654,6 +776,7 @@ int main(void) {
     test_attach2();
     test_find();
     test_map();
+    test_axes();
     tg_ui *ui = tg_ui_open("fh_plog_test");
     if (!ui) { printf("FAIL no tg_ui (TG_UI_FONTS)\n"); return 1; }
     test_screen(ui);

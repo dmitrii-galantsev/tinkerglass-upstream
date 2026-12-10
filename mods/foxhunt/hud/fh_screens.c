@@ -591,10 +591,38 @@ static uint32_t pl_map_key(const fh_amap_view *m, int part, uint32_t k) {
     }
 }
 
+static uint32_t pl_axes_key(const fh_plog_view *v, int part, uint32_t k) {
+    const fh_axes_view *x = &v->axes;
+    k = pl_h(k, x->on);
+    if (!x->on) return k;
+    switch (part) {
+    case FH_PL_CHIP: return pl_h(pl_h(k, x->cur), x->summary * 4 + x->passed);
+    case FH_PL_FACTS:
+        k = pl_h(k, x->cur);
+        for (int i = 0; i < FH_AX_COUNT; i++) k = pl_hs(pl_h(k, x->st[i]), x->res[i]);
+        return k;
+    case FH_PL_MAP: return pl_h(pl_h(pl_h(k, x->mark), iround(v->mark_az)), iround(v->mark_el));
+    case FH_PL_ROW: for (int i = 0; i < 3; i++) k = pl_h(k, iround(x->d[i])); return k;
+    case FH_PL_DIALS: return pl_h(pl_h(pl_h(k, x->summary), x->phase), iround(x->bar * 20));
+    case FH_PL_KEYS:
+        k = pl_h(pl_h(pl_h(pl_h(k, x->sel), x->nbtn), x->summary), x->passed);
+        for (int i = 0; i < x->nbtn; i++) k = pl_hs(k, x->btn[i]);
+        return pl_hs(pl_hs(k, x->now), x->hint);
+    case FH_PL_TITLE: return k;
+    default: return k;
+    }
+}
+
 uint32_t fh_screens_plog_key(const fh_plog_view *v, int part, double t_s) {
     uint32_t k = pl_map_key(&v->map, part, pl_h(2166136261u, part));
     int best;
     const float top = pl_top(v, &best);
+    if (v->axes.on) {
+        k = pl_axes_key(v, part, k);
+        if (part == FH_PL_YAW || part == FH_PL_PITCH || part == FH_PL_ROLL)
+            k = pl_h(pl_h(k, iround(part == FH_PL_YAW ? v->yaw : part == FH_PL_PITCH ? v->pitch : v->roll)), v->imu_hz > 0);
+        return k;
+    }
     if (v->map.on && part != FH_PL_MAP && part != FH_PL_YAW && part != FH_PL_PITCH && part != FH_PL_ROLL) {
         if (part == FH_PL_ROW) { k = pl_h(pl_h(k, v->no_levels), best); for (int i = 0; i < 4; i++) k = pl_h(k, iround(v->ant_db[i])); }
         return k;
@@ -684,29 +712,58 @@ static void pl_row(fh_canvas *c, tg_ui *ui, int i, const char *label, const char
     text(c, ui, TG_FONT_SMALL, 560, y, 1, val, argb(1, col));
 }
 
-/* Map antennas: the steps, each with its number or verdict mark and its result */
-static void pl_map_steps(fh_canvas *c, tg_ui *ui, const fh_amap_view *m) {
-    for (int i = 0; i < m->nsteps; i++) {
-        const int y = 250 + i * 46, cx = 186, st = m->st[i];
+/* A guided run's steps (Map antennas, Axes check): a number, or the verdict's mark, and the result */
+enum { SK_PEND, SK_NOW, SK_GOOD, SK_SOFT, SK_WARN, SK_BAD, SK_NONE };
+static void pl_step_list(fh_canvas *c, tg_ui *ui, int n, const char *const *label, const int *kind, char (*res)[16]) {
+    static const float CROSS[2][4] = { { 6, 6, 18, 18 }, { 18, 6, 6, 18 } };
+    for (int i = 0; i < n; i++) {
+        const int y = 250 + i * 46, cx = 186, k = kind[i];
         char b[4];
         snprintf(b, sizeof b, "%d", i + 1);
-        if (st == FH_MV_NOW) { fh_fill_disc(c, cx, y, 16, argb(1, CYAN)); text(c, ui, TG_FONT_SMALL, cx, y, 0, b, 0xff04101cu); }
-        else if (st == FH_MV_PENDING) { fh_ring(c, cx, y, 14, 16, argb(0.5f, DIM)); text(c, ui, TG_FONT_SMALL, cx, y, 0, b, argb(1, DIM)); }
-        else if (st == FH_MV_SURE || st == FH_MV_LIKELY || st == FH_MV_OK) {
-            fh_fill_disc(c, cx, y, 16, argb(st == FH_MV_LIKELY ? 0.6f : 0.9f, GREEN));
-            check(c, cx, y, 1.0f, 0xff04101cu);
-        } else if (st == FH_MV_UNCLEAR) { fh_fill_disc(c, cx, y, 16, argb(0.9f, AMBER)); text(c, ui, TG_FONT_SMALL, cx, y, 0, "?", 0xff04101cu); }
+        if (k == SK_NOW) { fh_fill_disc(c, cx, y, 16, argb(1, CYAN)); text(c, ui, TG_FONT_SMALL, cx, y, 0, b, 0xff04101cu); }
+        else if (k == SK_PEND) { fh_ring(c, cx, y, 14, 16, argb(0.5f, DIM)); text(c, ui, TG_FONT_SMALL, cx, y, 0, b, argb(1, DIM)); }
+        else if (k == SK_GOOD || k == SK_SOFT) { fh_fill_disc(c, cx, y, 16, argb(k == SK_SOFT ? 0.6f : 0.9f, GREEN)); check(c, cx, y, 1.0f, 0xff04101cu); }
+        else if (k == SK_WARN) { fh_fill_disc(c, cx, y, 16, argb(0.9f, AMBER)); text(c, ui, TG_FONT_SMALL, cx, y, 0, "?", 0xff04101cu); }
+        else if (k == SK_BAD) { fh_fill_disc(c, cx, y, 16, argb(0.9f, RED)); icon_segs(c, CROSS, 2, cx - 12, y - 12, 24, 2.4f, 0xff04101cu); }
         else { fh_ring(c, cx, y, 14, 16, argb(0.8f, DIM)); fh_fill_rect(c, cx - 7, y - 1, 14, 3, argb(1, DIM)); }
-        text(c, ui, TG_FONT_SMALL, 216, y, -1, FH_AMAP_STEP_LABEL[i], argb(1, st == FH_MV_PENDING ? DIM : TEXT));
-        if (m->res[i][0]) {
-            const int amber = st == FH_MV_UNCLEAR || !strcmp(m->res[i], "moved");
-            text(c, ui, TG_FONT_SMALL, 584, y, 1, m->res[i],
-                 argb(1, st == FH_MV_SURE ? GREEN : amber ? AMBER : st == FH_MV_NONE || st == FH_MV_SKIP ? DIM : TEXT));
-        }
+        text(c, ui, TG_FONT_SMALL, 216, y, -1, label[i], argb(1, k == SK_PEND ? DIM : TEXT));
+        if (res[i][0])
+            text(c, ui, TG_FONT_SMALL, 584, y, 1, res[i],
+                 argb(1, k == SK_GOOD ? GREEN : k == SK_WARN ? AMBER : k == SK_BAD ? RED : k == SK_NONE ? DIM : TEXT));
     }
 }
 
+static void pl_map_steps(fh_canvas *c, tg_ui *ui, const fh_amap_view *m) {
+    int kind[FH_MS_COUNT];
+    char res[FH_MS_COUNT][16];
+    for (int i = 0; i < m->nsteps; i++) {
+        const int st = m->st[i];
+        kind[i] = st == FH_MV_NOW ? SK_NOW : st == FH_MV_PENDING ? SK_PEND : st == FH_MV_SURE || st == FH_MV_OK ? SK_GOOD
+                : st == FH_MV_LIKELY ? SK_SOFT : st == FH_MV_UNCLEAR ? SK_WARN : SK_NONE;
+        if (!strcmp(m->res[i], "moved")) kind[i] = SK_WARN;
+        if (kind[i] == SK_SOFT && st == FH_MV_LIKELY) kind[i] = SK_SOFT;
+        memcpy(res[i], m->res[i], sizeof res[i]);
+    }
+    pl_step_list(c, ui, m->nsteps, FH_AMAP_STEP_LABEL, kind, res);
+}
+
+static void pl_axes_steps(fh_canvas *c, tg_ui *ui, const fh_axes_view *x) {
+    int kind[FH_AX_COUNT];
+    char res[FH_AX_COUNT][16];
+    for (int i = 0; i < FH_AX_COUNT; i++) {
+        const int st = x->st[i];
+        kind[i] = st == FH_AV_NOW ? SK_NOW : st == FH_AV_PENDING ? SK_PEND : st == FH_AV_OK ? SK_GOOD
+                : st == FH_AV_REVERSED || st == FH_AV_DRIFT || st == FH_AV_NOTRACK ? SK_BAD : st == FH_AV_SKIP ? SK_NONE : SK_WARN;
+        if (st == FH_AV_NOW && x->res[i][0]) kind[i] = SK_NOW;
+        memcpy(res[i], x->res[i], sizeof res[i]);
+        if (st == FH_AV_REVERSED) snprintf(res[i], sizeof res[i], "reversed");
+        else if (st == FH_AV_MORE) snprintf(res[i], sizeof res[i], "more");
+    }
+    pl_step_list(c, ui, FH_AX_COUNT, FH_AXES_STEP_LABEL, kind, res);
+}
+
 static void pl_facts(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
+    if (v->axes.on) { pl_axes_steps(c, ui, &v->axes); return; }
     if (v->map.on) { pl_map_steps(c, ui, &v->map); return; }
     char b[40];
     int i = 0, best;
@@ -766,7 +823,34 @@ static void pl_disc(fh_canvas *c, tg_ui *ui, const fh_plog_view *v, int k, int x
 
 /* The goggles from the front with the places an antenna may be (antennas.txt): an empty dashed place with "?" until
  * Find has put a chain there; under it the four chains in a row, each with its level, none placed by guess */
+/* Axes check: the head from above with the mark's direction as the hunt's arrow takes it (fh_hud_rel), and its
+ * elevation; before the mark, an empty dashed ring */
+static void pl_axes_mark(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
+    static const float BODY[3] = { 12, 26, 44 };
+    const int cx = PL_MAP_CX, cy = 392, r = 104;
+    char b[24];
+    text(c, ui, TG_FONT_STRONG, cx, 232, 0, "Mark", argb(1, TEXT));
+    if (!v->axes.mark) {
+        pl_dashes(c, cx, cy, r, argb(0.7f, DIM));
+        text(c, ui, TG_FONT_SMALL, cx, 266, 0, "No mark", argb(1, DIM));
+        return;
+    }
+    fh_fill_disc(c, cx, cy, r, argb(1, BODY));
+    fh_ring(c, cx, cy, r - 3, r, argb(0.6f, DIM));
+    fh_line_aa(c, cx * FH_Q4, (cy - r + 6) * FH_Q4, cx * FH_Q4, (cy - r + 22) * FH_Q4, 4 * FH_Q4, argb(0.8f, DIM));
+    const float a = (float)iround(v->mark_az) * DEG, len = (r - 16) * clampf(cosf((float)iround(v->mark_el) * DEG), 0.3f, 1);
+    const float dx = sinf(a), dy = -cosf(a), px = -dy, py = dx;
+    const float tx = cx + dx * len, ty = cy + dy * len, bx = cx + dx * (len - 34), by = cy + dy * (len - 34);
+    fh_line_aa(c, iround(cx * FH_Q4), iround(cy * FH_Q4), iround(bx * FH_Q4), iround(by * FH_Q4), 8 * FH_Q4, argb(1, CYAN));
+    fh_fill_tri(c, iround(tx * FH_Q4), iround(ty * FH_Q4), iround((bx + px * 18) * FH_Q4), iround((by + py * 18) * FH_Q4),
+                iround((bx - px * 18) * FH_Q4), iround((by - py * 18) * FH_Q4), argb(1, CYAN));
+    fh_fill_disc(c, cx, cy, 7, argb(1, TEXT));
+    snprintf(b, sizeof b, "%+d  %+d", iround(v->mark_az), iround(v->mark_el));
+    text(c, ui, TG_FONT_SMALL, cx, 266, 0, b, argb(1, DIM));
+}
+
 static void pl_map(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
+    if (v->axes.on) { pl_axes_mark(c, ui, v); return; }
     static const float WHITE[3] = { 255, 255, 255 }, BODY[3] = { 12, 26, 44 };
     text(c, ui, TG_FONT_STRONG, PL_MAP_CX, 232, 0, "Antennas", argb(1, TEXT));
     text(c, ui, TG_FONT_SMALL, PL_MAP_CX, 266, 0, v->no_levels ? "No levels" : v->src_dbm ? "dBm" : "dB", argb(1, DIM));
@@ -811,7 +895,19 @@ static void pl_map(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
     }
 }
 
+static void pl_axes_row(fh_canvas *c, tg_ui *ui, const fh_axes_view *x) {
+    static const char *const NAME[3] = { "Yaw", "Pitch", "Roll" };
+    for (int k = 0; k < 3; k++) {
+        const int cx = 960 + (k - 1) * 210;
+        char b[16];
+        snprintf(b, sizeof b, "%+d", iround(x->d[k]));
+        text(c, ui, TG_FONT_SMALL, cx, 556, 0, NAME[k], argb(1, DIM));
+        text(c, ui, TG_FONT_TITLE, cx, 610, 0, b, argb(1, TEXT));
+    }
+}
+
 static void pl_row_draw(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
+    if (v->axes.on) { pl_axes_row(c, ui, &v->axes); return; }
     static const float WHITE[3] = { 255, 255, 255 };
     int best;
     const float top = pl_top(v, &best);
@@ -850,7 +946,17 @@ static void pl_map_bar(fh_canvas *c, tg_ui *ui, const fh_amap_view *m) {
     if (fw > 0) fh_fill_rrect(c, x + 4, y + 4, fw, h - 8, fw < 12 ? fw / 2 : 6, argb(1, CYAN));
 }
 
+static void pl_axes_bar(fh_canvas *c, tg_ui *ui, const fh_axes_view *x) {
+    static const char *const WORD[FH_AP_DONE + 1] = { "Now", "Hold", "Again", "Done", "" };
+    const int bx = 700, y = 712, w = 520, h = 18;
+    text(c, ui, TG_FONT_SMALL, bx - 16, y + 9, 1, WORD[x->phase >= 0 && x->phase <= FH_AP_DONE ? x->phase : 0], argb(1, DIM));
+    plate(c, ui, bx, y, w, h, 10);
+    const int fw = iround(clampf(iround(x->bar * 20) / 20.0f, 0, 1) * (w - 8));
+    if (fw > 0) fh_fill_rrect(c, bx + 4, y + 4, fw, h - 8, fw < 12 ? fw / 2 : 6, argb(1, CYAN));
+}
+
 static void pl_dials(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
+    if (v->axes.on) { if (!v->axes.summary) pl_axes_bar(c, ui, &v->axes); return; }
     if (v->map.on) { if (!v->map.summary) pl_map_bar(c, ui, &v->map); return; }
     const int live = v->state == FH_PLOG_REC && !v->no_levels;
     for (int k = 0; k < 3; k++) {
@@ -913,6 +1019,16 @@ static void pl_chip(fh_canvas *c, tg_ui *ui, const fh_plog_view *v, double t_s) 
     char b[16] = "";
     const int cx = 1378, cy = 134;
     plate(c, ui, 1344, 106, 400, 56, 14);
+    if (v->axes.on) {
+        const int good = v->axes.passed == 3;
+        if (v->axes.summary && good) check(c, cx, cy, 1.5f, argb(1, GREEN));
+        else if (v->axes.summary) icon_segs(c, CROSS, 2, cx - 16, cy - 16, 32, 2.8f, argb(1, RED));
+        else fh_ring(c, cx, cy, 9, 13, argb(1, AMBER));
+        text(c, ui, TG_FONT_STRONG, 1408, 134, -1, "Axes", argb(1, v->axes.summary ? (good ? GREEN : RED) : AMBER));
+        if (v->axes.summary) snprintf(b, sizeof b, "%d / 3", v->axes.passed); else snprintf(b, sizeof b, "%d / %d", v->axes.cur + 1, FH_AX_COUNT);
+        text(c, ui, TG_FONT_STRONG, 1726, 134, 1, b, argb(1, TEXT));
+        return;
+    }
     if (v->map.on) {
         if (v->map.summary) check(c, cx, cy, 1.5f, argb(1, GREEN)); else fh_ring(c, cx, cy, 9, 13, argb(1, AMBER));
         text(c, ui, TG_FONT_STRONG, 1408, 134, -1, "Map", argb(1, v->map.summary ? GREEN : AMBER));
@@ -945,7 +1061,14 @@ static void pl_button(fh_canvas *c, tg_ui *ui, int x, const char *label, int ico
     if (icon == 0) fh_fill_disc(c, ix, iy, 11, sel ? argb(1, DARK) : argb(1, RED));
     else if (icon == 1) fh_fill_rect(c, ix - 10, iy - 10, 20, 20, fg);
     else if (icon == 4) arc_deg(c, ix, iy, 8, 12, 40, 330, fg);
-    else if (icon == 6) { pl_dashes(c, ix, iy, 9, fg); fh_fill_disc(c, ix, iy, 4, fg); }
+    else if (icon == 7) {
+        fh_line_aa(c, (ix - 12) * FH_Q4, iy * FH_Q4, (ix + 12) * FH_Q4, iy * FH_Q4, 3 * FH_Q4, fg);
+        fh_line_aa(c, ix * FH_Q4, (iy - 12) * FH_Q4, ix * FH_Q4, (iy + 12) * FH_Q4, 3 * FH_Q4, fg);
+        fh_ring(c, ix, iy, 5, 8, fg);
+    } else if (icon == 8) {
+        static const float X[2][4] = { { 6, 6, 18, 18 }, { 18, 6, 6, 18 } };
+        icon_segs(c, X, 2, ix - 12, iy - 12, 24, 2.6f, fg);
+    } else if (icon == 6) { pl_dashes(c, ix, iy, 9, fg); fh_fill_disc(c, ix, iy, 4, fg); }
     else if (icon == 5) { fh_ring(c, ix - 3, iy - 3, 8, 11, fg); fh_line_aa(c, (ix + 4) * FH_Q4, (iy + 4) * FH_Q4, (ix + 12) * FH_Q4, (iy + 12) * FH_Q4, 4 * FH_Q4, fg); }
     else if (icon == 2) {
         fh_line_aa(c, (ix - 8) * FH_Q4, (iy - 14) * FH_Q4, (ix - 8) * FH_Q4, (iy + 14) * FH_Q4, 3 * FH_Q4, fg);
@@ -970,6 +1093,11 @@ void fh_screens_plog_lines(const fh_plog_view *v, char *now, int nn, char *hint,
     static const char *const START[] = { "", "Giving the radio over", "Loading the capture hook, about 15 s", "Setting the gain: face the drone" };
     static const char *const STOP[] = { "", "Closing the file", "Loading our hook back, about 15 s", "Taking the radio back" };
     const int step = v->step < 1 ? 1 : v->step > 3 ? 3 : v->step;
+    if (v->axes.on) {
+        snprintf(now, (size_t)nn, "%s", v->axes.now);
+        snprintf(hint, (size_t)nh, "%s", v->axes.hint);
+        return;
+    }
     if (v->map.on) {
         snprintf(now, (size_t)nn, "%s", v->map.now);
         snprintf(hint, (size_t)nh, "%s", v->map.hint);
@@ -1026,7 +1154,8 @@ void fh_screens_plog_lines(const fh_plog_view *v, char *now, int nn, char *hint,
 
 static int pl_btn_icon(const char *w) {
     return !strcmp(w, "Start") || !strcmp(w, "New log") || !strcmp(w, "Retry") ? 0 : !strcmp(w, "Stop") || !strcmp(w, "Skip") ? 1
-         : !strcmp(w, "Mark") ? 2 : !strcmp(w, "Again") || !strcmp(w, "Redo") ? 4 : !strcmp(w, "Find") ? 5 : !strcmp(w, "Map") ? 6 : 3;
+         : !strcmp(w, "Mark") ? 2 : !strcmp(w, "Again") || !strcmp(w, "Redo") ? 4 : !strcmp(w, "Find") ? 5 : !strcmp(w, "Map") ? 6
+         : !strcmp(w, "Axes") ? 7 : !strcmp(w, "Wrong") ? 8 : 3;
 }
 
 static void pl_buttons(fh_canvas *c, tg_ui *ui, const char *const *b, int n, int sel) {
@@ -1042,18 +1171,28 @@ static void pl_map_keys(fh_canvas *c, tg_ui *ui, const fh_amap_view *m) {
     text(c, ui, TG_FONT_BODY, 960, 966, 0, m->hint, argb(1, DIM));
 }
 
+static void pl_axes_keys(fh_canvas *c, tg_ui *ui, const fh_axes_view *x) {
+    pl_buttons(c, ui, x->btn, x->nbtn, x->sel);
+    const float *col = TEXT, *hcol = DIM;
+    if (x->summary) { col = x->passed == 3 ? GREEN : RED; if (strstr(x->hint, "Power off")) hcol = RED; }
+    else if (x->phase == FH_AP_STUCK) col = AMBER;
+    text(c, ui, TG_FONT_TITLE, 960, 916, 0, x->now, argb(1, col));
+    text(c, ui, TG_FONT_BODY, 960, 966, 0, x->hint, argb(1, hcol));
+}
+
 static void pl_keys(fh_canvas *c, tg_ui *ui, const fh_plog_view *v) {
-    static const char *const READY[3] = { "Start", "Find", "Map" }, *const BLOCKED[2] = { "Find", "Map" },
+    static const char *const READY[4] = { "Start", "Find", "Map", "Axes" }, *const BLOCKED[3] = { "Find", "Map", "Axes" },
                              *const FIND[2] = { "Again", "Done" }, *const REC[3] = { "Mark", "Stop", "Map" };
+    if (v->axes.on) { pl_axes_keys(c, ui, &v->axes); return; }
     if (v->map.on) { pl_map_keys(c, ui, &v->map); return; }
     switch (v->state) {
     case FH_PLOG_READY:
         if (v->find) pl_buttons(c, ui, FIND, 2, v->sel);
-        else pl_buttons(c, ui, READY, 3, v->sel);
+        else pl_buttons(c, ui, READY, 4, v->sel);
         break;
     case FH_PLOG_BLOCKED:
         if (v->find) pl_buttons(c, ui, FIND, 2, v->sel);
-        else pl_buttons(c, ui, BLOCKED, 2, v->sel);
+        else pl_buttons(c, ui, BLOCKED, 3, v->sel);
         break;
     case FH_PLOG_REC: pl_buttons(c, ui, REC, 3, v->sel); break;
     case FH_PLOG_SAVED: pl_button(c, ui, 720, "New log", 0, v->sel == 0); pl_button(c, ui, 970, "Done", 3, v->sel == 1); break;
@@ -1081,7 +1220,7 @@ void fh_screens_plog(fh_canvas *c, tg_ui *ui, const fh_plog_view *view, int part
     for (int i = 0; i < 3; i++) { q.ph[i] = (float)iround(q.ph[i]); q.co[i] = iround(q.co[i] * 36) / 36.0f; }
     q.yaw = (float)iround(q.yaw); q.pitch = (float)iround(q.pitch); q.roll = (float)iround(q.roll);
     switch (part) {
-    case FH_PL_TITLE: text(c, ui, TG_FONT_STRONG, 170, 128, -1, v->map.on ? "Map antennas" : "Phase log", argb(1, CYAN)); break;
+    case FH_PL_TITLE: text(c, ui, TG_FONT_STRONG, 170, 128, -1, v->axes.on ? "Axes check" : v->map.on ? "Map antennas" : "Phase log", argb(1, CYAN)); break;
     case FH_PL_CHIP: pl_chip(c, ui, v, t_s); break;
     case FH_PL_FACTS: pl_facts(c, ui, v); break;
     case FH_PL_MAP: pl_map(c, ui, v); break;
