@@ -63,6 +63,7 @@ before(() => {
   C("fh_front_test", ["-lm"], ...m("test/fh_front_test.c", "engine/fh_front.c"));
   C("fh_calfile_test", ["-lm"], ...m("test/fh_calfile_test.c", "engine/fh_calfile.c", "engine/fh_cfg.c"));
   C("fh_replay_test", ["-lm"], ...m("test/fh_replay_test.c", "engine/fh_front.c", "engine/fh_engine.c", "engine/fh_calfile.c", "engine/fh_cfg.c"));
+  C("fh_field_test", ["-lm"], ...m("test/fh_field_test.c", "engine/fh_front.c", "engine/fh_engine.c", "engine/fh_calfile.c", "engine/fh_cfg.c", "log/fh_logread.c"));
   C("fh_hud_test", [...UI_FLAGS, "-pthread", "-lm"],
     ...m("test/fh_hud_test.c", "hud/fh_hud.c", "hud/fh_raster.c", "hud/fh_dirty.c", "hud/fh_panel.c"), ...UI_SRC);
   C("fh_blend_test", [...UI_FLAGS, "-lm"], ...m("test/fh_blend_test.c", "hud/fh_raster.c", "hud/fh_dirty.c"));
@@ -87,6 +88,7 @@ before(() => {
   start("fh_front_test", []);
   start("fh_calfile_test", []);
   start("fh_replay_test", ["1", "20"], { TMPDIR: BIN });
+  start("fh_field_test", [], { TMPDIR: BIN });
   start("fh_hud_test", [], { TG_UI_FONTS: FONTS });
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
   start("fh_pick_test", [], { TG_UI_FONTS: FONTS });
@@ -105,6 +107,8 @@ test("the session recorder, reader and fhlog", () => passes("fh_log_test"));
 test("front end: tick map, blocks, statistics", () => passes("fh_front_test"));
 test("calibration file and settings text", () => passes("fh_calfile_test"));
 test("engine replay reproduces BLK and EST and finds the transmitter", () => passes("fh_replay_test"));
+// reads the owner's sessions from ~/git/ai/foxhunt-research (or FH_FIELD_DIR); skipped where they are not
+test("Learn antennas on the field sessions of 2026-12-10: a Quick saves, bad runs fail with a reason", () => passes("fh_field_test"));
 test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
 test("PICK: scan results, rows, keys and the digit editor", () => passes("fh_pick_test"));
