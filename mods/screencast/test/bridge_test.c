@@ -13,6 +13,9 @@
 /* TG_TEST_STUCK_KIDS: the bridge's TERM and KILL to another process do not arrive, as for a process stuck in the kernel */
 static int stuck_kill(pid_t pid, int sig);
 #define kill stuck_kill
+#include "../bridge/http.h"
+/* the bridge registers its HTTP listener at start; only the HTTP tests (http_driver.c) want it bound */
+#define http_listen() do { if (getenv("TG_TEST_HTTP")) (http_listen)(); } while (0)
 #define main bridge_main
 #include "../bridge/screencast_bridge.c"
 #undef main

@@ -5,7 +5,7 @@ const c = manifest.config;
 export const DEFAULTS = { port: Number(c.port.default), discoveryPort: Number(c.discovery_port.default) };
 
 /** The listener settings `web/Listeners.svelte` shows and checks; the mod card's form leaves them out. */
-export const LISTENER_FIELDS = ["port", "discovery", "discovery_port"] as const;
+export const LISTENER_FIELDS = ["port", "discovery", "discovery_port", "http_port"] as const;
 
 /** Why a port setting is refused, or null; the bridge would use the default for it. */
 export const portError = (v: string): string | null =>
