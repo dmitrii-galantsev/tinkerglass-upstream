@@ -6,6 +6,7 @@ import { seam, startCast, type Cast, type CastOptions } from "../web/cast.ts";
 import { Health } from "../web/health.ts";
 import { accessUnits, replayInterface } from "../web/replay.ts";
 import { hello, PIXFMT } from "../web/wire.ts";
+import { Code } from "../../../host/core/src/link.ts";
 
 const nal = (...b: number[]) => [0, 0, 0, 1, ...b];
 const stream = Uint8Array.from([
@@ -399,4 +400,64 @@ test("a network start given up before it began writes nothing", async () => {
   assert.equal(writes, 0);
   assert.equal(closed, true);
   assert.equal(health.snapshot().state, "ended");
+});
+
+test("a bridge already running is asked for the USB interface through a request file, not replaced", async () => {
+  seam.video = async () => replayInterface(accessUnits(stream), { fps: 60 });
+  const launches: { entry: string; replace?: boolean }[] = [];
+  const written: { path: string; text: string }[] = [];
+  const running = {
+    launch: async (l: { entry: string; replace?: boolean }) => { launches.push(l); return { pid: 0, code: Code.ALREADY_RUNNING }; },
+    writeFile: async (path: string, data: Uint8Array) => { written.push({ path, text: new TextDecoder().decode(data) }); },
+  } as unknown as CastOptions["control"];
+  const lines: string[] = [];
+  let cast: Cast | undefined;
+  try {
+    const health = new Health(false);
+    cast = await startCast({ ...opts(health), control: running, client: "web panel/1", onLog: (l: string) => lines.push(l) });
+    await sleep(300);
+    assert.deepEqual(launches.map((l) => [l.entry, l.replace]), [["screencast", false]], "never replace: the other viewers would end");
+    assert.equal(written.length, 1);
+    assert.match(written[0].path, /\/screencast\/req-web-panel-1-\d+-\d+$/, "req-<writer>-<time>-<n> in the bridge's run directory");
+    assert.equal(written[0].text, "usb\n");
+    assert.ok(lines.some((l) => /running bridge/.test(l)));
+    assert.equal(health.snapshot().state, "live", "the session goes on to HELO as usual");
+  } finally {
+    await cast?.stop("done");
+    delete seam.video;
+  }
+  // a second request from the same writer is a new file
+  seam.video = async () => replayInterface(accessUnits(stream), { fps: 60 });
+  try {
+    const again = await startCast({ ...opts(new Health(false)), control: running, client: "web panel/1" });
+    await again.stop("done");
+    assert.equal(written.length, 2);
+    assert.notEqual(written[0].path, written[1].path);
+  } finally { delete seam.video; }
+});
+
+test("a bridge that was not running is started for USB and no request is written", async () => {
+  seam.video = async () => replayInterface(accessUnits(stream), { fps: 60 });
+  let wrote = false;
+  const fresh = {
+    launch: async () => ({ pid: 123, code: Code.OK }),
+    writeFile: async () => { wrote = true; },
+  } as unknown as CastOptions["control"];
+  try {
+    const cast = await startCast({ ...opts(new Health(false)), control: fresh });
+    await cast.stop("done");
+    assert.equal(wrote, false);
+  } finally { delete seam.video; }
+});
+
+test("a request file that cannot be written fails the start with the reason", async () => {
+  seam.video = async () => replayInterface(accessUnits(stream), { fps: 60 });
+  const broken = {
+    launch: async () => ({ pid: 0, code: Code.ALREADY_RUNNING }),
+    writeFile: async () => { throw new Error("no space left"); },
+    readWhole: async () => null,
+  } as unknown as CastOptions["control"];
+  try {
+    await assert.rejects(startCast({ ...opts(new Health(false)), control: broken }), /no space left/);
+  } finally { delete seam.video; }
 });

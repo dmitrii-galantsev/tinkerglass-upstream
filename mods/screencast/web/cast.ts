@@ -1,7 +1,7 @@
 // One Screen Cast session, shared by the panel and `tg screencast`: start the bridge through the
 // control link and read the USB video interface, or talk to a bridge over a network pipe.
 import { device, devPath } from "#core/contract.ts";
-import { connectControl, openInterface, Role, USB_PROTOCOL, type ControlLink, type Pipe, type UsbInterface } from "#core/link.ts";
+import { Code, connectControl, openInterface, Role, USB_PROTOCOL, type ControlLink, type Pipe, type UsbInterface } from "#core/link.ts";
 import { accessUnit, type AccessUnit } from "./h264.ts";
 import type { Health } from "./health.ts";
 import { hello, newNonce, PIXFMT, ping, quit, Reader, type Info, type Want } from "./wire.ts";
@@ -51,13 +51,28 @@ const LAUNCH_READY_MS = device.limits.link_ready_max_ms;
  *  With `usb`, only for that device, so a real one connected later in the same page is not replaced. */
 export const seam: { video?: () => Promise<UsbInterface>; usb?: USBDevice; control?: () => Promise<ControlLink> } = {};
 
+let requestSeq = 0;
+
+/** Ask a running bridge to take the USB video interface (`run/screencast/req-...`, one line). */
+async function requestUsb(control: ControlLink, client: string): Promise<void> {
+  const writer = client.replace(/[^A-Za-z0-9_.-]/g, "-");
+  const name = `${device.files.screencast_req}${writer}-${Date.now()}-${++requestSeq}`;
+  await control.writeFile(devPath("run", `screencast/${name}`), new TextEncoder().encode("usb\n"));
+}
+
 const LOG = devPath("run", `screencast/${device.files.bridge_log}`);
 
 /** Start the bridge for USB (a launch request always is; a tap in the menu may serve the network); a refusal carries
- *  the last line of its log (it says why). */
-async function launch(control: ControlLink): Promise<number> {
+ *  the last line of its log (it says why). A bridge already running is asked for the interface instead of replaced. */
+async function launch(control: ControlLink, client: string, onLog?: (line: string) => void): Promise<number> {
   try {
-    return (await control.launch({ entry: "screencast", replace: true, readyTimeoutMs: LAUNCH_READY_MS })).pid;
+    const r = await control.launch({ entry: "screencast", replace: false, readyTimeoutMs: LAUNCH_READY_MS });
+    if (r.code === Code.ALREADY_RUNNING) {
+      onLog?.("asking the running bridge for the USB video interface");
+      await requestUsb(control, client);
+      return 0;
+    }
+    return r.pid;
   } catch (e) {
     const log = await control.readWhole(LOG).catch(() => null);
     const last = log ? new TextDecoder().decode(log).trim().split("\n").pop()?.replace(/^\d+ /, "") : undefined;
@@ -101,7 +116,7 @@ async function usbVideo(usb: USBDevice, o: CastOptions, cancelled: Promise<strin
     const link = control;
     const launching = (async () => {
       if (o.signal?.aborted) throw new Error(CANCELLED);
-      return await launch(link);
+      return await launch(link, o.client, o.onLog);
     })();
     // A cancel does not wait for a launch already sent: its bridge never gets a HELO and gives the
     // interface back after FIRST_CLIENT_S. No QUIT for it either: an unanswered QUIT stays in the
