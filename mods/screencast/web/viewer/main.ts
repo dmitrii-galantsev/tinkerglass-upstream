@@ -1,76 +1,24 @@
-// The phone page: fetch the bridge's HTTP stream, remux its Annex B access units to fMP4 and play
-// them with MediaSource, keeping to the live edge and reconnecting by itself.
-import { castState, openHttpCast, retrySchedule, type HttpCast } from "../httpcast.ts";
-import { annexBToSamples, avcC, codecOfAvcC, initSegment, LEVEL_1080P, mediaSegment, patchAvcCLevel, patchInitLevel, type Sample } from "./fmp4.ts";
-import { MsePlayer, NO_MEDIA_SOURCE, sourceKind } from "./mse.ts";
+// The phone page: fetch the bridge's HTTP stream and play it. A secure context with WebCodecs
+// (the https app) decodes into a canvas; everywhere else the Annex B access units are remuxed to
+// fMP4 and played with MediaSource (ManagedMediaSource on iPhone). It holds the live edge and
+// reconnects by itself.
+import { castState, openHttpCast, pingDevice, type CastInfo, type HttpCast } from "../httpcast.ts";
+import { accessUnit } from "../h264.ts";
+import { canDecodeH264, H264Player } from "../player.ts";
 import type { Stat } from "../wire.ts";
+import { Fragments } from "./fragments.ts";
+import { avcC, codecOfAvcC, LEVEL_1080P, patchAvcCLevel, patchInitLevel } from "./fmp4.ts";
+import { ClockSync, latencyMs } from "./latency.ts";
+import { cardAdvice, MsePlayer, NO_MEDIA_SOURCE, sourceKind } from "./mse.ts";
+import { keepPlaying, type ChipState } from "./session.ts";
 
-/** Frames per fragment; whatever is left goes at the next flush. */
-const BATCH_FRAMES = 8;
 const FLUSH_MS = 100;
+const INFO_EVERY_MS = 2000;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 function text(el: HTMLElement, s: string) {
   if (el.textContent !== s) el.textContent = s;
-}
-
-/** One session's fragments: the init segment at the first key frame, then batches. */
-export class Fragments {
-  private sps: Uint8Array | null = null;
-  private pps: Uint8Array | null = null;
-  private init: Uint8Array<ArrayBuffer> | null = null;
-  private seq = 1;
-  private epoch = 0;
-  private batch: Sample[] = [];
-
-  private readonly emit: (segment: Uint8Array<ArrayBuffer>) => void;
-  private readonly w: number;
-  private readonly h: number;
-  private readonly durUs: number;
-
-  constructor(emit: (segment: Uint8Array<ArrayBuffer>) => void, info: { w: number; h: number; fps: number }) {
-    this.emit = emit;
-    this.w = info.w || 1920;
-    this.h = info.h || 1080;
-    this.durUs = info.fps > 0 ? 1e6 / info.fps : 1e6 / 30;
-  }
-
-  /** A key frame before the init segment starts one; SPS and PPS are the first ones seen. */
-  push(data: Uint8Array, ptsUs: number): void {
-    const conv = annexBToSamples([{ data, ptsUs }]);
-    const sample = conv.samples[0];
-    if (!sample) return;
-    if (conv.sps && conv.pps) { this.sps = conv.sps; this.pps = conv.pps; }
-    if (!this.init) {
-      if (!sample.key || !this.sps || !this.pps) return;
-      this.init = initSegment({ sps: this.sps, pps: this.pps, w: this.w, h: this.h });
-      this.epoch = ptsUs;
-      this.emit(this.init);
-    }
-    this.batch.push(sample);
-    if (this.batch.length >= BATCH_FRAMES) this.flush();
-  }
-
-  flush(): void {
-    if (!this.init || !this.batch.length) return;
-    this.emit(mediaSegment(this.batch, this.seq++, { epochUs: this.epoch, defaultDurUs: this.durUs }));
-    this.batch = [];
-  }
-
-  get codec(): string | null {
-    const c = this.init && avcC(this.init);
-    return c ? codecOfAvcC(c) : null;
-  }
-
-  get loweredCodec(): string | null {
-    const c = this.init && avcC(this.init);
-    return c ? codecOfAvcC(patchAvcCLevel(c, LEVEL_1080P)) : null;
-  }
-
-  get loweredInit(): Uint8Array<ArrayBuffer> | null {
-    return this.init ? patchInitLevel(this.init, LEVEL_1080P) : null;
-  }
 }
 
 /** Appends fragments in order once the MediaSource is open; opens at the first init segment. */
@@ -79,14 +27,19 @@ class Sink {
   private pending: Uint8Array<ArrayBuffer>[] = [];
   private opening = false;
   private closed = false;
-  private started = false;
   private readonly video: HTMLVideoElement;
   private readonly onPlaying: () => void;
+  private readonly onFail: (why: string) => void;
+  private readonly onError: (why: string) => void;
 
-  constructor(video: HTMLVideoElement, onPlaying: () => void) {
+  constructor(video: HTMLVideoElement, onPlaying: () => void, onFail: (why: string) => void, onError: (why: string) => void) {
+    this.onError = onError;
     this.video = video;
     this.onPlaying = onPlaying;
+    this.onFail = onFail;
   }
+
+  get currentTime(): number { return this.player?.currentTime ?? 0; }
 
   push(segment: Uint8Array<ArrayBuffer>): void {
     if (this.closed) return;
@@ -99,33 +52,28 @@ class Sink {
     if (!this.player) {
       const head = this.pending[0];
       const c = head && avcC(head);
-      if (!head || !c) return;              // a sample before the init segment cannot start a decoder
+      if (!head || !c) return;
       this.opening = true;
-      const player = new MsePlayer(this.video, { playing: () => this.eventsPlaying() });
-      const codec = codecOfAvcC(c);
+      const player = new MsePlayer(this.video, { playing: this.onPlaying, failed: (why) => this.onError(why) });
       try {
-        await player.open(codec);
+        await player.open(codecOfAvcC(c));
       } catch {
-        const lowered = codecOfAvcC(patchAvcCLevel(c, LEVEL_1080P));
         try {
-          await player.open(lowered);
+          await player.open(codecOfAvcC(patchAvcCLevel(c, LEVEL_1080P)));
           this.pending[0] = patchInitLevel(head, LEVEL_1080P);
-        } catch {
-          this.closed = true;
+        } catch (e) {
           this.opening = false;
+          this.closed = true;
+          player.close();
+          this.onFail((e as Error).message);
           return;
         }
       }
-      this.player = player;
       this.opening = false;
+      if (this.closed) { player.close(); return; }
+      this.player = player;
     }
     while (this.pending.length && this.player) this.player.push(this.pending.shift()!);
-  }
-
-  private eventsPlaying(): void {
-    if (this.started) return;
-    this.started = true;
-    this.onPlaying();
   }
 
   close(): void {
@@ -138,65 +86,114 @@ class Sink {
 
 export function main(): void {
   const video = byId<HTMLVideoElement>("video");
+  const canvas = byId<HTMLCanvasElement>("canvas");
   const chip = byId("chip");
   const statLine = byId("stat");
-  const setChip = (state: "waiting" | "live" | "ended", words: string) => { chip.dataset.state = state; text(chip, words); };
+  const card = byId("card");
+  const setChip = (state: ChipState, words: string) => { chip.dataset.state = state; text(chip, words); };
 
-  if (sourceKind() === null) { setChip("ended", NO_MEDIA_SOURCE); return; }
+  const webCodecs = isSecureContext && canDecodeH264();
+  if (!webCodecs && sourceKind() === null) {
+    setChip("ended", "not supported");
+    showCard(card, NO_MEDIA_SOURCE, cardAdvice(navigator.userAgent, isSecureContext));
+    return;
+  }
+  video.hidden = webCodecs;
+  canvas.hidden = !webCodecs;
 
-  video.addEventListener("click", () => {
+  document.addEventListener("click", () => {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else void video.requestFullscreen?.().catch(() => {});
+    else if (video.requestFullscreen && !webCodecs) void video.requestFullscreen().catch(() => {});
+    else if (document.documentElement.requestFullscreen) void document.documentElement.requestFullscreen().catch(() => {});
+    else (video as unknown as { webkitEnterFullscreen?: () => void }).webkitEnterFullscreen?.();
   });
 
-  let visible = true;
-  const showStat = (s: Stat) => text(statLine, `${((s.bytes * 8) / 1e6 / (s.intervalMs / 1000)).toFixed(1)} Mbit/s`);
+  const sync = new ClockSync();
+  let mbit = "";
+  let viewers = "";
+  let delay = "";
+  const redraw = () => text(statLine, [viewers, mbit, delay].filter(Boolean).join("  "));
+  const showStat = (s: Stat) => { mbit = `${((s.bytes * 8) / 1e6 / (s.intervalMs / 1000)).toFixed(1)} Mbit/s`; redraw(); };
+  const showCast = (c: CastInfo) => { viewers = c.viewers === 1 ? "1 viewer" : `${c.viewers} viewers`; redraw(); };
+
+  let fatal = false;
+  let current: HttpCast | null = null;
+  let visible = document.visibilityState !== "hidden";
+  document.addEventListener("visibilitychange", () => {
+    visible = document.visibilityState !== "hidden";
+    if (!visible) void current?.stop("the page is in the background");
+  });
 
   /** Plays one stream to its end; resolves with why. */
   const play = async (cast: HttpCast): Promise<string> => {
-    const sink = new Sink(video, () => setChip("live", "live"));
-    const frags = new Fragments((s) => sink.push(s), cast.info);
-    cast.onFrame = (data, ptsUs) => frags.push(data, ptsUs);
-    const flush = setInterval(() => frags.flush(), FLUSH_MS);
+    current = cast;
+    let shownPts: () => number | null = () => null;
+    let output: { close: () => void };
+    const fail = (why: string) => {
+      fatal = true;
+      showCard(card, "This browser cannot play this video.", why);
+      void cast.stop("not playable here");
+    };
+    const live = () => setChip("live", "live");
+    let flush: ReturnType<typeof setInterval> | null = null;
+    if (webCodecs) {
+      const p = new H264Player(canvas, fail, {
+        shown: (pts) => { shownPts = () => pts; live(); },
+      });
+      cast.onFrame = (data, ptsUs) => { void p.push(data, ptsUs, accessUnit(data)); };
+      output = p;
+    } else {
+      const sink = new Sink(video, live, fail, (why) => void cast.stop(`playback error: ${why}`));
+      const frags = new Fragments((s) => sink.push(s), cast.info);
+      cast.onFrame = (data, ptsUs) => frags.push(data, ptsUs);
+      flush = setInterval(() => frags.flush(), FLUSH_MS);
+      shownPts = () => frags.epochUs === null ? null : frags.epochUs + sink.currentTime * 1e6;
+      output = sink;
+    }
+    cast.onStat = showStat;
+
+    const info = setInterval(() => {
+      void castState().then(showCast, () => {});
+      void pingDevice().then((p) => sync.add(p), () => {});
+      const pts = shownPts();
+      const ms = pts === null ? null : latencyMs(performance.now() * 1000, sync.offsetUs, pts);
+      delay = ms === null ? "" : `${(ms / 1000).toFixed(1)} s`;
+      redraw();
+    }, INFO_EVERY_MS);
+    void castState().then(showCast, () => {});
+    void pingDevice().then((p) => sync.add(p), () => {});
     try {
       return await cast.ended;
     } finally {
-      clearInterval(flush);
-      sink.close();
+      clearInterval(info);
+      if (flush) clearInterval(flush);
+      output.close();
+      current = null;
+      delay = "";
+      redraw();
     }
   };
 
-  const run = async (): Promise<void> => {
-    let attempt = 0;
-    while (visible) {
-      setChip("waiting", attempt ? "reconnecting" : "connecting");
-      try {
-        const cast = await openHttpCast({ onStat: showStat });
-        const why = await play(cast);
-        setChip("ended", why);
-        attempt = 0;
-      } catch (e) {
-        setChip("ended", (e as Error).message);
-      }
-      if (!visible) break;
-      const wait = retrySchedule(attempt++);
-      setChip("waiting", `again in ${Math.round(wait / 1000)} s`);
-      const until = performance.now() + wait;
-      let polled = 0;
-      while (visible && performance.now() < until) {
-        await new Promise((ok) => setTimeout(ok, 250));
-        if (performance.now() - polled < 2000) continue;
-        polled = performance.now();
-        // something to play ends the wait: the bridge is live again
-        if (await castState().then((s) => s.state === "live").catch(() => false)) break;
-      }
-    }
-  };
-
-  document.addEventListener("visibilitychange", () => {
-    visible = document.visibilityState !== "hidden";
+  void keepPlaying({
+    open: () => openHttpCast(),
+    play,
+    state: () => castState(),
+    sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
+    visible: () => visible,
+    chip: setChip,
+    stopped: () => fatal,
   });
-  void run();
+}
+
+function showCard(card: HTMLElement, title: string, advice: string) {
+  card.hidden = false;
+  card.replaceChildren();
+  const h = document.createElement("p");
+  h.className = "t";
+  h.textContent = title;
+  const p = document.createElement("p");
+  p.textContent = advice;
+  card.append(h, p);
 }
 
 if (typeof document !== "undefined" && document.getElementById("video")) main();

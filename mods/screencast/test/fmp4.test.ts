@@ -1,6 +1,6 @@
 // The remuxer against a real Annex B stream: the box tree parses back, the init segment carries
 // the stream's SPS and PPS, the fragments carry every access unit once, and ffprobe reads the
-// result (skipped by name where there is no ffmpeg).
+// result (skipped by name where there is no ffprobe).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,28 +10,11 @@ import { test } from "node:test";
 import { accessUnits } from "../web/replay.ts";
 import { annexBToSamples, avcC, boxTree, findBox, initSegment, mediaSegment, parseBoxes, patchAvcCLevel, patchInitLevel, type Box } from "../web/viewer/fmp4.ts";
 
-/** A real H.264 Annex B clip, or null where ffmpeg is missing. */
-function clip(): Uint8Array | null {
-  const dir = mkdtempSync(join(tmpdir(), "tg-fmp4-"));
-  const file = join(dir, "clip.h264");
-  const enc = spawnSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-    "-t", "1", "-c:v", "libx264", "-profile:v", "high", "-level", "5.2", "-g", "15",
-    "-x264-params", "bframes=0:keyint=15:min-keyint=15:scenecut=0", "-pix_fmt", "yuv420p", "-f", "h264", file, "-y"]);
-  if (enc.status !== 0) return null;
-  return new Uint8Array(readFileSync(file));
-}
-
-const haveFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
+/** A real 640x360 High level 5.2 clip: 60 access units, a key frame every 15, no B frames. */
+const recorded = new Uint8Array(readFileSync(new URL("./fixtures/clip.h264", import.meta.url)));
 const haveFfprobe = spawnSync("ffprobe", ["-version"], { stdio: "ignore" }).status === 0;
-const recorded = haveFfmpeg ? clip() : null;
 
-/** Three access units with SPS, PPS and an IDR slice: what a recording without ffmpeg still carries. */
-const synthetic = accessUnits(Uint8Array.from([
-  0, 0, 0, 1, 0x67, 0x64, 0x00, 0x34, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c,
-  0, 0, 0, 1, 0x65, 0xb8, 1, 2, 3, 0, 0, 0, 1, 0x61, 0x9a, 4, 0, 0, 0, 1, 0x61, 0x9a, 5,
-]));
-
-const aus = recorded ? accessUnits(recorded) : synthetic;
+const aus = accessUnits(recorded);
 const converted = annexBToSamples(aus.map((data, i) => ({ data, ptsUs: 7_000_000 + i * 33_333 })));
 const init = initSegment({ sps: converted.sps!, pps: converted.pps!, w: 1920, h: 1080 });
 const GROUP = 15;
@@ -134,10 +117,14 @@ test("the samples carry lengths and no start code, and the mdat sizes match", ()
     for (let i = 0, at = 0; i < sizes.length; i++) {
       const sample = payload.subarray(at, at + sizes[i]);
       at += sizes[i];
-      for (let j = 0; j < sample.length; j++) assert.ok(!(sample[j] === 0 && sample[j + 1] === 0 && sample[j + 2] === 1),
-        "no Annex B start code inside a sample");
       let p = 0;
-      while (p + 4 <= sample.length) { const n = new DataView(sample.buffer, sample.byteOffset).getUint32(p); p += 4 + n; }
+      while (p + 4 <= sample.length) {
+        const n = new DataView(sample.buffer, sample.byteOffset).getUint32(p);
+        const nal = sample.subarray(p + 4, p + 4 + n);
+        for (let j = 0; j + 2 < nal.length; j++) assert.ok(!(nal[j] === 0 && nal[j + 1] === 0 && nal[j + 2] <= 1),
+          "no Annex B start code inside a NAL unit");
+        p += 4 + n;
+      }
       assert.equal(p, sample.length, "length-prefixed NAL units fill the sample");
     }
   }
