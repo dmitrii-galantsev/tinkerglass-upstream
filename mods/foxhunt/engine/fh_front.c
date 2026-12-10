@@ -33,6 +33,14 @@ void fh_front_levels(fh_front *f, const fh_s2w_level *v, int n, uint64_t t_read_
         else {
             if (v[i].tick < f->tick_last && f->tick_last - v[i].tick > 32768) f->tick_hi += 65536;
             else if (v[i].tick > f->tick_last && v[i].tick - f->tick_last > 32768) continue;
+            else if (v[i].tick < f->tick_last && f->tick_last - v[i].tick > FH_FRONT_RESTART_TICKS) {
+                /* the radio was reloaded (a hold was taken) and its counter starts again: continue the count by the
+                 * time the log was quiet, and learn the clock map anew */
+                const uint64_t last = f->lvl_n ? f->lvl[(f->lvl_n - 1) % FH_FRONT_LVL_N].tick : f->tick_hi + f->tick_last;
+                const uint64_t gap = t_read_end_us > f->lvl_read_us ? (t_read_end_us - f->lvl_read_us) / 1000 : 0;
+                f->tick_hi = last + (gap > 1 ? gap : 1) - v[i].tick;
+                memset(f->tick_env, 0, sizeof f->tick_env);
+            }
             u = f->tick_hi + v[i].tick;
             if (f->lvl_n && u <= f->lvl[(f->lvl_n - 1) % FH_FRONT_LVL_N].tick) { f->tick_last = v[i].tick; continue; }
         }
@@ -43,6 +51,7 @@ void fh_front_levels(fh_front *f, const fh_s2w_level *v, int n, uint64_t t_read_
         newest = u; got = 1;
     }
     if (got) {
+        f->lvl_read_us = t_read_end_us;
         f->tick_newest = newest;
         f->tick_off_us = env_push(f->tick_env, t_read_end_us, (int64_t)t_read_end_us - (int64_t)(newest * 1000)) +
                          (int64_t)f->align_ms * 1000;

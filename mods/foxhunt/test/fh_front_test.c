@@ -198,6 +198,40 @@ int main(void) {
         }
         CHECK(nb > 250 && late == nb, "no radio log: IMU blocks come out late after 3 s: %d blocks, %d late", nb, late);
     }
+    {
+        /* the radio reloads when a hold is taken: its log goes quiet for 3 s and the tick starts again far below */
+        static fh_front f;
+        fh_front_init(&f, 0);
+        const float q[4] = { 1, 0, 0, 0 };
+        fh_s2w_level v[64];
+        int after = 0, ok = 0, near = 0;
+        double worst = 0;
+        for (int ms = 0; ms < 26000; ms += 10) {
+            fh_front_imu(&f, (uint32_t)(ms / 10), T0 + (uint64_t)ms * 1000 + 300, (uint32_t)ms * 1000, q);
+            if (ms % 20 == 0) {
+                int n = 0;
+                for (int k = ms - 19; k <= ms && ms > 0; k++) {
+                    if (k >= 10000 && k < 13000) continue;
+                    v[n].tick = (uint16_t)(k < 10000 ? 3000 + k : 525 + (k - 13000));
+                    for (int i = 0; i < 4; i++) v[n].dbm[i] = (int8_t)(k < 10000 ? -60 : -40);
+                    n++;
+                }
+                fh_front_levels(&f, v, n, T0 + (uint64_t)ms * 1000 + 5000);
+            }
+            fh_fblock b;
+            while (fh_front_next(&f, &b)) {
+                const double t = ((double)b.t_us - T0) / 1000;
+                if (t < 14500) continue;
+                after++;
+                if ((b.valid & FH_FB_LVL) && fabsf(b.mean_db[0] + 40) < 0.5f) ok++;
+                const double e = fabs(t - 10.0 * b.imu_seq);
+                if (e > worst) worst = e;
+                near += e < 2;
+            }
+        }
+        CHECK(after > 1100 && ok > after * 95 / 100, "a radio restart (tick 13000 to 525 after 3 s quiet): %d of %d blocks usable within 1.5 s", ok, after);
+        CHECK(near == after, "blocks after the restart stay on the IMU times: worst %.2f ms", worst);
+    }
     puts(fails ? "fh_front: FAILED" : "fh_front: ok");
     return fails != 0;
 }

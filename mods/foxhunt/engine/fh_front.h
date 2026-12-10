@@ -15,6 +15,7 @@
 #define FH_FRONT_GAP_US 500000              /* no samples this long: LOST or SEARCH */
 #define FH_FRONT_READ_N 1024                /* read history: 20 s at a 20 ms poll */
 #define FH_FRONT_NOIMU_US 500000            /* no IMU this long: blocks on the tick grid, without attitude */
+#define FH_FRONT_RESTART_TICKS 1000         /* the tick going back further than this (short of a wrap): the radio restarted */
 
 /* fh_fblock.valid: FH_FB_LVL set means the levels are usable; the other bits say why not, or that q is not */
 enum { FH_FB_LVL = 1, FH_FB_NOIMU = 2, FH_FB_LATE = 4, FH_FB_NOCHAN = 8, FH_FB_GAP = 16 };
@@ -63,6 +64,7 @@ typedef struct {
     uint64_t tick_newest;                   /* unwrapped */
     uint64_t grid_tick;                     /* centre of the next block without attitude */
     uint64_t st_level_tick;
+    uint64_t lvl_read_us;                   /* read time of the newest levels (a restart continues the count by the gap) */
 } fh_front;
 
 void fh_front_init(fh_front *f, int align_ms);
