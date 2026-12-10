@@ -22,7 +22,7 @@ struct fh_tail {
     int fd;
     cand cur, next, floor;
     int have_cur, have_next, have_floor, gone;
-    uint64_t off, scan_ms;
+    uint64_t off, scan_ms, grew_ms;
     int last, last_errno;
 };
 
@@ -138,6 +138,7 @@ static void select_cand(fh_tail *t, const cand *c) {
     t->have_cur = t->have_floor = 1;
     t->have_next = 0; t->gone = 0;
     t->off = 0;
+    t->grew_ms = mono_ms();
 }
 
 static int path_missing(const char *path) {
@@ -220,6 +221,7 @@ int fh_tail_poll(fh_tail *t, uint8_t *out, int max, int *switched) {
         if (t->fd < 0 && t->have_next) {
             t->cur = t->next; t->floor = t->next;
             t->have_next = 0; t->gone = 0; t->off = 0;
+            t->grew_ms = now;
             if (switched) *switched = 1;
         }
         if (t->fd < 0) {
@@ -237,7 +239,7 @@ int fh_tail_poll(fh_tail *t, uint8_t *out, int max, int *switched) {
         if (max == 0) return 0;
         do n = read(t->fd, out, (size_t)max); while (n < 0 && errno == EINTR);
         if (n < 0) return fail(FH_TAIL_IO, errno);
-        if (n > 0) { t->off += (uint64_t)n; return (int)n; }
+        if (n > 0) { t->off += (uint64_t)n; t->grew_ms = now; return (int)n; }
         if (t->have_next) {
             close(t->fd);
             t->fd = -1;
@@ -252,6 +254,13 @@ int fh_tail_poll(fh_tail *t, uint8_t *out, int max, int *switched) {
         }
         return 0;
     }
+}
+
+uint64_t fh_tail_idle_ms(const fh_tail *t) { return t && t->have_cur ? mono_ms() - t->grew_ms : 0; }
+
+int fh_tail_full(const fh_tail *t) {
+    return t && t->have_cur && !t->have_next && t->cur.nn >= FH_TAIL_LAST_NN && t->off >= FH_TAIL_FILE_CAP &&
+           fh_tail_idle_ms(t) >= FH_TAIL_FULL_IDLE_MS;
 }
 
 const char *fh_tail_name(const fh_tail *t) { return t && t->have_cur ? t->cur.name : NULL; }

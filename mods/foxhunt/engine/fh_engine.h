@@ -11,8 +11,9 @@
 /* States as the prototype names them; BEHIND and NEAR are the HUD's, derived from FIX. */
 enum { FH_ST_SEARCH, FH_ST_TURN, FH_ST_FIX, FH_ST_BEHIND, FH_ST_NEAR, FH_ST_LOST, FH_ST_NOCAL, FH_ST_STALE,
        FH_ST_PICK, FH_ST_CAL, FH_ST_COUNT };
-/* fh_hud_in.src_state */
-enum { FH_SRC_ST_OK, FH_SRC_ST_NOFILE, FH_SRC_ST_DENIED, FH_SRC_ST_LATE, FH_SRC_ST_NOCHAN };
+/* fh_hud_in.src_state. FULL: DJI's radio log reached the last file of the boot; STOPPED: it stands still though the
+ * radio is held. Both are the app's (the tail and the lease); the engine only sees the blocks come late. */
+enum { FH_SRC_ST_OK, FH_SRC_ST_NOFILE, FH_SRC_ST_DENIED, FH_SRC_ST_LATE, FH_SRC_ST_NOCHAN, FH_SRC_ST_FULL, FH_SRC_ST_STOPPED };
 
 /* what the HUD reads (a superset of a TRACE.md frame) */
 typedef struct {

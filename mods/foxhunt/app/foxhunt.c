@@ -47,6 +47,7 @@ void fh_log_wait_idle(fh_log *l);
 #define KEY_CMD 0x80                /* KEY.key with this bit: an engine command, applied at this point of the inputs */
 #define READ_MAX (24 * (FH_REC_LVL_MAX - 1))
 #define POLL_MS 20
+#define LOG_STOPPED_US 15000000             /* a retune reloads the radio: about 11 s without levels */
 #define RQ_N 64
 #define IQ_N 1024
 #define CQ_N 32
@@ -359,7 +360,10 @@ typedef struct {
 
     queue rq, iq, cq;
     atomic_int stop;
-    atomic_int src;                         /* FH_SRC_ST_OK, NOFILE or DENIED: the tail's view */
+    atomic_int src;                         /* FH_SRC_ST_OK, NOFILE, DENIED or FULL: the tail's view */
+    atomic_uint_fast64_t src_grew_us;       /* when the radio log last gave bytes */
+    atomic_uint_fast64_t held_us;           /* since when the lease has held the radio without a break; 0 not held */
+    atomic_int stopped;
     atomic_int hub;                         /* HUB_* */
     atomic_uint_fast64_t hub_last_us, file_off;
     atomic_uint s2w_skipped, file_id;
@@ -411,7 +415,17 @@ static void *tail_main(void *arg) {
                 say('I', "reading %s", s.name);
             }
             last = 0;
-            atomic_store(&a->src, FH_SRC_ST_OK);
+            const int full = fh_tail_full(t);
+            if (full && atomic_load(&a->src) != FH_SRC_ST_FULL) {
+                fh_rec_src s = { FH_SRC_FULL, 0, fh_tail_file_id(t), "" };
+                snprintf(s.name, sizeof s.name, "%s", fh_tail_name(t) ? fh_tail_name(t) : "");
+                fh_log_put(a->log, FH_REC_SRC, &s, sizeof s);
+                put_txt(a->log, "Radio log full: %s ended at %llu bytes", s.name, (unsigned long long)fh_tail_offset(t));
+                say('W', "Radio log full: %s ended at %llu bytes and DJI writes no file after it until the goggles restart", s.name,
+                    (unsigned long long)fh_tail_offset(t));
+            }
+            atomic_store(&a->src, full ? FH_SRC_ST_FULL : FH_SRC_ST_OK);
+            if (r > 0 || sw) atomic_store(&a->src_grew_us, m.t1);
             if (sw) {
                 m.n = fh_s2w_end(&p, m.v, FH_REC_LVL_MAX);
                 m.chan = 0; m.file_id = fid; m.off = 0;
@@ -518,7 +532,17 @@ static void publish(app_t *a, uint32_t free_mb) {
     fh_engine_snapshot(a->ing.e, &in);
     no_levels_yet(&in);
     const int src = atomic_load(&a->src);
+    const uint64_t now = mono_us(), held = atomic_load(&a->held_us), grew = atomic_load(&a->src_grew_us);
+    /* a held radio listens, and DJI logs what it hears: a log that stands still then is dead, whatever its number */
+    const int stopped = src == FH_SRC_ST_OK && held && now > held + LOG_STOPPED_US && now > grew + LOG_STOPPED_US;
+    if (stopped && !atomic_exchange(&a->stopped, 1)) {
+        const fh_rec_src s = { FH_SRC_STOPPED, 0, atomic_load(&a->file_id), "" };
+        fh_log_put(a->log, FH_REC_SRC, &s, sizeof s);
+        put_txt(a->log, "Radio log stopped: nothing for %d s with the radio held", (int)((now - grew) / 1000000));
+        say('W', "Radio log stopped: nothing for %d s with the radio held", (int)((now - grew) / 1000000));
+    } else if (!stopped) atomic_store(&a->stopped, 0);
     if (src != FH_SRC_ST_OK) in.src_state = (uint8_t)src;
+    else if (stopped) in.src_state = FH_SRC_ST_STOPPED;
     in.hub_ok = atomic_load(&a->hub) == HUB_OK && mono_us() < atomic_load(&a->hub_last_us) + FH_FRONT_NOIMU_US;
     uint64_t bytes = 0;
     uint32_t drops[FH_REC_DROP_N];
@@ -940,6 +964,8 @@ static int run_live(void) {
         pthread_mutex_unlock(&a.mu);
         if (prof.on == 2 && !in.cal.active) prof_demo(&in, q, (now - t0) / 1e6);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
+        if (fl && fl->screen == FH_FLOW_HUNT) { if (!atomic_load(&a.held_us)) atomic_store(&a.held_us, now); }
+        else atomic_store(&a.held_us, 0);
         if (fl && flow_round(&a, fl, &ui, &hud, &hcfg, &in, last_status, &flow_drawn, &next_frame, &quit)) continue;
         mode = mode_of(&hud, &in, cal_pending);
         /* the overlay is shown by core.display, which takes a new frame at most every 20 ms */

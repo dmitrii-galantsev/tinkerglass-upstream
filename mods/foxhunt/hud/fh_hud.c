@@ -50,7 +50,7 @@ static const struct { const char *s[4]; const char *f[1]; } ICONS[IC_COUNT] = {
     [IC_RIGHT] = { { "M8.5 4.5 L16 12 L8.5 19.5" }, { NULL } },
 };
 
-static const float C_CYAN[3] = { 52, 229, 255 }, C_AMBER[3] = { 255, 163, 26 }, C_GREEN[3] = { 53, 255, 147 },
+static const float C_CYAN[3] = { 52, 229, 255 }, C_AMBER[3] = { 255, 163, 26 }, C_GREEN[3] = { 53, 255, 147 }, C_RED[3] = { 255, 64, 86 },
                    C_GREY[3] = { 140, 152, 168 }, C_SEARCH[3] = { 120, 170, 200 };
 static const float ST_COL[4][2][3] = {
     { { 38, 98, 255 }, { 86, 236, 255 } },
@@ -739,6 +739,8 @@ static void el_msg(fh_hud *h, const fh_hud_in *in, double t) {
     }
     if (in->src_state == FH_SRC_ST_NOFILE || in->src_state == FH_SRC_ST_DENIED) { s = "No radio log"; ic = IC_STALE; c = C_AMBER; }
     else if (in->src_state == FH_SRC_ST_LATE) { s = "Radio log late"; ic = IC_STALE; c = C_AMBER; }
+    else if (in->src_state == FH_SRC_ST_FULL) { s = "Radio log full"; hint = "Restart goggles"; ic = IC_STALE; c = C_RED; }
+    else if (in->src_state == FH_SRC_ST_STOPPED) { s = "Radio log stopped"; hint = "Open Fox Hunt again"; ic = IC_STALE; c = C_RED; }
     else if (in->src_state == FH_SRC_ST_NOCHAN) { s = "No channel"; hint = "Analog FPV, pick a channel"; ic = IC_STALE; c = C_AMBER; }
     const int lost = ds == FH_ST_LOST && in->src_state == FH_SRC_ST_OK;
     const int lost_s = lost ? (int)(t - h->t_state > 0 ? t - h->t_state : 0) : 0;
@@ -1078,7 +1080,7 @@ static void el_panel(fh_hud *h, const fh_hud_in *in, double t) {
 }
 
 static void el_cal(fh_hud *h, const fh_hud_in *in, double t) {
-    uint32_t k = hk(hk(hk(2166136261u, in->cal.phase), in->cal.mode), (uint32_t)in->cal.hint << 8 | in->cal.want);
+    uint32_t k = hk(hk(hk(2166136261u, in->cal.phase), in->cal.mode), (uint32_t)in->src_state << 16 | (uint32_t)in->cal.hint << 8 | in->cal.want);
     for (int i = 0; i < 72; i++) k = hf(k, in->cal.fill[i], 16);
     k = hf(k, in->cal.beacon_az, 1); k = hf(k, in->cal.beacon_el, 1); k = hf(k, in->cal.rate_dps, 1);
     k = hf(k, in->cal.progress, 100); k = hf(k, in->level_db, 1);

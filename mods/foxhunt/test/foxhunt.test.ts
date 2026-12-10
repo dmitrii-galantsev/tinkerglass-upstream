@@ -3,7 +3,7 @@
 // Run: pnpm test (or tsx --test mods/foxhunt/test/foxhunt.test.ts)
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killAll, tmpDir } from "../../../host/leftovers.ts";
@@ -243,6 +243,32 @@ test("a live run with the hub, a growing radio log and commands mid-session repl
   const r = /replay: (\d+) blocks, (-?\d+) mismatches \((\d+) BLK/.exec(rep.stdout);
   assert.ok(r && Number(r[3]) > 100, `${rep.stdout}${rep.stderr}`);
   assert.equal(Number(r[2]), 0, rep.stdout);
+});
+
+test("DJI's radio log at the end of its last file: Radio log full, in the session and the log", { timeout: 30_000 }, async () => {
+  const root = join(BIN, "full");
+  const sdrs = join(root, "blackbox/flight0367/sdrs");
+  for (const d of ["mnt/media_rw/sdcard0", "data/tinkerglass/log", "blackbox/flight0367/sdrs"]) mkdirSync(join(root, d), { recursive: true });
+  writeFileSync(join(sdrs, "S2Whole-0367-98.log"), "");
+  writeFileSync(join(sdrs, "S2Whole-0367-99.log"), "");
+  truncateSync(join(sdrs, "S2Whole-0367-99.log"), 104866590);
+  const env = { ...process.env, TG_ROOT: root, TG_RUN_ROOT: join(root, "data/tinkerglass/run"), TG_UI_FONTS: FONTS, TG_UI_KEYS: "-" };
+  const app = spawn(bin("foxhunt"), ["--hunt"], { env, stdio: ["pipe", "pipe", "pipe"] });
+  procs.push(app);
+  let out = "";
+  app.stdout.on("data", (d) => { out += d; });
+  app.stderr.on("data", (d) => { out += d; });
+  const done = new Promise<number | null>((res) => app.on("close", res));
+  await new Promise((r) => setTimeout(r, 4000));
+  app.stdin.write("BACK\n");
+  assert.equal(await done, 0, out);
+  const base = join(root, "mnt/media_rw/sdcard0/tinkerglass/foxhunt");
+  const ses = join(base, readdirSync(base)[0]);
+  const txt = spawnSync(bin("fhlog"), ["csv", "TXT", ses], { encoding: "utf8" }).stdout;
+  assert.match(txt, /Radio log full: S2Whole-0367-99\.log ended at 104866590 bytes/, txt);
+  const src = spawnSync(bin("fhlog"), ["csv", "SRC", ses], { encoding: "utf8" }).stdout.trim().split("\n").slice(1).map((l) => l.split(",")[1]);
+  assert.deepEqual(src, ["1", "7"], "the log is opened, then found full");
+  assert.match(readFileSync(join(root, "data/tinkerglass/run/foxhunt/foxhunt.log"), "utf8"), /Radio log full/);
 });
 
 test("fh_hold against Analog FPV's radio service", () => {

@@ -31,6 +31,11 @@ static void wait_rescan(void) {
     nanosleep(&ts, NULL);
 }
 
+static void wait_ms(int ms) {
+    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    nanosleep(&ts, NULL);
+}
+
 static void mkp(const char *path) {
     char tmp[1024];
     snprintf(tmp, sizeof tmp, "%s", path);
@@ -393,6 +398,40 @@ static void test_chain(void) {
     finish();
 }
 
+/* DJI's logger ends a boot's log at file 99: at its cap and idle it is full; an earlier file at its cap, or file 99
+ * still short of it, is not. */
+static void test_full(void) {
+    char root[512], d[600], f98[700], f99[700];
+    uint8_t buf[512];
+    int sw = 0;
+    fh_tail *t;
+    begin("the boot's last file at its cap and idle is full");
+    root_new(root, sizeof root);
+    sdrs(d, sizeof d, root, "flight0367");
+    path(f98, sizeof f98, d, "S2Whole-0367-98.log");
+    path(f99, sizeof f99, d, "S2Whole-0367-99.log");
+    fill(f98, 10, 'a', 0);
+    EXPECT(truncate(f98, 104862952) == 0);
+    t = fh_tail_open(root);
+    EXPECT(t && !strcmp(fh_tail_name(t), "S2Whole-0367-98.log") && fh_tail_offset(t) == 104862952);
+    wait_ms(FH_TAIL_FULL_IDLE_MS + 200);
+    EXPECT(poll_n(t, buf, sizeof buf, &sw) == 0 && !fh_tail_full(t) && fh_tail_idle_ms(t) >= FH_TAIL_FULL_IDLE_MS);
+    fill(f99, 10, 'b', 0);
+    EXPECT(truncate(f99, FH_TAIL_FILE_CAP - 300) == 0);
+    wait_rescan();
+    EXPECT(poll_n(t, buf, sizeof buf, &sw) > 0 && sw == 1 && !strcmp(fh_tail_name(t), "S2Whole-0367-99.log"));
+    static uint8_t big[1 << 20];
+    while (poll_n(t, big, sizeof big, &sw) > 0) {}
+    wait_ms(FH_TAIL_FULL_IDLE_MS + 200);
+    EXPECT(poll_n(t, buf, sizeof buf, &sw) == 0 && !fh_tail_full(t));
+    fill(f99, 400, 'c', 1);
+    EXPECT(poll_n(t, buf, sizeof buf, &sw) == 400 && !fh_tail_full(t) && fh_tail_idle_ms(t) < 1000);
+    wait_ms(FH_TAIL_FULL_IDLE_MS + 200);
+    EXPECT(poll_n(t, buf, sizeof buf, &sw) == 0 && fh_tail_full(t));
+    fh_tail_close(t);
+    finish();
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(base, sizeof base, "%s/fh-tail-test-XXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -406,6 +445,7 @@ int main(void) {
     test_denied();
     test_gone();
     test_chain();
+    test_full();
     nftw(base, rm_cb, 16, FTW_DEPTH | FTW_PHYS);
     printf(fails ? "FAIL fh_tail_test: %d\n" : "PASS fh_tail_test\n", fails);
     return fails != 0;

@@ -523,7 +523,15 @@ static void test_cal(void) {
     fh_screens_cal(&cv, ui, &hin, 1.0);
     out = outside(boxes, 8);
     CHECK(out == 0 && !strcmp(fh_cal_now_text(&hin), "Turn the drone on") && fh_cal_step(&hin) == 0, "ready without a signal: Turn the drone on (%ld outside, step %d)", out, fh_cal_step(&hin));
-    hin.cal.hint = 0;
+    hin.cal.hint = FH_CAL_HINT_RADIO;
+    CHECK(!strcmp(fh_cal_now_text(&hin), "No radio levels") && fh_cal_step(&hin) == 0 && !fh_src_fix(&hin), "ready without radio levels: No radio levels");
+    hin.src_state = FH_SRC_ST_FULL;
+    reset();
+    fh_screens_cal(&cv, ui, &hin, 1.0);
+    CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Radio log full") && !strcmp(fh_src_fix(&hin), "Restart goggles") &&
+          !strcmp(fh_state_word(&hin), "Radio log full"), "the radio log full: Radio log full, Restart goggles");
+    dump("cal-log-full");
+    hin.src_state = FH_SRC_ST_OK; hin.cal.hint = 0;
     CHECK(!strcmp(fh_cal_now_text(&hin), "Face the drone, press OK") && fh_cal_step(&hin) == 1, "ready with a signal: Face the drone, press OK");
     dump("cal-ready");
 
