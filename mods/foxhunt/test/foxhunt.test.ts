@@ -3,12 +3,16 @@
 // Run: pnpm test (or tsx --test mods/foxhunt/test/foxhunt.test.ts)
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killAll, tmpDir } from "../../../host/leftovers.ts";
 import { arm64C, arm64Cmd, ccArm64, linuxC } from "../../../host/testing.ts";
 import { buildHostHub } from "../../../device/runtime/tgd/test/hostbuild.ts";
+import { device } from "../../../host/core/src/contract.ts";
+import type { Device } from "../../../host/core/src/device.ts";
+import { deviceTransport, UiDriver, type UiTransport } from "../../../host/core/src/ui.ts";
+import { mcpServer } from "../../../host/cli/src/mcp.ts";
 
 const { after, before, test } = linuxC;
 
@@ -67,7 +71,7 @@ before(() => {
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
   const engine = readdirSync(join(MOD, "engine")).filter((f) => f.endsWith(".c")).map((f) => `engine/${f}`);
   C("foxhunt", [...UI_FLAGS, "-pthread", "-lm"],
-    ...m("app/foxhunt.c", "app/fh_flow.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
+    ...m("app/foxhunt.c", "app/fh_flow.c", "app/fh_report.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
       ...engine, ...hud), ...UI_SRC);
   C("fh_pick_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_pick_test.c", ...hud), ...UI_SRC);
   C("fh_analog_stub", ["-D_GNU_SOURCE", "-I", join(REPO, "device/sdk")], join(DIR, "fh_analog_stub.c"));
@@ -391,4 +395,148 @@ test("the radio lease: the radio fails while it is taken", { timeout: 30_000 }, 
   assert.equal(await a.done, 0, a.out());
   assert.equal(seen(r), "hold freq 5695 bw 10 holder foxhunt\n");
   assert.equal(home(r), "", "a failed take is not remembered");
+});
+
+// ---- tg ui and tg mcp over the host build (device/core/settings/test/rig.ts is the console's; this is
+// Fox Hunt's): a fake sendevent turns the driver's key presses into lines on the app's stdin, and a
+// watcher takes launch requests as core.menu does.
+type UiRig = Rig & {
+  run: string; fifo: string;
+  state: string; req: string; dev: Device; transport: UiTransport;
+  app: ChildProcess | null; watcher: ReturnType<typeof setInterval> | null;
+};
+
+function uiRig(name: string): UiRig {
+  const base = rig(name);
+  const run = join(base.root, "data/tinkerglass/run");
+  mkdirSync(join(run, "menu"), { recursive: true });
+  mkdirSync(join(base.root, "blackbox/flight0007/sdrs"), { recursive: true });
+  const feedLog = join(base.root, "blackbox/flight0007/sdrs/S2Whole-7-1.log");
+  writeFileSync(feedLog, "");
+  const feed = spawn(bin("fh_s2w_feed"), [feedLog, "600"], { env: base.env, stdio: "ignore" });
+  procs.push(feed);
+  const binDir = join(base.root, "bin");
+  mkdirSync(binDir);
+  const fifo = join(base.root, "keys");
+  execFileSync("mkfifo", [fifo]);
+  const cases = Object.entries(device.keys)
+    .map(([n, k]) => `  */${k.dev}:${k.code}:1) echo ${n} >> ${fifo};;`).join("\n");
+  writeFileSync(join(binDir, "sendevent"), `#!/bin/sh\ncase "$1:$3:$4" in\n${cases}\nesac\n`);
+  chmodSync(join(binDir, "sendevent"), 0o755);
+  const sh = async (cmd: string) => {
+    const mapped = cmd.replace(/(^|[\s'"=(;])\/(vendor|data|mnt)(?=\/)/g, `$1${base.root}/$2`);
+    const p = spawnSync("sh", ["-c", mapped], { encoding: "utf8", timeout: 20000,
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH}` } });
+    return { out: (p.stdout ?? "") + (p.stderr ?? ""), code: p.status ?? -1 };
+  };
+  const dev: Device = { label: "foxhunt-rig", reconnect: async () => {}, sh, push: async () => {}, pull: async () => new Uint8Array() };
+  const r: UiRig = { ...base, run, fifo, state: join(run, "ui.state"), req: join(run, "ui.state.req"), dev,
+    transport: deviceTransport(dev), app: null, watcher: null };
+  r.watcher = setInterval(() => takeLaunch(r), 25);
+  return r;
+}
+
+function startApp(r: UiRig) {
+  const fd = openSync(r.fifo, "r+");
+  const p = spawn(bin("foxhunt"), [], { env: r.env, stdio: [fd, "ignore", "ignore"] });
+  procs.push(p);
+  r.app = p;
+}
+
+/** core.menu: takes a launch request and starts the entry it names */
+function takeLaunch(r: UiRig) {
+  let files: string[] = [];
+  try { files = readdirSync(join(r.run, "menu")); } catch { return; }
+  for (const f of files) {
+    if (!f.startsWith("launch-")) continue;
+    const text = read(join(r.run, "menu", f)).trim();
+    unlinkSync(join(r.run, "menu", f));
+    if (text.split(/\s+/)[0] === "foxhunt") startApp(r);
+  }
+}
+
+function stopRig(r: UiRig) {
+  if (r.watcher) clearInterval(r.watcher);
+  r.watcher = null;
+}
+
+const channels = "# band ch freq_mhz nf_hex rms est_dbm hit\nR 2 5695 0 900.00 -48 1\nF 1 5740 0 300.00 -60 0\n";
+
+test("tg ui drives Fox Hunt: PICK, Width, a channel, HUNT's numbers, the panel, back, leave", { timeout: 120_000 }, async () => {
+  const r = uiRig("uidrive");
+  writeFileSync(join(r.analog, "scan-results.txt"), channels);
+  startApp(r);
+  await sleep(800);
+  assert.ok(!existsSync(r.state) && !existsSync(r.req), "no state is written while no host asks");
+  const d = new UiDriver(r.transport, { log: () => {} });
+  try {
+    const s = await d.open();
+    assert.equal(s.screen, "pick");
+    await d.expect("screen=pick app=foxhunt");
+    await d.set("Width", "20");
+    await d.expect("row:Width=20");
+    await d.select("R2 5695");
+    await d.ok();
+    const hunt = await d.wait("screen=hunt field:channel=5695 field:bw=20 field:radio=holding field:fps=60", 20000);
+    assert.ok(Number(hunt!.fields.level_db) < 0, `level_db ${hunt!.fields.level_db}`);
+    assert.match(hunt!.fields.ant, /^-?\d+ -?\d+ -?\d+ -?\d+$/);
+    await d.expect("field:cal=None field:conf>=0 field:el>=-90 field:el<=90");
+    await d.expect("field:level_db<-20");
+    const seqs = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const text = read(r.state);
+      if (/^screen\thunt$/m.test(text)) assert.match(text, /^field\tchannel\t5695$/m, "a hunt state without its fields");
+      seqs.add(/^seq\t(\d+)$/m.exec(text)?.[1] ?? "");
+      await sleep(50);
+    }
+    assert.ok(seqs.size <= 12, `${seqs.size} writes in 2 s: live fields at most four a second`);
+    await d.end();
+    await sleep(600);
+    assert.ok(!existsSync(r.state), "nothing is written once the request is withdrawn");
+    const fresh = await new UiDriver(deviceTransport(r.dev), { log: () => {} }).read();
+    assert.equal(fresh?.screen, "hunt", "a new host's first state is the screen that is up");
+    assert.equal(fresh?.fields.channel, "5695", "with its fields");
+    await d.read();
+    await d.ok();
+    await d.expect("screen=panel row:Width=20");
+    await d.back();
+    await d.wait("screen=hunt");
+    await d.close();
+    assert.ok(!d.state?.open, "the app closed");
+    await until("the radio back on O4", () => /^state=digital$/m.test(radio(r)), 10000);
+    await d.end();
+    assert.ok(!existsSync(r.req), "the request is withdrawn");
+  } finally {
+    await d.end();
+    stopRig(r);
+  }
+});
+
+test("tg mcp opens Fox Hunt through a launch request and drives it", { timeout: 120_000 }, async () => {
+  const r = uiRig("uimcp");
+  writeFileSync(join(r.analog, "scan-results.txt"), channels);
+  const s = mcpServer(async () => r.dev, { allow: [], allowConfig: false });
+  let id = 0;
+  type Reply = { content: { type: string; text: string }[]; isError?: boolean };
+  const call = async (name: string, args: Record<string, unknown> = {}) =>
+    ((await s.handle({ jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } })) as { result: Reply }).result;
+  try {
+    const open = await call("ui_open", { app: "foxhunt" });
+    assert.notEqual(open.isError, true, open.content[0].text);
+    assert.match(open.content[0].text, /screen "pick"/);
+    await call("ui_expect", { predicate: "screen=pick" });
+    await call("ui_set", { row: "Width", value: "20" });
+    await call("ui_select", { row: "R2 5695" });
+    await call("ui_press", { keys: ["OK"] });
+    const hunt = await call("ui_wait", { predicate: "screen=hunt field:channel=5695 field:bw=20", timeout_ms: 20000 });
+    assert.notEqual(hunt.isError, true, hunt.content[0].text);
+    assert.match((await call("ui_state")).content[0].text, /^foxhunt: screen "hunt".*\nfields: .*channel=5695/m);
+    await call("ui_close");
+    assert.match((await call("ui_state")).content[0].text, /closed/);
+    await s.close();
+    assert.ok(!existsSync(r.req), "the server withdrew its request");
+  } finally {
+    await s.close();
+    stopRig(r);
+  }
 });

@@ -43,6 +43,51 @@ on (the old way); `--overlay` does that over Analog FPV's picture.
 `FH_PROF=1` in the environment logs frame times, draw time per element and the present's parts to `foxhunt.log` and TXT
 records every 2 s; `FH_PROF=2` also feeds a moving fix, to measure the arrow and the minimap without a transmitter.
 
+## Driving it
+
+The app reports every screen and the hunt's numbers (`app/fh_report.c`, `tg_ui_report_*`), so `tg ui` and `tg mcp`
+drive it without a screenshot (`docs/dev.md`, "Driving the UI"). `tg ui open foxhunt` starts it as a menu tap does.
+
+```sh
+./tg ui open foxhunt
+./tg ui state                                  # screen "pick", its rows and values, the selection
+./tg ui set Width 20                           # the Width row (10 or 20 MHz)
+./tg ui go "R2 5695"                           # select that channel row (or select "R2 5695")
+./tg ui ok                                     # take it: TAKE, then HUNT
+./tg ui expect 'screen=hunt field:channel=5695 field:bw=20 field:radio=holding'
+./tg ui expect 'field:level_db<-40 field:conf>=0'
+./tg ui press OK                               # the panel
+./tg ui expect 'screen=panel row:Width=20'
+./tg ui back                                   # the hunt again
+./tg ui close                                  # leave: the radio goes back
+```
+
+Screens: `pick`, `take`, `note`, `hunt`, `panel`, `cal`. Rows are named as drawn (`Last`, `Search`, `R2 5695`, `Type`,
+`Width`; the panel's `Channel` through `Close`). The hunt has no rows: its fields are `state`, `channel`, `bw`,
+`level_db`, `ant` (the four antennas), `conf`, `az`, `el`, `range`, `dist_m`, `cal`, `radio` (the lease's state), `fps`
+and `marks`. Predicates compare numbers (`field:level_db<-40`, `field:el>=-90`).
+
+A script starts a hunt from cold (stop at the first failure, each step timed):
+
+```sh
+cat > hunt.txt <<'EOF'
+# tg ui run hunt.txt
+open foxhunt
+expect screen=pick
+set Width 20
+go "R2 5695"
+ok
+wait screen=hunt field:channel=5695 field:radio=holding --timeout=20000
+expect field:fps=60
+EOF
+./tg ui run hunt.txt
+```
+
+`tg mcp` serves the same calls as tools: `ui_open {"app":"foxhunt"}`, `ui_state`, `ui_set {"row":"Width","value":"20"}`,
+`ui_go {"path":"R2 5695"}`, `ui_press {"keys":["OK"]}`, `ui_wait {"predicate":"screen=hunt field:channel=5695"}`,
+`ui_run {"script":"..."}` and `ui_close`. The radio side needs Analog FPV installed, as on the goggles; on the host the
+tests drive it against Analog FPV's real service with a pretended radio (`test/fh_analog_stub.c`).
+
 ## The flow
 
 | Screen | Shows | Keys |

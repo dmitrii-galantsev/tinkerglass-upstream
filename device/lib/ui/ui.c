@@ -250,6 +250,7 @@ static void answer_screencap(tg_ui *ui) {
 
 #define ST_CAP 65536
 #define ST_FIELD 240
+#define ST_FIELD_MS 250                 /* live fields: at most four writes a second */
 
 static void st_add(char *buf, size_t *n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void st_add(char *buf, size_t *n, const char *fmt, ...) {
@@ -270,18 +271,29 @@ static const char *st_field(char out[ST_FIELD + 1], const char *s) {
     return out;
 }
 
+static const char *st_request(tg_ui *ui);
+
 static int st_ready(tg_ui *ui) {
     if (ui->st_out) return 1;
     ui->st_view = malloc(ST_CAP);
     ui->st_modal = malloc(ST_CAP);
     ui->st_last = malloc(ST_CAP);
     ui->st_out = malloc(ST_CAP);
-    if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out) {
+    ui->st_app = malloc(ST_CAP);
+    ui->st_fields = malloc(ST_CAP);
+    ui->st_struct = malloc(ST_CAP);
+    ui->st_last_struct = malloc(ST_CAP);
+    if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out || !ui->st_app || !ui->st_fields ||
+        !ui->st_struct || !ui->st_last_struct) {
         free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
+        free(ui->st_app); free(ui->st_fields); free(ui->st_struct); free(ui->st_last_struct);
         ui->st_view = ui->st_modal = ui->st_last = ui->st_out = NULL;
+        ui->st_app = ui->st_fields = ui->st_struct = ui->st_last_struct = NULL;
         return 0;
     }
-    ui->st_view_n = ui->st_modal_n = ui->st_last_n = 0;
+    ui->st_view_n = ui->st_modal_n = ui->st_last_n = ui->st_app_n = ui->st_fields_n = 0;
+    ui->st_struct_n = ui->st_last_struct_n = 0;
+    ui->st_app_on = 0;
     return 1;
 }
 
@@ -293,6 +305,7 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
     char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1], d[ST_FIELD + 1];
     char *o = ui->st_view;
     size_t *n = &ui->st_view_n;
+    ui->st_app_on = 0;
     *n = 0;
     ui->st_modal_n = 0;
     st_add(o, n, "view\tpane\nfocus\t%s\npage\t%d\ntab\t%d\n", s->focus ? "content" : "rail", s->dim_rail ? 1 : 0, s->tab);
@@ -315,6 +328,7 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
 void ui_state_message(tg_ui *ui, const char *title, const char *text) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_app_on = 0;
     ui->st_view_n = ui->st_modal_n = 0;
     st_add(ui->st_view, &ui->st_view_n, "view\tmessage\ntitle\t%s\ntext\t%s\n", st_field(a, title), st_field(b, text));
 }
@@ -346,14 +360,68 @@ void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, 
 
 void ui_state_modal_end(tg_ui *ui) { ui->st_modal_n = 0; }
 
+/* ---- an app's own screens (tg_ui_report_*, docs/mods.md "Driving the UI") ---- */
+
+/* Kinds that are readings or headings: nothing to select, as on a tg_ui_pane's own items */
+static int st_selectable(int kind) {
+    return kind != TG_ITEM_HEADER && kind != TG_ITEM_ROW && kind != TG_ITEM_LIVE && kind != TG_ITEM_NOTE &&
+           kind != TG_ITEM_HERO && kind != TG_ITEM_BAR && kind != TG_ITEM_LOG;
+}
+
+void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r) {
+    if (!tg_ui_report_wanted(ui) || !st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1];
+    const char *name = r->screen ? r->screen : "";
+    if (!ui->st_app_on || strncmp(name, ui->st_screen, sizeof ui->st_screen - 1)) ui->st_fields_n = 0;
+    snprintf(ui->st_screen, sizeof ui->st_screen, "%s", name);
+    ui->st_app_on = 1;
+    ui->st_modal_n = 0;
+    ui->st_app_n = 0;
+    st_add(ui->st_app, &ui->st_app_n, "view\tapp\nscreen\t%s\ntitle\t%s\nnote\t%s\t%d\nsel\t%d\n",
+           st_field(a, r->screen), st_field(b, r->title), st_field(c, r->note), r->note_failed, r->sel);
+    for (int i = 0; i < r->nrows; i++) {
+        const tg_ui_report_row *row = &r->rows[i];
+        const int k = row->kind >= 0 && row->kind < (int)(sizeof ITEM_KIND / sizeof ITEM_KIND[0]) ? row->kind : TG_ITEM_ROW;
+        char flags[4] = "", *f = flags;
+        if (st_selectable(k)) *f++ = 's';
+        if (row->danger) *f++ = 'd';
+        *f = 0;
+        const char *fl = st_field(a, row->label), *fv = st_field(b, row->value);
+        st_add(ui->st_app, &ui->st_app_n, "item\t%d\t%s\t%s\t%s\t%s\t\t\n", i, ITEM_KIND[k], flags, fl, fv);
+        for (int j = 0; j < row->noptions; j++)
+            st_add(ui->st_app, &ui->st_app_n, "opt\t%d\t%d\t%s\n", i, j, st_field(a, row->options[j]));
+        if (k == TG_ITEM_SLIDER && row->min <= row->max)
+            st_add(ui->st_app, &ui->st_app_n, "range\t%d\t%d\t%d\n", i, row->min, row->max);
+    }
+}
+
+void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n) {
+    if (!ui->st_app_on || !ui->st_app || !tg_ui_report_wanted(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_fields_n = 0;
+    for (int i = 0; i < n; i++)
+        st_add(ui->st_fields, &ui->st_fields_n, "field\t%s\t%s\n", st_field(a, f[i].key), st_field(b, f[i].value));
+}
+
+int tg_ui_report_wanted(tg_ui *ui) {
+    if (!ui->st_live) return 0;
+    return *st_request(ui) != 0;
+}
+
 /* The host's token while its request is fresh, else "": without a host nothing is written. */
 static const char *st_request(tg_ui *ui) {
+    const int64_t now = tgc_mono_ms();
+    /* no request known: the file is looked at 4 times a second, so a frame costs nothing then */
+    if (!ui->st_token[0] && ui->st_req_ms && now - ui->st_req_ms < ST_FIELD_MS) return ui->st_token;
+    ui->st_req_ms = now;
     char p[TGC_PATH_MAX];
     struct stat st;
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE_REQ);
     if (stat(p, &st) != 0 || labs((long)(time(NULL) - st.st_mtime)) > TG_LIMIT_UI_STATE_REQ_S) {
         ui->st_token[0] = ui->st_written[0] = 0;
-        ui->st_last_n = 0;                       /* the next request gets the state even if nothing changed */
+        ui->st_last_n = ui->st_last_struct_n = 0;   /* the next request gets the state even if nothing changed */
+        ui->st_app_n = ui->st_fields_n = 0;         /* an app's report is stale by then: it reports again first */
+        ui->st_screen[0] = 0;
         memset(&ui->st_req, 0, sizeof ui->st_req);
         return ui->st_token;
     }
@@ -369,29 +437,55 @@ static const char *st_request(tg_ui *ui) {
     return ui->st_token;
 }
 
+/* The header and the screen (or message, modal) without the seq line and the live fields: what a key
+ * count or a screen change rewrites at once. Fields alone wait for ST_FIELD_MS. */
+static void st_build(tg_ui *ui, int shown) {
+    ui->st_struct_n = 0;
+    st_add(ui->st_struct, &ui->st_struct_n, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", ui->st_token,
+           (int)getpid(), ui->app, shown, ui->st_keys, ui->st_dropped);
+    if (!shown) return;
+    const size_t bn = ui->st_app_on ? ui->st_app_n : ui->st_view_n;
+    const size_t mn = ui->st_modal_n;
+    if (ui->st_struct_n + bn + mn >= ST_CAP) return;
+    memcpy(ui->st_struct + ui->st_struct_n, ui->st_app_on ? ui->st_app : ui->st_view, bn);
+    ui->st_struct_n += bn;
+    if (mn) {
+        memcpy(ui->st_struct + ui->st_struct_n, ui->st_modal, mn);
+        ui->st_struct_n += mn;
+    }
+}
+
 static void st_write(tg_ui *ui, int shown) {
     if (!ui->st_live) return;
     const char *token = st_request(ui);
     if (!*token || !st_ready(ui)) return;
-    size_t n = 0;
-    st_add(ui->st_out, &n, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", token, (int)getpid(), ui->app,
-           shown, ui->st_keys, ui->st_dropped);
-    if (shown) {
-        memcpy(ui->st_out + n, ui->st_view, ui->st_view_n);
-        n += ui->st_view_n;
-        if (n + ui->st_modal_n < ST_CAP) { memcpy(ui->st_out + n, ui->st_modal, ui->st_modal_n); n += ui->st_modal_n; }
-    }
+    if (shown && ui->st_app_on && !ui->st_app_n) return;   /* not reported since the request came: nothing true to say */
+    st_build(ui, shown);
+    const size_t fn = shown && ui->st_app_on ? ui->st_fields_n : 0;
+    if (ui->st_struct_n + fn >= ST_CAP) return;
+    size_t n = ui->st_struct_n;
+    memcpy(ui->st_out, ui->st_struct, n);
+    memcpy(ui->st_out + n, ui->st_fields, fn);
+    n += fn;
     if (n == ui->st_last_n && !memcmp(ui->st_out, ui->st_last, n)) return;
+    const int64_t now = tgc_mono_ms();
+    if (ui->st_struct_n == ui->st_last_struct_n && !memcmp(ui->st_struct, ui->st_last_struct, ui->st_struct_n) &&
+        now - ui->st_field_ms < ST_FIELD_MS)
+        return;
+    char head[64];
+    const int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
     memcpy(ui->st_last, ui->st_out, n);
     ui->st_last_n = n;
-    char head[64], p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
-    int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
+    memcpy(ui->st_last_struct, ui->st_struct, ui->st_struct_n);
+    ui->st_last_struct_n = ui->st_struct_n;
+    ui->st_field_ms = now;
+    char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE);
     snprintf(tmp, sizeof tmp, "%s.%d", p, (int)getpid());
     /* no fsync: what is on screen now, worthless after a power cut */
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
-    int ok = write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
+    int ok = hn > 0 && write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
     fchmod(fd, 0644);
     close(fd);
     if (!ok || rename(tmp, p) < 0) unlink(tmp);
@@ -1029,6 +1123,7 @@ void tg_ui_close(tg_ui *ui) {
     free(ui->px);
     free(ui->nv12);
     free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
+    free(ui->st_app); free(ui->st_fields); free(ui->st_struct); free(ui->st_last_struct);
     #ifdef TG_HOST
     for (int i = 0; i < UI_FRAMES; i++) free(ui->va[i]);
     free(ui->chk_ref);

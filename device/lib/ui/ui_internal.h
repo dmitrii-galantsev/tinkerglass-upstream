@@ -72,7 +72,12 @@ struct tg_ui {
     int row_box_ok;
     /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
     char *st_view, *st_modal, *st_last, *st_out;
+    char *st_app, *st_fields, *st_struct, *st_last_struct;   /* an app's own report (tg_ui_report_*) */
     size_t st_view_n, st_modal_n, st_last_n;
+    size_t st_app_n, st_fields_n, st_struct_n, st_last_struct_n;
+    int st_app_on;
+    char st_screen[64];                 /* the screen last reported: its live fields belong to it */
+    int64_t st_req_ms, st_field_ms;
     unsigned st_seq, st_keys, st_dropped;
     int st_live;
     char st_token[64], st_written[64];  /* the host's request (files.ui_state_req) and the one last written for */
