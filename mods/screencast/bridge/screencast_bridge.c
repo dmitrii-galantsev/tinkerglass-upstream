@@ -72,6 +72,8 @@ static atomic_int g_live_used;         /* DJI's client library ran in this proce
 static atomic_int g_net_serving;       /* this bridge serves the network link */
 static atomic_int g_usb_running;       /* the USB video interface is held by our thread */
 static atomic_int g_usb_rc;            /* how that thread's last session ended: 0 or 1 */
+static atomic_int g_usb_handback;      /* that thread's PC has left and the interface is being given back */
+static atomic_int g_usb_again;         /* a usb request came during the hand-back: serve the next PC at once */
 static char g_link_ip[INET_ADDRSTRLEN];/* the address the listeners are bound to (g_status_mu) */
 static int g_net_port;                 /* the bound TCP port, for the waiting line (g_status_mu) */
 
@@ -864,6 +866,7 @@ static int usb_session(void) {
     c.helo_s = FIRST_CLIENT_S;
     snprintf(c.peer, sizeof c.peer, "USB");
     session(&c);
+    atomic_store(&g_usb_handback, 1);
     ready_release();
     bulk_drain(g_exit ? CLOSE_MS : SEND_STALL_MS);
     bulk_close();
@@ -872,7 +875,13 @@ static int usb_session(void) {
 
 static void *usb_thread(void *unused) {
     (void)unused;
-    atomic_store(&g_usb_rc, usb_session());
+    int rc;
+    do {
+        atomic_store(&g_usb_handback, 0);
+        atomic_store(&g_usb_again, 0);
+        rc = usb_session();
+    } while (rc == 0 && !g_exit && atomic_load(&g_usb_again));
+    atomic_store(&g_usb_rc, rc);
     atomic_store(&g_usb_running, 0);
     if (!g_exit) lock_mode_update();
     status_update();
@@ -883,7 +892,12 @@ static void *usb_thread(void *unused) {
 static int usb_start(void) {
     int idle = 0;
     if (!atomic_compare_exchange_strong(&g_usb_running, &idle, 1)) {
-        vlog("usb: this bridge already serves the USB video interface");
+        if (atomic_load(&g_usb_handback)) {
+            vlog("usb: the interface is being given back: the next PC gets it");
+            atomic_store(&g_usb_again, 1);
+        } else {
+            vlog("usb: this bridge already serves the USB video interface");
+        }
         return 0;
     }
     lock_mode_update();

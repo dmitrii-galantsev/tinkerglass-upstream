@@ -61,7 +61,11 @@ int bulk_open(const char *who, char *holder, size_t holder_n) {
 }
 static int g_signal_ok;                 /* bulk_signal_holder reports a signal sent through the pidfd */
 int bulk_signal_holder(const char *who, const char *holder, int sig) { (void)who; (void)holder; (void)sig; return g_signal_ok; }
-int bulk_drain(int ms) { (void)ms; return 0; }
+int bulk_drain(int ms) {
+    (void)ms;
+    if (getenv("TG_TEST_DRAIN_MS")) usleep((useconds_t)atoi(getenv("TG_TEST_DRAIN_MS")) * 1000);
+    return 0;
+}
 void bulk_close(void) {
     g_closes++;
     if (g_sock_fd >= 0) { close(g_sock_fd); g_sock_fd = -1; }

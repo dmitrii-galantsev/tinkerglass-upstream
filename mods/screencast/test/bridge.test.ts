@@ -542,6 +542,33 @@ test("a USB-only bridge reads request files: net starts the network, a second us
   }
 });
 
+test("a usb request that arrives while the interface is being given back gets the next PC", { timeout: 30000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const usb = await usbServer(join(g.dir, "usb.sock"));
+  const bridge = g.tap({ TG_TEST_USB_SOCK: usb.path, TG_TEST_DRAIN_MS: "1500" });
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    writeFileSync(join(g.dir, "req-test-1-1"), "usb\n");
+    const first = watcher(await usb.next(0), 1);
+    first.send();
+    await first.until(() => first.frames > 2, `USB frames: ${g.logText()}`);
+    first.sock.write(quit());
+    await first.until(() => first.done === "the PC quit", "the first PC leaves");
+    writeFileSync(join(g.dir, "req-test-1-2"), "usb\n");
+    await g.until("the request met the hand-back", () => g.logText().includes("the interface is being given back"));
+    const second = watcher(await usb.next(1), 2);
+    second.send();
+    await second.until(() => second.frames > 2, `the next PC is served: ${g.logText()}`);
+  } finally {
+    usb.close();
+    bridge.kill();
+    await exited;
+  }
+});
+
 test("a USB-only bridge leaves when its PC does", { timeout: 20000 }, async () => {
   const g = goggles();
   const usb = await usbServer(join(g.dir, "usb.sock"));
