@@ -630,7 +630,7 @@ static void status_write(app_t *a, const fh_flow *f, const fh_hud_in *in, char *
 }
 
 static int mode_of(const fh_hud *h, const fh_hud_in *in, uint64_t cal_pending) {
-    if (cal_pending || in->cal.active || in->state == FH_ST_CAL) return MODE_CAL;
+    if (cal_pending || in->cal.active || in->cal.shown || in->state == FH_ST_CAL) return MODE_CAL;
     return h->panel.open ? MODE_PANEL : MODE_HUNT;
 }
 
@@ -925,7 +925,7 @@ static int run_live(void) {
     const uint64_t t0 = mono_us();
     uint64_t next_frame = t0, t_cfg = t0, t_status = t0, t_hud = t0 + 2000000;
     uint64_t cal_pending = 0;
-    int present_fail = 0, aimed = 0, mode = MODE_HUNT, quit = 0, rc = 0;
+    int present_fail = 0, mode = MODE_HUNT, quit = 0, rc = 0;
     uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0, flow_drawn = 0;
     char last_status[640] = "";
     static fh_hud_in in;
@@ -940,7 +940,6 @@ static int run_live(void) {
         pthread_mutex_unlock(&a.mu);
         if (prof.on == 2 && !in.cal.active) prof_demo(&in, q, (now - t0) / 1e6);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
-        if (!in.cal.active && !cal_pending) aimed = 0;
         if (fl && flow_round(&a, fl, &ui, &hud, &hcfg, &in, last_status, &flow_drawn, &next_frame, &quit)) continue;
         mode = mode_of(&hud, &in, cal_pending);
         /* the overlay is shown by core.display, which takes a new frame at most every 20 ms */
@@ -999,11 +998,21 @@ static int run_live(void) {
         if (mode == MODE_HUNT && (k == TG_UI_UP || k == TG_UI_DOWN) && tg_ui_key_repeat(ui)) continue;
         const int before = mode;
         switch (mode) {
-        case MODE_CAL:
-            if (k == TG_UI_OK) { send_cmd(&a, aimed ? FH_CMD_CAL_END : FH_CMD_CAL_AIM, NULL); aimed = 1; }
-            else if (k == TG_UI_BACK) { send_cmd(&a, FH_CMD_CAL_CANCEL, NULL); cal_pending = 0; }
-            else if (k == TG_UI_EXIT) { send_cmd(&a, FH_CMD_CAL_CANCEL, NULL); quit = 1; }
+        case MODE_CAL: {
+            /* ready: OK starts where the head points, Left and Right pick Quick or Full; turning: OK ends early;
+             * the result: OK hunts, or tries again after a failure */
+            const int start = in.cal.mode == FH_CAL_FULL ? FH_CMD_CAL_FULL : FH_CMD_CAL_START;
+            const int ready = in.cal.active && in.cal.phase == FH_CAL_READY;
+            if (k == TG_UI_EXIT) { send_cmd(&a, FH_CMD_CAL_CANCEL, NULL); quit = 1; }
+            else if (k == TG_UI_BACK) { send_cmd(&a, in.cal.shown ? FH_CMD_CAL_CLOSE : FH_CMD_CAL_CANCEL, NULL); cal_pending = 0; }
+            else if (in.cal.shown && k == TG_UI_OK) {
+                send_cmd(&a, in.cal.verdict > 0 ? FH_CMD_CAL_CLOSE : start, NULL);
+                if (in.cal.verdict <= 0) cal_pending = mono_us();
+            } else if (ready && k == TG_UI_OK) send_cmd(&a, FH_CMD_CAL_AIM, NULL);
+            else if (ready && (k == TG_UI_LEFT || k == TG_UI_RIGHT)) send_cmd(&a, k == TG_UI_RIGHT ? FH_CMD_CAL_FULL : FH_CMD_CAL_START, NULL);
+            else if (in.cal.active && k == TG_UI_OK) send_cmd(&a, FH_CMD_CAL_END, NULL);
             break;
+        }
         case MODE_PANEL: {
             int row = FH_ROW_CLOSE;
             const int res = fh_hud_panel_key(&hud, k, &row);
@@ -1012,10 +1021,9 @@ static int run_live(void) {
                 if (row == FH_ROW_LEARN) {
                     send_cmd(&a, FH_CMD_CAL_START, NULL);
                     cal_pending = mono_us();
-                    aimed = 0;
                 } else if (row == FH_ROW_CHANNEL) {
                     if (fl) fh_flow_repick(fl);
-                } else send_cmd(&a, row == FH_ROW_WIGGLE ? FH_CMD_WIGGLE : FH_CMD_LAGCHECK, NULL);
+                } else send_cmd(&a, FH_CMD_LAGCHECK, NULL);
             } else if (res == FH_PANEL_CHANGED) {
                 fh_cfg c = hud.cfg;
                 c.expert = a.cfg.expert;
@@ -1230,8 +1238,8 @@ static int run_replay(const char *dir, double fps, const char *out_dir) {
     if (ui) tg_ui_close(ui);
     int nb = 0, ne = 0;
     const int mb = compare_type(dir, outs, FH_REC_BLK, &nb), me = compare_type(dir, outs, FH_REC_EST, &ne);
-    printf("replay: %u blocks, %d mismatches (%d BLK and %d EST records compared, %llu frames)%s\n", g.blocks,
-           mb < 0 || me < 0 ? -1 : mb + me, nb, ne, (unsigned long long)frames, quit ? ", stopped early" : "");
+    printf("replay: %u blocks, %d mismatches (%d BLK and %d EST records compared, %d and %d differ, %llu frames)%s\n", g.blocks,
+           mb < 0 || me < 0 ? -1 : mb + me, nb, ne, mb, me, (unsigned long long)frames, quit ? ", stopped early" : "");
     printf("replay session: %s\n", outs);
     fh_engine_free(e);
     return 0;
@@ -1294,7 +1302,7 @@ static int run_sim(double hunt_s, uint64_t seed) {
     w = head;
     sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_STILL);
     for (int t = 0; t < 2000; t++) STEP();
-    ing_cmd(&g, FH_CMD_CAL_START, &a.cfg, NOW);
+    ing_cmd(&g, FH_CMD_CAL_FULL, &a.cfg, NOW);
     w = head;
     sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_CAL);
     const uint64_t cal_t0 = NOW;
@@ -1307,6 +1315,9 @@ static int run_sim(double hunt_s, uint64_t seed) {
             if (hi.t_us >= cal_t0) { ing_cmd(&g, FH_CMD_CAL_AIM, &a.cfg, NOW); aimed = 1; }
         }
     }
+    fh_engine_snapshot(e, &hi);
+    const int verdict = hi.cal.verdict;
+    ing_cmd(&g, FH_CMD_CAL_CLOSE, &a.cfg, NOW);
     w = head;
     sim_scene(&w, seed * 17 + 3, SIM_STATIC, SIM_HEAD_SCAN);
     const int total = (int)(hunt_s * 1000);
@@ -1319,7 +1330,7 @@ static int run_sim(double hunt_s, uint64_t seed) {
 #undef STEP
 #undef NOW
     fh_engine_snapshot(e, &hi);
-    printf("sim: %u blocks, state %d, calibration verdict %d, %u marks\n", g.blocks, hi.state, hi.cal.verdict, hi.mark_no);
+    printf("sim: %u blocks, state %d, calibration verdict %d, %u marks\n", g.blocks, hi.state, verdict, hi.mark_no);
     printf("session: %s\n", fh_log_session_dir(log));
     fh_log_close(log);
     fh_engine_free(e);

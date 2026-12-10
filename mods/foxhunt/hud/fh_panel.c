@@ -7,7 +7,7 @@
 #define ROW_H 62
 
 static const char *const LABEL[FH_PANEL_ROWS] = {
-    "Channel", "Width", "Learn antennas", "Sync wiggle", "Lag check", "Arrow", "Minimap", "Target", "Logging", "Close",
+    "Channel", "Width", "Learn antennas", "Lag check", "Arrow", "Minimap", "Target", "Logging", "Close",
 };
 static const char *const ARROW[] = { "3D", "Flat", "Off" };
 static const char *const MAP[] = { "Heading up", "North up", "Off" };
@@ -43,7 +43,7 @@ int fh_panel_key(fh_panel *p, fh_cfg *cfg, int key, int *row) {
         return FH_PANEL_CHANGED;
     case TG_UI_OK:
         if (p->sel == FH_ROW_CLOSE) { p->open = 0; return FH_PANEL_CLOSED; }
-        if (p->sel == FH_ROW_CHANNEL || p->sel == FH_ROW_LEARN || p->sel == FH_ROW_WIGGLE || p->sel == FH_ROW_LAG) {
+        if (p->sel == FH_ROW_CHANNEL || p->sel == FH_ROW_LEARN || p->sel == FH_ROW_LAG) {
             p->open = 0;
             if (row) *row = p->sel;
             return FH_PANEL_RUN;
@@ -55,6 +55,12 @@ int fh_panel_key(fh_panel *p, fh_cfg *cfg, int key, int *row) {
     case TG_UI_EXIT: return FH_PANEL_EXIT;
     default: return FH_PANEL_NONE;
     }
+}
+
+void fh_panel_cal_text(const fh_hud_in *in, char *out, size_t n) {
+    static const char *const GRADE[] = { "", "Rough", "Usable", "Good" };
+    if (!in->has_cal || in->cal_grade < 1 || in->cal_grade > 3) snprintf(out, n, "None");
+    else snprintf(out, n, "%s, %s", in->cal_mode == FH_CAL_FULL ? "Full" : "Quick", GRADE[in->cal_grade]);
 }
 
 static int text(fh_canvas *c, tg_ui *ui, int font, int x, int cy, const char *s, uint32_t argb, int align) {
@@ -80,8 +86,7 @@ void fh_panel_draw(const fh_panel *p, fh_canvas *c, tg_ui *ui, const fh_cfg *cfg
             else snprintf(val, sizeof val, "Pick");
             break;
         case FH_ROW_WIDTH: snprintf(val, sizeof val, "%d MHz", cfg->width == 20 ? 20 : 10); break;
-        case FH_ROW_LEARN: snprintf(val, sizeof val, "%s", in->has_cal ? "Saved" : "None"); break;
-        case FH_ROW_WIGGLE: snprintf(val, sizeof val, "5 s"); break;
+        case FH_ROW_LEARN: fh_panel_cal_text(in, val, sizeof val); break;
         case FH_ROW_LAG:
             if (in->lag_ms == INT_MIN) snprintf(val, sizeof val, "Not run");
             else snprintf(val, sizeof val, "%d ms", in->lag_ms);

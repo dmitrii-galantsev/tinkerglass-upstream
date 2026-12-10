@@ -24,12 +24,29 @@ typedef struct {
     float heat_az[72];                                 /* azimuth marginal of the posterior, 0..1 */
     float dist_m, dist_f; int8_t trend; uint8_t band;
     int mhz; uint16_t mark_no; uint32_t log_mb, free_mb; int lag_ms;   /* levels late by this much (lower align_ms by it), INT_MIN = none */
-    struct { uint8_t active, turn; float looks[72]; float beacon_az, beacon_el, rate_dps;
-             float resid, split, discr, fb, cover; int8_t verdict; } cal;
+    uint8_t cal_mode, cal_grade;                       /* the calibration in use: FH_CAL_QUICK or FULL, FH_CAL_ROUGH.. (0 none) */
+    /* Learn antennas. active: waiting for the start or turning; shown: the result stays up until it is closed.
+     * fill: each cell's looks against what the mode asks, 0..1, [band * 24 + sector], bands up, level, down (Quick
+     * uses the level band only). want: how to hold the head for the cells still missing. verdict: 0 running, FH_CAL_ROUGH.. when it gave a pattern, -1 failed (why says why);
+     * kept: the saved calibration is better and stays. xerr: the arrow's hold-out error, degrees. */
+    struct { uint8_t active, shown, phase, mode, hint, want, why, kept; int8_t verdict;
+             float fill[72], progress, beacon_az, beacon_el, rate_dps;
+             float resid, split, discr, fb, cover, xerr; } cal;
 } fh_hud_in;
 
+enum { FH_CAL_QUICK, FH_CAL_FULL };
+enum { FH_CAL_READY, FH_CAL_TURN, FH_CAL_DONE };
+enum { FH_CAL_ROUGH = 1, FH_CAL_USABLE, FH_CAL_GOOD };
+enum { FH_CAL_WANT_LEVEL, FH_CAL_WANT_DOWN, FH_CAL_WANT_UP };
+/* what stops the looks right now, most urgent first */
+enum { FH_CAL_HINT_NONE, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL, FH_CAL_HINT_CLOSE };
+enum { FH_CAL_WHY_NONE, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
+       FH_CAL_WHY_CLOSE, FH_CAL_WHY_UNSTEADY };
+
+/* Recorded in sessions as KEY records: append only. CAL_START opens Learn antennas in Quick, CAL_FULL in Full; CAL_AIM
+ * takes where the head points as the beacon and starts the turn; CAL_END ends it early; CAL_CLOSE puts the result away. */
 enum { FH_CMD_MARK, FH_CMD_REZERO, FH_CMD_CAL_START, FH_CMD_CAL_AIM, FH_CMD_CAL_END, FH_CMD_CAL_CANCEL,
-       FH_CMD_WIGGLE, FH_CMD_LAGCHECK, FH_CMD_CONFIG };
+       FH_CMD_WIGGLE, FH_CMD_LAGCHECK, FH_CMD_CONFIG, FH_CMD_CAL_FULL, FH_CMD_CAL_CLOSE };
 
 /* fh_rec_mark.kind */
 enum { FH_MARK_USER, FH_MARK_WIGGLE_START, FH_MARK_WIGGLE_END, FH_MARK_LAG_START, FH_MARK_LAG_END, FH_MARK_CAL_START,

@@ -25,10 +25,22 @@
 #define NEAR_OUT_M 4.5
 #define SUSPECT_DB 3
 #define SUSPECT_S 30
-#define CAL_TURNS 4
-#define CAL_CELL_LOOKS 0.5f         /* one pass of a 12 s turn gives a 15 degree cell about one look */
-#define WIGGLE_N 500
-#define WIGGLE_LAG 100
+#define CAL_STEP 4                  /* blocks between looks: 40 ms, a third of a fade while turning */
+#define CAL_CELL_LOOKS 0.5f         /* one pass over a 15 degree cell gives it about one look */
+#define CAL_LEVEL_LOOKS 1.5f        /* Full: the level band wants more than one pass */
+#define CAL_BAND_EL 12
+#define CAL_BAND_AZ 45              /* a pitched turn reaches the upper and lower bands this far from ahead and from behind */
+#define CAL_QUICK_PITCH 25          /* Quick learns one band: the head stays this near the pitch it started at */
+#define CAL_RATE_MAX 60             /* deg/s: faster, and the lag between levels and attitude smears the cells */
+#define CAL_QUICK_CELLS 24
+#define CAL_FULL_CELLS 52           /* the level band, and 14 cells of each other band */
+#define CAL_DONE_PCT 90
+#define CAL_QUICK_US 90000000ull
+#define CAL_FULL_US 240000000ull
+#define CAL_SHOW_US 60000000ull
+#define CAL_FAR_DB 20               /* the strongest antenna this far over the noise, or its fades reach the floor */
+#define CAL_NEAR_M 3
+#define CAL_HINT_US 1000000
 #define LAG_RATE_DPS 10
 #define LAG_TIMEOUT_US 90000000
 
@@ -72,13 +84,13 @@ struct fh_engine {
     int lag_ms;
 
     struct {
-        int active, phase, turn, nb, verdict, n_front, n_back;
-        uint64_t t0;
-        float looks[72], beacon_az, beacon_el, rate_dps, resid, split, discr, fb, cover;
-        double yaw_acc, yaw_last, front_db, back_db, looks_sum;
+        int active, shown, phase, mode, verdict, why, hint, want, kept, nb, n_front, n_back, done;
+        uint32_t n_ok, n_nosig, n_fast;
+        uint64_t t0, t_done, hint_us;
+        float looks[72], beacon_az, beacon_el, rate_dps, resid, split, discr, fb, cover, xerr, lvl, near_m;
+        double front_db, back_db, looks_sum;
         fh_r3 R_prev;
     } cr;
-    struct { int active, n; float lvl[WIGGLE_N], yaw[WIGGLE_N]; double yaw0; } wg;
     struct { int active; uint64_t t0; fh_ring ring[2]; double w[2]; int n[2]; } lc;
 };
 
@@ -217,28 +229,72 @@ static int save_cal(fh_engine *e, const fh_calfile *cf) {
     return 0;
 }
 
-static void cal_finish(fh_engine *e) {
-    e->cr.active = 0;
-    if (e->cr.phase == 0 || e->cal.n < 50) { e->cr.verdict = -1; txt(e, "calibration: too few looks (%d)", e->cal.n); mark(e, FH_MARK_CAL_END); return; }
-    static fh_pattern np;
-    if (fh_cal_solve(&e->cal, &np)) { e->cr.verdict = -1; txt(e, "calibration: the fit failed"); mark(e, FH_MARK_CAL_END); return; }
-    int full = 0;
-    for (int k = 0; k < 72; k++) full += e->cr.looks[k] >= CAL_CELL_LOOKS;
-    e->cr.resid = e->cal.resid_front_db; e->cr.split = e->cal.split_db; e->cr.discr = e->cal.discr_db;
-    e->cr.cover = 100.f * full / 72;
-    e->cr.fb = e->cr.n_front && e->cr.n_back ? (float)(e->cr.front_db / e->cr.n_front - e->cr.back_db / e->cr.n_back) : 0;
-    { const int v = fh_calfile_verdict(e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover);   /* 0 fail, 1 usable, 2 pass */
-      e->cr.verdict = v == 2 ? 1 : v == 1 ? 2 : -1; }                                                  /* the HUD's: 1 pass, 2 usable, -1 failed, 0 turning */
-    txt(e, "calibration: %d looks, resid %.2f split %.2f discr %.2f fb %.2f dB, cover %.0f%%, verdict %d", e->cal.n,
-        e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover, e->cr.verdict);
+static int cal_cells(const fh_engine *e) { return e->cr.mode == FH_CAL_FULL ? CAL_FULL_CELLS : CAL_QUICK_CELLS; }
+static float cal_want(const fh_engine *e, int cell) { return e->cr.mode == FH_CAL_FULL && cell / 24 == 1 ? CAL_LEVEL_LOOKS : CAL_CELL_LOOKS; }
+
+/* The cells a mode asks for that have their looks: the level band; in Full also what a turn looking down fills (the
+ * upper band ahead, the lower behind) and what a turn looking up fills. n[]: level, looking down, looking up. */
+static int cal_count(const fh_engine *e, int n[3]) {
+    n[0] = n[1] = n[2] = 0;
+    for (int s = 0; s < 24; s++) {
+        const int az = s <= 12 ? s * 15 : (24 - s) * 15, ahead = az <= CAL_BAND_AZ, behind = az >= 180 - CAL_BAND_AZ;
+        n[0] += e->cr.looks[24 + s] >= cal_want(e, 24 + s);
+        if (e->cr.mode != FH_CAL_FULL || (!ahead && !behind)) continue;
+        n[ahead ? 1 : 2] += e->cr.looks[s] >= CAL_CELL_LOOKS;
+        n[ahead ? 2 : 1] += e->cr.looks[48 + s] >= CAL_CELL_LOOKS;
+    }
+    return n[0] + n[1] + n[2];
+}
+
+/* Why a run gave nothing: what the looks were lost to, else that the turn was not finished. */
+static int cal_why_short(const fh_engine *e) {
+    if (e->cr.n_nosig > e->cr.n_ok) return e->cr.hint == FH_CAL_HINT_FAR ? FH_CAL_WHY_FAR : FH_CAL_WHY_SIGNAL;
+    return e->cr.n_fast > e->cr.n_ok ? FH_CAL_WHY_FAST : FH_CAL_WHY_TURN;
+}
+
+static void cal_done(fh_engine *e, int verdict, int why) {
+    e->cr.active = 0; e->cr.shown = 1; e->cr.phase = FH_CAL_DONE;
+    e->cr.verdict = verdict; e->cr.why = why; e->cr.hint = FH_CAL_HINT_NONE;
+    e->cr.t_done = e->last.t_us;
     mark(e, FH_MARK_CAL_END);
-    if (e->cr.verdict < 1) return;
+}
+
+static void cal_finish(fh_engine *e) {
+    static const char *const MODE[] = { "quick", "full" };
+    static fh_pattern np;
+    if (e->cr.phase != FH_CAL_TURN) { e->cr.active = 0; e->cr.verdict = -1; mark(e, FH_MARK_CAL_END); return; }
+    if (e->cal.n < 50 || fh_cal_solve(&e->cal, &np)) {
+        txt(e, "calibration (%s): too few looks (%d; %u without signal, %u too fast)", MODE[e->cr.mode], e->cal.n, e->cr.n_nosig, e->cr.n_fast);
+        cal_done(e, -1, cal_why_short(e));
+        return;
+    }
+    e->cr.resid = e->cal.resid_db; e->cr.split = e->cal.split_db; e->cr.discr = e->cal.discr_db; e->cr.xerr = e->cal.xerr_deg;
+    e->cr.cover = 100.f * e->cr.done / cal_cells(e);
+    e->cr.fb = e->cr.n_front && e->cr.n_back ? (float)(e->cr.front_db / e->cr.n_front - e->cr.back_db / e->cr.n_back) : 0;
+    const fh_calscore sc = { e->cr.resid, e->cr.split, e->cr.discr, e->cr.fb, e->cr.cover, e->cr.xerr };
+    const int grade = fh_calfile_grade(&sc, e->cr.mode);
+    int why = FH_CAL_WHY_NONE;
+    if (!grade)
+        why = sc.cover < fh_calfile_cover_min(e->cr.mode) ? cal_why_short(e)
+            : sc.fb < FH_CALFILE_FB_MIN ? FH_CAL_WHY_FACE
+            : e->cr.near_m < CAL_NEAR_M ? FH_CAL_WHY_CLOSE : FH_CAL_WHY_UNSTEADY;
+    txt(e, "calibration (%s): %d looks, xerr %.0f deg, split %.2f discr %.2f fb %.2f resid %.2f dB, cover %.0f%%, nearest %.1f m, grade %d why %d",
+        MODE[e->cr.mode], e->cal.n, e->cr.xerr, e->cr.split, e->cr.discr, e->cr.fb, e->cr.resid, e->cr.cover, e->cr.near_m, grade, why);
+    cal_done(e, grade ? grade : -1, why);
+    if (!grade) return;
+    /* a Quick never replaces a better Full, and a draw goes to the Full */
+    if (e->has_cal && (e->cf.grade > grade || (e->cf.grade == grade && e->cf.mode > e->cr.mode))) {
+        e->cr.kept = 1;
+        txt(e, "calibration: the saved one is better (%s, grade %d): kept", MODE[e->cf.mode], e->cf.grade);
+        return;
+    }
     fh_calfile cf;
     memset(&cf, 0, sizeof cf);
     cf.version = FH_CALFILE_VERSION; cf.order = FH_SH_L; cf.freq_mhz = e->mhz; cf.looks = (int)lround(e->cr.looks_sum);
     cf.made = (long)time(NULL);
     snprintf(cf.pol, sizeof cf.pol, "?");
-    cf.resid = e->cr.resid; cf.split = e->cr.split; cf.discr = e->cr.discr; cf.fb = e->cr.fb; cf.cover = e->cr.cover;
+    cf.mode = e->cr.mode; cf.grade = grade;
+    cf.score = sc;
     cf.rho = e->est.rho[0];
     memcpy(cf.coef, e->cal.coef, sizeof cf.coef);
     memcpy(cf.mask, np.mask, sizeof cf.mask);
@@ -249,68 +305,77 @@ static void cal_finish(fh_engine *e) {
     est_setup(e);
 }
 
-static void cal_block(fh_engine *e, const fh_fblock *b) {
+static void cal_hint(fh_engine *e, int h) {
+    const uint64_t t = e->last.t_us;
+    if (h != FH_CAL_HINT_NONE && (h <= e->cr.hint || e->cr.hint == FH_CAL_HINT_NONE || t > e->cr.hint_us + CAL_HINT_US)) { e->cr.hint = h; e->cr.hint_us = t; }
+    else if (h == FH_CAL_HINT_NONE && t > e->cr.hint_us + CAL_HINT_US) e->cr.hint = FH_CAL_HINT_NONE;
+}
+
+/* The beacon as the radio hears it now: gone, weak, or so strong that it must be within a few metres. */
+static int cal_signal(fh_engine *e, const fh_fblock *b, int lvl) {
+    if (!lvl || !e->sig_us || b->t_us > e->sig_us + FH_FRONT_GAP_US) return FH_CAL_HINT_SIGNAL;
+    float mx = -200;
+    for (int i = 0; i < FH_ANT; i++) if (b->mean_db[i] > mx) mx = b->mean_db[i];
+    e->cr.lvl = e->cr.lvl ? e->cr.lvl + 0.01f * (e->level_db - e->cr.lvl) : e->level_db;
+    const float d = (float)fh_range_of(&e->rc, e->cr.lvl - 6, 0).d_m;
+    if (!e->cr.near_m || d < e->cr.near_m) e->cr.near_m = d;
+    if (mx < e->cfg.noise_dbm + CAL_FAR_DB) return FH_CAL_HINT_FAR;
+    return d < CAL_NEAR_M ? FH_CAL_HINT_CLOSE : FH_CAL_HINT_NONE;
+}
+
+static int cal_head_level(const fh_engine *e) {
+    const double pitch = fh_el(fh_rot(&e->R, fh_v(1, 0, 0))), pitch0 = fh_el(e->cal.u0);
+    return fabs(pitch - pitch0) * 180 / FH_PI <= CAL_QUICK_PITCH;
+}
+
+static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
     const fh_r3 *R = &e->R;
-    if (e->cr.phase == 0) return;
-    const double yaw = fh_yaw_of(R) * 180 / FH_PI;
-    e->cr.yaw_acc += fabs(wrap180(yaw - e->cr.yaw_last));
-    e->cr.yaw_last = yaw;
-    e->cr.turn = (int)fmin(CAL_TURNS - 1, e->cr.yaw_acc / 360);
+    const int sig = cal_signal(e, b, lvl);
+    if (e->cr.phase != FH_CAL_TURN) { cal_hint(e, sig); return; }
     e->cr.rate_dps = (float)(0.9 * e->cr.rate_dps + 0.1 * fabs(e->yaw_rate));
     const fh_v3 v = fh_unrot(R, e->cal.u0);
     e->cr.beacon_az = (float)(fh_az(v) * 180 / FH_PI);
     e->cr.beacon_el = (float)(fh_el(v) * 180 / FH_PI);
-    if (fabs(e->cr.beacon_az) < 30) { e->cr.front_db += e->level_db; e->cr.n_front++; }
-    else if (fabs(e->cr.beacon_az) > 150) { e->cr.back_db += e->level_db; e->cr.n_back++; }
-    if (e->cr.nb++ % 4 == 0) {
+    int hint = sig;
+    if (lvl && fabs(e->cr.beacon_az) < 30) { e->cr.front_db += e->level_db; e->cr.n_front++; }
+    else if (lvl && fabs(e->cr.beacon_az) > 150) { e->cr.back_db += e->level_db; e->cr.n_back++; }
+    if (e->cr.nb++ % CAL_STEP == 0) {
         double tr = 0;
         for (int k = 0; k < 9; k++) tr += e->cr.R_prev.m[k] * R->m[k];
         const double eta = fh_clamp(fh_m_acos(fh_clamp((tr - 1) / 2, -1, 1)) / (15 * FH_PI / 180) + b->eta_t, 0, 1);
         double z[FH_ANT];
-        int ok = 1;
+        int ok = lvl;
         const double nl = fh_m_exp10(e->cfg.noise_dbm / 10.0);
-        for (int i = 0; i < FH_ANT; i++) {
+        for (int i = 0; ok && i < FH_ANT; i++) {
             const double pl = fh_m_exp10(b->mean_db[i] / 10.0);
             if (pl < 4 * nl) ok = 0; else z[i] = 10 * fh_m_log10(pl - nl);
         }
-        if (ok) {
-            fh_cal_add(&e->cal, R, (b->t_us - e->cr.t0) * 1e-6, eta, z, e->cr.turn);
-            const int s = (int)lround(e->cr.beacon_az / 15 + 24) % 24;
-            const int band = e->cr.beacon_el > 15 ? 0 : e->cr.beacon_el < -15 ? 2 : 1;
-            float *l = &e->cr.looks[band * 24 + s];
-            *l = (float)fmin(4, *l + eta);
+        const int fast = e->cr.rate_dps > CAL_RATE_MAX;
+        if (!ok) e->cr.n_nosig++;
+        else if (fast) e->cr.n_fast++;
+        else {
+            e->cr.n_ok++;
+            fh_cal_add(&e->cal, R, (b->t_us - e->cr.t0) * 1e-6, eta, z);
+            const int s = (int)lround(e->cr.beacon_az / 15 + 24) % 24, full = e->cr.mode == FH_CAL_FULL;
+            const int band = !full ? (cal_head_level(e) ? 1 : -1)
+                           : e->cr.beacon_el > CAL_BAND_EL ? 0 : e->cr.beacon_el < -CAL_BAND_EL ? 2 : 1;
+            if (band >= 0) {
+                float *l = &e->cr.looks[band * 24 + s];
+                int n[3];
+                *l = (float)fmin(4, *l + eta);
+                e->cr.done = cal_count(e, n);
+                e->cr.want = !full || n[0] < CAL_QUICK_CELLS * CAL_DONE_PCT / 100 ? FH_CAL_WANT_LEVEL
+                           : n[1] <= n[2] && n[1] < 14 ? FH_CAL_WANT_DOWN : FH_CAL_WANT_UP;
+            }
             e->cr.looks_sum += eta;
         }
+        if (ok && fast) hint = FH_CAL_HINT_FAST;
+        else if (ok && sig != FH_CAL_HINT_FAR && e->cr.mode == FH_CAL_QUICK && !cal_head_level(e)) hint = FH_CAL_HINT_LEVEL;
         e->cr.R_prev = *R;
     }
-    if (e->cr.yaw_acc >= CAL_TURNS * 360 || e->cal.n >= FH_CAL_MAX) cal_finish(e);
-}
-
-static void wiggle_block(fh_engine *e) {
-    const double yaw = fh_yaw_of(&e->R) * 180 / FH_PI;
-    if (!e->wg.n) e->wg.yaw0 = yaw;
-    e->wg.lvl[e->wg.n] = e->level_db;
-    e->wg.yaw[e->wg.n] = (float)(e->wg.n ? e->wg.yaw[e->wg.n - 1] + wrap180(yaw - e->wg.yaw0) : 0);
-    e->wg.yaw0 = yaw;
-    if (++e->wg.n < WIGGLE_N) return;
-    e->wg.active = 0;
-    mark(e, FH_MARK_WIGGLE_END);
-    double best = 0; int bk = 0;
-    for (int k = -WIGGLE_LAG; k <= WIGGLE_LAG; k++) {
-        double sl = 0, sy = 0, sll = 0, syy = 0, sly = 0; int n = 0;
-        for (int i = 0; i < WIGGLE_N; i++) {
-            const int j = i - k;
-            if (j < 0 || j >= WIGGLE_N) continue;
-            const double l = e->wg.lvl[i], y = e->wg.yaw[j];
-            sl += l; sy += y; sll += l * l; syy += y * y; sly += l * y; n++;
-        }
-        const double vl = sll - sl * sl / n, vy = syy - sy * sy / n;
-        if (vl <= 1e-9 || vy <= 1e-9) continue;
-        const double c = (sly - sl * sy / n) / sqrt(vl * vy);
-        if (fabs(c) > fabs(best)) { best = c; bk = k; }
-    }
-    if (fabs(best) >= 0.5) { e->lag_ms = bk * FH_FRONT_BLOCK_MS; txt(e, "sync wiggle: levels late by %d ms (corr %.2f)", e->lag_ms, best); }
-    else txt(e, "sync wiggle: no clear lag (corr %.2f)", best);
+    cal_hint(e, hint);
+    if (e->cr.done * 100 >= cal_cells(e) * CAL_DONE_PCT || e->cal.n >= FH_CAL_MAX ||
+        b->t_us > e->cr.t0 + (e->cr.mode == FH_CAL_FULL ? CAL_FULL_US : CAL_QUICK_US)) cal_finish(e);
 }
 
 static void lag_block(fh_engine *e, double total_db) {
@@ -367,7 +432,8 @@ static void update_fix(fh_engine *e) {
 static void update_state(fh_engine *e) {
     const uint64_t t = e->last.t_us;
     int s;
-    if (e->cr.active) s = FH_ST_CAL;
+    if (e->cr.shown && t > e->cr.t_done + CAL_SHOW_US) e->cr.shown = 0;
+    if (e->cr.active || e->cr.shown) s = FH_ST_CAL;
     else if (e->src_state == FH_SRC_ST_LATE || e->src_state == FH_SRC_ST_NOCHAN) s = FH_ST_SEARCH;
     else if (!e->lvl_us || t > e->lvl_us + FH_FRONT_GAP_US) s = e->had_fix ? FH_ST_LOST : FH_ST_SEARCH;
     else if (!e->sig_us || t > e->sig_us + LOST_US) s = e->had_fix ? FH_ST_LOST : FH_ST_SEARCH;
@@ -501,8 +567,6 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
             double y = fh_yaw_of(&e->R);
             if (y < 0) y += 2 * FH_PI;
             e->ring_looks[(int)(y / (2 * FH_PI) * FH_RING_N) % FH_RING_N]++;
-            if (e->cr.active) cal_block(e, b);
-            if (e->wg.active) wiggle_block(e);
             if (e->lc.active) lag_block(e, e->level_db);
             if (e->has_cal && !e->cr.active) {
                 fh_block eb;
@@ -513,6 +577,7 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
             }
         }
     }
+    if (e->cr.active && att) cal_block(e, b, lvl);
     e->blocks++;
     if (e->blocks % EST_EVERY == 0) {
         if (e->hist_n >= 200) {
@@ -538,26 +603,28 @@ void fh_engine_cmd(fh_engine *e, int cmd, int arg) {
         e->peak_db = e->level_db;
         break;
     case FH_CMD_CAL_START:
+    case FH_CMD_CAL_FULL:
         memset(&e->cr, 0, sizeof e->cr);
         e->cr.active = 1; e->cr.verdict = 0;
+        e->cr.mode = cmd == FH_CMD_CAL_FULL ? FH_CAL_FULL : FH_CAL_QUICK;
         e->state = FH_ST_CAL;
         mark(e, FH_MARK_CAL_START);
         break;
     case FH_CMD_CAL_AIM:
-        if (!e->cr.active || !e->have_R) break;
+        if (!e->cr.active || e->cr.phase != FH_CAL_READY || !e->have_R) break;
+        if (e->cr.hint == FH_CAL_HINT_SIGNAL || !e->sig_us) { e->cr.hint = FH_CAL_HINT_SIGNAL; e->cr.hint_us = e->last.t_us; break; }
         fh_cal_begin(&e->cal, &e->R);
-        e->cr.phase = 1; e->cr.t0 = e->last.t_us; e->cr.R_prev = e->R; e->cr.yaw_last = fh_yaw_of(&e->R) * 180 / FH_PI;
+        e->cr.phase = FH_CAL_TURN; e->cr.t0 = e->last.t_us; e->cr.R_prev = e->R;
+        e->cr.near_m = 0;
         mark(e, FH_MARK_CAL_AIM);
         break;
     case FH_CMD_CAL_END: if (e->cr.active) cal_finish(e); break;
     case FH_CMD_CAL_CANCEL:
         if (e->cr.active) { e->cr.active = 0; e->cr.verdict = -1; txt(e, "calibration cancelled"); mark(e, FH_MARK_CAL_END); }
+        e->cr.shown = 0;
         break;
-    case FH_CMD_WIGGLE:
-        memset(&e->wg, 0, sizeof e->wg);
-        e->wg.active = 1;
-        mark(e, FH_MARK_WIGGLE_START);
-        break;
+    case FH_CMD_CAL_CLOSE: e->cr.shown = 0; break;
+    case FH_CMD_WIGGLE: break;                          /* sessions of builds that had Sync wiggle still carry it */
     case FH_CMD_LAGCHECK:
         memset(&e->lc, 0, sizeof e->lc);
         fh_ring_init(&e->lc.ring[0]); fh_ring_init(&e->lc.ring[1]);
@@ -598,9 +665,14 @@ void fh_engine_snapshot(const fh_engine *e, fh_hud_in *o) {
     o->mhz = e->mhz; o->mark_no = e->mark_no;
     o->mark_flash = e->marked && e->last.t_us < e->mark_us + 1000000;
     o->lag_ms = e->lag_ms;
-    o->cal.active = (uint8_t)e->cr.active; o->cal.turn = (uint8_t)e->cr.turn;
-    memcpy(o->cal.looks, e->cr.looks, sizeof o->cal.looks);
+    o->cal_mode = (uint8_t)e->cf.mode; o->cal_grade = (uint8_t)(e->has_cal ? e->cf.grade : 0);
+    o->cal.active = (uint8_t)e->cr.active; o->cal.shown = (uint8_t)e->cr.shown; o->cal.phase = (uint8_t)e->cr.phase;
+    o->cal.mode = (uint8_t)e->cr.mode; o->cal.hint = (uint8_t)e->cr.hint; o->cal.why = (uint8_t)e->cr.why;
+    o->cal.kept = (uint8_t)e->cr.kept; o->cal.verdict = (int8_t)e->cr.verdict;
+    o->cal.want = (uint8_t)e->cr.want;
+    for (int k = 0; k < 72; k++) o->cal.fill[k] = fminf(1, e->cr.looks[k] / cal_want(e, k));
+    o->cal.progress = fminf(1, e->cr.done * 100.f / (cal_cells(e) * CAL_DONE_PCT));
     o->cal.beacon_az = e->cr.beacon_az; o->cal.beacon_el = e->cr.beacon_el; o->cal.rate_dps = e->cr.rate_dps;
     o->cal.resid = e->cr.resid; o->cal.split = e->cr.split; o->cal.discr = e->cr.discr; o->cal.fb = e->cr.fb;
-    o->cal.cover = e->cr.cover; o->cal.verdict = (int8_t)e->cr.verdict;
+    o->cal.cover = e->cr.cover; o->cal.xerr = e->cr.xerr;
 }

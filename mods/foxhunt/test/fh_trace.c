@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
                 if (!started) { fh_cal_begin(&cal, &a.R); started = 1; Rprev = a.R; tprev = t * 1e-3; }
                 double tr_ = 0; for (int k = 0; k < 9; k++) tr_ += Rprev.m[k] * a.R.m[k];
                 const double eta = fh_clamp(acos(fh_clamp((tr_ - 1) / 2, -1, 1)) / (15 * FH_PI / 180) + (t * 1e-3 - tprev) / 3.0, 0, 1);
-                if (ok) fh_cal_add(&cal, &a.R, t * 1e-3, eta, z, (int)(t * 1e-3 / 12));
+                if (ok) fh_cal_add(&cal, &a.R, t * 1e-3, eta, z);
                 Rprev = a.R; tprev = t * 1e-3;
             }
             memset(sum, 0, sizeof sum); n = 0; memset(clip, 0, 4);
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
     if (!f) { perror(out); return 1; }
     fprintf(f, "{\"meta\":{\"source\":\"fh_trace sim\",\"seed\":%llu,\"tx\":%d,\"fps\":33,\"freq_mhz\":5806,\"bw_mhz\":10,\"range_db\":[-100,-40],\"fix_frame\":\"world\",\"ant_az\":[", (unsigned long long)seed, tk);
     for (int i = 0; i < 4; i++) fprintf(f, "%s%.0f", i ? "," : "", fh_az(w.ant[i].bore) * 180 / FH_PI);
-    fprintf(f, "],\"calibration\":{\"pattern_resid_db\":%.2f,\"discr_db\":%.2f,\"cover_pct\":%.0f}},\"frames\":[\n", cal.resid_front_db, cal.discr_db, cal.cover_pct);
+    fprintf(f, "],\"calibration\":{\"pattern_resid_db\":%.2f,\"discr_db\":%.2f,\"cover_pct\":%.0f}},\"frames\":[\n", cal.resid_db, cal.discr_db, cal.cover_pct);
     double sum[4] = { 0 }; int n = 0; uint8_t clip[4] = { 0 };
     fh_block b; memset(&b, 0, sizeof b);
     float lvl_hist[300]; int lh = 0, first = 1;

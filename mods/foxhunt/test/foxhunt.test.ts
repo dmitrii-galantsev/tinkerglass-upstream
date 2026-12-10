@@ -148,7 +148,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.equal(sim.status, 0, `--sim failed:\n${sim.stdout}${sim.stderr}`);
   const ses = /^session: (.+)$/m.exec(sim.stdout)?.[1];
   assert.ok(ses && existsSync(join(ses, "meta.txt")), sim.stdout);
-  assert.match(sim.stdout, /calibration verdict [12]/, "Learn antennas saved a calibration");
+  assert.match(sim.stdout, /calibration verdict [23]/, "Learn antennas (Full) saved a usable or good calibration");
   const chk = spawnSync(bin("fhlog"), ["check", ses], { encoding: "utf8" });
   assert.equal(chk.status, 0, chk.stdout);
 
@@ -188,7 +188,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   const meta = readFileSync(join(live[0], "meta.txt"), "utf8");
   assert.match(meta, /^running=0$/m, meta);
   const marks = spawnSync(bin("fhlog"), ["csv", "MARK", live[0]], { encoding: "utf8" }).stdout.trim().split("\n").slice(1);
-  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "one user mark for a held UP, then the sync wiggle's start");
+  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "3"], "one user mark for a held UP, then the lag check's start");
   assert.equal(spawnSync(bin("fhlog"), ["check", live[0]], { encoding: "utf8" }).status, 0);
   assert.ok(!existsSync(join(root, "data/tinkerglass/run/foxhunt/status")), "the status file is removed on exit");
 });
@@ -214,11 +214,10 @@ test("a live run with the hub, a growing radio log and commands mid-session repl
   app.stdout.on("data", (d) => { out += d; });
   app.stderr.on("data", (d) => { out += d; });
   const done = new Promise<number | null>((res) => app.on("close", res));
-  // mark, re-zero, expert overlay on and off, Target changed in the panel, Learn antennas started and cancelled,
-  // the sync wiggle, the lag check, a mark, leave
-  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK",
-    "OK", "DOWN", "DOWN", "OK", "+1500", "BACK", "OK", "DOWN", "DOWN", "DOWN", "OK", "+1000", "OK", "DOWN", "DOWN", "DOWN", "DOWN",
-    "OK", "+1000", "UP", "+1000", "BACK"];
+  // mark, re-zero, expert overlay on and off, Target changed in the panel, Learn antennas opened, switched to Full and
+  // left, the lag check, a mark, leave
+  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK",
+    "OK", "DOWN", "DOWN", "OK", "+1000", "RIGHT", "+500", "BACK", "OK", "DOWN", "DOWN", "DOWN", "OK", "+1000", "UP", "+1000", "BACK"];
   await sleep(2500);
   for (const k of script) {
     if (k.startsWith("+")) await sleep(Number(k.slice(1)));

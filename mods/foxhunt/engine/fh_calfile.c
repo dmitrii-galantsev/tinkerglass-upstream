@@ -19,10 +19,12 @@ uint32_t fh_crc32(const void *data, size_t n) {
     return ~c;
 }
 
-int fh_calfile_verdict(float resid, float split, float discr, float fb, float cover) {
-    if (!(resid <= 4 && split <= 3 && discr >= 1.5f && fb >= FH_CALFILE_FB_USABLE && cover >= 60)) return 0;
-    if (resid <= 2.5f && split <= 2 && discr >= 3 && fb >= 8 && cover >= 85) return 2;
-    return 1;
+float fh_calfile_cover_min(int mode) { return mode ? 60 : 80; }
+
+int fh_calfile_grade(const fh_calscore *s, int mode) {
+    if (!(s->cover >= fh_calfile_cover_min(mode) && s->fb >= FH_CALFILE_FB_MIN && s->discr >= 1.5f && s->split <= 3 && s->xerr <= 30)) return 0;
+    if (!mode) return 1;
+    return s->cover >= 85 && s->xerr <= 10 && s->split <= 1.2f ? 3 : s->xerr <= 20 && s->split <= 2 ? 2 : 1;
 }
 
 typedef struct { char *p; int n, max, over; } out_t;
@@ -40,10 +42,10 @@ static long cdb(float x) { return lround(x * 100); }
 
 int fh_calfile_format(const fh_calfile *c, char *out, int max) {
     out_t o = { out, 0, max, 0 };
-    put(&o, "v=%d\nfw=%s\nmade=%ld\nfreq=%d\npol=%s\norder=%d\nlooks=%d\ncover=%ld\n", c->version, c->fw, c->made,
-        c->freq_mhz, c->pol, c->order, c->looks, lround(c->cover));
-    put(&o, "resid=%ld\nsplit=%ld\ndiscr=%ld\nfb=%ld\nrho=%ld\n", cdb(c->resid), cdb(c->split), cdb(c->discr), cdb(c->fb),
-        lround(c->rho * 100));
+    put(&o, "v=%d\nfw=%s\nmade=%ld\nfreq=%d\npol=%s\norder=%d\nlooks=%d\nmode=%d\ngrade=%d\ncover=%ld\n", c->version, c->fw,
+        c->made, c->freq_mhz, c->pol, c->order, c->looks, c->mode, c->grade, lround(c->score.cover));
+    put(&o, "xerr=%ld\nresid=%ld\nsplit=%ld\ndiscr=%ld\nfb=%ld\nrho=%ld\n", cdb(c->score.xerr), cdb(c->score.resid),
+        cdb(c->score.split), cdb(c->score.discr), cdb(c->score.fb), lround(c->rho * 100));
     for (int i = 0; i < FH_CALFILE_ANT; i++) {
         put(&o, "ant.%d=", i);
         for (int j = 0; j < FH_CALFILE_COEF; j++) put(&o, "%s%lld", j ? " " : "", llround(c->coef[i][j] * 1000));
@@ -73,7 +75,8 @@ static int num(const char *v, long *x) {
 
 int fh_calfile_parse(const char *text, int len, fh_calfile *c, char *why, int why_max) {
     memset(c, 0, sizeof *c);
-    enum { K_V = 1, K_FREQ = 2, K_ORDER = 4, K_RESID = 8, K_SPLIT = 16, K_DISCR = 32, K_FB = 64, K_COVER = 128, K_ALL = 255 };
+    enum { K_V = 1, K_FREQ = 2, K_ORDER = 4, K_RESID = 8, K_SPLIT = 16, K_DISCR = 32, K_FB = 64, K_COVER = 128, K_MODE = 256,
+           K_GRADE = 512, K_XERR = 1024, K_ALL = 2047 };
     int have = 0, ant = 0, crc_ok = -1;
     uint64_t mask_rows = 0;
     char line[640];
@@ -104,11 +107,14 @@ int fh_calfile_parse(const char *text, int len, fh_calfile *c, char *why, int wh
         else if (!strcmp(k, "freq")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->freq_mhz = (int)x; have |= K_FREQ; }
         else if (!strcmp(k, "order")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->order = (int)x; have |= K_ORDER; }
         else if (!strcmp(k, "looks")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->looks = (int)x; }
-        else if (!strcmp(k, "cover")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->cover = (float)x; have |= K_COVER; }
-        else if (!strcmp(k, "resid")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->resid = x / 100.f; have |= K_RESID; }
-        else if (!strcmp(k, "split")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->split = x / 100.f; have |= K_SPLIT; }
-        else if (!strcmp(k, "discr")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->discr = x / 100.f; have |= K_DISCR; }
-        else if (!strcmp(k, "fb")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->fb = x / 100.f; have |= K_FB; }
+        else if (!strcmp(k, "mode")) { if (!num(v, &x) || x < 0 || x > 1) return fail(why, why_max, "bad %s", k); c->mode = (int)x; have |= K_MODE; }
+        else if (!strcmp(k, "grade")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->grade = (int)x; have |= K_GRADE; }
+        else if (!strcmp(k, "cover")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.cover = (float)x; have |= K_COVER; }
+        else if (!strcmp(k, "xerr")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.xerr = x / 100.f; have |= K_XERR; }
+        else if (!strcmp(k, "resid")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.resid = x / 100.f; have |= K_RESID; }
+        else if (!strcmp(k, "split")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.split = x / 100.f; have |= K_SPLIT; }
+        else if (!strcmp(k, "discr")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.discr = x / 100.f; have |= K_DISCR; }
+        else if (!strcmp(k, "fb")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.fb = x / 100.f; have |= K_FB; }
         else if (!strcmp(k, "rho")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->rho = x / 100.f; }
         else if (!strncmp(k, "ant.", 4) && k[4] >= '0' && k[4] < '0' + FH_CALFILE_ANT && !k[5]) {
             const int i = k[4] - '0';
@@ -152,6 +158,6 @@ int fh_calfile_parse(const char *text, int len, fh_calfile *c, char *why, int wh
             for (int i = 0; i < FH_CALFILE_ANT; i++)
                 if (fabs(g[i] - m) >= 40) return fail(why, why_max, "%s", "pattern over 40 dB");
         }
-    if (fh_calfile_verdict(c->resid, c->split, c->discr, c->fb, c->cover) < 1) return fail(why, why_max, "%s", "scores");
+    if (c->grade < 1 || c->grade != fh_calfile_grade(&c->score, c->mode)) return fail(why, why_max, "%s", "scores");
     return 0;
 }

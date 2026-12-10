@@ -14,9 +14,11 @@ static fh_calfile a, b;
 
 static void sample(fh_calfile *c) {
     memset(c, 0, sizeof *c);
-    c->version = 1; c->order = 4; c->freq_mhz = 5695; c->looks = 104; c->made = 1765000000;
+    c->version = FH_CALFILE_VERSION; c->order = 4; c->freq_mhz = 5695; c->looks = 104; c->made = 1765000000;
     strcpy(c->pol, "lin"); strcpy(c->fw, "01.00.1600");
-    c->resid = 1.93f; c->split = 1.21f; c->discr = 4.5f; c->fb = 9.25f; c->cover = 91; c->rho = 0.05f;
+    c->mode = 1; c->grade = 2;
+    c->score = (fh_calscore){ .resid = 4.93f, .split = 1.21f, .discr = 4.5f, .fb = 9.25f, .cover = 91, .xerr = 12.5f };
+    c->rho = 0.05f;
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 25; j++) c->coef[i][j] = (j == 0 ? -180.0 : 0) + 3.0 * sin(i * 7.1 + j * 1.3) / (1 + j / 4);
     for (int e = 0; e < 37; e++)
@@ -48,13 +50,21 @@ int main(void) {
     CHECK(n2 == n && !memcmp(buf, buf2, (size_t)n), "format, parse, format gives the same bytes");
     double worst = 0;
     for (int i = 0; i < 4; i++) for (int j = 0; j < 25; j++) worst = fmax(worst, fabs(a.coef[i][j] - b.coef[i][j]));
-    CHECK(worst <= 0.0005 && !memcmp(a.mask, b.mask, sizeof a.mask) && b.freq_mhz == 5695 && fabsf(b.fb - 9.25f) < 1e-4f &&
+    CHECK(worst <= 0.0005 && !memcmp(a.mask, b.mask, sizeof a.mask) && b.freq_mhz == 5695 && fabsf(b.score.fb - 9.25f) < 1e-4f && fabsf(b.score.xerr - 12.5f) < 1e-4f && b.mode == 1 && b.grade == 2 &&
           !strcmp(b.fw, "01.00.1600") && b.made == 1765000000 && fabsf(b.rho - 0.05f) < 1e-6f,
           "fields survive: coefficients within %.4f dB, mask, scores, names", worst);
-    CHECK(fh_calfile_verdict(1.9f, 1.2f, 4.5f, 9, 91) == 2 && fh_calfile_verdict(3, 1.2f, 4.5f, 9, 91) == 1 &&
-          fh_calfile_verdict(4.5f, 1.2f, 4.5f, 9, 91) == 0 && fh_calfile_verdict(2, 2, 3, 8, 59) == 0 && fh_calfile_verdict(2, 2, 3, 2.9f, 90) == 0 &&
-          fh_calfile_verdict(2, 2, 3, 4, 90) == 1,
-          "verdicts follow design 3.1's table");
+    {
+        const fh_calscore field = { .resid = 5.1f, .split = 0.8f, .discr = 3.1f, .fb = 4.4f, .cover = 92, .xerr = 10 };
+        fh_calscore s = field;
+        CHECK(fh_calfile_grade(&field, 0) == 1 && fh_calfile_grade(&field, 1) == 3, "a field run: Quick rough, Full good, whatever the residual");
+        s.cover = 70; CHECK(fh_calfile_grade(&s, 0) == 0 && fh_calfile_grade(&s, 1) == 2, "a Quick wants the whole turn, a Full two thirds of its cells");
+        s = field; s.xerr = 15; CHECK(fh_calfile_grade(&s, 1) == 2, "15 degrees of hold-out error is usable");
+        s.xerr = 25; CHECK(fh_calfile_grade(&s, 0) == 1 && fh_calfile_grade(&s, 1) == 1, "25 degrees is rough");
+        s.xerr = 35; CHECK(!fh_calfile_grade(&s, 0) && !fh_calfile_grade(&s, 1), "35 degrees fails");
+        s = field; s.fb = 0.5f; CHECK(!fh_calfile_grade(&s, 1), "no front to back fails");
+        s = field; s.discr = 1; CHECK(!fh_calfile_grade(&s, 1), "a flat pattern fails");
+        s = field; s.split = 3.5f; CHECK(!fh_calfile_grade(&s, 1), "halves that disagree fail");
+    }
 
     memcpy(buf2, buf, (size_t)n);
     buf2[40] ^= 1;
@@ -85,10 +95,11 @@ int main(void) {
         CHECK(r == 0, "an unknown key is ignored (%s)", r ? why : "ok");
     }
 
-    sample(&a); a.version = 2; reparse("version", "version 2");
+    sample(&a); a.version = 1; reparse("version", "version 1");
     sample(&a); a.order = 3; reparse("order", "order 3");
-    sample(&a); a.resid = 4.5f; reparse("scores", "a failed residual");
-    sample(&a); a.cover = 50; reparse("scores", "coverage 50 %");
+    sample(&a); a.score.xerr = 45; reparse("scores", "a failed hold-out error");
+    sample(&a); a.score.cover = 50; reparse("scores", "coverage 50 %");
+    sample(&a); a.grade = 3; reparse("scores", "a grade the scores do not give");
     sample(&a); a.coef[1][3] = 200; reparse("40 dB", "a pattern over 40 dB");
     sample(&a); a.coef[0][0] = -1e9; a.coef[1][0] = -1e9; a.coef[2][0] = -1e9; a.coef[3][0] = -1e9;
     n = fh_calfile_format(&a, buf, sizeof buf);

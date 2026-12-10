@@ -1068,7 +1068,7 @@ static void el_expert(fh_hud *h, const fh_hud_in *in, double t) {
 
 static void el_panel(fh_hud *h, const fh_hud_in *in, double t) {
     uint32_t k = hk(hk(hk(2166136261u, (uint32_t)h->panel.sel), (uint32_t)h->cfg.arrow), (uint32_t)h->cfg.minimap);
-    k = hk(hk(hk(k, (uint32_t)h->cfg.target), (uint32_t)h->cfg.log), (uint32_t)in->has_cal);
+    k = hk(hk(hk(k, (uint32_t)h->cfg.target), (uint32_t)h->cfg.log), (uint32_t)in->has_cal << 8 | (uint32_t)in->cal_mode << 4 | in->cal_grade);
     k = hk(hk(hk(k, in->log_mb), in->free_mb), (uint32_t)in->lag_ms);
     if (!due(h, FH_EL_PANEL, k, t, 0)) return;
     begin(h, FH_EL_PANEL);
@@ -1078,11 +1078,12 @@ static void el_panel(fh_hud *h, const fh_hud_in *in, double t) {
 }
 
 static void el_cal(fh_hud *h, const fh_hud_in *in, double t) {
-    uint32_t k = hk(hk(2166136261u, in->cal.turn), (uint32_t)in->cal.active);
-    for (int i = 0; i < 72; i++) k = hf(k, in->cal.looks[i], 8);
+    uint32_t k = hk(hk(hk(2166136261u, in->cal.phase), in->cal.mode), (uint32_t)in->cal.hint << 8 | in->cal.want);
+    for (int i = 0; i < 72; i++) k = hf(k, in->cal.fill[i], 16);
     k = hf(k, in->cal.beacon_az, 1); k = hf(k, in->cal.beacon_el, 1); k = hf(k, in->cal.rate_dps, 1);
-    k = hf(k, in->cal.resid, 100); k = hf(k, in->cal.split, 100); k = hf(k, in->cal.discr, 100); k = hf(k, in->cal.cover, 100);
-    k = hk(k, (uint32_t)in->cal.verdict + 8);
+    k = hf(k, in->cal.progress, 100); k = hf(k, in->level_db, 1);
+    k = hf(k, in->cal.xerr, 1); k = hf(k, in->cal.resid, 10); k = hf(k, in->cal.discr, 10); k = hf(k, in->cal.cover, 1);
+    k = hk(hk(k, (uint32_t)in->cal.verdict + 8), (uint32_t)in->cal.why << 1 | in->cal.kept);
     if (!due(h, FH_EL_CAL, k, t, CAL_MIN_S)) return;
     begin(h, FH_EL_CAL);
     reg(h, FH_SAFE_X0, FH_SAFE_Y0, FH_SAFE_X1 - FH_SAFE_X0, FH_SAFE_Y1 - FH_SAFE_Y0);
@@ -1184,7 +1185,7 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     h->frame_no++;
     h->throttled = 0;
 
-    const int cal = in->state == FH_ST_CAL || in->cal.active;
+    const int cal = in->state == FH_ST_CAL || in->cal.active || in->cal.shown;
     if (cal != h->screen) { h->screen = cal; clear_all(h); }
 #define TIMED(e, call) do { const uint64_t t_ = mono_us(); const uint32_t k_ = h->el[e].key, v_ = (uint32_t)h->el[e].valid; \
         call; if (h->el[e].key != k_ || (uint32_t)h->el[e].valid != v_) prof_add(h, e, (uint32_t)(mono_us() - t_)); } while (0)

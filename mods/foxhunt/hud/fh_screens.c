@@ -6,10 +6,12 @@
 #define DEG ((float)(M_PI / 180))
 #define GAP_DEG 1.1f
 #define RATE_MAX 90.0f
-#define RATE_WARN 45.0f
+#define RATE_WARN 60.0f                 /* the engine drops looks taken faster than this */
+#define BAND_EL 12.0f
 
 static const int BANDS[3][2] = { { 70, 140 }, { 140, 250 }, { 250, 320 } };
-static const float CAL_COL[5][3] = { { 0, 0, 0 }, { 30, 80, 190 }, { 35, 135, 255 }, { 40, 215, 255 }, { 150, 245, 255 } };
+static const int QUICK_BAND[2] = { 150, 310 };
+static const float CAL_LO[3] = { 30, 80, 190 }, CAL_HI[3] = { 40, 215, 255 }, CAL_FULL[3] = { 150, 245, 255 };
 static const float ANT_AZ[4] = { -45, 45, 135, -135 };
 static const float ANT_COL[4][3] = { { 255, 95, 210 }, { 214, 255, 74 }, { 47, 230, 200 }, { 143, 125, 255 } };
 static const float CYAN[3] = { 52, 229, 255 }, GREEN[3] = { 53, 255, 147 }, AMBER[3] = { 255, 163, 26 },
@@ -36,9 +38,48 @@ static uint32_t argb(float a, const float c[3]) {
 }
 
 float fh_cal_el_to_r(float el) {
-    if (el >= 15) return BANDS[0][0] + (90 - fminf(el, 90)) / 75 * (BANDS[0][1] - BANDS[0][0]);
-    if (el >= -15) return BANDS[1][0] + (15 - el) / 30 * (BANDS[1][1] - BANDS[1][0]);
-    return BANDS[2][0] + (-15 - fmaxf(el, -90)) / 75 * (BANDS[2][1] - BANDS[2][0]);
+    if (el >= BAND_EL) return BANDS[0][0] + (90 - fminf(el, 90)) / (90 - BAND_EL) * (BANDS[0][1] - BANDS[0][0]);
+    if (el >= -BAND_EL) return BANDS[1][0] + (BAND_EL - el) / (2 * BAND_EL) * (BANDS[1][1] - BANDS[1][0]);
+    return BANDS[2][0] + (-BAND_EL - fmaxf(el, -90)) / (90 - BAND_EL) * (BANDS[2][1] - BANDS[2][0]);
+}
+
+const char *fh_cal_grade_word(int grade) {
+    static const char *const w[] = { "Failed", "Rough", "Usable", "Good" };
+    return grade >= FH_CAL_ROUGH && grade <= FH_CAL_GOOD ? w[grade] : w[0];
+}
+
+const char *fh_cal_hint_text(int hint) {
+    static const char *const w[] = { "", "Turn the drone on", "Too far: go closer", "Too fast: slow down", "Keep your head level",
+                                     "Too close: step back" };
+    return hint >= 0 && hint <= FH_CAL_HINT_CLOSE ? w[hint] : "";
+}
+
+const char *fh_cal_why_word(int why) {
+    static const char *const w[] = { "Not saved", "No signal", "Too far", "Too fast", "Turn more", "Wrong way", "Too close", "Unsteady" };
+    return why >= 0 && why <= FH_CAL_WHY_UNSTEADY ? w[why] : w[0];
+}
+
+const char *fh_cal_why_fix(int why) {
+    static const char *const w[] = { "Try again", "Turn the drone on", "Go closer", "Turn slower", "Go all the way round",
+                                     "Face the drone before OK", "Step back to 5 m or more", "Stand in one spot, turn slower" };
+    return why >= 0 && why <= FH_CAL_WHY_UNSTEADY ? w[why] : w[0];
+}
+
+/* The step in hand: 0 the drone, 1 face it and OK, 2.. the turns (Full: level, looking down, looking up). */
+int fh_cal_step(const fh_hud_in *in) {
+    if (in->cal.phase == FH_CAL_READY) return in->cal.hint == FH_CAL_HINT_SIGNAL ? 0 : 1;
+    if (in->cal.phase == FH_CAL_TURN) return 2 + (in->cal.mode == FH_CAL_FULL ? in->cal.want : 0);
+    return in->cal.verdict > 0 ? 9 : -1;
+}
+
+const char *fh_cal_now_text(const fh_hud_in *in) {
+    static const char *const turn[] = { "Turn slowly, head level", "Look down a little, keep turning", "Look up a little, keep turning" };
+    if (in->cal.phase == FH_CAL_READY) return in->cal.hint == FH_CAL_HINT_SIGNAL ? "Turn the drone on" : "Face the drone, press OK";
+    if (in->cal.phase == FH_CAL_TURN) {
+        if (in->cal.hint != FH_CAL_HINT_NONE && in->cal.hint != FH_CAL_HINT_CLOSE) return fh_cal_hint_text(in->cal.hint);
+        return in->cal.mode == FH_CAL_FULL ? turn[in->cal.want <= FH_CAL_WANT_UP ? in->cal.want : 0] : "Turn slowly in place";
+    }
+    return in->cal.verdict > 0 ? "Done" : fh_cal_why_word(in->cal.why);
 }
 
 /* an icon of hud/proto icons.js: segments in its 24 x 24 box */
@@ -87,6 +128,8 @@ static void over(pm *p, const float c[3], float a) {
 
 static void ring(fh_canvas *c, const fh_hud_in *in) {
     static const float LINE_DONE[3] = { 220, 255, 255 }, LINE[3] = { 110, 160, 200 };
+    const int full_mode = in->cal.mode == FH_CAL_FULL, nb = full_mode ? 3 : 1;
+    const int (*bands)[2] = full_mode ? BANDS : &QUICK_BAND;
     float ea[FH_CAL_SECTORS][2], eb[FH_CAL_SECTORS][2];
     float fill[3][FH_CAL_SECTORS][4];
     int full[3][FH_CAL_SECTORS];
@@ -94,19 +137,15 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
         float a = (s * 15 - 7.5f + GAP_DEG) * DEG, b = (s * 15 + 7.5f - GAP_DEG) * DEG;
         ea[s][0] = sinf(a); ea[s][1] = -cosf(a);
         eb[s][0] = sinf(b); eb[s][1] = -cosf(b);
-        for (int band = 0; band < 3; band++) {
-            float l = clampf(in->cal.looks[band * FH_CAL_SECTORS + s], 0, 4);
-            int step = (int)floorf(l);
-            float frac = l - step, *f = fill[band][s];
-            full[band][s] = step >= 4;
-            if (step >= 4) { f[0] = CAL_COL[4][0]; f[1] = CAL_COL[4][1]; f[2] = CAL_COL[4][2]; f[3] = 0.95f; continue; }
-            const float *lo = CAL_COL[step > 1 ? step : 1], *hi = CAL_COL[step + 1 < 4 ? step + 1 : 4];
-            float t = step == 0 ? 0 : frac;
-            for (int i = 0; i < 3; i++) f[i] = lo[i] + (hi[i] - lo[i]) * t;
-            f[3] = step == 0 ? (frac > 0 ? 0.15f + 0.35f * frac : 0) : 0.4f + 0.1f * step;
+        for (int band = 0; band < nb; band++) {
+            float l = clampf(in->cal.fill[(full_mode ? band : 1) * FH_CAL_SECTORS + s], 0, 1), *f = fill[band][s];
+            full[band][s] = l >= 1;
+            if (l >= 1) { f[0] = CAL_FULL[0]; f[1] = CAL_FULL[1]; f[2] = CAL_FULL[2]; f[3] = 0.95f; continue; }
+            for (int i = 0; i < 3; i++) f[i] = CAL_LO[i] + (CAL_HI[i] - CAL_LO[i]) * l;
+            f[3] = l > 0 ? 0.25f + 0.45f * l : 0;
         }
     }
-    const int R = BANDS[2][1] + 1;
+    const int R = bands[nb - 1][1] + 1, R0 = bands[0][0] - 1;
     int x0 = FH_CAL_CX - R, x1 = FH_CAL_CX + R, y0 = FH_CAL_CY - R, y1 = FH_CAL_CY + R;
     if (x0 < c->cx0) x0 = c->cx0;
     if (y0 < c->cy0) y0 = c->cy0;
@@ -116,13 +155,14 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
         float dy = y + 0.5f - FH_CAL_CY;
         for (int x = x0; x < x1; x++) {
             float dx = x + 0.5f - FH_CAL_CX, r2 = dx * dx + dy * dy;
-            if (r2 < (BANDS[0][0] - 1) * (BANDS[0][0] - 1) || r2 > R * R) continue;
+            if (r2 < R0 * R0 || r2 > R * R) continue;
             float r = sqrtf(r2);
-            int band = r < BANDS[0][1] ? 0 : r < BANDS[1][1] ? 1 : 2;
+            int band = 0;
+            while (band < nb - 1 && r >= bands[band][1]) band++;
             int s = (int)(fh_atan2_ang(iround(dx * 16), iround(dy * 16)) * (360.f / FH_ANG_TURN) + 7.5f) / 15 %
                     FH_CAL_SECTORS;
             float da = ea[s][0] * dy - ea[s][1] * dx, db = dx * eb[s][1] - dy * eb[s][0];
-            float dr = fminf(r - (BANDS[band][0] + 2), (BANDS[band][1] - 2) - r);
+            float dr = fminf(r - (bands[band][0] + 2), (bands[band][1] - 2) - r);
             float d = fminf(fminf(da, db), dr);
             if (d < -1.5f) continue;
             const float *f = fill[band][s];
@@ -154,127 +194,159 @@ static void head_icon(fh_canvas *c, const fh_hud_in *in, float k) {
                4 * FH_Q4, argb(0.95f, TICK));
 }
 
-static void chip(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, float total, int done) {
-    static const float PIP_OFF[3] = { 127, 155, 176 };
+static void check(fh_canvas *c, int cx, int cy, float k, uint32_t col) {
+    static const float CHECK[2][4] = { { 5, 12.5f, 10, 17.5f }, { 10, 17.5f, 19, 7 } };
+    icon_segs(c, CHECK, 2, cx - 12 * k, cy - 12 * k, 24 * k, 2.8f, col);
+}
+
+/* the chip: the learn icon, the mode, the share of the cells the mode asks for */
+static void chip(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
     static const float LEARN[2][4] = { { 15.5f, 1.5f, 15.5f, 5.2f }, { 15.5f, 5.2f, 19.2f, 5.2f } };
     plate(c, ui, 1344, 106, 400, 56, 14);
-    const float *ic = done ? GREEN : CYAN;
+    const int done = in->cal.phase == FH_CAL_DONE, ok = in->cal.verdict > 0;
+    const float *ic = !done ? CYAN : ok ? GREEN : RED;
     float k = 40.f / 24;
     int ix = 1358, iy = 114;
-    /* the learn icon: an arc of radius 8 around (12, 12) from 0 to 296 degrees on screen, its head, a dot */
     arc_deg(c, iround(ix + 12 * k), iround(iy + 12 * k), iround(8 * k - 1.8f), iround(8 * k + 1.8f), 90, 90 + 296,
             argb(1, ic));
     icon_segs(c, LEARN, 2, ix, iy, 40, 2.2f, argb(1, ic));
     fh_fill_disc(c, iround(ix + 12 * k), iround(iy + 12 * k), iround(2 * k), argb(1, ic));
-    for (int i = 0; i < 4; i++)
-        fh_fill_disc(c, 1432 + i * 30, 134, 8, i < (in->cal.turn ? in->cal.turn : 1) ? argb(0.95f, CYAN) : argb(0.25f, PIP_OFF));
+    text(c, ui, TG_FONT_STRONG, 1416, 134, -1, in->cal.mode == FH_CAL_FULL ? "Full" : "Quick", argb(1, TEXT));
     char b[16];
-    snprintf(b, sizeof b, "%d%%", iround(total * 100));
-    text(c, ui, TG_FONT_STRONG, 1726, 134, 1, b, argb(1, done ? GREEN : TEXT));
+    snprintf(b, sizeof b, "%d%%", iround((done ? in->cal.cover / 100 : in->cal.progress) * 100));
+    text(c, ui, TG_FONT_STRONG, 1726, 134, 1, b, argb(1, done && ok ? GREEN : TEXT));
 }
 
-static void band_rows(fh_canvas *c, tg_ui *ui, const float band[3]) {
-    static const float UP[2][4] = { { 12, 21, 12, 7 }, { 5, 13, 12, 6 } }, UP2[1][4] = { { 12, 6, 19, 13 } };
-    static const float LEVEL[3][4] = { { 3, 12, 21, 12 }, { 3, 8, 3, 16 }, { 21, 8, 21, 16 } };
-    static const float DOWN[3][4] = { { 12, 3, 12, 17 }, { 5, 11, 12, 18 }, { 12, 18, 19, 11 } };
-    uint32_t dim = argb(1, DIM);
-    for (int i = 0; i < 3; i++) {
-        int y = 400 + i * 80;
-        if (i == 0) { icon_segs(c, UP, 2, 1500, y - 20, 40, 2.2f, dim); icon_segs(c, UP2, 1, 1500, y - 20, 40, 2.2f, dim); }
-        if (i == 1) icon_segs(c, LEVEL, 3, 1500, y - 20, 40, 2.2f, dim);
-        if (i == 2) icon_segs(c, DOWN, 3, 1500, y - 20, 40, 2.2f, dim);
-        char b[8];
-        snprintf(b, sizeof b, "%d", iround(band[i] * 100));
-        text(c, ui, TG_FONT_STRONG, 1560, y, -1, b, argb(1, band[i] >= 1 ? GREEN : TEXT));
+/* the steps down the left side: done ones ticked, the one in hand lit */
+static void steps(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
+    static const char *const QUICK[] = { "Drone on, 5 to 20 m away", "Face it, press OK", "Turn once, slowly" };
+    static const char *const FULL[] = { "Drone on, 5 to 20 m away", "Face it, press OK", "Turn once, head level", "Turn once, looking down",
+                                        "Turn once, looking up" };
+    const int full = in->cal.mode == FH_CAL_FULL, n = full ? 5 : 3, now = fh_cal_step(in);
+    const char *const *line = full ? FULL : QUICK;
+    text(c, ui, TG_FONT_STRONG, 170, 128, -1, "Learn antennas", argb(1, CYAN));
+    const char *sub = full ? "Full: three turns, 2 min, better" : "Quick: one turn, 30 s, rough";
+    text(c, ui, TG_FONT_SMALL, 170, 176, -1, sub, argb(1, TEXT));
+    if (in->cal.phase == FH_CAL_READY) text(c, ui, TG_FONT_SMALL, 170, 214, -1, full ? "Left: Quick" : "Right: Full", argb(1, DIM));
+    for (int i = 0; i < n; i++) {
+        const int y = 300 + i * 66, cx = 190, done = now > i, cur = now == i;
+        if (done) { fh_fill_disc(c, cx, y, 20, argb(0.9f, GREEN)); check(c, cx, y, 1.2f, 0xff04101cu); }
+        else {
+            char b[4];
+            snprintf(b, sizeof b, "%d", i + 1);
+            if (cur) fh_fill_disc(c, cx, y, 20, argb(1, CYAN)); else fh_ring(c, cx, y, 18, 20, argb(0.5f, DIM));
+            text(c, ui, TG_FONT_SMALL, cx, y, 0, b, cur ? 0xff04101cu : argb(1, DIM));
+        }
+        text(c, ui, cur ? TG_FONT_STRONG : TG_FONT_BODY, 220, y, -1, line[i], argb(1, cur ? TEXT : DIM));
     }
 }
 
-/* design 3.1, step 5: pass and usable thresholds; lower is better for the first two */
-static void scores(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
-    struct { const char *label, *fmt; float v, pass, usable; int lower; } row[5] = {
-        { "Fit", "%.1f dB", in->cal.resid, 2.5f, 4, 1 },
-        { "Split", "%.1f dB", in->cal.split, 2, 3, 1 },
-        { "Spread", "%.1f dB", in->cal.discr, 3, 1.5f, 0 },
-        { "Front/back", "%.0f dB", in->cal.fb, 8, 5, 0 },
-        { "Cover", "%.0f%%", in->cal.cover, 85, 60, 0 },
+/* the result's numbers, or the level while the run is on */
+static void numbers(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
+    char b[24];
+    if (in->cal.phase != FH_CAL_DONE) {
+        const int no = in->cal.hint == FH_CAL_HINT_SIGNAL, weak = in->cal.hint == FH_CAL_HINT_FAR, near = in->cal.hint == FH_CAL_HINT_CLOSE;
+        text(c, ui, TG_FONT_SMALL, 1500, 400, -1, "Drone", argb(1, DIM));
+        if (no || in->level_db <= -127) snprintf(b, sizeof b, "--");
+        else snprintf(b, sizeof b, "%d dBm", iround(in->level_db));
+        text(c, ui, TG_FONT_STRONG, 1740, 400, 1, b, argb(1, no ? RED : weak || near ? AMBER : GREEN));
+        return;
+    }
+    if (in->cal.why == FH_CAL_WHY_SIGNAL || in->cal.why == FH_CAL_WHY_FAR || in->cal.why == FH_CAL_WHY_FAST) return;
+    struct { const char *label, *fmt; float v; int bad; } row[5] = {
+        { "Repeat", "%.0f deg", in->cal.xerr, in->cal.xerr > 30 },
+        { "Cover", "%.0f%%", in->cal.cover, in->cal.cover < (in->cal.mode == FH_CAL_FULL ? 60 : 80) },
+        { "Spread", "%.1f dB", in->cal.discr, in->cal.discr < 1.5f },
+        { "Front/back", "%.0f dB", in->cal.fb, in->cal.fb < 1 },
+        { "Scatter", "%.1f dB", in->cal.resid, 0 },
     };
     for (int i = 0; i < 5; i++) {
-        int y = 660 + i * 40;
-        float v = row[i].v;
-        int ok = row[i].lower ? v <= row[i].pass : v >= row[i].pass;
-        int usable = row[i].lower ? v <= row[i].usable : v >= row[i].usable;
-        char b[24];
-        snprintf(b, sizeof b, row[i].fmt, v);
+        int y = 400 + i * 44;
+        snprintf(b, sizeof b, row[i].fmt, row[i].v);
         text(c, ui, TG_FONT_SMALL, 1500, y, -1, row[i].label, argb(1, DIM));
-        text(c, ui, TG_FONT_SMALL, 1740, y, 1, b, argb(1, ok ? GREEN : usable ? TEXT : AMBER));
+        text(c, ui, TG_FONT_SMALL, 1740, y, 1, b, argb(1, row[i].bad ? AMBER : TEXT));
     }
-    const char *w = in->cal.verdict == FH_CAL_PASS ? "Pass" : in->cal.verdict == FH_CAL_USABLE ? "Usable" : "Failed";
-    const float *col = in->cal.verdict == FH_CAL_PASS ? GREEN : in->cal.verdict == FH_CAL_USABLE ? TEXT : RED;
-    text(c, ui, TG_FONT_STRONG, 1500, 870, -1, w, argb(1, col));
 }
 
 static void rate_bar(fh_canvas *c, tg_ui *ui, float rate) {
     static const float WHITE[3] = { 255, 255, 255 };
-    const int x = 660, y = 900, w = 600, h = 24;
-    plate(c, ui, x, y, w, h, 12);
+    const int x = 660, y = 852, w = 600, h = 18;
+    plate(c, ui, x, y, w, h, 10);
     int fw = iround(clampf(rate / RATE_MAX, 0, 1) * (w - 8));
     const float *col = rate > RATE_WARN ? AMBER : CYAN;
-    if (fw > 0) fh_fill_rrect(c, x + 4, y + 4, fw, h - 8, fw < 16 ? fw / 2 : 8, argb(1, col));
-    fh_fill_rect(c, x + 4 + (w - 8) / 2 - 2, y + 1, 4, h - 2, argb(0.9f, WHITE));
-    char b[8];
-    snprintf(b, sizeof b, "%d", iround(rate));
-    text(c, ui, TG_FONT_STRONG, x + w + 22, y + h / 2, -1, b, argb(1, rate > RATE_WARN ? AMBER : DIM));
+    if (fw > 0) fh_fill_rrect(c, x + 4, y + 4, fw, h - 8, fw < 12 ? fw / 2 : 6, argb(1, col));
+    fh_fill_rect(c, x + 4 + iround((w - 8) * RATE_WARN / RATE_MAX) - 2, y + 1, 4, h - 2, argb(0.9f, WHITE));
+}
+
+/* what to do now, and under it what comes next */
+static void lines(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
+    char now[96], next[128];
+    const int ph = in->cal.phase, ok = in->cal.verdict > 0, full = in->cal.mode == FH_CAL_FULL;
+    const float *col = TEXT;
+    snprintf(now, sizeof now, "%s", fh_cal_now_text(in));
+    if (ph == FH_CAL_READY) {
+        if (in->cal.hint == FH_CAL_HINT_SIGNAL) col = AMBER;
+        snprintf(next, sizeof next, "Then turn slowly on the spot. Back leaves");
+    } else if (ph == FH_CAL_TURN) {
+        if (in->cal.hint != FH_CAL_HINT_NONE && in->cal.hint != FH_CAL_HINT_CLOSE) col = AMBER;
+        if (in->cal.hint == FH_CAL_HINT_CLOSE) snprintf(next, sizeof next, "%s. Keep turning: %d%%", fh_cal_hint_text(in->cal.hint), iround(in->cal.progress * 100));
+        else snprintf(next, sizeof next, "Keep turning: %d%%. It ends by itself", iround(in->cal.progress * 100));
+    } else if (ok) {
+        col = GREEN;
+        snprintf(now, sizeof now, "Done: %s", fh_cal_grade_word(in->cal.verdict));
+        if (in->cal.kept) snprintf(next, sizeof next, "The saved Full is better and stays. OK hunts");
+        else snprintf(next, sizeof next, full ? "Full, saved. OK hunts" : "Quick, saved. OK hunts. Full gives a better arrow");
+    } else {
+        col = RED;
+        snprintf(next, sizeof next, "Not saved. %s. OK tries again, Back leaves", fh_cal_why_fix(in->cal.why));
+    }
+    text(c, ui, TG_FONT_TITLE, FH_CAL_CX, 916, 0, now, argb(1, col));
+    text(c, ui, TG_FONT_BODY, FH_CAL_CX, 966, 0, next, argb(1, ph == FH_CAL_DONE && !ok ? AMBER : DIM));
 }
 
 void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
     static const float CHEV_L[2][4] = { { 15.5f, 4.5f, 8, 12 }, { 8, 12, 15.5f, 19.5f } };
     static const float CHEV_R[2][4] = { { 8.5f, 4.5f, 16, 12 }, { 16, 12, 8.5f, 19.5f } };
-    static const float FIX[4][4] = { { 12, 1.5f, 12, 6 }, { 12, 18, 12, 22.5f }, { 1.5f, 12, 6, 12 }, { 18, 12, 22.5f, 12 } };
     static const float LINE[3] = { 200, 235, 255 }, WHITE[3] = { 255, 255, 255 };
-    float band[3];
-    for (int b = 0; b < 3; b++) {
-        int n = 0;
-        for (int s = 0; s < FH_CAL_SECTORS; s++) n += in->cal.looks[b * FH_CAL_SECTORS + s] >= 4;
-        band[b] = n / (float)FH_CAL_SECTORS;
-    }
-    float total = (band[0] + band[1] + band[2]) / 3;
-    int done = band[1] >= 1 && (band[0] + band[2]) / 2 >= 0.85f;
+    const int full = in->cal.mode == FH_CAL_FULL, turning = in->cal.phase == FH_CAL_TURN;
+    const int r_in = full ? BANDS[0][0] : QUICK_BAND[0], r_out = full ? BANDS[2][1] : QUICK_BAND[1];
 
-    chip(c, ui, in, total, done);
+    chip(c, ui, in);
+    steps(c, ui, in);
     ring(c, in);
-    fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - BANDS[0][0] + 10) * FH_Q4, FH_CAL_CX * FH_Q4,
-               (FH_CAL_CY - BANDS[2][1] - 18) * FH_Q4, 3 * FH_Q4, argb(0.5f, LINE));
+    fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - r_in + 10) * FH_Q4, FH_CAL_CX * FH_Q4,
+               (FH_CAL_CY - r_out - 18) * FH_Q4, 3 * FH_Q4, argb(0.5f, LINE));
     head_icon(c, in, 1.6f);
 
-    float br = fh_cal_el_to_r(in->cal.beacon_el), ba = in->cal.beacon_az * DEG;
-    int bx = iround(FH_CAL_CX + sinf(ba) * br), by = iround(FH_CAL_CY - cosf(ba) * br);
-    float pulse = 0.5f + 0.5f * sinf((float)t_s * 5);
-    int pr = iround(20 + 5 * pulse);
-    fh_ring(c, bx, by, pr - 2, pr + 2, argb(0.5f + 0.4f * pulse, AMBER));
-    fh_fill_disc(c, bx, by, 10, argb(1, AMBER));
-    fh_fill_disc(c, bx, by, 8, argb(1, WHITE));
+    if (in->cal.phase != FH_CAL_DONE && in->cal.hint != FH_CAL_HINT_SIGNAL) {
+        float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f, ba = in->cal.beacon_az * DEG;
+        int bx = iround(FH_CAL_CX + sinf(ba) * br), by = iround(FH_CAL_CY - cosf(ba) * br);
+        float pulse = 0.5f + 0.5f * sinf((float)t_s * 5);
+        int pr = iround(20 + 5 * pulse);
+        fh_fill_disc(c, bx, by, pr + 4, 0xb004070cu);
+        fh_ring(c, bx, by, pr - 2, pr + 2, argb(0.5f + 0.4f * pulse, AMBER));
+        fh_fill_disc(c, bx, by, 10, argb(1, AMBER));
+        fh_fill_disc(c, bx, by, 8, argb(1, WHITE));
+    }
 
     float best = 1e9f;
-    for (int s = 0; s < FH_CAL_SECTORS; s++) {
-        if (in->cal.looks[FH_CAL_SECTORS + s] >= 4) continue;
+    for (int s = 0; turning && s < FH_CAL_SECTORS; s++) {
+        int missing = in->cal.fill[FH_CAL_SECTORS + s] < 1;
+        if (full && in->cal.want != FH_CAL_WANT_LEVEL) missing = in->cal.fill[s] < 1 || in->cal.fill[2 * FH_CAL_SECTORS + s] < 1;
+        if (!missing) continue;
         float off = wrap180(s * 15 - in->cal.beacon_az);
         if (fabsf(off) < fabsf(best)) best = off;
     }
-    if (best < 1e8f && !done) {
+    if (best < 1e8f) {
         int right = best < 0;
         for (int i = 0; i < 3; i++) {
             float al = 0.3f + 0.7f * fmaxf(0, sinf((float)t_s * 6 - i * 0.9f));
             float x = right ? FH_CAL_CX + 338 + i * 20 : FH_CAL_CX - 338 - i * 20;
             icon_segs(c, right ? CHEV_R : CHEV_L, 2, x - 28, FH_CAL_CY - 28, 56, 2.8f, argb(al, CYAN));
         }
-    } else if (done) {
-        float k = 56.f / 24, x = FH_CAL_CX + 350, y = FH_CAL_CY - 28;
-        fh_ring(c, iround(x + 12 * k), iround(y + 12 * k), iround(5.5f * k - 3), iround(5.5f * k + 3), argb(1, GREEN));
-        fh_fill_disc(c, iround(x + 12 * k), iround(y + 12 * k), iround(2 * k), argb(1, GREEN));
-        icon_segs(c, FIX, 4, x, y, 56, 2.6f, argb(1, GREEN));
-    }
+    } else if (in->cal.phase == FH_CAL_DONE && in->cal.verdict > 0) check(c, FH_CAL_CX + 366, FH_CAL_CY, 2.4f, argb(1, GREEN));
 
-    band_rows(c, ui, band);
-    if (in->cal.verdict != FH_CAL_TURNING) scores(c, ui, in);
-    rate_bar(c, ui, in->cal.rate_dps);
+    numbers(c, ui, in);
+    if (turning) rate_bar(c, ui, in->cal.rate_dps);
+    lines(c, ui, in);
 }

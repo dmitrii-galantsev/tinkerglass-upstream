@@ -126,7 +126,7 @@ int main(int argc, char **argv) {
         w = head;
         sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_STILL);
         for (int t = 0; t < 2000; t++) sim_session_step(&ss, &w, live_put, &x, &tr);
-        key(&x, &ss, FH_CMD_CAL_START);
+        key(&x, &ss, FH_CMD_CAL_FULL);
         w = head;
         sim_scene(&w, seed * 31 + 5, SIM_STATIC, SIM_HEAD_CAL);
         const uint64_t cal_t0 = ss.t0_us + (uint64_t)ss.ms * 1000;
@@ -140,9 +140,10 @@ int main(int argc, char **argv) {
             }
         }
         fh_engine_snapshot(live.e, &hi);
-        CHECK(!hi.cal.active && hi.cal.verdict >= 1 && hi.has_cal && access(cal_path, R_OK) == 0,
-              "world %d: Learn antennas: resid %.2f split %.2f discr %.2f fb %.2f dB cover %.0f%% verdict %d, saved", wi,
-              hi.cal.resid, hi.cal.split, hi.cal.discr, hi.cal.fb, hi.cal.cover, hi.cal.verdict);
+        CHECK(!hi.cal.active && hi.cal.shown && hi.state == FH_ST_CAL && hi.cal.verdict >= FH_CAL_USABLE && hi.has_cal && access(cal_path, R_OK) == 0,
+              "world %d: Learn antennas (Full): xerr %.0f deg split %.2f discr %.2f fb %.2f resid %.2f dB cover %.0f%% verdict %d, saved, shown", wi,
+              hi.cal.xerr, hi.cal.split, hi.cal.discr, hi.cal.fb, hi.cal.resid, hi.cal.cover, hi.cal.verdict);
+        key(&x, &ss, FH_CMD_CAL_CLOSE);
 
         w = head;
         sim_scene(&w, seed * 17 + 3, SIM_STATIC, SIM_HEAD_SCAN);

@@ -483,11 +483,12 @@ static uint32_t at(double deg, double r) {
 static void test_cal(void) {
     memset(&hin, 0, sizeof hin);
     hin.state = FH_ST_CAL;
-    hin.cal.active = 1; hin.cal.turn = 2; hin.cal.beacon_az = -40; hin.cal.beacon_el = 5; hin.cal.rate_dps = 30;
-    hin.best = 1;
+    hin.cal.active = 1; hin.cal.phase = FH_CAL_TURN; hin.cal.mode = FH_CAL_FULL; hin.cal.want = FH_CAL_WANT_DOWN;
+    hin.cal.beacon_az = -40; hin.cal.beacon_el = 5; hin.cal.rate_dps = 30; hin.cal.progress = 0.4f;
+    hin.best = 1; hin.level_db = -48;
     for (int i = 0; i < 4; i++) hin.ant_db[i] = -60 - 5 * i;
-    for (int s = 0; s < 12; s++) hin.cal.looks[24 + s] = 4;
-    hin.cal.looks[3] = 2.5f;
+    for (int s = 0; s < 12; s++) hin.cal.fill[24 + s] = 1;
+    hin.cal.fill[3] = 0.6f;
     reset();
     double t0 = now_us();
     fh_screens_cal(&cv, ui, &hin, 1.0);
@@ -499,21 +500,48 @@ static void test_cal(void) {
     CHECK((part & 255) > ((part >> 16) & 255) + 60 && (part & 255) < (full & 255) + 1 && part != full,
           "half-filled cell in a blue step (%06x)", part);
     CHECK(gap == 0, "the gap between sectors stays clear (%06x)", gap);
-    const box boxes[] = { { 1344, 106, 400, 56 }, { 636, 176, 648, 668 }, { 580, 480, 70, 80 }, { 1270, 480, 110, 80 },
-                          { 1496, 372, 248, 530 }, { 660, 896, 700, 32 } };
-    long out = outside(boxes, 6);
+    const box boxes[] = { { 168, 100, 468, 500 }, { 1344, 106, 400, 56 }, { 636, 176, 648, 668 }, { 580, 460, 70, 120 },
+                          { 1270, 460, 120, 120 }, { 1496, 372, 248, 240 }, { 660, 850, 600, 24 }, { 260, 886, 1400, 104 } };
+    long out = outside(boxes, 8);
     CHECK(out == 0, "calibration screen: nothing outside its boxes (%ld)", out);
+    CHECK(!strcmp(fh_cal_now_text(&hin), "Look down a little, keep turning") && fh_cal_step(&hin) == 3, "a Full with the level band done asks for the turn looking down");
     dump("cal-turning");
 
-    for (int i = 0; i < 72; i++) hin.cal.looks[i] = 4;
-    hin.cal.turn = 4; hin.cal.rate_dps = 60;
+    hin.cal.mode = FH_CAL_QUICK; hin.cal.want = 0; hin.cal.hint = FH_CAL_HINT_FAST;
+    reset();
+    fh_screens_cal(&cv, ui, &hin, 1.1);
+    uint32_t quick = at(75, 230), inner = at(75, 110);
+    CHECK(((quick >> 16) & 255) > 120 && (quick & 255) > 230 && inner == 0, "Quick draws one band (%06x, %06x inside it)", quick, inner);
+    CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Too fast: slow down"), "a hint takes the line that says what to do");
+    hin.cal.hint = 0;
+    CHECK(!strcmp(fh_cal_now_text(&hin), "Turn slowly in place") && fh_cal_step(&hin) == 2, "Quick: the turn is step 3");
+    dump("cal-quick-fast");
+
+    memset(&hin.cal, 0, sizeof hin.cal);
+    hin.cal.active = 1; hin.cal.hint = FH_CAL_HINT_SIGNAL;
+    reset();
+    fh_screens_cal(&cv, ui, &hin, 1.0);
+    out = outside(boxes, 8);
+    CHECK(out == 0 && !strcmp(fh_cal_now_text(&hin), "Turn the drone on") && fh_cal_step(&hin) == 0, "ready without a signal: Turn the drone on (%ld outside, step %d)", out, fh_cal_step(&hin));
+    hin.cal.hint = 0;
+    CHECK(!strcmp(fh_cal_now_text(&hin), "Face the drone, press OK") && fh_cal_step(&hin) == 1, "ready with a signal: Face the drone, press OK");
+    dump("cal-ready");
+
+    for (int i = 0; i < 72; i++) hin.cal.fill[i] = 1;
+    hin.cal.active = 0; hin.cal.shown = 1; hin.cal.phase = FH_CAL_DONE; hin.cal.mode = FH_CAL_FULL;
     hin.cal.verdict = FH_CAL_USABLE;
-    hin.cal.resid = 3.1f; hin.cal.split = 1.6f; hin.cal.discr = 3.4f; hin.cal.fb = 6; hin.cal.cover = 92;
+    hin.cal.resid = 5.1f; hin.cal.split = 1.6f; hin.cal.discr = 3.4f; hin.cal.fb = 6; hin.cal.cover = 92; hin.cal.xerr = 15;
     reset();
     fh_screens_cal(&cv, ui, &hin, 1.3);
-    out = outside(boxes, 6);
-    CHECK(out == 0, "calibration scores: nothing outside the boxes (%ld)", out);
+    out = outside(boxes, 8);
+    CHECK(out == 0 && fh_cal_step(&hin) == 9, "the result: nothing outside the boxes (%ld)", out);
     dump("cal-done");
+    hin.cal.verdict = -1; hin.cal.why = FH_CAL_WHY_TURN; hin.cal.cover = 50;
+    reset();
+    fh_screens_cal(&cv, ui, &hin, 1.3);
+    CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Turn more") && !strcmp(fh_cal_why_fix(hin.cal.why), "Go all the way round"),
+          "a failure says why in two words and what to do");
+    dump("cal-failed");
     CHECK(fabs(fh_cal_el_to_r(90) - 70) < 0.01 && fabs(fh_cal_el_to_r(0) - 195) < 0.01 &&
           fabs(fh_cal_el_to_r(-90) - 320) < 0.01, "elevation to radius");
 }

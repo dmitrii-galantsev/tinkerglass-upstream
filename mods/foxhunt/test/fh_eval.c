@@ -74,13 +74,13 @@ static void calibrate(world_t *W, const sim_t *head, uint64_t seed) {
             const double raw = b.m_db[i] - b.gain_db, nl = pow(10, noise / 10), pl = pow(10, raw / 10);
             if (b.clipped[i] || pl < 4 * nl) ok = 0; else z[i] = 10 * log10(pl - nl);
         }
-        if (ok) fh_cal_add(c, &R, t * 1e-3, eta, z, (int)(t * 1e-3 / 12));
+        if (ok) fh_cal_add(c, &R, t * 1e-3, eta, z);
         Rprev = R; tprev = t * 1e-3;
         memset(b.clipped, 0, 4);
     }
     if (getenv("LAMBDA")) c->lambda = (float)atof(getenv("LAMBDA"));
     W->ok = fh_cal_solve(c, &W->cal) == 0;
-    W->discr = c->discr_db; W->split = c->split_db; W->cover = c->cover_pct; W->cal_resid = c->resid_front_db;
+    W->discr = c->discr_db; W->split = c->split_db; W->cover = c->cover_pct; W->cal_resid = c->resid_db;
 }
 
 typedef struct { double err[8], az[8]; int in1, in2, wrong, samples; double ring[2], ringq[2], rng; } res_t;

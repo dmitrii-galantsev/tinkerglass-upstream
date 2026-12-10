@@ -666,8 +666,8 @@ static void test_panel_cal(void) {
     CHECK(g_h->panel.sel == FH_ROW_CHANNEL, "the panel opens on Channel");
     CHECK(fh_hud_panel_key(g_h, TG_UI_DOWN, &row) == FH_PANEL_NONE && g_h->panel.sel == FH_ROW_WIDTH, "down moves to Width");
     CHECK(fh_hud_panel_key(g_h, TG_UI_RIGHT, &row) == FH_PANEL_CHANGED && row == FH_ROW_WIDTH && g_h->cfg.width == 20, "right on Width: 20");
-    for (int i = 0; i < 4; i++) fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
-    CHECK(g_h->panel.sel == FH_ROW_ARROW, "four more down: Arrow");
+    for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
+    CHECK(g_h->panel.sel == FH_ROW_ARROW, "three more down: Arrow");
     CHECK(fh_hud_panel_key(g_h, TG_UI_RIGHT, &row) == FH_PANEL_CHANGED && row == FH_ROW_ARROW && g_h->cfg.arrow == FH_ARROW_FLAT, "right on Arrow: Flat");
     fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
     CHECK(fh_hud_panel_key(g_h, TG_UI_LEFT, &row) == FH_PANEL_CHANGED && g_h->cfg.minimap == FH_MAP_OFF, "left on Minimap: Off");
@@ -678,7 +678,7 @@ static void test_panel_cal(void) {
     int total = 0;
     for (int i = 0; i < g_out.nboxes; i++) total += g_out.boxes[i].w * g_out.boxes[i].h;
     CHECK(g_out.nboxes < 0 || total <= 896 * 832, "the panel redraw stays inside the card (%d px)", total);
-    for (int i = 0; i < 4; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
+    for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
     CHECK(g_h->panel.sel == FH_ROW_LEARN, "up to Learn antennas");
     for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
     CHECK(g_h->panel.sel == FH_ROW_CLOSE, "up wraps to Close");
@@ -709,7 +709,11 @@ static void test_panel_cal(void) {
     CHECK(g_ncal > 0, "the calibration screen is drawn while Learn antennas runs");
     CHECK(P(100, 500) == BGC && P(FH_CAL_CX, FH_CAL_CY) != BGC, "the hunt elements are gone under the calibration screen");
     dump("cal");
-    in.state = FH_ST_FIX; in.cal.active = 0;
+    in.state = FH_ST_FIX; in.cal.active = 0; in.cal.shown = 1; in.cal.phase = FH_CAL_DONE; in.cal.verdict = FH_CAL_ROUGH;
+    g_ncal = 0;
+    run(&in, q, 5);
+    CHECK(g_ncal > 0 && P(100, 500) == BGC, "the result stays on the screen after the run until it is closed");
+    in.cal.shown = 0;
     run(&in, q, 5);
     common("after-cal", &in, q);
     SAY("panel keys and drawing, calibration screen switch");
