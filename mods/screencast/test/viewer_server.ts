@@ -179,8 +179,9 @@ export async function startViewerServer(o: ViewerServerOptions = {}): Promise<Vi
     close: async () => {
       for (const t of timers) clearInterval(t);
       timers.clear();
-      await new Promise<void>((ok) => server.close(() => ok()));
+      const closed = new Promise<void>((ok) => server.close(() => ok()));
       server.closeAllConnections();
+      await closed;
     },
   };
 }
