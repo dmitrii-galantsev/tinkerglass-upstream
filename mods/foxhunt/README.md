@@ -157,6 +157,23 @@ it replaced. Dying gives it back too: the kernel drops the lock. `app/fh_flow.c`
 (renew and a status read every 200 ms), so a slow frame cannot let the lease go stale. Tested against analog's real
 service on the host (`test/fh_hold_test.c`, and the app itself with `test/fh_analog_stub.c`).
 
+## The radio log runs out
+
+DJI's logger numbers its `S2Whole` files 0 to 99 within one boot (one `flight` directory), ends a file at 100 MiB (5.6
+minutes of a listening radio) and at every reload of the radio (a take, a release, a width change, Analog FPV's picture
+or search starting), and after file 99 writes nothing until the goggles restart. So a boot has at most 9.3 hours of
+levels, less by up to one file per reload. On 2026-12-10 the goggles ran on external power: file 50 was reached 2.9 hours
+after the boot, before Fox Hunt first ran (Analog FPV work), 28 Fox Hunt starts took files 50 to 97 in 2.7 hours, and
+the log ended 5.9 hours after the boot. A day on batteries restarts the goggles before that (an hour of hunting is 11
+files); a long day on external power does not.
+
+- The tail reports it (`fh_tail_full`: the current file is number 99, at 100 MiB, idle for 2 s): the hunt says `Radio
+  log full` in red with `Restart goggles`, Home's row and `tg ui` say the same, Learn antennas says it instead of asking
+  for the drone, and the session gets a SRC record (event 7) and a TXT line.
+- A log that gives nothing for 15 s while the lease holds the radio, whatever its number, is `Radio log stopped`, `Open
+  Fox Hunt again` (SRC event 8). A retune takes about 11 s without levels, hence 15.
+- The way out of this limit is the radio hook's own level meters ("Plan").
+
 ## Sessions
 
 Every run records to `<SD card>/tinkerglass/foxhunt/<YYYYMMDD-HHMMSS-xxxx>/` (without a card:
@@ -274,7 +291,7 @@ through a wall, nobody near, 124 s of sweeps with levels (18 sweeps).
 | Lag | rightward and leftward sweeps agree best with the levels paired with the attitude 40 ms later (0.89 dB; 1.49 at 0; within 0.05 dB from 30 to 45 ms), and the front end cut with `align_ms=40` puts the best at 0. The default is now 40. At 60 deg/s that is 2.4 degrees |
 | A pattern from one stretch on the levels of another, with the estimator | the bearing stays within 3 degrees of the same direction between stretches of the empty room (60 s stretches: +3 and -2), 9 to 10 from the first stretch, when the room was not yet empty. Hold-out xerr 0 to 5 (15 on the first stretch), split 0.3 to 0.75, discr 2.8 to 4.2 |
 | Learn antennas on a stretch | `Turn more`: 78 degrees is 25 % of a Quick's cells |
-| The radio log | DJI's `S2Whole-0367-99.log` stopped growing at 104,866,590 bytes (100 MiB) 17.5 minutes into the session and the tail found no later file: `Radio log late` for the remaining 33 minutes. What DJI writes after file 99 is not known yet; the tail is unchanged |
+| The radio log | DJI's `S2Whole-0367-99.log` stopped growing at 104,866,590 bytes 17.5 minutes into the session and nothing followed (a listing 40 minutes later: no file after 99, other logs still growing, 26 files kept). See "The radio log runs out" |
 
 Not measured: a Full on hardware (its limits rest on the simulator and on the field values of xerr and split), a
 calibration at the 5 to 20 m the screen now asks for, and how far a pattern carries to another place.
@@ -357,7 +374,9 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 ## Plan
 
 1. Hot/cold and the recorder (this version): level bar, antenna bars, yaw ring, trend, Learn antennas, the grid estimator
-   and arrow, the session log. The hook's own 1 kHz meters as a finer source than DJI's log, later.
+   and arrow, the session log.
+1a. The hook's own level meters instead of DJI's log: no 100-file limit per boot ("The radio log runs out"), no 1 dB
+   steps, no log latency. Next after Learn antennas is confirmed on hardware; first for anyone hunting on external power.
 2. Range reference, antenna page, PICK spectrum page, More menu entry.
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
