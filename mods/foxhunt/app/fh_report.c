@@ -17,7 +17,7 @@
 static tg_ui_report_row rows[RMAX];
 static char lab[RMAX][40], val[RMAX][48];
 static tg_ui_report_field fields[FMAX];
-static char fk[FMAX][16], fv[FMAX][96];
+static char fk[FMAX][16], fv[FMAX][224];
 
 static const char *const OPT_WIDTH[] = { "10 MHz", "20 MHz" };
 static const char *const OPT_ARROW[] = { "3D", "Flat", "Off" };

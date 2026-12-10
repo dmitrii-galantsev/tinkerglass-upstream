@@ -572,3 +572,84 @@ test("tg mcp opens Fox Hunt through a launch request and drives it", { timeout: 
     stopRig(r);
   }
 });
+
+// The Phase log end to end: Analog FPV's real service (pretended radio) shows its picture, Fox Hunt holds the radio
+// over it, and the real run-cov4.sh runs fakes of cov4, hold and analog_view: the radio lent, a log, a mark, Stop,
+// our hook back, the radio held again; driven through tg ui as the indoor check will.
+test("Phase log through tg ui: Ready, blocked, Start, REC, Mark, Stop, Saved, the hunt again", { timeout: 120_000 }, async () => {
+  const r = uiRig("plog");
+  const cur = join(r.root, "vendor/tinkerglass/current/mods");
+  for (const d of ["foxhunt/bin", "foxhunt/assets", "analog/bin", "analog/assets"]) mkdirSync(join(cur, d), { recursive: true });
+  mkdirSync(join(r.root, "sys/fs/selinux"), { recursive: true });
+  const enforce = join(r.root, "sys/fs/selinux/enforce");
+  writeFileSync(enforce, "0");
+  const viewLog = join(r.root, "view.log");
+  const exe = (p: string, text: string) => { writeFileSync(p, text); chmodSync(p, 0o755); };
+  writeFileSync(join(cur, "foxhunt/assets/radio4_hook.bin"), "capture hook");
+  writeFileSync(join(cur, "analog/assets/radio_hook.bin"), "our hook");
+  execFileSync("cp", [join(REPO, "mods/analog/tools/iqcap/run-cov4.sh"), join(cur, "foxhunt/assets/run-cov4.sh")]);
+  exe(join(cur, "analog/bin/analog_view"), `#!/bin/sh\necho "$*" >> ${viewLog}\n`);
+  exe(join(cur, "foxhunt/bin/plog_hold"), `#!/bin/sh
+exec flock ${r.analog}/list.lock sh -c 'i=0; while [ $i -lt 150 ] && ! grep -q "^state=paused" ${r.analog}/analog.status; do sleep 0.1; i=$((i+1)); done
+grep -q "^state=paused" ${r.analog}/analog.status || { echo "did not pause"; exit 1; }; sleep 0.2; sh -c "$1"' hold "$1"
+`);
+  exe(join(cur, "foxhunt/bin/cov4"), `#!/bin/sh
+live=; secs=$2; while [ $# -gt 0 ]; do [ "$1" = --live ] && live=$2; shift; done
+stop=0; trap 'stop=1' TERM
+w() { echo "seq=$1\nstate=$2\npid=$$\nerr=\nt_ms=$3\nmax_ms=$((secs * 1000))\ngain=3\nseg=0\nrestarts=0\npauses=0\nflips=0\nlost=0\nwritten=$(($3 * 220))\np=-520,-550,-610,-500\nclip=0\nph=148,-34,-28\nco=99,97,98" > $live.tmp; mv $live.tmp $live; }
+i=0; while [ $stop = 0 ] && [ $i -lt $((secs * 10)) ]; do i=$((i+1)); if [ $i -lt 4 ]; then w $i search 0; else w $i recording $(( (i - 3) * 100 )); fi; sleep 0.1; done
+w $((i+1)) ended $(( i * 100 )); echo "COV4 OK"
+`);
+  const getenforce = join(r.root, "getenforce");
+  exe(getenforce, "#!/bin/sh\necho Permissive\n");
+  const sum = execFileSync("sha256sum", [join(cur, "foxhunt/assets/radio4_hook.bin")], { encoding: "utf8" }).split(" ")[0];
+  Object.assign(r.env, { COV4_GETENFORCE: getenforce, COV4_AWK: "awk", COV4_SETSID: "setsid", FH_PLOG_CAPSUM: sum });
+
+  appendFileSync(join(r.analog, "analog.cmd"), "set-mode analog band R ch 2 freq 5695\n");
+  await until("the picture", () => /^state=viewing$/m.test(radio(r)));
+  startApp(r);
+  const d = new UiDriver(r.transport, { log: () => {} });
+  try {
+    await d.open();
+    await d.wait("screen=hunt field:channel=5695 field:radio=holding", 20000);
+    await d.ok();
+    await d.select("Phase log");
+    await d.ok();
+    await d.wait("screen=phase field:plog.state=ready field:plog.unit=dBm field:plog.find=off", 5000);
+    writeFileSync(enforce, "1");
+    await d.wait("field:plog.state=blocked field:plog.why=selinux", 3000);
+    writeFileSync(enforce, "0");
+    await d.wait("field:plog.state=ready", 3000);
+    await d.select("Start");
+    await d.ok();
+    await d.wait("field:plog.state=starting", 3000);
+    const rec = await d.wait("field:plog.state=rec field:plog.unit=dB", 30000);
+    assert.equal(rec!.fields["plog.level"], "-52 -55 -61 -50", "the live file's levels, dB");
+    assert.equal(rec!.fields["plog.phase"], "148 -34 -28");
+    assert.equal(rec!.fields["plog.coh"], "99 97 98");
+    assert.match(radio(r), /^state=paused$/m, "the picture paused, the lease lent");
+    await d.select("Mark");
+    await d.ok();
+    await d.wait("field:plog.marks=1", 3000);
+    await d.select("Stop");
+    await d.ok();
+    const saved = await d.wait("field:plog.state=saved", 60000);
+    const dir = saved!.fields["plog.dir"];
+    assert.match(radio(r), /^state=holding\nlink=0\nholder=foxhunt\nfreq_mhz=5695\n/m, "the radio held for Fox Hunt again");
+    assert.match(read(join(dir, "marks.txt")), /^mark 1 \d+\n$/);
+    assert.equal(read(viewLog).split("\n").filter(Boolean).map((l) => l.replace(/ \/.*\//, " ")).join(","),
+      "load radio4_hook.bin,load radio_hook.bin", "the capture hook in, our hook back");
+    assert.match(read(join(r.root, "data/tinkerglass/run/foxhunt/phase.live")), /^state=ended$/m);
+    assert.equal((seen(r).match(/^hold freq 5695 bw 10 holder foxhunt$/gm) ?? []).length, 2, seen(r));
+    await until("the runner's last word", () => /^done ok, state=holding/.test(read(join(dir, "STATUS"))), 40000);
+    assert.match(read(join(dir, "run.log")), /handed over after \d+ s/);
+    await d.select("Done");
+    await d.ok();
+    await d.wait("screen=hunt field:radio=holding", 5000);
+    await d.close();
+    await until("the picture back", () => /^state=viewing$/m.test(radio(r)), 15000);
+  } finally {
+    await d.end();
+    stopRig(r);
+  }
+});
