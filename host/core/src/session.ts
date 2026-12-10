@@ -126,13 +126,17 @@ export interface WatchOpts {
  *  failed to start (the old fixed 3 s wait before the first look, plus margin). */
 const START_GRACE_MS = 5000;
 
+/** The poll interval of `waitHealthy`. Host tests, whose fake tgd checks health within about a
+ *  second, poll faster; on goggles each poll is an ADB round trip. */
+export const watchTiming = { pollMs: 1000 };
+
 /** Poll until tgd's health check passed or the session ended (or the timeout). Polls once a
- *  second; the first look comes right away (a start returns after tgd detached). */
+ *  second (`watchTiming`); the first look comes right away (a start returns after tgd detached). */
 export async function waitHealthy(dev: Device, o: WatchOpts): Promise<TgdStatus | null> {
   const t0 = Date.now(), end = t0 + (o.timeoutMs ?? 90_000);
   let last: TgdStatus | null = null, toldRunning = false, seen = false;
   for (let first = true; Date.now() < end; first = false) {
-    if (!first) await sleep(1000);
+    if (!first) await sleep(watchTiming.pollMs);
     try {
       const view: SessionView | null = last ? sessionView(last) : null;
       const r: Polled = await retrying(dev, () => poll(dev, !view?.ui || view.ui === o.notUi), 4, o.log);

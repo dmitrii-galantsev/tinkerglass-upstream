@@ -22,7 +22,7 @@ jobs:
       - run: pnpm test
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: ./tg dev build
+      - run: ./tg dev build --no-cache
       # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
       - run: ./tg web --build && node host/release/pack-release.mjs out/tinkerglass-*.zip
       # Build provenance: links each release file to this commit and workflow run; anyone can check

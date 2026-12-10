@@ -39,11 +39,11 @@ export function parseArgs(argv: string[]): Args {
 }
 
 register(`${DEV}build`, {
-  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
-  usage: "tg dev build [--only=<id,...>] [--experimental]",
+  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip; --no-cache: compile everything without the object cache (release builds)",
+  usage: "tg dev build [--only=<id,...>] [--experimental] [--no-cache]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
-    const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(s) });
+    const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), noCache: a.flags.has("no-cache"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
     return 0;
