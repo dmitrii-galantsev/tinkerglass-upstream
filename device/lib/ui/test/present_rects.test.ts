@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "../../../../host/leftovers.ts";
-import { ccSanitized, linuxC } from "../../../../host/testing.ts";
+import { arm64C, arm64Cmd, ccArm64, ccSanitized, linuxC } from "../../../../host/testing.ts";
 
 const { after, before, test } = linuxC;
 
@@ -135,3 +135,21 @@ for (const [seed, count, most] of [[1, 150, 6], [2, 150, 20], [3, 80, 60], [4, 6
     assert.deepEqual(p.answers.filter((a) => a.startsWith("rc")), ["rc 0", "rc 0", "rc 0", "rc 0"]);
   });
 }
+
+// On the goggles the conversion is NEON (aarch64); built for that CPU and run under qemu, the frame slots must still
+// equal the scalar reference conversion byte for byte, with every pixel random.
+const ARM = join(TMP, "driver-arm64");
+arm64C.test("the NEON conversion equals the scalar one, random pixels and boxes", () => {
+  ccArm64(ARM, [join(REPO, "device/lib/ui/test/present_rects_driver.c"), join(REPO, "device/lib/ui/ui.c"),
+    join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c")], [
+    "-DTG_HOST", "-O2", "-std=gnu11", "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"),
+    "-I", join(REPO, "device/lib/ui"), "-lm"]);
+  const root = mkdtempSync(join(TMP, "root-"));
+  mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
+  const p = spawnSync(arm64Cmd, [ARM], {
+    env: { ...process.env as Record<string, string>, TG_ROOT: root, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_CHECK_RECTS: "1" },
+    input: ["null", "stress 7 60 12 noise", "stress 8 30 60 noise", "null", "stress 9 40 6"].join("\n") + "\n", encoding: "utf8", timeout: 300000,
+  });
+  assert.equal(p.status, 0, p.stderr);
+  assert.deepEqual(p.stdout.split("\n").filter((a) => a.startsWith("rc")), ["rc 0", "rc 0", "rc 0", "rc 0", "rc 0"]);
+});

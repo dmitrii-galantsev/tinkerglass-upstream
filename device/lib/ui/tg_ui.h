@@ -62,6 +62,10 @@ typedef struct { int16_t x, y, w, h; } tg_ui_box;
  * coordinates). The caller promises nothing else changed since the last present. n == 0 pushes nothing and returns 0;
  * boxes == NULL converts the whole canvas. 0 ok. */
 int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n);
+/* Where the last present's time went, in µs: conversion (NV12, or the popup's premultiplied copy), waiting for a free
+ * frame slot, copying into the slot, push_frame; px is the pixels converted. */
+typedef struct { uint32_t conv_us, wait_us, copy_us, push_us, px; } tg_ui_present_stat;
+void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out);
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 

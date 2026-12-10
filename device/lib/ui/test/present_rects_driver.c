@@ -5,7 +5,8 @@
  *   rects0               present_rects with a non-NULL array and n == 0
  *   null                 present_rects(NULL, 0)
  *   plain                tg_ui_present
- *   stress SEED FRAMES MAXBOXES   random boxes, each painted before its present
+ *   stress SEED FRAMES MAXBOXES [noise]   random boxes, each painted (in one colour, or a random one per pixel)
+ *                        before its present
  * Answers "rc N". Run with TG_UI_CHECK_RECTS=1 to have a wrong box abort the process. */
 #include <inttypes.h>
 #include <stdio.h>
@@ -59,6 +60,8 @@ int main(void) {
         } else if (!strcmp(tok, "stress")) {
             rng = (uint32_t)strtoul(strtok(NULL, " \n"), NULL, 10);
             int frames = atoi(strtok(NULL, " \n")), maxb = atoi(strtok(NULL, " \n"));
+            const char *mode = strtok(NULL, " \n");
+            const int noise = mode && !strcmp(mode, "noise");
             int bad = 0;
             for (int f = 0; f < frames; f++) {
                 static tg_ui_box b[256];
@@ -67,7 +70,10 @@ int main(void) {
                     int x = (int)(rnd() % 2100) - 100, y = (int)(rnd() % 1260) - 100;
                     int w = (int)(rnd() % (rnd() % 8 ? 90 : 700)), h = (int)(rnd() % (rnd() % 8 ? 60 : 400));
                     b[i] = (tg_ui_box){ (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
-                    if (w > 0 && h > 0) paint(ui, x, y, x + w, y + h, 0xff000000u | rnd());
+                    if (w > 0 && h > 0 && !noise) paint(ui, x, y, x + w, y + h, 0xff000000u | rnd());
+                    for (int yy = y < 0 ? 0 : y; noise && yy < y + h && yy < TG_UI_H; yy++)
+                        for (int xx = x < 0 ? 0 : x; xx < x + w && xx < TG_UI_W; xx++)
+                            tg_ui_pixels(ui)[(size_t)yy * TG_UI_W + xx] = rnd() << 8 | (rnd() & 255);
                 }
                 if (tg_ui_present_rects(ui, b, n) != 0) bad++;
             }

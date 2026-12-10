@@ -59,6 +59,7 @@ struct tg_ui {
     int staged;                      /* the staging frame holds a whole conversion */
     pthread_mutex_t mu;
     uint32_t pushed;
+    tg_ui_present_stat stat;         /* the last present */
     int dump_n;                      /* host builds */
     int check_rects;                 /* TG_UI_CHECK_RECTS=1 */
     uint32_t *shadow;                /* the canvas as the declared boxes say it is */
