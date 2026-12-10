@@ -92,7 +92,9 @@ export function main(): void {
   const card = byId("card");
   const setChip = (state: ChipState, words: string) => { chip.dataset.state = state; text(chip, words); };
 
-  const webCodecs = isSecureContext && canDecodeH264();
+  // #mse forces the MediaSource path where WebCodecs would be chosen (a browser check on localhost)
+  const webCodecs = isSecureContext && canDecodeH264() && location.hash !== "#mse";
+  document.documentElement.dataset.player = webCodecs ? "webcodecs" : "mse";
   if (!webCodecs && sourceKind() === null) {
     setChip("ended", "not supported");
     showCard(card, NO_MEDIA_SOURCE, cardAdvice(navigator.userAgent, isSecureContext));

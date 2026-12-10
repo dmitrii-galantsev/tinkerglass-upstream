@@ -241,9 +241,11 @@ export function mediaSegment(samples: Sample[], seq: number, o: SegmentOptions =
   const epoch = o.epochUs ?? samples[0].ptsUs;
   const fallback = o.defaultDurUs ?? 1e6 / 30;
   const ticks = (us: number) => Math.max(0, Math.round((us / 1e6) * ts));
+  // a duration is the difference of two rounded positions, so the next fragment's tfdt is exactly this one's end
   const runs = samples.map((s, i) => {
     const dur = s.durUs ?? (samples[i + 1] ? samples[i + 1].ptsUs - s.ptsUs : fallback);
-    return cat(u32(Math.max(1, ticks(dur))), u32(s.data.length), u32(s.key ? SYNC_FLAGS : NON_SYNC_FLAGS), u32(0));
+    const from = ticks(s.ptsUs - epoch);
+    return cat(u32(Math.max(1, ticks(s.ptsUs - epoch + dur) - from)), u32(s.data.length), u32(s.key ? SYNC_FLAGS : NON_SYNC_FLAGS), u32(0));
   });
   const tfhd = full("tfhd", 0, 0x020002, u32(1), u32(1));
   const tfdt = full("tfdt", 1, 0, u64(ticks(samples[0].ptsUs - epoch)));
