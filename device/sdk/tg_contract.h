@@ -4,9 +4,9 @@
 
 #define TG_NAME "tinkerglass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 1
+#define TG_SDK_MINOR 2
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.1.0"
+#define TG_SDK_VERSION "1.2.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -67,6 +67,8 @@
 #define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
+#define TG_FILE_SCREENCAST_REQ "req-"
+#define TG_FILE_PORTAL_ENTRY "portal"
 #define TG_FILE_LAUNCH "menu/launch-"
 #define TG_FILE_LAUNCH_AFTER "launch.after-"
 #define TG_FILE_SETTINGS_REMEMBER "settings.remember"
@@ -135,6 +137,7 @@
 #define TG_LIMIT_SCREENCAST_TAKEOVER_S 5
 #define TG_LIMIT_SCREENCAST_SEND_STALL_MS 2000
 #define TG_LIMIT_SCREENCAST_RECORD_MAX 16777216
+#define TG_LIMIT_SCREENCAST_VIEWER_BYTES 131072
 #define TG_LIMIT_LIVEVIEW_QUEUE_MAX 64
 #define TG_LIMIT_LIVEVIEW_QUEUE_BYTES 8388608
 #define TG_LIMIT_LIVEVIEW_AU_MAX 4194304
@@ -247,7 +250,15 @@
 #define TG_CAST_NET_DISCOVERY_PORT 47801
 #define TG_CAST_NET_HELLO_S 5
 #define TG_CAST_NET_IDLE_S 1800
-#define TG_CAST_NET_CLIENT_SLOTS 4
+#define TG_CAST_NET_CLIENT_SLOTS 8
+#define TG_CAST_NET_VIEWERS_MAX 4
+#define TG_CAST_NET_NV12_VIEWERS_MAX 2
+#define TG_CAST_NET_VIEWER_LAG_MS 700
+#define TG_CAST_NET_LINGER_MS 2000
+#define TG_CAST_NET_MEM_FLOOR_MB 32
+#define TG_CAST_NET_HTTP_PORT 47802
+#define TG_CAST_NET_HTTP_HEAD_BYTES 2048
+#define TG_CAST_NET_HTTP_HEAD_MS 2000
 #define TG_CAST_NET_LISTEN_BACKLOG 16
 #define TG_CAST_NET_STOP_MS 2000
 #define TG_CAST_NET_SENDBUF_BYTES 262144
@@ -259,6 +270,10 @@
 #define TG_CAST_NET_LOG_LINES_PER_MIN 60
 #define TG_NETWORK_MOD "network"
 #define TG_NETWORK_BIN "mods/network/bin/network"
+#define TG_NETWORK_PORTAL_BIN "mods/network/bin/network_portal"
+#define TG_NETWORK_PORTAL_PORT 80
+#define TG_NETWORK_PORTAL_DNS_PER_S 32
+#define TG_NETWORK_PORTAL_RELEASED_MAX 32
 #define TG_NETWORK_STATE_FILE "network.state"
 #define TG_NETWORK_LOG_FILE "network.log"
 #define TG_NETWORK_LOG_MAX_BYTES 65536
@@ -304,6 +319,8 @@
 #define TG_WIFI_FALLBACK_COUNTRY "US"
 #define TG_WIFI_CHANNEL_MAX 13
 #define TG_WIFI_ISO_COUNTRIES "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+#define TG_WIFI_PORTAL_NAMES_COUNT 12
+#define TG_WIFI_PORTAL_NAMES { "captive.apple.com", "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients3.google.com", "www.msftconnecttest.com", "www.msftncsi.com", "detectportal.firefox.com", "nmcheck.gnome.org", "connectivity-check.ubuntu.com", "networkcheck.kde.org", "connect.rom.miui.com", "connectivitycheck.platform.hicloud.com" }
 #define TG_WIFI_SSID_MAX 32
 #define TG_WIFI_PSK_MIN 8
 #define TG_WIFI_PSK_MAX 63

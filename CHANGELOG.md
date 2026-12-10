@@ -5,6 +5,16 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### SDK 1.2.0
+
+- Contract keys for several Screen Cast viewers, a bridge HTTP stream and the Network mod's captive
+  portal: the `screencast_net` caps (`viewers_max`, `nv12_viewers_max`, `client_slots` now 8,
+  `viewer_lag_ms`, `linger_ms`, `mem_floor_mb`, `http_port`, `http_head_bytes`, `http_head_ms`),
+  `files.screencast_req` and `files.portal_entry`, `limits.screencast_viewer_bytes`, the
+  `network.portal_*` values and `wifi.portal_names`.
+- `client_slots` 4 → 8: the bridge keeps that many connections with a thread so a refusal can still
+  be answered while the network viewers watch.
+
 ### SDK 1.1.0
 
 - [tg_request.h](device/sdk/tg_request.h): launch requests, one file each.
