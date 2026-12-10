@@ -33,6 +33,7 @@
 #include "load.h"
 #include "offset.h"
 #include "gain.h"
+#include "hold.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
@@ -729,6 +730,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "serve")) return service(TG_PATH_ANALOG_DIR, "/proc/self/exe", argv[2], &g_exit);
     if (argc == 3 && !strcmp(argv[1], "load")) return radio_load(argv[2], &g_exit) < 0 ? (radio_stock(1), 1) : 0;
     if (argc == 2 && !strcmp(argv[1], "stock")) return radio_stock(1) < 0;
+    if (argc >= 2 && !strcmp(argv[1], "hold")) return hold_main(argc, argv, &g_exit);
     if (argc >= 3 && !strcmp(argv[1], "scan")) return scan(argv[2], argc > 3 && !strcmp(argv[3], "common"), &g_exit) < 0;
     for (int c; (c = getopt(argc, argv, "f:t:r:F:g:a:s:n:w")) != -1;) {
         if (c == 'f') mhz = atoi(optarg);
@@ -746,7 +748,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "usage: %s -f MHz [-a antenna: 1, 2, 4, 8; 15 = the best] | -r recording   [-t seconds] [-g gain] [-F stream flags]\n"
                         "       %s load <hook> | stock        restart the radio with the hook or without\n"
                         "       %s scan <results> [common]\n"
-                        "       %s serve <hook>               what the menu starts (service.c)\n", argv[0], argv[0], argv[0], argv[0]);
+                        "       %s hold -f MHz -b 10|20 -m <holder> -s <status>   the radio held for another mod (hold.c)\n"
+                        "       %s serve <hook>               what the menu starts (service.c)\n", argv[0], argv[0], argv[0], argv[0], argv[0]);
         return 2;
     }
 

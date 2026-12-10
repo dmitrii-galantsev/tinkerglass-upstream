@@ -27,11 +27,12 @@
 #define STALE_MS    SERVICE_MS(6000)    /* the picture writes its status every 3 s at least */
 #define STEADY_MS   SERVICE_MS(30000)   /* ran this long: earlier failures don't count */
 #define MAX_FAILS   4
+#define HOLD_STALE_MS SERVICE_MS(TG_LIMIT_ANALOG_HOLD_STALE_S * 1000)
 
-typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN } what_t;
-typedef struct { what_t what; int mhz, common; char name[8]; } want_t;
+typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN, W_HOLD } what_t;
+typedef struct { what_t what; int mhz, bw, common; char name[8], holder[32]; } want_t;
 
-static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300]; } F;
+static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300], hold[300]; } F;
 
 static int64_t mono_ms(void) {
     struct timespec t;
@@ -70,19 +71,82 @@ static void state(const char *s) {
 static want_t parse(const char *line) {
     want_t w = { .what = W_NOTHING };
     char band;
-    int ch, mhz;
+    int ch, mhz, bw;
     if (!strncmp(line, "set-mode digital", 16)) w.what = W_DIGITAL;
     else if (!strncmp(line, "search ", 7)) { w.what = W_SCAN; w.common = !strncmp(line + 7, "common", 6); }
     else if (sscanf(line, "set-mode analog band %c ch %d freq %d", &band, &ch, &mhz) == 3 && mhz >= 5470 && mhz <= 5969 && ch >= 1 && ch <= 8) {
         w.what = W_VIEW;
         w.mhz = mhz;
         snprintf(w.name, sizeof w.name, "%c%d", band, ch);
+    } else if (sscanf(line, "hold freq %d bw %d holder %31[a-z0-9._-]", &mhz, &bw, w.holder) == 3 && mhz >= 5470 && mhz <= 5969 &&
+               (bw == 10 || bw == 20)) {
+        w.what = W_HOLD;
+        w.mhz = mhz;
+        w.bw = bw;
     }
     return w;
 }
 
-/* The last command counts */
-static int take(want_t *w) {
+static const char *what_name(what_t w) {
+    return w == W_VIEW ? "picture" : w == W_SCAN ? "search" : w == W_HOLD ? "hold" : "digital";
+}
+
+static int locked(const char *path) {
+    const int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const int busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
+    close(fd);
+    return busy;
+}
+
+/* The lease: hold.lock held, and touched within HOLD_STALE_MS. The mtime is only compared with itself, on our own clock:
+ * the goggles' wall clock jumps. back: what the radio goes to when it ends, the picture or digital. */
+typedef struct { int on; want_t back; struct timespec mtime; int64_t touched; } lease_t;
+
+static void lease_seen(lease_t *l) {
+    struct stat st;
+    if (stat(F.hold, &st) != 0) return;
+    if (st.st_mtim.tv_sec != l->mtime.tv_sec || st.st_mtim.tv_nsec != l->mtime.tv_nsec) { l->mtime = st.st_mtim; l->touched = mono_ms(); }
+}
+
+static int lease_lost(lease_t *l) {
+    if (!locked(F.hold)) return 1;
+    lease_seen(l);
+    return mono_ms() - l->touched > HOLD_STALE_MS;
+}
+
+/* Seen by the holder until the hold's next status: nothing of analog's own runs while another mod holds the radio */
+static void refuse(const char *line) {
+    char b[1024];
+    say("refused while the radio is held: %.60s", line);
+    const ssize_t n = get(F.status, b, sizeof b - 100);
+    snprintf(b + (n > 0 ? n : 0), 100, "refused=%.60s\n", line);
+    put(F.status, b);
+}
+
+/* One command, in the order written; 1 when the radio has to do something else. While leased a picture is only kept for
+ * afterwards, a search is refused, and set-mode digital (an aircraft chosen) ends the lease. */
+static int consider(const want_t *n, const char *line, want_t *w, lease_t *lease) {
+    if (n->what == W_HOLD) {
+        if (!locked(F.hold)) { say("a hold without its lease: %.60s", line); return 0; }
+        if (!lease->on) {
+            *lease = (lease_t){ .on = 1, .back = w->what == W_VIEW ? *w : (want_t){ .what = W_DIGITAL } };
+            lease_seen(lease);
+            lease->touched = mono_ms();
+        }
+    } else if (lease->on && n->what == W_VIEW) {
+        say("%s is kept for after the hold", n->name);
+        lease->back = *n;
+        return 0;
+    } else if (lease->on && n->what == W_SCAN) {
+        refuse(line);
+        return 0;
+    } else lease->on = 0;
+    *w = *n;
+    return 1;
+}
+
+static int take(want_t *w, lease_t *lease) {
     static char b[65536];
     struct stat st;
     int got = 0;
@@ -96,7 +160,7 @@ static int take(want_t *w) {
     for (char *save = NULL, *l = strtok_r(b, "\r\n", &save); l; l = strtok_r(NULL, "\r\n", &save)) {
         want_t n = parse(l);
         if (n.what == W_NOTHING) say("not understood: %.60s", l);
-        else { *w = n; got = 1; }
+        else got |= consider(&n, l, w, lease);
     }
     return got;
 }
@@ -110,17 +174,19 @@ static void log_cap(int fd, off_t max) {
 }
 
 static pid_t spawn(const char *self, const want_t *w) {
-    char mhz[16], exe[300];
+    char mhz[16], bw[8], exe[300];
     const ssize_t k = readlink(self, exe, sizeof exe - 1);      /* by its real name, for ps */
     if (k > 0) { exe[k] = 0; self = exe; }
     snprintf(mhz, sizeof mhz, "%d", w->mhz);
+    snprintf(bw, sizeof bw, "%d", w->bw);
     const char *view[] = { self, "-f", mhz, "-s", F.status, "-n", w->name, NULL };
     const char *scan[] = { self, "scan", F.scan, w->common ? "common" : "all", NULL };
+    const char *hold[] = { self, "hold", "-f", mhz, "-b", bw, "-m", w->holder, "-s", F.status, NULL };
     const pid_t us = getpid(), p = fork();
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGTERM);       /* a killed service takes the picture with it */
         if (getppid() != us) _exit(127);        /* it was killed before that */
-        execv(self, (char *const *)(w->what == W_VIEW ? view : scan));
+        execv(self, (char *const *)(w->what == W_VIEW ? view : w->what == W_HOLD ? hold : scan));
         _exit(127);
     }
     return p;
@@ -164,21 +230,15 @@ static int ours(void) {                 /* before the radio is touched */
     return put(F.radio, a);
 }
 
-static int list_open(void) {
-    const int fd = open(F.list, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return 0;
-    const int held = flock(fd, LOCK_SH | LOCK_NB) != 0;
-    close(fd);
-    return held;
-}
-
 int service(const char *dir, const char *self, const char *hook, volatile int *stop) {
     want_t want = { .what = W_NOTHING }, now = want;
+    lease_t lease = { 0 };
     pid_t child = 0;
     int fails = 0, rc = 0, paused = 0, taken, unfit = 0;         /* unfit: the last load failed */
     int64_t since = 0;
     struct { char *p; const char *n; } names[] = { { F.cmd, "analog.cmd" }, { F.status, "analog.status" },
-        { F.scan, "scan-results.txt" }, { F.conf, "analog.conf" }, { F.radio, SERVICE_RADIO }, { F.flying, FILES_FLYING }, { F.lock, SERVICE_LOCK }, { F.list, SERVICE_LIST } };
+        { F.scan, "scan-results.txt" }, { F.conf, "analog.conf" }, { F.radio, SERVICE_RADIO }, { F.flying, FILES_FLYING }, { F.lock, SERVICE_LOCK }, { F.list, SERVICE_LIST },
+        { F.hold, TG_FILE_ANALOG_HOLD_LOCK } };
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) snprintf(names[i].p, sizeof F.cmd, "%s/%s", dir, names[i].n);
 
     const int lock = open(F.lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -193,10 +253,23 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
 
     while (!*stop) {
         log_cap(STDERR_FILENO, TG_LIMIT_LOG_BYTES);
-        if (take(&want)) { fails = 0; say("asked for %s", want.what == W_VIEW ? want.name : want.what == W_SCAN ? "a search" : "digital"); now.what = W_NOTHING; }
+        if (take(&want, &lease)) {
+            fails = 0;
+            if (want.what == W_HOLD) say("asked for a hold by %s", want.holder);
+            else say("asked for %s", want.what == W_VIEW ? want.name : what_name(want.what));
+            now.what = W_NOTHING;
+        }
+        /* before a load too: no owner, no load */
+        if (lease.on && lease_lost(&lease)) {
+            say("the hold ended: back to %s", lease.back.what == W_VIEW ? lease.back.name : "digital");
+            want = lease.back;
+            lease.on = 0;
+            fails = 0;
+            now.what = W_NOTHING;
+        }
         if (want.what == W_DIGITAL || want.what == W_NOTHING) break;
 
-        if (want.what == W_VIEW && list_open()) {
+        if (want.what == W_VIEW && locked(F.list)) {
             if (child || !paused) { finish(child); child = 0; now.what = W_NOTHING; state("paused"); }
             paused = 1;
             usleep(POLL_MS * 1000);
@@ -239,13 +312,13 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
             } else {
                 if (mono_ms() - since > STEADY_MS) fails = 0;
                 fails++;
-                if (WIFSIGNALED(st)) say("the %s died of signal %d (%d)", now.what == W_VIEW ? "picture" : "search", WTERMSIG(st), fails);
-                else say("the %s ended with %d (%d)", now.what == W_VIEW ? "picture" : "search", WEXITSTATUS(st), fails);
+                if (WIFSIGNALED(st)) say("the %s died of signal %d (%d)", what_name(now.what), WTERMSIG(st), fails);
+                else say("the %s ended with %d (%d)", what_name(now.what), WEXITSTATUS(st), fails);
                 if (fails >= MAX_FAILS) { rc = 1; break; }
                 now.what = W_NOTHING;
             }
-        } else if (child && now.what == W_VIEW && status_age(since) > STALE_MS) {
-            say("the picture hangs");
+        } else if (child && (now.what == W_VIEW || now.what == W_HOLD) && status_age(since) > STALE_MS) {
+            say("the %s hangs", what_name(now.what));
             kill(child, SIGKILL);       /* seen as died in the next round */
         }
         usleep(POLL_MS * 1000);

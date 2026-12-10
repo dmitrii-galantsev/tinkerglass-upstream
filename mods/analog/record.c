@@ -37,7 +37,7 @@ static atomic_uint generation;
  * asks it to stop. */
 enum { MODE_DJI, MODE_AVC, MODE_RAW };
 enum { ENDING = -1 };
-static atomic_int own, confirmed, selected;
+static atomic_int own, confirmed, selected, radio_leased;
 static atomic_llong since_ms = -1;      /* the press of our own take */
 static int request_fd = -1;
 static size_t request_len;
@@ -100,7 +100,7 @@ int record_press(int trigger, int long_press)
 {
     convert_hold();
     int was = atomic_load(&own);
-    if (!stock_ui_analog()) return was != 0;
+    if (!stock_ui_analog() || (atomic_load(&radio_leased) && !was)) return was != 0;
     int s = state(), setting = atomic_load(&selected);
     if (was == ENDING) return 1;
     if (was || (s == IDLE && setting != MODE_DJI)) {
@@ -131,6 +131,8 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
     if (!real) real = (void (*)(void *, _Bool, unsigned char))dlsym(RTLD_NEXT, "_ZN11GlassCoolie27handleRecordCaptureKeyEventEbh");
     if (!record_press(trigger, long_press) && real) real(self, long_press, trigger);
 }
+
+void record_lease(int held) { atomic_store(&radio_leased, held); }
 
 void record_step(int analog)
 {
