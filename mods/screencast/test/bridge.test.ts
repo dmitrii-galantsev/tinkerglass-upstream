@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { copyFileSync, existsSync, readdirSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, openSync, readdirSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +20,18 @@ const ROOT = resolve(HERE, "../../..");
 const TMP = tmpDir("screencast-bridge-");
 const BIN = join(TMP, "bridge");
 const DRONE = join(TMP, "drone");
+/** TG_TEST_SANITIZE=thread|address builds the bridge with that sanitizer (run it under `setarch -R` for thread);
+ *  every bridge's stderr goes to TMP/san.err and the last test fails on a sanitizer report in it. */
+const SAN = process.env.TG_TEST_SANITIZE;
+if (SAN) {
+  process.env.TSAN_OPTIONS = "history_size=4:second_deadlock_stack=1";
+  process.env.ASAN_OPTIONS = "detect_leaks=1";
+  process.env.UBSAN_OPTIONS = "print_stacktrace=1";
+}
+const STDIO: "ignore" | ["ignore", "ignore", number] = SAN ? ["ignore", "ignore", openSync(join(TMP, "san.err"), "a")] : "ignore";
 before(() => {
-  const cc = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", resolve(HERE, "../bridge"),
+  const san = SAN === "thread" ? ["-g", "-fsanitize=thread"] : SAN === "address" ? ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"] : [];
+  const cc = [...san, "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", resolve(HERE, "../bridge"),
     "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk")];
   execFileSync("cc", [...cc, "-o", BIN, resolve(HERE, "bridge_test.c"), resolve(HERE, "../bridge/fanout.c"), resolve(HERE, "../bridge/net.c"), resolve(HERE, "../bridge/net_ask.c")]);
   execFileSync("cc", [...cc, "-o", DRONE, resolve(HERE, "drone_test.c")]);
@@ -70,12 +80,12 @@ esac\n`, { mode: 0o700 });
       renameSync(conf + ".tmp", conf);
     },
     /** a tap in the menu */
-    tap: (more: Record<string, string> = {}) => spawn(BIN, ["--serve"], { env: { ...env, ...more, TG_LAUNCHED_BY: "menu" }, stdio: "ignore" }),
+    tap: (more: Record<string, string> = {}) => spawn(BIN, ["--serve"], { env: { ...env, ...more, TG_LAUNCHED_BY: "menu" }, stdio: STDIO }),
     /** a launch request, as from tg screencast or the panel */
-    request: (more: Record<string, string> = {}) => spawn(BIN, ["--serve"], { env: { ...env, ...more, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
+    request: (more: Record<string, string> = {}) => spawn(BIN, ["--serve"], { env: { ...env, ...more, TG_LAUNCHED_BY: "request" }, stdio: STDIO }),
     /** tg screencast --serve (a request that names the network) and --stop */
-    serve: () => spawn(BIN, ["--serve", "--network"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
-    stop: () => spawn(BIN, ["--serve", "--stop"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
+    serve: () => spawn(BIN, ["--serve", "--network"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: STDIO }),
+    stop: () => spawn(BIN, ["--serve", "--stop"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: STDIO }),
     until: async (why: string, ok: () => boolean, ms = 5000) => {
       const end = Date.now() + ms;
       while (!ok() && Date.now() < end) await pause(25);
@@ -198,7 +208,7 @@ for (const [what, status] of [
 
 test("a USB bridge that does not exit is killed by its replacement; a tap stops a running bridge", { timeout: 30000 }, async () => {
   const g = goggles();
-  const stuck = spawn(BIN, ["--hold-usb"], { env: g.env, stdio: "ignore" });
+  const stuck = spawn(BIN, ["--hold-usb"], { env: g.env, stdio: STDIO });
   const gone = once(stuck, "exit");
   try {
     await g.until("holder", () => existsSync(join(g.dir, "held")));
@@ -262,7 +272,7 @@ test("--stop stops a bridge whose binary an install replaced", { timeout: 20000 
   g.save(port, null);
   const old = join(g.dir, "bridge");
   copyFileSync(BIN, old);
-  const bridge = spawn(old, ["--serve", "--network"], { env: { ...g.env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" });
+  const bridge = spawn(old, ["--serve", "--network"], { env: { ...g.env, TG_LAUNCHED_BY: "request" }, stdio: STDIO });
   const exited = once(bridge, "exit");
   try {
     await g.until("startup", () => existsSync(g.ready));
@@ -624,7 +634,12 @@ test("threads and descriptors come back to where they were once the viewers are 
   const socks: Socket[] = [];
   try {
     await g.until("startup", () => existsSync(g.ready));
-    await pause(300);
+    // one viewer first: a sanitizer's runtime starts threads and descriptors of its own on first use
+    const warm = await viewer(port, 99);
+    await warm.until(() => warm.frames > 2, "frames");
+    warm.sock.destroy();
+    await g.until("the warm viewer gone", () => (g.status().match(/^viewer=/gm) ?? []).length === 0);
+    await pause(NET.linger_ms + 800);
     const t0 = countDir(`/proc/${pid}/task`), f0 = countDir(`/proc/${pid}/fd`);
     assert.ok(t0 > 0 && f0 > 0);
     for (let round = 0; round < 2; round++) {
@@ -745,7 +760,7 @@ test("a launch that fails before its own log says why in the running bridge's", 
 
 test("an unknown argument is a usage error", async () => {
   const g = goggles();
-  const bad = spawn(BIN, ["--serve", "--bogus"], { env: g.env, stdio: "ignore" });
+  const bad = spawn(BIN, ["--serve", "--bogus"], { env: g.env, stdio: STDIO });
   assert.equal((await once(bad, "exit", { signal: AbortSignal.timeout(5000) }))[0], 2);
 });
 
@@ -816,4 +831,10 @@ test("a slow link check does not hold up accepting a viewer or answering discove
 
 test("the drone source keeps its average rate with at most one frame of burst and stops without the fallback", () => {
   assert.equal(execFileSync(DRONE, { timeout: 30000, stdio: ["ignore", "pipe", "ignore"] }).toString().trim(), "drone source ok");
+});
+
+test("the sanitizer saw nothing", { skip: !SAN }, () => {
+  const err = readFileSync(join(TMP, "san.err"), "utf8");
+  const at = err.search(/Sanitizer|runtime error|WARNING: Thread|ERROR: /);
+  assert.equal(at, -1, err.slice(Math.max(0, at - 200), at + 3000));
 });
