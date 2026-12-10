@@ -665,7 +665,9 @@ async function launch(lines: string[]) {
   const child = spawn(REAL, [conf], { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   child.stderr!.on("data", (d) => (stderr += d));
+  const stuck = setTimeout(() => child.kill("SIGKILL"), 6000);
   const status = await new Promise<number | null>((ok) => child.once("exit", (code) => ok(code)));
+  clearTimeout(stuck);
   await sleep(30);
   const r = { status, stderr };
   return { r, ms: Date.now() - t0, conf, dir, pids: () => pidsOf(conf) };
