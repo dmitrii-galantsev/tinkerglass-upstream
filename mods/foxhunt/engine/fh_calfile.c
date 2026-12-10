@@ -44,8 +44,8 @@ int fh_calfile_format(const fh_calfile *c, char *out, int max) {
     out_t o = { out, 0, max, 0 };
     put(&o, "v=%d\nfw=%s\nmade=%ld\nfreq=%d\npol=%s\norder=%d\nlooks=%d\nmode=%d\ngrade=%d\ncover=%ld\n", c->version, c->fw,
         c->made, c->freq_mhz, c->pol, c->order, c->looks, c->mode, c->grade, lround(c->score.cover));
-    put(&o, "xerr=%ld\nresid=%ld\nsplit=%ld\ndiscr=%ld\nfb=%ld\nrho=%ld\n", cdb(c->score.xerr), cdb(c->score.resid),
-        cdb(c->score.split), cdb(c->score.discr), cdb(c->score.fb), lround(c->rho * 100));
+    put(&o, "xerr=%ld\nresid=%ld\nsplit=%ld\ndiscr=%ld\nfb=%ld\nrho=%ld\nlobe=%ld\nlobe_db=%ld\n", cdb(c->score.xerr), cdb(c->score.resid),
+        cdb(c->score.split), cdb(c->score.discr), cdb(c->score.fb), lround(c->rho * 100), cdb(c->lobe_deg), cdb(c->lobe_db));
     for (int i = 0; i < FH_CALFILE_ANT; i++) {
         put(&o, "ant.%d=", i);
         for (int j = 0; j < FH_CALFILE_COEF; j++) put(&o, "%s%lld", j ? " " : "", llround(c->coef[i][j] * 1000));
@@ -116,6 +116,8 @@ int fh_calfile_parse(const char *text, int len, fh_calfile *c, char *why, int wh
         else if (!strcmp(k, "discr")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.discr = x / 100.f; have |= K_DISCR; }
         else if (!strcmp(k, "fb")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->score.fb = x / 100.f; have |= K_FB; }
         else if (!strcmp(k, "rho")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->rho = x / 100.f; }
+        else if (!strcmp(k, "lobe")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->lobe_deg = x / 100.f; }
+        else if (!strcmp(k, "lobe_db")) { if (!num(v, &x)) return fail(why, why_max, "bad %s", k); c->lobe_db = x / 100.f; }
         else if (!strncmp(k, "ant.", 4) && k[4] >= '0' && k[4] < '0' + FH_CALFILE_ANT && !k[5]) {
             const int i = k[4] - '0';
             const char *s = v;

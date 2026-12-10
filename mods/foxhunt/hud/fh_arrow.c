@@ -532,6 +532,10 @@ static void drawn(fh_arrow *a, fh_canvas *c, reg g) {
     *d = (tg_ui_box){ (int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0) };
 }
 
+static void row_tiles(fh_arrow *a, int y, int x0, int x1) {
+    if (x1 > x0) fh_dirty_add(&a->tiles, x0, y, x1 - x0, 1);
+}
+
 static int alpha8(float a) { return (int)(clampf(a, 0, 1) * 255 + 0.5f); }
 
 static int region(const fh_canvas *c, float (*xy)[2], int n, float pad, reg *g) {
@@ -576,7 +580,11 @@ static void draw_flat(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
         if (filled) stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_LINE, 11, 0.14f, 0, NULL, 0);
         stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_LINE, 3, 1, !filled, NULL, 0);
     }
-    for (int y = g.y0; y < g.y1; y++) blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+    for (int y = g.y0; y < g.y1; y++) {
+        blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+        const int16_t *r = a->ext[L_RIM][y - FH_ARROW_BOX_Y], *f = a->ext[L_FACE][y - FH_ARROW_BOX_Y];
+        row_tiles(a, y, f[0] < r[0] ? f[0] : r[0], f[1] > r[1] ? f[1] : r[1]);
+    }
     drawn(a, c, g);
 }
 
@@ -640,7 +648,11 @@ void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
         }
     }
     if (!solid) {
-        for (int y = g.y0; y < g.y1; y++) blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+        for (int y = g.y0; y < g.y1; y++) {
+            blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+            const int16_t *r = a->ext[L_RIM][y - FH_ARROW_BOX_Y];
+            row_tiles(a, y, r[0], r[1]);
+        }
         drawn(a, c, g);
         return;
     }
@@ -661,15 +673,29 @@ void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
     float span = by1 - by0 > 1 ? by1 - by0 : 1;
     uint8_t hrow[LW + 4];
     for (int y = g.y0; y < g.y1; y++) {
-        int hx0, hx1;
-        if (ha > 0 && halo_row(a, g, y, hrow, &hx0, &hx1))
+        int hx0, hx1, lo = INT32_MAX, hi = INT32_MIN;
+        if (ha > 0 && halo_row(a, g, y, hrow, &hx0, &hx1)) {
             fh_blend_row_a8(c->px + fh_cv_at(c, hx0, y), hrow + (hx0 - FH_ARROW_BOX_X + 2), hx1 - hx0, hc, ha);
+            lo = hx0; hi = hx1;
+        }
         const int s = (int)clampf((y + 0.5f - by0) / span * 8, 0, 7);
         const int16_t *e = a->ext[L_FACE][y - FH_ARROW_BOX_Y];
         const uint8_t *F = a->face + LIX(0, y);
-        if (e[0] < e[1]) fh_blend_row_ids(c->px + fh_cv_at(c, e[0], y), F + e[0], e[1] - e[0], cols[s]);
+        if (e[0] < e[1]) {
+            fh_blend_row_ids(c->px + fh_cv_at(c, e[0], y), F + e[0], e[1] - e[0], cols[s]);
+            if (e[0] < lo) lo = e[0];
+            if (e[1] > hi) hi = e[1];
+        }
         blend_layer(c, a, a->rim, L_RIM, g, y, rcc, rka);
         blend_layer(c, a, a->core, L_CORE, g, y, 0xffffffu, rka);
+        for (int l = L_RIM; l <= L_CORE; l++) {
+            const int16_t *r = a->ext[l][y - FH_ARROW_BOX_Y];
+            if (r[0] < r[1]) {
+                if (r[0] < lo) lo = r[0];
+                if (r[1] > hi) hi = r[1];
+            }
+        }
+        row_tiles(a, y, lo, hi);
     }
     drawn(a, c, g);
 }

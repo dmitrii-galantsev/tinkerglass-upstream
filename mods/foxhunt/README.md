@@ -37,8 +37,8 @@ next what follows, and shows the drone's level, a ring of the directions already
 
 | Step | Screen | What the engine does |
 |---|---|---|
-| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing; `No radio levels` when the radio log itself gives none for 1 s (then: leave Fox Hunt and open it again) | a transmitter is heard when the strongest antenna's 10th percentile over 2 s is 12 dB over `noise_dbm` (-78 dBm): bursts of other radios do not count. Not heard: no start. Heard but under -70 dBm: `Too far: go closer` in the second line, and OK still starts |
-| 2 | `Face the drone, press OK` (Left / Right: Quick or Full) | where the head points at OK is the drone's direction |
+| 1 | `Antenna up, 10 m or more`: the drone's antenna upright (a whoop on its side), near eye level or far enough that the head stays level; without a signal `Turn the drone on`, and OK does nothing; `No radio levels` when the radio log itself gives none for 1 s (then: leave Fox Hunt and open it again) | a transmitter is heard when the strongest antenna's 10th percentile over 2 s is 12 dB over `noise_dbm` (-78 dBm): bursts of other radios do not count. Not heard: no start. Heard but under -70 dBm: `Too far: go closer` in the second line, and OK still starts |
+| 2 | `Face the drone, press OK` (Left / Right: Quick or Full); `Too steep: step back` while the head points more than 15 degrees off the horizon, and OK does nothing then | where the head points at OK is the drone's direction. A drone 4 m away on the ground is 25 to 38 degrees down: the turn then teaches a tilted cone of the head frame that a level head never uses (the first hunt outdoors, below) |
 | 3 | `Turn slowly in place`, `Keep turning: 60%. It ends by itself`; Full then asks for a turn looking down a little and one looking up. While looks are not taken the first line says why and the second `Paused at 60%` | looks every 40 ms into 15 degree cells; none while there is no signal (`Turn the drone on`), while an antenna is within 6 dB of the noise (`Too far: go closer`), above 60 deg/s (`Too fast: slow down`) or, in Quick, with the head more than 25 degrees off the pitch it started at (`Keep your head level`). Within about 3 m by level: `Too close: step back`, a warning. The share counts the cells after the one the turn starts in, so it is 0 until the head has turned. After a quarter turn the antennas' differences must have followed the head (each antenna against the mean of four, per 15 degree sector, 1.5 dB rms over the sectors: a beacon gave 2.5 to 6, noise 0.4 to 0.8); if not there is no beacon, whatever the level: `Turn the drone on`, and the run ends `No signal` |
 | end | by itself at 90 % of the cells (Quick: 24 around, about 20 to 40 s; Full: those and 14 of each band above and below, three turns), on OK, or after 90 s (Full 240 s) | the fit and its scores |
 | result | `Done: Rough` (a Quick), `Done: Usable` or `Done: Good` (a Full), or two words for why not and what to do: `Turn more`, `Too fast`, `No signal`, `Too far`, `Too close`, `Wrong way`, `Unsteady`, `No radio`. It stays until OK or Back (60 s at most) | a pattern is saved to `data/foxhunt/cal-<profile>.txt` and used at once, unless the saved one is better: a Quick never replaces a better Full, and a draw goes to the Full (`The saved Full is better and stays`) |
@@ -156,6 +156,29 @@ says `holding` for Fox Hunt); `fh_hold_release` closes the lock, and the radio g
 it replaced. Dying gives it back too: the kernel drops the lock. `app/fh_flow.c` drives it from a thread of its own
 (renew and a status read every 200 ms), so a slow frame cannot let the lease go stale. Tested against analog's real
 service on the host (`test/fh_hold_test.c`, and the app itself with `test/fh_analog_stub.c`).
+
+## The arrow and the sweep
+
+The first hunt outdoors (2026-12-10, session `20261210-042439-3306`): two Quick runs 4 m from the drone, which lay
+flat on the ground with its dipole horizontal, aimed 36 and 38 degrees down; then a walk away, a look round and a
+straight walk back. The arrow stood 95 degrees off the nose for the 45 s of the walk back with a sigma of 8 degrees,
+and 33 off before. A replay on the host gives the same 2815 EST records, so the load (5 ms of CPU per block) made the
+arrow late, not wrong. Facing the drone, each antenna against the mean of four read 0, +10, +3, -12 dB at the spot and
++4, -5, -4, +4 dB on the walk: what the turn learned there does not describe the same direction from further off.
+
+- **The sweep**: the level against the head's yaw over the last 20 s with the walk's trend taken out (level = a + b t +
+  c cos(yaw - az)), from half a turn of the head on. The head shadows a transmitter behind by 5 to 9 dB whatever its
+  polarisation. On that walk it answered 128 of 142 s and was within 45 degrees of the drone in 118; the old ring
+  (no trend) was 32 to 105 off. It is the ring's bearing now (`ring_az_deg`, RING records), and the arrow before a
+  calibration. A calibration stores where the sum of the four is strongest in the head frame (20 to 25 degrees left of
+  the nose there) and the sweep is turned by it.
+- **A Rough calibration's arrow** is shown while a sweep of the last 10 s is within 55 degrees of it (75 to drop it).
+  Otherwise the sweep's bearing is shown as an outline for 30 s, and after that `Turn head`. On that walk (the head's
+  frame raised 37 degrees so that the runs pass): the arrow is shown 125 of 142 s and is over 60 degrees off in 1.
+  EST's `best` carries what was shown in its upper half (0 the calibration's, 16 the sweep's, 32 neither).
+- A Full that graded Usable or better is shown as it is: in the simulator its arrow beats the sweep (two of six worlds
+  put the sweep 70 and 110 degrees off). No Full has been made on hardware.
+- Calibration files are version 3: older ones, all aimed steeply, are not used.
 
 ## The radio log runs out
 
