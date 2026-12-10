@@ -135,8 +135,9 @@ cov4 --bench [seconds] [--win N] [--dec N] [--bins K]      # the processing alon
   change anyway it is an event.
 - **What can break the phases.** Every receiver start or retune is an event in the file (the gain rounds, the run's own
   tune and start), and so is every restart of the stream by `radio.c` (after a transfer error): from then on the windows
-  carry the next `seg`, and the chain offsets may have changed sign. Receiver pauses (the search not held) are an event
-  too. A **flip** record is written when a coherent pair (|c| > 0.5) turns by more than 120 degrees from its last
+  carry the next `seg`, and the chain offsets may have changed sign. A receiver pause (the search not held: the stock
+  search stops the receiver and opens a new window) starts the next `seg` too; its GAP record has the pause flag and
+  the first one is an event. A **flip** record is written when a coherent pair (|c| > 0.5) turns by more than 120 degrees from its last
   coherent window within 5 ms; it names the chains that explain it (a sign per chain). None is expected inside a stream.
 - **Drops are counted, not hidden.** `radio.c` keeps 128 frames (33 ms); if processing falls behind it drops frames
   and reports them as `lost` in the next frame (`overruns` in STAT). The hook's own ring overruns (`ring_lost`), frames
@@ -166,18 +167,20 @@ little-endian, 8-byte aligned. The header's gain is written at the end (the sear
 |---|---|---|---|
 | 1 | WIN | 216 | window number, first sample (received and on the stream's clock), arrival time and stream end of the frame with its last sample, the hook's frame counter and our frame count, samples, lost, gaps, gain, segment, peak and clipped components per chain, `pw[4]`, `re[6]`, `im[6]` as int64 |
 | 2 | IMU | 48 | hub sample counter, MCU timestamp, hub receive time, our receive time, quaternion w x y z (tg_hub.h) |
-| 3 | GAP | 40 | frames missing, samples lost, where (received sample, stream index), arrival time |
+| 3 | GAP | 40 | frames missing, samples lost, where (received sample, stream index), arrival time, flags (1: a receiver pause) |
 | 4 | STAT | 192 | once a second: radio.c's counters, CPU time, bytes written and dropped per file, time in write(), longest write, queue depth, IMU counts, flips |
 | 5 | EVENT | 24 + text | time, stream index, text: tunes, starts, restarts, gain changes, hub state, end |
-| 6 | BINS | 16 + 64 K | per window with `--bins`: K bins (FFT order) x pw[4], re[6], im[6] float |
+| 6 | BINS | 16 + 64 K | per window with `--bins`: K bins (FFT order, K up to 512) x pw[4], re[6], im[6] float |
 | 7 | SNAP | 40 | a snapshot file's number, first sample, arrival, samples, lost |
 | 8 | FLIP | 48 | window, pairs that turned (bit 0 = pair 01), the chains that explain it, the six phase steps |
 | 9 | MARK | 32 | input device, key code (contract/device.json "keys"), 1 down / 0 up, kernel time, our time |
 
 Pairs are 01 02 03 12 13 23; `C_ij = sum x_i conj(x_j)` (`re` + j `im`), so `arg C_ij` is chain i's phase minus chain
 j's. -128 is counted as -127 (so that negating is exact). Window time: the sample clock (`stream / rate`) placed by the
-earliest frame arrival of the segment; arrivals are late by the USB transfer, so this time is late by at most about
-one frame (0.26 ms) plus a constant.
+earliest frame arrivals of the segment (`cov4.py` puts a line through the earliest arrival of every 2 s, because the
+radio's clock and the goggles' differ by tens of ppm: milliseconds over a run of minutes); arrivals are late by the
+USB transfer, so this time is late by at most about one frame (0.26 ms) plus a constant. A record is written whole
+or not at all: when the card cannot keep up, whole records are dropped and counted in STAT.
 
 ### Performance
 
@@ -205,13 +208,17 @@ adb shell 'cd /data/local/tmp/iq4s && sh run-cov4.sh 5695 300 /mnt/media_rw/sdca
 ```
 
 1. Started over adb, it re-runs itself with `busybox setsid` (no terminal, SIGHUP ignored, output to
-   `<outdir>/run.log`) and returns. `<outdir>/STATUS` is one line, rewritten at each step.
+   `<outdir>/run.log`) and returns. `<outdir>/STATUS` is one line, rewritten at each step. It refuses to start unless
+   `getenforce` says `Permissive`, and asks again just before the capture hook is loaded (a host tool may have switched
+   the mode back while it waited): under enforcing nothing is loaded, because our hook would not load back either.
 2. Waits `--delay` seconds, then up to `--wait-video` seconds until `analog.status` says `video=1` (the drone's picture
    is there; it records anyway after that).
 3. Inside one `hold` (the picture paused): loads MacieGx's hook, runs `cov4` for the duration (killed after duration +
    120 s if it hangs), then loads the installed hook again (stock if that fails). A trap does the reload on every way
-   out: cov4 failing, the capture hook not loading, SIGINT or SIGTERM to the inner script. Only SIGKILL of the scripts
-   skips it; then the service finds no hook of ours after the lock goes and loads it itself.
+   out: cov4 failing, the capture hook not loading, SIGINT or SIGTERM to the inner script (cov4 is stopped first and
+   has up to 15 s to let go of the radio). Only SIGKILL of the scripts skips it: the capture hook then stays in the
+   radio, the service starts its picture on it when the lock goes (it answers like ours), and loads its own hook if
+   that picture fails twice or the next time it loads the radio; leaving ANALOG restarts the radio stock either way.
 4. Waits up to 30 s for the picture to come back and writes the last STATUS: `done ok, state=viewing; <summary>` or
    `failed (...)`.
 
@@ -232,7 +239,9 @@ then least squares on the best ones.
 `test/run.sh` (host; `PYTHON` = an interpreter with numpy and scipy): exact sums against a reference for every
 implementation (natively, and under `qemu-aarch64` with and without dotprod), a synthetic stream (FM, known chain
 phases, a 1000-sample gap, a sign flip, tones with chain delays in the sub-bands, decimation exact), `run-cov4.sh`
-against fakes of `cov4`, `hold` and `analog_view` under busybox sh and dash (every way out reloads our hook), and
+against fakes of `cov4`, `hold` and `analog_view` under busybox sh and dash (every way out reloads our hook, a
+signal to the script included; nothing is loaded under enforcing; give it `mksh` as an argument to try the goggles'
+shell), and
 `cov4.py` on a synthetic 20 s run with head motion (`cov4_test --write`; the fit finds the array within 3 mm).
 
 ### Why one stream
@@ -240,9 +249,9 @@ against fakes of `cov4`, `hold` and `analog_view` under busybox sh and dash (eve
 The four-antenna bursts (2026-12-10) held their phases within a burst but changed by 0 or 180 degrees per chain between
 bursts. In the code: every `radio_start` that is not a continuation makes the hook's `run_iq_stream_packed` do a fresh
 start (`pk_cal_align`, then `pk_start`: the ring stopped, the held O4 search **released** (`search_release` in
-`pk_ring_stop`), the bandwidth code written, the search held again on a window with all four receivers on). Each gain
-round in `cap4` also goes through `gain_set_idle` (search released) and the next start. So every burst and every gain
-round opens a new receive window; a divide-by-two in each chain's LO that starts with either phase there would explain
+`pk_ring_stop`), the bandwidth code written, the search held again on a window with all four receivers on). `cap4`
+tunes once (`gain_set_idle`: search released), and each of its gain rounds is such a start followed by a gapless gain
+change (below); `cov4`'s rounds each tune and start. So every burst and every gain round opens a new receive window; a divide-by-two in each chain's LO that starts with either phase there would explain
 a sign per chain. A gapless gain change inside a stream (`gain_set_gapless`) sends the held search to state 1, which
 opens a new window too, so `cov4` never changes gain while streaming. `radio.c` continuation requests
 (`IQP_F_CONTINUE`) do not restart anything. That the window opening is the cause is inferred from the code, not

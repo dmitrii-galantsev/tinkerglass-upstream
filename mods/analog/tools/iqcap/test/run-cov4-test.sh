@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # run-cov4.sh against fakes of cov4, hold and analog_view, under each shell given (default: busybox sh, dash):
-# it detaches, the hook is loaded back on every way out, STATUS says how it ended.
+# it detaches, the hook is loaded back on every way out, nothing is loaded unless SELinux is permissive, STATUS says
+# how it ended.
 set -u
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SHELLS=("${@:-busybox sh}")
@@ -26,7 +27,7 @@ echo "cov4 \$*"
 case "$2" in
   ok) sleep 1; echo "COV4 OK" ;;
   fail) echo "COV4 FAILED"; exit 1 ;;
-  hang) trap 'echo "cov4: signal"; echo "COV4 OK"; exit 0' TERM; echo \$\$ > "$d/cov4.pid"; i=0; while [ \$i -lt 60 ]; do sleep 1; i=\$((i+1)); done ;;
+  hang*) trap 'echo "cov4: signal"; echo "COV4 OK"; exit 0' TERM; echo \$PPID > "$d/inner.pid"; echo \$\$ > "$d/cov4.pid"; i=0; while [ \$i -lt 60 ]; do sleep 1; i=\$((i+1)); done ;;
 esac
 EOF
   cat > "$d/view" <<EOF
@@ -41,14 +42,30 @@ EOF
   chmod +x "$d/bin/hold" "$d/bin/cov4" "$d/view"
 }
 
-run() {     # $1: shell, $2: name, $3: cov4, $4: view, $5: expected STATUS prefix, $6: expected view calls
-  local d="$T/$2-${1// /_}"
+run() {     # $1: shell, $2: name, $3: cov4, $4: view, $5: expected STATUS prefix, $6: expected view calls, $7: SELinux mode
+  local d="$T/$2-${1// /_}" mode="${7:-Permissive}" who=cov4
   setup "$d" "$3" "$4"
+  # "flips": permissive when asked at the start, enforcing once the run has its STATUS (after the wait)
+  cat > "$d/getenforce" <<EOF
+#!/bin/sh
+case "$mode" in
+  flips) if [ -f "$d/out/STATUS" ]; then echo Enforcing; else echo Permissive; fi ;;
+  *) echo "$mode" ;;
+esac
+EOF
+  chmod +x "$d/getenforce"
   ( cd "$d/bin" && COV4_VIEW="$d/view" COV4_HOOK="$d/installed.bin" COV4_STATUS="$d/analog.status" COV4_AWK=awk \
-      $1 run-cov4.sh 5695 2 "$d/out" --delay 1 --wait-video 2 -- --no-keys > "$d/start.log" 2>&1 )
-  if [ "$3" = hang ]; then
+      COV4_GETENFORCE="$d/getenforce" $1 run-cov4.sh 5695 2 "$d/out" --delay 1 --wait-video 2 -- --no-keys > "$d/start.log" 2>&1 )
+  if [ "$mode" = Enforcing ]; then
+    sleep 1
+    if grep -q 'not permissive' "$d/start.log" && [ ! -e "$d/view.log" ] && [ ! -e "$d/out/run.log" ]; then echo "ok   [$1] $2: refused, nothing loaded"
+    else echo "FAIL [$1] $2: started under enforcing"; fails=$((fails + 1)); fi
+    return
+  fi
+  if [ "$3" = hang ] || [ "$3" = hang-inner ]; then
+    [ "$3" = hang-inner ] && who=inner
     for _ in $(seq 50); do [ -f "$d/cov4.pid" ] && break; sleep 0.1; done
-    kill "$(cat "$d/cov4.pid")"
+    kill "$(cat "$d/$who.pid")"
   fi
   for _ in $(seq 100); do grep -qE '^(done|failed)' "$d/out/STATUS" 2>/dev/null && break; sleep 0.2; done
   local st calls
@@ -67,6 +84,9 @@ for sh in "${SHELLS[@]}"; do
   run "$sh" stopped hang ok "done ok" "load:cap load:inst "
   run "$sh" capture-load-fails ok capfail "failed" "load:cap load:inst "
   run "$sh" installed-load-fails ok instfail "failed" "load:cap load:inst stock:- "
+  run "$sh" script-signalled hang-inner ok "failed" "load:cap load:inst "
+  run "$sh" enforcing-at-start ok ok "" "" Enforcing
+  run "$sh" enforcing-after-the-wait ok ok "failed (SELinux" "" flips
 done
 echo "run-cov4 test: $fails failed"
 exit $((fails != 0))
