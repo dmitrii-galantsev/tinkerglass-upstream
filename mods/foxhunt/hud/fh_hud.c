@@ -105,11 +105,15 @@ static void reg(fh_hud *h, int x, int y, int w, int hh) {
     }
 }
 
-static int due(const fh_hud *h, int e, uint32_t key, double t, double min_dt) {
+/* Elements that redraw at most every min_dt take turns: at most THROTTLED_PER_FRAME of them in one frame, so their
+ * redraws spread over the frames instead of piling onto one. */
+#define THROTTLED_PER_FRAME 2
+static int due(fh_hud *h, int e, uint32_t key, double t, double min_dt) {
     const fh_hud_el *el = &h->el[e];
     if (!el->valid) return 1;
-    if (el->key == key) return 0;
-    return t - el->t_drawn >= min_dt;
+    if (el->key == key || t - el->t_drawn < min_dt) return 0;
+    if (min_dt > 0 && h->throttled++ >= THROTTLED_PER_FRAME) return 0;
+    return 1;
 }
 
 static void begin(fh_hud *h, int e) {
@@ -687,7 +691,7 @@ static void el_stage(fh_hud *h, const fh_hud_in *in, const float q[4], double t)
         if (draw_arrow) fh_arrow_draw(&h->arrow, &h->cv, &a);
         /* only what the arrows covered is erased next time (an arrow that reports nothing: the whole box) */
         const tg_ui_box d = h->arrow.drawn;
-        if (d.w > 0) reg(h, d.x, d.y, d.w, d.h);
+        if (d.w > 0) { reg(h, d.x, d.y, d.w, d.h); fh_dirty_add(&h->force, d.x, d.y, d.w, d.h); }
         else reg(h, FH_ARROW_BOX_X, FH_ARROW_BOX_Y, FH_ARROW_BOX_W, FH_ARROW_BOX_H);
         prof_add(h, FH_PROF_ARROW, (uint32_t)(mono_us() - t0));
     }
@@ -1081,20 +1085,26 @@ static void el_cal(fh_hud *h, const fh_hud_in *in, double t) {
 }
 
 /* Keeps only the tiles whose pixels differ from what was last presented: a redraw that gives the same pixels pushes
- * nothing. After fh_hud_invalidate, and on the first frame, everything is pushed. */
+ * nothing. After fh_hud_invalidate, and on the first frame, everything is pushed. Tiles of the moving arrow are pushed
+ * without comparing (they change every frame); their shadow is brought up to date when they are next compared. */
 static void diff_tiles(fh_hud *h) {
     if (h->send_all) {
         fh_dirty_all(&h->frame);
         memcpy(h->shadow, h->cv.px, sizeof h->shadow);
+        fh_dirty_clear(&h->stale);
+        fh_dirty_clear(&h->force);
         h->send_all = 0;
         return;
     }
     for (int ty = 0; ty < FH_TILES_Y; ty++) {
+        const uint32_t forced = h->frame.row[ty] & h->force.row[ty];
+        h->stale.row[ty] |= forced;
         for (int tx = 0; tx < FH_TILES_X; tx++) {
-            if (!(h->frame.row[ty] >> tx & 1)) continue;
+            if (!(h->frame.row[ty] >> tx & 1) || (forced >> tx & 1)) continue;
             const int x0 = tx * FH_TILE, y0 = ty * FH_TILE;
             const int w = x0 + FH_TILE > TG_UI_W ? TG_UI_W - x0 : FH_TILE, hh = y0 + FH_TILE > TG_UI_H ? TG_UI_H - y0 : FH_TILE;
-            int same = 1;
+            int same = !(h->stale.row[ty] >> tx & 1);
+            h->stale.row[ty] &= ~(1u << tx);
             for (int y = y0; y < y0 + hh && same; y++)
                 same = !memcmp(&h->cv.px[(size_t)y * TG_UI_W + x0], &h->shadow[(size_t)y * TG_UI_W + x0], (size_t)w * 4);
             if (same) { h->frame.row[ty] &= ~(1u << tx); continue; }
@@ -1166,6 +1176,7 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     h->started = 1;
     h->t_last = t_s;
     h->frame_no++;
+    h->throttled = 0;
 
     const int cal = in->state == FH_ST_CAL || in->cal.active;
     if (cal != h->screen) { h->screen = cal; clear_all(h); }
@@ -1203,5 +1214,6 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     out->nboxes = fh_dirty_boxes(&h->frame, out->boxes, FH_HUD_BOXES);
     out->px = out->nboxes < 0 ? (uint32_t)(TG_UI_W * TG_UI_H) : (uint32_t)fh_dirty_pixels(out->boxes, out->nboxes);
     fh_dirty_clear(&h->frame);
+    fh_dirty_clear(&h->force);
     out->draw_us = (uint32_t)(mono_us() - t0);
 }

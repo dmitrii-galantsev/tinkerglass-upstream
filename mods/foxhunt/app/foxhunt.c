@@ -44,7 +44,6 @@ void fh_log_wait_idle(fh_log *l);
 #define KEY_CMD 0x80                /* KEY.key with this bit: an engine command, applied at this point of the inputs */
 #define READ_MAX (24 * (FH_REC_LVL_MAX - 1))
 #define POLL_MS 20
-#define FRAME_US 33333
 #define RQ_N 64
 #define IQ_N 1024
 #define CQ_N 32
@@ -119,10 +118,10 @@ static int cfg_format(const fh_cfg *c, char *out, int max) {
 #define PICK(a, i) a[(i) < 0 || (i) >= (int)(sizeof a / sizeof *a) ? 0 : (i)]
     const int n = snprintf(out, (size_t)max,
                            "arrow=%s\nminimap=%s\npeak_hold=%s\nbars=%d\ntarget=%s\nenvironment=%s\ntx_power=%s\nunits=%s\n"
-                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\n",
+                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\nfps=%d\n",
                            PICK(arrow, c->arrow), PICK(map, c->minimap), peak, c->bars, PICK(target, c->target),
                            PICK(env, c->environment), power, PICK(units, c->units), profile, c->expert, c->log,
-                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon);
+                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon, c->fps);
 #undef PICK
     return n < max ? n : max - 1;
 }
@@ -648,8 +647,10 @@ static int g_overlay;
 #define PROF_MAX 256
 typedef struct {
     int on, n;
-    uint32_t frame_us[PROF_MAX], gap_us[PROF_MAX];
-    uint64_t last_us;
+    uint32_t frame_us[PROF_MAX], gap_us[PROF_MAX], shown_us[PROF_MAX];
+    uint64_t last_us, shown_last;
+    uint32_t shown, nshown, shown0;
+    uint64_t t_win;
     tg_ui_present_stat sum, max;
     uint32_t presents;
 } prof_t;
@@ -659,8 +660,12 @@ static int cmp_u32(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 
-static void prof_frame(prof_t *p, uint32_t frame_us, uint64_t now, const tg_ui_present_stat *ps) {
+static void prof_frame(prof_t *p, tg_ui *ui, uint32_t frame_us, uint64_t now, const tg_ui_present_stat *ps) {
     if (!p->on) return;
+    uint64_t t;
+    const uint32_t shown = tg_ui_frames_shown(ui, &t);
+    if (shown == p->shown + 1 && p->shown_last && p->nshown < PROF_MAX) p->shown_us[p->nshown++] = (uint32_t)(t - p->shown_last);
+    if (shown != p->shown) { p->shown = shown; p->shown_last = t; }
     if (p->n < PROF_MAX) {
         p->frame_us[p->n] = frame_us;
         p->gap_us[p->n] = p->last_us ? (uint32_t)(now - p->last_us) : 0;
@@ -711,6 +716,20 @@ static void prof_flush(prof_t *p, fh_hud *hud, fh_log *log) {
              f[n * 95 / 100], f[n - 1], g[n / 2], g[n * 95 / 100], g[n - 1]);
     put_txt(log, "%s", line);
     say('I', "%s", line);
+    if (p->nshown) {
+        uint32_t s[PROF_MAX];
+        const int m = (int)p->nshown;
+        memcpy(s, p->shown_us, sizeof s[0] * (size_t)m);
+        qsort(s, (size_t)m, sizeof s[0], cmp_u32);
+        const uint64_t tw = p->last_us - p->t_win;
+        snprintf(line, sizeof line, "prof shown %.1f fps gap_us min %u p50 %u p95 %u max %u", p->t_win && tw ? (p->shown - p->shown0) * 1e6 / (double)tw : 0,
+                 s[0], s[m / 2], s[m * 95 / 100], s[m - 1]);
+        put_txt(log, "%s", line);
+        say('I', "%s", line);
+        p->nshown = 0;
+    }
+    p->shown0 = p->shown;
+    p->t_win = p->last_us;
     snprintf(line, sizeof line, "prof present %u conv %u/%u wait %u/%u copy %u/%u push %u/%u px %u/%u (mean/max)", p->presents,
              p->sum.conv_us / d, p->max.conv_us, p->sum.wait_us / d, p->max.wait_us, p->sum.copy_us / d, p->max.copy_us,
              p->sum.push_us / d, p->max.push_us, p->sum.px / d, p->max.px);
@@ -758,6 +777,7 @@ static int run_live(void) {
     a.in.src_state = FH_SRC_ST_NOFILE;
 
     tg_ui *ui = g_overlay ? NULL : tg_ui_open("foxhunt");
+    const int overlay = !ui;
     if (!ui) ui = tg_ui_open_overlay("foxhunt");     /* analog's picture holds the video plane */
     if (!ui) {
         say('E', "cannot take the screen");
@@ -798,6 +818,8 @@ static int run_live(void) {
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
         if (!in.cal.active && !cal_pending) aimed = 0;
         mode = mode_of(&hud, &in, cal_pending);
+        /* the overlay is shown by core.display, which takes a new frame at most every 20 ms */
+        const uint64_t frame_us = 1000000 / (overlay || a.cfg.fps < 60 ? 30 : 60);
         if (now >= next_frame) {
             fh_hud_out out;
             fh_hud_frame(&hud, &in, q, (now - t0) / 1e6, &out);
@@ -809,15 +831,15 @@ static int run_live(void) {
             const uint32_t conv = (uint32_t)(te - tp);
             tg_ui_present_stat ps = { 0 };
             if (out.nboxes) tg_ui_present_stats(ui, &ps);
-            prof_frame(&prof, out.draw_us + conv, te, &ps);
+            prof_frame(&prof, ui, out.draw_us + conv, te, &ps);
             if (r < 0) {
                 fh_hud_invalidate(&hud);
                 if (++present_fail >= 3) { say('E', "the screen is gone (present failed three times)"); rc = 1; break; }
             } else present_fail = 0;
             hud_frames++; draw_sum += out.draw_us; conv_sum += conv; px_sum += out.px;
             if ((uint32_t)out.nboxes > boxes_max && out.nboxes > 0) boxes_max = (uint32_t)out.nboxes;
-            next_frame += FRAME_US;
-            if (next_frame + FRAME_US < now) { dropped += (uint32_t)((now - next_frame) / FRAME_US); next_frame = now + FRAME_US; }
+            next_frame += frame_us;
+            if (next_frame + frame_us < now) { dropped += (uint32_t)((now - next_frame) / frame_us); next_frame = now + frame_us; }
             if (now >= t_hud && hud_frames) {
                 const fh_rec_hud h = { hud.frame_no, (uint16_t)fmin(65535, draw_sum / hud_frames / 10.0),
                                        (uint16_t)fmin(65535, conv_sum / hud_frames / 10.0),
@@ -847,6 +869,8 @@ static int run_live(void) {
         const int wait = next_frame > now ? (int)((next_frame - now + 999) / 1000) : 0;
         const int k = tg_ui_key(ui, wait);
         if (k == TG_UI_NONE) continue;
+        /* a held UP or DOWN marks or re-zeroes once */
+        if (mode == MODE_HUNT && (k == TG_UI_UP || k == TG_UI_DOWN) && tg_ui_key_repeat(ui)) continue;
         const int before = mode;
         switch (mode) {
         case MODE_CAL:

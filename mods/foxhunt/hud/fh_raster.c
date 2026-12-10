@@ -142,15 +142,19 @@ void fh_vline(fh_canvas *c, int x, int y, int h, uint32_t argb) { fh_fill_rect(c
 
 /* coverage of an edge at squared distance d2 from the centre, radius r2, both in half pixels (pixel centres sit on
  * odd values of the doubled coordinates) */
-static inline int edge_out(int d2, int r2) {
-    const int v = 128 + (int)(((int64_t)r2 * r2 - d2) * 255 / (4 * (int64_t)r2));
-    return iclamp(v, 0, 255);
+/* 128 + num * 255 / den clamped to 0..255 (den > 0), dividing only inside the antialiased band */
+static inline int edge_cov(int64_t num, int64_t den) {
+    const int64_t n = num * 255;
+    if (n >= 127 * den) return 255;
+    if (n <= -128 * den) return 0;
+    return 128 + (int)(n / den);
 }
+
+static inline int edge_out(int d2, int r2) { return edge_cov((int64_t)r2 * r2 - d2, 4 * (int64_t)r2); }
 
 static inline int edge_in(int d2, int r2) {
     if (r2 <= 0) return 255;
-    const int v = 128 + (int)(((int64_t)d2 - (int64_t)r2 * r2) * 255 / (4 * (int64_t)r2));
-    return iclamp(v, 0, 255);
+    return edge_cov((int64_t)d2 - (int64_t)r2 * r2, 4 * (int64_t)r2);
 }
 
 static int rrect_cov(int x, int y, int w, int h, int r, int px, int py) {

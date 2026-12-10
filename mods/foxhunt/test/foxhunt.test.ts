@@ -151,7 +151,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.ok(drawn(700, 150, 1220, 510) > 20000, "the arrow is drawn during the hunt");
   assert.ok(drawn(660, 900, 1260, 924) > 2000, "the level bar is drawn");
 
-  const keys = run([], { TG_UI_KEYS: "UP,OK,DOWN,OK,BACK" });
+  const keys = run([], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,OK,BACK" });
   assert.equal(keys.status, 0, `the keys run failed:\n${keys.stdout}${keys.stderr}`);
   const base = dirname(ses);
   const live = readdirSync(base).map((d) => join(base, d)).filter((d) => d !== ses);
@@ -159,7 +159,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   const meta = readFileSync(join(live[0], "meta.txt"), "utf8");
   assert.match(meta, /^running=0$/m, meta);
   const marks = spawnSync(bin("fhlog"), ["csv", "MARK", live[0]], { encoding: "utf8" }).stdout.trim().split("\n").slice(1);
-  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "a user mark, then the sync wiggle's start");
+  assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "one user mark for a held UP, then the sync wiggle's start");
   assert.equal(spawnSync(bin("fhlog"), ["check", live[0]], { encoding: "utf8" }).status, 0);
   assert.ok(!existsSync(join(root, "data/tinkerglass/run/foxhunt/status")), "the status file is removed on exit");
 });

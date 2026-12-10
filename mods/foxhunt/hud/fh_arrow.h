@@ -38,11 +38,14 @@ typedef struct {
     int halo;               /* 0 off, 1 on, 2 doubled (target entry) */
 } fh_arrow_in;
 
-/* Scratch layers over the arrow's box: the nearest visible face per pixel, the rim's colour, its white core and the halo. */
+/* Scratch layers over the arrow's box: the nearest visible face per pixel, the rim's colour and its white core. */
 typedef struct {
     uint8_t face[FH_ARROW_BOX_W * FH_ARROW_BOX_H], rim[FH_ARROW_BOX_W * FH_ARROW_BOX_H],
         core[FH_ARROW_BOX_W * FH_ARROW_BOX_H], halo[FH_ARROW_BOX_W * FH_ARROW_BOX_H];
     int16_t ext[4][FH_ARROW_BOX_H][2];
+    /* the halo at half resolution (a sample per 2 x 2 pixels, a border of one), and its rows' written columns */
+    uint8_t halo2[(FH_ARROW_BOX_H / 2 + 2) * (FH_ARROW_BOX_W / 2 + 2)];
+    int16_t ext2[FH_ARROW_BOX_H / 2 + 2][2];
     tg_ui_box drawn;                        /* what the draws since the caller zeroed it covered (w 0: nothing) */      /* per layer (face, rim, core, halo) and row: the columns written, end exclusive */
 } fh_arrow;
 

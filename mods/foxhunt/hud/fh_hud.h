@@ -72,6 +72,7 @@ typedef struct {
     fh_cfg cfg;
     fh_canvas cv;
     fh_dirty frame;
+    fh_dirty force, stale;                  /* tiles pushed without comparing them; tiles whose shadow is behind */
     fh_hud_el el[FH_EL_COUNT];
     fh_arrow arrow;
     fh_map map;
@@ -88,6 +89,7 @@ typedef struct {
     uint8_t flash_prev;
     uint32_t frame_no;
     int cur;                                /* the element being drawn */
+    int throttled;                          /* throttled elements redrawn in this frame */
     fh_hud_prof prof;
     fh_hud_mapw mapw;
     uint8_t icon[FH_ICON_BUF * FH_ICON_BUF];
