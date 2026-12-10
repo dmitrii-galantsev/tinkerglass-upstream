@@ -125,7 +125,7 @@ core.hub on the same clock. Nothing grows in RAM; about 0.22 MB/s goes to the SD
 
 ```sh
 cov4 <mhz> <seconds> <outdir> [--win N] [--gain G | --peak P] [--dec N] [--snap MS PERIOD_S] [--bins K [--bin-every M]]
-     [--buf MB] [--no-hub] [--no-keys] [--impl dot|mull|scalar]
+     [--buf MB] [--no-hub] [--no-keys] [--live FILE] [--impl dot|mull|scalar]
 cov4 --bench [seconds] [--win N] [--dec N] [--bins K]      # the processing alone on synthetic samples, no radio
 ```
 
@@ -153,6 +153,15 @@ cov4 --bench [seconds] [--win N] [--dec N] [--bins K]      # the processing alon
   samples per component as int16 (N <= 256); `--snap MS P` writes `snap-NNNN.cs8` (cap4's format, MS <= 400 ms, every
   P s, skipped while the last one is still being written); `--bins K` adds per-window K-point FFT cross-spectra of every
   M-th block (`--bin-every`, default 16) for the per-frequency phase slope.
+- `--live FILE`: a few numbers for a viewer (Fox Hunt's Phase log), rewritten ten times a second by a thread of its
+  own (`FILE.tmp`, then a rename; never from the processing thread, which only adds each window's sums under a mutex,
+  `cov4_live.h`). `key=value` lines: `seq` (moves at every write), `state` (`search`, `recording`, `ending`, `ended`),
+  `pid`, `err` (`card`, `radio`, `room`, `mem` when it ended badly), `t_ms` since the stream started, `max_ms`, `gain`,
+  `seg`, `restarts`, `pauses`, `flips`, `gaps`, `lost` (samples), `overruns`, `dropped` and `written` (bytes),
+  `write_max_ms`, `queue`, `imu`, `hub` (the hub's state), and over the windows of the last 100 ms: `p` (dB x 10 per
+  chain: 10 log10 of the mean power per sample minus the gain; not dBm), `clip` (per mille of components), `ph`
+  (chains 1, 2, 3 against chain 0 in degrees: minus `arg C_0j`) and `co` (their coherence x 100). `p`, `ph` and `co`
+  are empty while no window came.
 - On exit (time up, SIGINT or SIGTERM; SIGHUP is ignored so that a closed adb session does not stop it) it stops the
   stream, writes the last window and a STAT, closes the hub connection, flushes the files and puts the stock gains back
   (`radio_close`). The last line printed is `COV4 OK` or `COV4 FAILED`.
@@ -219,8 +228,16 @@ adb shell 'cd /data/local/tmp/iq4s && sh run-cov4.sh 5695 300 /mnt/media_rw/sdca
    has up to 15 s to let go of the radio). Only SIGKILL of the scripts skips it: the capture hook then stays in the
    radio, the service starts its picture on it when the lock goes (it answers like ours), and loads its own hook if
    that picture fails twice or the next time it loads the radio; leaving ANALOG restarts the radio stock either way.
-4. Waits up to 30 s for the picture to come back and writes the last STATUS: `done ok, state=viewing; <summary>` or
+4. With `--handover S` (Fox Hunt's Phase log): once our hook is back, STATUS says `restored` (`restored stock` when it
+   did not load) and the hold stays until `analog.status` says `state=holding` (Fox Hunt took its lease back) or S
+   seconds have passed, so the picture does not start in between.
+5. Waits up to 30 s for the picture (or the hold) to come back and writes the last STATUS: `done ok, state=viewing; <summary>` or
    `failed (...)`.
+
+`COV4_BIN`, `COV4_HOLD` and `COV4_CAPHOOK` name the tools elsewhere (Fox Hunt's installed copies; no `chmod` then), and
+`COV4_CAPSUM` the capture hook's sha256: another refuses the start. Before detaching it exits 3 when a tool is
+missing or the hook's sum differs and 4 when SELinux is not permissive. `hold` waits up to 15 s for the picture to
+pause (Fox Hunt hands its lease over first).
 
 To stop early: `kill <pid>` of cov4 (`busybox pgrep -x cov4`); it ends cleanly and the hook is reloaded.
 What the wearer sees: the analog picture while the script waits, then the picture stops (cov4 has the radio), and it
@@ -238,11 +255,12 @@ then least squares on the best ones.
 
 `test/run.sh` (host; `PYTHON` = an interpreter with numpy and scipy): exact sums against a reference for every
 implementation (natively, and under `qemu-aarch64` with and without dotprod), a synthetic stream (FM, known chain
-phases, a 1000-sample gap, a sign flip, tones with chain delays in the sub-bands, decimation exact), `run-cov4.sh`
-against fakes of `cov4`, `hold` and `analog_view` under busybox sh and dash (every way out reloads our hook, a
-signal to the script included; nothing is loaded under enforcing; give it `mksh` as an argument to try the goggles'
-shell), and
-`cov4.py` on a synthetic 20 s run with head motion (`cov4_test --write`; the fit finds the array within 3 mm).
+phases, a 1000-sample gap, a sign flip, tones with chain delays in the sub-bands, decimation exact, the live sums'
+phases, levels and coherence), `run-cov4.sh` against fakes of `cov4`, `hold` and `analog_view` under busybox sh and
+dash (every way out reloads our hook, a signal to the script included; nothing is loaded under enforcing or with a
+capture hook of another sha256; the handover leaves at once when the hold is taken back, after S seconds when not;
+give it `mksh` as an argument to try the goggles' shell), and `cov4.py` on a synthetic 20 s run with head motion and
+a `marks.txt` (`cov4_test --write`; the fit finds the array within 3 mm).
 
 ### Why one stream
 

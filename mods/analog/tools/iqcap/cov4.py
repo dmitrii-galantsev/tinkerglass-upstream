@@ -75,7 +75,20 @@ def read(d):
         o += int(n)
     out = {name: np.frombuffer(b"".join(parts[t]), FIXED[t]) for t, name in
            [(1, "win"), (2, "imu"), (3, "gap"), (4, "stat"), (7, "snap"), (8, "flip"), (9, "mark")]}
-    out.update(hdr=h, events=events, bins=bins, trailing=len(b) - o)
+    out.update(hdr=h, events=events, bins=bins, trailing=len(b) - o, marks=read_marks(d))
+    return out
+
+
+def read_marks(d):
+    """Fox Hunt's marks.txt beside cov.bin: (number, CLOCK_MONOTONIC us) per line `mark <n> <us>`."""
+    p = os.path.join(d, "marks.txt")
+    if not os.path.exists(p):
+        return []
+    out = []
+    for line in open(p):
+        f = line.split()
+        if len(f) == 3 and f[0] == "mark" and f[1].isdigit() and f[2].isdigit():
+            out.append((int(f[1]), int(f[2])))
     return out
 
 
@@ -160,6 +173,8 @@ def summary(r, d):
         print(f"  {(t_us - t0) * 1e-6:8.3f} s  {text}")
     for m in r["mark"][r["mark"]["value"] == 1]:
         print(f"  {(m['ev_us'] - t0) * 1e-6:8.3f} s  mark: {KEYS.get(int(m['code']), m['code'])} (event{m['dev']})")
+    for n, t_us in r["marks"]:
+        print(f"  {(t_us - t0) * 1e-6:8.3f} s  mark {n} (Fox Hunt)")
     if len(st):
         s = st[-1]
         dur = (s["t_us"] - t0) * 1e-6
@@ -214,6 +229,9 @@ def plot(r, a):
     for mk in r["mark"][r["mark"]["value"] == 1]:
         for x in ax:
             x.axvline((mk["ev_us"] - t0) * 1e-6, color="k", lw=0.8)
+    for _, t_us in r["marks"]:
+        for x in ax:
+            x.axvline((t_us - t0) * 1e-6, color="k", lw=0.8)
     for f in r["flip"]:
         tt = t[np.searchsorted(w["seq"], f["seq"])] if len(w) and f["seq"] <= w["seq"][-1] else None
         if tt is not None:

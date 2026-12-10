@@ -4,6 +4,7 @@
  * cov4_test --write <dir> [seconds]: a synthetic run with head motion (cov.bin, dec.bin) for cov4.py's test. */
 #include <stdio.h>
 #include "../cov4_dsp.h"
+#include "../cov4_live.h"
 #ifdef __aarch64__
 #include <sys/auxv.h>
 #endif
@@ -166,6 +167,8 @@ static void test_stream(int impl)
     /* walk the records */
     uint32_t wins = 0, flips = 0, bad_phase = 0, flip_seq = 0, flip_chains = 0; uint64_t nsum = 0, lost = 0;
     double worst = 0;
+    cov4_live_acc live;
+    memset(&live, 0, sizeof live);
     for (size_t o = 0; o < out[0].n;) {
         const cov4_rec *r = (const cov4_rec *)(out[0].p + o);
         if (r->type == COV4_WIN) {
@@ -193,6 +196,7 @@ static void test_stream(int impl)
                 CHECK(fabs(r10 - 0.64) < 0.02 && fabs(r30 - 0.16) < 0.01, "window %u: power ratios %.3f %.3f", w->seq, r10, r30);
             }
             CHECK(w->gain == 7, "gain");
+            if (w->seq >= 10 && w->seq < 20) cov4_live_add(&live, w);
             wins++;
         } else if (r->type == COV4_FLIP) {
             const cov4_flip *f = (const cov4_flip *)r;
@@ -200,6 +204,28 @@ static void test_stream(int impl)
             CHECK(f->pairs == 0x2au, "flip pairs %#x, want 0x2a", f->pairs);
         }
         o += r->len;
+    }
+    /* the live sums of windows 10 to 19: chain phases against chain 0 and the levels of the generator, less the gain */
+    {
+        cov4_live_out lo;
+        CHECK(cov4_live_get(&live, 7, &lo) == 1 && live.windows == 10, "live: %u windows", live.windows);
+        const double t = (15.0 * W) / W;
+        for (int j = 1; j < 4; j++) {
+            const double want = wrapd((j * 0.9 + 0.3 * j * sin(t / 30.0)) * 180 / M_PI);
+            CHECK(fabs(wrapd(lo.ph[j - 1] - want)) <= 2, "live phase of chain %d: %d, want %.1f", j, lo.ph[j - 1], want);
+            CHECK(lo.co[j - 1] >= 98, "live coherence of chain %d: %d", j, lo.co[j - 1]);
+            const double dp = 20 * log10(a[j] / a[0]) * 10;
+            CHECK(fabs((lo.p[j] - lo.p[0]) - dp) <= 3, "live level of chain %d against 0: %d, want %.0f (dB x 10)", j, lo.p[j] - lo.p[0], dp);
+        }
+        double ms = 0;
+        for (size_t o = 0; o < out[0].n;) {
+            const cov4_rec *r = (const cov4_rec *)(out[0].p + o);
+            if (r->type == COV4_WIN && ((const cov4_win *)r)->seq == 10) ms = (double)((const cov4_win *)r)->pw[0] / W;
+            o += r->len;
+        }
+        CHECK(abs(lo.p[0] - (int)lrint((10 * log10(ms) - 7) * 10)) <= 3, "live level of chain 0: %d", lo.p[0]);
+        cov4_live_acc z; memset(&z, 0, sizeof z);
+        CHECK(cov4_live_get(&z, 0, &lo) == 0, "live: empty sums give nothing");
     }
     CHECK(nsum == (uint64_t)FS * FRAMES, "windows hold %llu samples, want %llu", (unsigned long long)nsum, (unsigned long long)FS * FRAMES);
     CHECK(lost == 1000, "lost %llu, want 1000", (unsigned long long)lost);

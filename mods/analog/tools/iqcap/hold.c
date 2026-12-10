@@ -16,7 +16,7 @@ int main(int c, char **v) {
     const int f = open(TG_PATH_ANALOG_DIR "/" SERVICE_LIST, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (f < 0 || flock(f, LOCK_EX)) { puts("no lock: is the analog mod installed?"); return 1; }
     char s[16] = "";
-    for (int i = 0; i < 50; i++) {
+    for (int i = 0; i < 150; i++) {         /* 15 s: Fox Hunt hands its lease over first */
         memset(s, 0, sizeof s);
         const int d = open(TG_PATH_ANALOG_DIR "/analog.status", O_RDONLY | O_CLOEXEC);
         if (d >= 0) { if (read(d, s, sizeof s - 1) < 0) s[0] = 0; close(d); }

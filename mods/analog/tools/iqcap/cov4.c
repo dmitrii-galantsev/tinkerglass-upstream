@@ -23,6 +23,7 @@
 #include "iq_pack.h"
 #include "tg_hub.h"
 #include "cov4_dsp.h"
+#include "cov4_live.h"
 
 #ifndef HWCAP_ASIMDDP
 #define HWCAP_ASIMDDP (1 << 20)
@@ -144,7 +145,6 @@ static int w_snap(const char *path, uint8_t *p, uint32_t len)
 
 static int snap_busy(void) { pthread_mutex_lock(&W.mu); const int b = W.snap_busy; pthread_mutex_unlock(&W.mu); return b; }
 
-static void emit(void *ctx, int file, const void *p, uint32_t n) { (void)ctx; w_put(file, p, n); }
 
 /* ---- records from the hub thread to the processing thread ---- */
 #define AUXQ 512
@@ -160,6 +160,90 @@ static void aux_put(const void *r, uint32_t n)
     if (A.t - A.h < AUXQ) { memcpy(&A.q[A.t % AUXQ], r, n); A.t++; }
     else A.dropped++;
     pthread_mutex_unlock(&A.mu);
+}
+
+/* ---- --live FILE: a few numbers ten times a second for a viewer (Fox Hunt), from a thread of its own ---- */
+static struct {
+    pthread_mutex_t mu; cov4_live_acc acc;
+    const char *path; int on, done; pthread_t th;
+    uint64_t t_start, max_ms;
+    uint32_t seq;
+} LV = { .mu = PTHREAD_MUTEX_INITIALIZER };
+enum { LV_SEARCH, LV_REC, LV_ENDING, LV_ENDED };
+static int lv_state;
+static const char *lv_err = "";
+static uint32_t lv_seg, lv_restarts, lv_pauses, lv_flips, lv_gaps, lv_overruns;
+static uint64_t lv_lost;
+static int lv_gain;
+#define LV_SET(v, x) __atomic_store_n(&(v), (x), __ATOMIC_RELAXED)
+#define LV_GET(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
+
+static void live_write(void)
+{
+    if (!LV.path) return;
+    static const char *const states[] = { "search", "recording", "ending", "ended" };
+    cov4_live_acc a;
+    pthread_mutex_lock(&LV.mu);
+    a = LV.acc;
+    memset(&LV.acc, 0, sizeof LV.acc);
+    pthread_mutex_unlock(&LV.mu);
+    uint64_t written = 0, dropped = 0; uint32_t wmax, queue;
+    pthread_mutex_lock(&W.mu);
+    for (int k = 0; k < 3; k++) { written += W.written[k]; dropped += W.dropped[k]; }
+    wmax = W.write_max_us / 1000u; queue = W.qt - W.qh;
+    pthread_mutex_unlock(&W.mu);
+    uint32_t imu; int hub;
+    pthread_mutex_lock(&A.mu);
+    imu = A.imu;
+    pthread_mutex_unlock(&A.mu);
+    hub = __atomic_load_n(&A.state, __ATOMIC_RELAXED);
+    const uint64_t t0 = LV_GET(LV.t_start);
+    const int gain = LV_GET(lv_gain);
+    cov4_live_out o;
+    const int have = cov4_live_get(&a, gain, &o);
+    char b[768], lv[160] = "";
+    if (have) snprintf(lv, sizeof lv, "p=%d,%d,%d,%d\nclip=%d\nph=%d,%d,%d\nco=%d,%d,%d\n", o.p[0], o.p[1], o.p[2], o.p[3], o.clip,
+                       o.ph[0], o.ph[1], o.ph[2], o.co[0], o.co[1], o.co[2]);
+    else snprintf(lv, sizeof lv, "p=\nclip=0\nph=\nco=\n");
+    const int n = snprintf(b, sizeof b, "seq=%u\nstate=%s\npid=%d\nerr=%s\nt_ms=%llu\nmax_ms=%llu\ngain=%d\nseg=%u\nrestarts=%u\npauses=%u\n"
+                           "flips=%u\ngaps=%u\nlost=%llu\noverruns=%u\ndropped=%llu\nwritten=%llu\nwrite_max_ms=%u\nqueue=%u\nimu=%u\nhub=%d\n%s",
+                           ++LV.seq, states[LV_GET(lv_state)], (int)getpid(), LV_GET(lv_err),
+                           (unsigned long long)(t0 ? (mono_us() - t0) / 1000u : 0), (unsigned long long)LV.max_ms, gain, LV_GET(lv_seg),
+                           LV_GET(lv_restarts), LV_GET(lv_pauses), LV_GET(lv_flips), LV_GET(lv_gaps), (unsigned long long)LV_GET(lv_lost),
+                           LV_GET(lv_overruns), (unsigned long long)dropped, (unsigned long long)written, wmax, queue, imu, hub, lv);
+    char tmp[600];
+    snprintf(tmp, sizeof tmp, "%s.tmp", LV.path);
+    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    const int ok = n > 0 && write(fd, b, (size_t)n) == n;
+    close(fd);
+    if (ok) rename(tmp, LV.path); else unlink(tmp);
+}
+
+static void *live_main(void *arg)
+{
+    (void)arg;
+    while (!LV_GET(LV.done)) { live_write(); usleep(100000); }
+    return NULL;
+}
+
+static void live_end(const char *err)              /* the last state, from the main thread once the others ended */
+{
+    if (LV.on) { LV_SET(LV.done, 1); pthread_join(LV.th, NULL); LV.on = 0; }
+    if (err && *err && !*LV_GET(lv_err)) LV_SET(lv_err, err);
+    LV_SET(lv_state, LV_ENDED);
+    live_write();
+}
+
+static void emit(void *ctx, int file, const void *p, uint32_t n)
+{
+    (void)ctx;
+    if (LV.path && file == F_MAIN && n >= sizeof(cov4_win) && ((const cov4_rec *)p)->type == COV4_WIN) {
+        pthread_mutex_lock(&LV.mu);
+        cov4_live_add(&LV.acc, p);
+        pthread_mutex_unlock(&LV.mu);
+    }
+    w_put(file, p, n);
 }
 
 static void event_rec(cov4_event *e, uint64_t stream, const char *fmt, va_list ap)
@@ -301,12 +385,13 @@ typedef struct {
     int mhz; double secs; const char *out;
     uint32_t win, dec, bins, bin_every, snap_ms, snap_period, buf_mb, peak;
     int gain, gain_fixed, hub, keys, impl;
+    const char *live;
 } opt_t;
 
 static void usage(void)
 {
     puts("usage: cov4 <mhz> <seconds> <outdir> [--win N] [--dec N] [--snap MS PERIOD_S] [--bins K [--bin-every M]]\n"
-         "            [--gain G | --peak P] [--buf MB] [--no-hub] [--no-keys] [--impl dot|mull|scalar]\n"
+         "            [--gain G | --peak P] [--buf MB] [--no-hub] [--no-keys] [--live FILE] [--impl dot|mull|scalar]\n"
          "       cov4 --bench [seconds] [--win N] [--dec N] [--bins K [--bin-every M]] [--impl ...]");
 }
 
@@ -325,6 +410,7 @@ static int parse(int c, char **v, int from, opt_t *o)
         else if (!strcmp(a, "--buf") && more) o->buf_mb = (uint32_t)atoi(v[++i]);
         else if (!strcmp(a, "--no-hub")) o->hub = 0;
         else if (!strcmp(a, "--no-keys")) o->keys = 0;
+        else if (!strcmp(a, "--live") && more) o->live = v[++i];
         else if (!strcmp(a, "--impl") && more) { i++; o->impl = !strcmp(v[i], "dot") ? COV4_IMPL_DOT : !strcmp(v[i], "mull") ? COV4_IMPL_MULL : COV4_IMPL_SCALAR; }
         else { printf("unknown option %s\n", a); return -1; }
     }
@@ -381,6 +467,7 @@ static int gain_search(int mhz, int *gain, uint32_t target)
     const uint32_t flags = RADIO_FLAGS_20 | IQP_F_FOUR;
     for (int round = 0; round < 6 && !g_stop; round++) {
         radio_gain(*gain);
+        LV_SET(lv_gain, *gain);
         event("radio: tune %d MHz at gain %d (gain round %d: a receiver start, new sign epoch)", mhz, *gain, round);
         if (radio_tune(mhz) < 0) return -1;
         if (radio_start(RADIO_ALL, flags) < 0) return -1;
@@ -421,17 +508,18 @@ int main(int c, char **v)
     if (statvfs(o.out, &fsv) < 0) { printf("no directory %s\n", o.out); return 1; }
     const double room = (double)fsv.f_bavail * fsv.f_frsize;
     printf("expect %.1f MB (%.2f MB/s); %.0f MB free in %s\n", need * 1e-6, per_s * 1e-6, room * 1e-6, o.out);
-    if (need > room - 100e6) { puts("not enough room"); return 1; }
-    if (under(o.out, "/data") && need > 64e6) { puts("more than 64 MB under /data: use the SD card"); return 1; }
+    LV.path = o.live; LV.max_ms = (uint64_t)(o.secs * 1000);
+    if (need > room - 100e6) { puts("not enough room"); live_end("room"); return 1; }
+    if (under(o.out, "/data") && need > 64e6) { puts("more than 64 MB under /data: use the SD card"); live_end("room"); return 1; }
 
     char path[512];
     snprintf(path, sizeof path, "%s/cov.bin", o.out);
     W.fd[F_MAIN] = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (W.fd[F_MAIN] < 0) { printf("cannot create %s: %s\n", path, strerror(errno)); return 1; }
+    if (W.fd[F_MAIN] < 0) { printf("cannot create %s: %s\n", path, strerror(errno)); live_end("card"); return 1; }
     if (o.dec) {
         snprintf(path, sizeof path, "%s/dec.bin", o.out);
         W.fd[F_DEC] = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-        if (W.fd[F_DEC] < 0) { printf("cannot create %s: %s\n", path, strerror(errno)); return 1; }
+        if (W.fd[F_DEC] < 0) { printf("cannot create %s: %s\n", path, strerror(errno)); live_end("card"); return 1; }
     }
     const unsigned nblk = o.buf_mb * 4u < 8u ? 8u : o.buf_mb * 4u;
     W.pool = malloc(nblk * sizeof *W.pool); W.qcap = nblk + 8; W.q = calloc(W.qcap, sizeof *W.q);
@@ -451,6 +539,7 @@ int main(int c, char **v)
 
     pthread_t wt, ht, kt;
     if (pthread_create(&wt, NULL, writer, NULL) != 0) return 1;
+    if (LV.path) LV.on = pthread_create(&LV.th, NULL, live_main, NULL) == 0;
     int gain = o.gain_fixed ? o.gain : 20, rc = 0;
     cov4_hdr h;
     memset(&h, 0, sizeof h);
@@ -476,28 +565,34 @@ int main(int c, char **v)
 
     cov4_proc p;
     cov4_bins_st bins;
-    if (cov4_proc_init(&p, o.win, o.dec, o.impl, emit, NULL) < 0) { puts("processing: no memory"); g_stop = 1; rc = 1; }
-    if (o.bins) { if (cov4_bins_init(&bins, o.bins, o.bin_every) < 0) { puts("bins: no memory"); g_stop = 1; rc = 1; } else p.bins = &bins; }
+    if (cov4_proc_init(&p, o.win, o.dec, o.impl, emit, NULL) < 0) { puts("processing: no memory"); LV_SET(lv_err, "mem"); g_stop = 1; rc = 1; }
+    if (o.bins) { if (cov4_bins_init(&bins, o.bins, o.bin_every) < 0) { puts("bins: no memory"); LV_SET(lv_err, "mem"); g_stop = 1; rc = 1; } else p.bins = &bins; }
 
     const int opened = !g_stop && radio_open() == 0;
-    if (!opened) { if (!g_stop) puts("no radio"); g_stop = 1; rc = 1; }
-    if (!g_stop && !o.gain_fixed && gain_search(o.mhz, &gain, o.peak) < 0) { puts("gain search failed"); g_stop = 1; rc = 1; }
+    if (!opened) { if (!g_stop) { puts("no radio"); LV_SET(lv_err, "radio"); } g_stop = 1; rc = 1; }
+    LV_SET(lv_gain, gain);
+    if (!g_stop && !o.gain_fixed && gain_search(o.mhz, &gain, o.peak) < 0) { puts("gain search failed"); LV_SET(lv_err, "radio"); g_stop = 1; rc = 1; }
+    LV_SET(lv_gain, gain);
     /* the stream starts at this gain, set while idle: no gapless change inside it. The stream's start opens the
      * receive window the whole run keeps: one sign epoch. */
     if (!g_stop) {
         radio_gain(gain);
         event("radio: tune %d MHz at gain %d (the run's receiver start, sign epoch of the stream)", o.mhz, gain);
-        if (radio_tune(o.mhz) < 0) { puts("tune failed"); g_stop = 1; rc = 1; }
+        if (radio_tune(o.mhz) < 0) { puts("tune failed"); LV_SET(lv_err, "radio"); g_stop = 1; rc = 1; }
     }
     p.gain = (int8_t)gain;
 
     printf("cov4: %d MHz, gain %d (%s), window %u, dec %u, bins %u, %s, %.0f s into %s\n", o.mhz, gain,
            o.gain_fixed ? "given" : "searched", o.win, o.dec, o.bins, impl_name(o.impl), o.secs, o.out);
     const uint32_t flags = RADIO_FLAGS_20 | IQP_F_FOUR;
-    if (!g_stop && radio_start(RADIO_ALL, flags) < 0) { puts("start failed"); g_stop = 1; rc = 1; }
+    if (!g_stop && radio_start(RADIO_ALL, flags) < 0) { puts("start failed"); LV_SET(lv_err, "radio"); g_stop = 1; rc = 1; }
     const uint64_t t_start = mono_us(), t_end = t_start + (uint64_t)(o.secs * 1e6);
     const uint64_t cpu0 = clock_us(CLOCK_THREAD_CPUTIME_ID);
-    if (!g_stop) event("stream: start, gain %d, held for the run", gain);
+    if (!g_stop) {
+        event("stream: start, gain %d, held for the run", gain);
+        LV_SET(LV.t_start, t_start);
+        LV_SET(lv_state, LV_REC);
+    }
 
     uint16_t seq = 0; int have_seq = 0, silent = 0;
     uint64_t last_stat = t_start, last_print = t_start, seq_missing = 0, frames_other = 0;
@@ -520,12 +615,13 @@ int main(int c, char **v)
         }
         if (rs.gains != rs0.gains) event("radio: gain changed inside the stream (%u)", rs.gains);
         if (rs.pauses != rs0.pauses && rs0.pauses == 0) event("radio: the receiver paused (%u ms): the search is not held", (unsigned)(rs.paused / 15360u));
-        if (rs.failed && !rs0.failed) { event("radio: stream failed, stopping"); rs0 = rs; rc = 1; break; }
+        if (rs.failed && !rs0.failed) { event("radio: stream failed, stopping"); LV_SET(lv_err, "radio"); rs0 = rs; rc = 1; break; }
         rs0 = rs;
+        LV_SET(lv_restarts, rs.restarts); LV_SET(lv_pauses, rs.pauses); LV_SET(lv_overruns, rs.overruns);
         if (!f) {
             aux_drain();
             if (++silent == 50) event("radio: no frames for 5 s");
-            if (silent >= 300) { event("radio: no frames for 30 s, stopping"); rc = 1; break; }
+            if (silent >= 300) { event("radio: no frames for 30 s, stopping"); LV_SET(lv_err, "radio"); rc = 1; break; }
             continue;
         }
         silent = 0;
@@ -551,6 +647,7 @@ int main(int c, char **v)
             gr.flags = pause ? COV4_GF_PAUSE : 0;
             gr.stream = p.stream + (f->u.h.lost ? f->u.h.lost : (uint64_t)missing * n);
             w_put(F_MAIN, &gr, sizeof gr);
+            LV_SET(lv_gaps, LV_GET(lv_gaps) + 1);
             if (snap_fill) snap_lost += f->u.h.lost ? f->u.h.lost : missing * n;
         }
         /* snapshots: whole frames from the first one after their time */
@@ -578,6 +675,7 @@ int main(int c, char **v)
         g_stream_now = p.stream;
         p.hseq = f->u.h.seq;
         cov4_proc_frame(&p, x, n, f->u.h.lost, missing, f->t_us, f->gain_epoch);
+        LV_SET(lv_seg, p.seg); LV_SET(lv_flips, p.flips); LV_SET(lv_lost, p.stream - p.sample);
         radio_done();
 
         g_stream_now = p.stream;
@@ -604,7 +702,7 @@ int main(int c, char **v)
             s.snaps = snaps; s.snaps_skipped = snaps_skipped; s.flips = p.flips; s.seq_missing = seq_missing;
             w_put(F_MAIN, &s, sizeof s);
             w_flush(F_MAIN);
-            if (werr) { event("write failed: %s, stopping", strerror(werr)); rc = 1; break; }
+            if (werr) { event("write failed: %s, stopping", strerror(werr)); LV_SET(lv_err, "card"); rc = 1; break; }
             if (now - last_print >= 10000000u) {
                 last_print = now;
                 printf("%5.0f s: %llu samples, overruns %u, ring lost %llu, seq missing %llu, restarts %u, flips %u, imu %u, cpu %.1f %%, written %.1f MB, dropped %llu B, queue max %u\n",
@@ -616,6 +714,7 @@ int main(int c, char **v)
         }
     }
     const uint64_t t_stop = mono_us();
+    LV_SET(lv_state, LV_ENDING);
     radio_stop();
     radio_stats_t rs;
     radio_stats(&rs);
@@ -666,6 +765,8 @@ int main(int c, char **v)
            wr * 1e-6, wr / dur * 1e-6, W.write_us * 1e-4 / dur, W.write_us ? wr / (double)W.write_us : 0.0, W.write_max_us / 1000u, W.qmax, nblk,
            (unsigned long long)W.dropped[0], (unsigned long long)W.dropped[1], (unsigned long long)W.dropped[2], snaps, snaps_skipped);
     printf("imu: %u samples, %u missed by the hub, %u dropped here; key events %u\n", A.imu, A.lost, A.dropped, A.marks);
+    if (W.err) LV_SET(lv_err, "card");
+    live_end(NULL);
     printf("COV4 %s\n", rc ? "FAILED" : "OK");
     if (p.bins) cov4_bins_free(&bins);
     cov4_proc_free(&p);
