@@ -37,9 +37,9 @@ next what follows, and shows the drone's level, a ring of the directions already
 
 | Step | Screen | What the engine does |
 |---|---|---|
-| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing; `No radio levels` when the radio log itself gives none for 1 s (then: leave Fox Hunt and open it again) | strongest antenna 10 dB over the noise, or no start |
+| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing; `No radio levels` when the radio log itself gives none for 1 s (then: leave Fox Hunt and open it again) | a transmitter is heard when the strongest antenna's 10th percentile over 2 s is 12 dB over `noise_dbm` (-78 dBm): bursts of other radios do not count. Not heard: no start. Heard but under -70 dBm: `Too far: go closer` in the second line, and OK still starts |
 | 2 | `Face the drone, press OK` (Left / Right: Quick or Full) | where the head points at OK is the drone's direction |
-| 3 | `Turn slowly in place`, `Keep turning: 60%. It ends by itself`; Full then asks for a turn looking down a little and one looking up | looks every 40 ms into 15 degree cells; none while there is no signal (`Turn the drone on`, `Too far: go closer`), above 60 deg/s (`Too fast: slow down`) or, in Quick, with the head more than 25 degrees off the pitch it started at (`Keep your head level`). Within about 3 m by level: `Too close: step back`, a warning |
+| 3 | `Turn slowly in place`, `Keep turning: 60%. It ends by itself`; Full then asks for a turn looking down a little and one looking up. While looks are not taken the first line says why and the second `Paused at 60%` | looks every 40 ms into 15 degree cells; none while there is no signal (`Turn the drone on`), while an antenna is within 6 dB of the noise (`Too far: go closer`), above 60 deg/s (`Too fast: slow down`) or, in Quick, with the head more than 25 degrees off the pitch it started at (`Keep your head level`). Within about 3 m by level: `Too close: step back`, a warning. The share counts the cells after the one the turn starts in, so it is 0 until the head has turned. After a quarter turn the antennas' differences must have followed the head (each antenna against the mean of four, per 15 degree sector, 1.5 dB rms over the sectors: a beacon gave 2.5 to 6, noise 0.4 to 0.8); if not there is no beacon, whatever the level: `Turn the drone on`, and the run ends `No signal` |
 | end | by itself at 90 % of the cells (Quick: 24 around, about 20 to 40 s; Full: those and 14 of each band above and below, three turns), on OK, or after 90 s (Full 240 s) | the fit and its scores |
 | result | `Done: Rough` (a Quick), `Done: Usable` or `Done: Good` (a Full), or two words for why not and what to do: `Turn more`, `Too fast`, `No signal`, `Too far`, `Too close`, `Wrong way`, `Unsteady`, `No radio`. It stays until OK or Back (60 s at most) | a pattern is saved to `data/foxhunt/cal-<profile>.txt` and used at once, unless the saved one is better: a Quick never replaces a better Full, and a draw goes to the Full (`The saved Full is better and stays`) |
 
@@ -307,6 +307,22 @@ each way in 6.1 s.
 | A pattern on other levels, creep taken out, with the estimator | the first position's on another of its minutes: -1 degree. On a position that looks elsewhere: no bearing (confidence 0), as it must. On a later position that overlaps it: +12 with a wide spread; the later positions' pattern on the first: +16. The base was moved between them, and the fine structure belongs to the spot |
 | A circle stitched from 13 s of each position, through the engine | a Quick: Rough (xerr 10, split 0.87, discr 3.1, fb 5.2, cover 83 %), and three other minutes at the first position then point +11 degrees from the aim. A Full: `Turn more`, a fan does not look up or down (`fh_field_test`) |
 
+The drone off (the goggles' own noise, 5695 MHz, 10 MHz wide; `fh_field_test` runs Learn antennas on all three):
+
+| Recording | Each antenna, dBm | Strongest antenna, 10th percentile over 2 s |
+|---|---|---|
+| ten minutes on a desk (the first boot) | -95.6, -89.3, -94.0, -90.6 (sd 1.4, 3.4, 0.6, 3.2) | -94.1, at most -90.2 |
+| a fresh boot, 3 minutes | -95.7, -91.0, -92.0, -90.4 (sd 2.7, 3.8, 3.1, 4.5; single blocks to -64) | -94.5, at most -92.2 |
+| 15 minutes after the drone had been on at 3 m, the same boot | -85.3, -83.0, -83.0, -82.0 (sd 0.8, 2.3, 0.7, 4.5; single blocks to -61) | -83.5, once -76.4 for 2 s |
+| 14 s on another channel at 20 MHz, the drone on 37 MHz away | -91.5, -88.0, -91.2, -89.4 | -93.8 |
+
+So the floor is not one number: it sat 10 dB higher for as long as that boot lasted after a strong signal (the
+receiver's gain, by the look of it; the radio log does not say), two antennas carry bursts of other radios, and
+`noise_dbm` -95 put its signal line (-85) inside the noise. On the goggles this showed as Learn antennas offering
+`Too far: go closer` with the drone off and starting a run on OK. The default is now -90 and the line is a level held
+for 2 s (above); a floor that is higher still is caught in the turn, where noise does not follow the head. With the
+old value still in a goggles' settings (`noise_dbm=-95`) the line is -83: set it to -90.
+
 The tracker's creep is not understood. It was there for a whole boot that began on the moving fan and absent on a boot
 that had lain still before; when the goggles were laid on a desk the yaw rate faded from 0.41 deg/s to nothing in 16 s,
 which reads as a tracker that learns its gyro's zero only when still, but the goggles may have been touched then. Until
@@ -401,7 +417,7 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
 First hour on hardware (the owner decides): readability of the radio log from the app, then a hunt with analog parked,
-Learn antennas with a beacon (first tried 2026-12-10: "What the field says"), meter linearity, noise floors, tracker drift.
+Learn antennas with a beacon (first tried 2026-12-10: "What the field says"), meter linearity, the noise floor at 20 MHz and why it rises after a strong signal, tracker drift.
 
 ## The overlay
 
