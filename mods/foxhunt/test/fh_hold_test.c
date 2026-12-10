@@ -10,6 +10,7 @@
 #include <string.h>
 #define SERVICE_MS(x) ((x) / 20 + 1)
 #include "../../analog/view/service.c"
+#include "../../analog/view/settings.c"
 #include <dirent.h>
 #include <pthread.h>
 #include "fh_hold.h"
