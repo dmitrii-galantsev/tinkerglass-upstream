@@ -15,7 +15,7 @@ const DIR = resolve(dirname(fileURLToPath(import.meta.url)));
 const MOD = resolve(DIR, "..");
 const REPO = resolve(MOD, "../..");
 const BIN = tmpDir("tg-foxhunt-");
-const CC = ["-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11"];
+const CC = ["-O2", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-std=gnu11"];
 const UI_FLAGS = ["-DTG_HOST", "-Wno-unused-parameter", "-Wno-format-truncation",
   "-I", join(REPO, "device/lib/ui"), "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common")];
 const UI_SRC = ["device/lib/ui/ui.c", "device/lib/ui/draw.c", "device/runtime/common/tgc.c"].map((p) => join(REPO, p));

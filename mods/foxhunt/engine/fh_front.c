@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include "fh_front.h"
+#include "../core/fh_math.h"
 
 #define ST_ALPHA 0.005f
 #define QS_ALPHA 0.2f
@@ -95,7 +96,7 @@ static uint64_t lvl_first(const fh_front *f, uint64_t tick) {
 
 static void stats(fh_front *f, fh_fblock *o) {
     float mean4 = 0, lin = 0;
-    for (int i = 0; i < 4; i++) { mean4 += o->mean_db[i] / 4; lin += powf(10, o->mean_db[i] / 10); }
+    for (int i = 0; i < 4; i++) { mean4 += o->mean_db[i] / 4; lin += fh_db2lin(o->mean_db[i]); }
     if (!f->st_started) {
         f->st_started = 1;
         for (int i = 0; i < 4; i++) { f->st_mean_db[i] = o->mean_db[i] - mean4; f->st_var_db2[i] = f->st_cov1_db2[i] = f->st_prev_db[i] = 0; }
@@ -114,7 +115,7 @@ static void stats(fh_front *f, fh_fblock *o) {
     o->s = sqrtf(var / 4);
     o->eta_t = o->s > 0.5f ? fminf(1, fmaxf(0, (1 - o->r) / (1 + o->r))) : 0;
 
-    const float level = 10 * log10f(lin);
+    const float level = fh_lin2db(lin);
     if (!f->st_level_tick || o->tick_c < f->st_level_tick || o->tick_c - f->st_level_tick > 2000) {
         f->st_level_tick = o->tick_c; f->st_level_prev_db = level;
     } else if (o->tick_c - f->st_level_tick >= 1000) {

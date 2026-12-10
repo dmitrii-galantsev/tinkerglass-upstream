@@ -45,4 +45,22 @@ static inline double fh_angle(fh_v3 a, fh_v3 b) {
     double c = fh_dot(fh_unit(a), fh_unit(b));
     return acos(c > 1 ? 1 : c < -1 ? -1 : c);
 }
+
+/* dB to linear power and back with + - * / only (frexp and ldexp are exact): libm's powf and log10f round differently
+ * on the goggles' Android 9 (FreeBSD msun) and on glibc, which made replays on a PC differ from the live session. */
+static inline float fh_db2lin(float db) {
+    const double y = db * (0.1 * 3.32192809488736234787), k = floor(y + 0.5), f = (y - k) * 0.69314718055994530942;
+    double t = 1, s = 1;
+    for (int n = 1; n <= 14; n++) { t *= f / n; s += t; }
+    return (float)ldexp(s, (int)k);
+}
+static inline float fh_lin2db(float lin) {
+    int e;
+    double m = frexp(lin, &e);
+    if (m < 0.70710678118654752440) { m *= 2; e--; }
+    const double s = (m - 1) / (m + 1), s2 = s * s;
+    double t = s, sum = 0;
+    for (int n = 1; n <= 25; n += 2) { sum += t / n; t *= s2; }
+    return (float)((2 * sum + e * 0.69314718055994530942) * 4.34294481903251827651);
+}
 #endif
