@@ -40,6 +40,7 @@ static void fake_publish_one(int nv12, unsigned long n) {
         f = cast_frame_new((size_t)bytes);
         if (!f) return;
         for (size_t i = 0; i < f->n; i++) f->data[i] = (uint8_t)(n * 7 + i);
+        if (f->n >= 4) memcpy(f->data, &n, 4);       /* the source's count, so a viewer can see a lost frame */
         int every = atomic_load(&g_fake_key_every);
         f->key = n == 1 || (every && n % (unsigned long)every == 0);
     }

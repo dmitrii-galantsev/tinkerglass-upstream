@@ -9,6 +9,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <signal.h>
+#include <sys/un.h>
 /* TG_TEST_STUCK_KIDS: the bridge's TERM and KILL to another process do not arrive, as for a process stuck in the kernel */
 static int stuck_kill(pid_t pid, int sig);
 #define kill stuck_kill
@@ -22,44 +23,33 @@ static int stuck_kill(pid_t pid, int sig) {
 }
 
 /* ---- fake sources and interface ---- */
-static uint32_t g_au_n;
-
-int liveview_open(char *why, size_t n) { (void)why; (void)n; return 0; }
-int liveview_next(au_t *out, int ms) {
-    usleep((useconds_t)(ms < 10 ? ms : 10) * 1000);
-    static const uint8_t key[] = { 0, 0, 0, 1, 0x67, 1, 2, 3 };
-    out->data = malloc(sizeof key);
-    memcpy(out->data, key, sizeof key);
-    out->n = sizeof key;
-    out->pts_us = now_us();
-    out->key = 1;
-    g_au_n++;
-    return 1;
-}
-static uint64_t g_sample_age;            /* how long ago the fake counters were read */
-void liveview_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->t = now_us() - g_sample_age; }
-void liveview_restart(void) {}
-void liveview_close(void) {}
-int drone_open(int scale, int fps, char *why, size_t n) { (void)scale; (void)fps; (void)why; (void)n; return 0; }
-int drone_next(dframe_t *out, int ms) {
-    usleep((useconds_t)(ms < 10 ? ms : 10) * 1000);
-    out->w = 720;
-    out->h = 540;
-    out->n = 720u * 540 * 3 / 2;
-    out->data = calloc(1, out->n);
-    out->pts_us = now_us();
-    return 1;
-}
-void drone_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->t = now_us() - g_sample_age; }
-void drone_close(void) {}
+#include "fake_sources.h"
 int bulk_ready(void) { return 1; }
 static int g_busy;                      /* bulk_open says EBUSY this many times, naming g_busy_by */
 static const char *g_busy_by = "";
 static int g_iface = -1;                /* then gives this, or fails */
 static int g_opens, g_closes;
+static int g_sock_fd = -1;              /* TG_TEST_USB_SOCK: the interface is a connection to the test's server */
 int bulk_open(const char *who, char *holder, size_t holder_n) {
     (void)who;
     g_opens++;
+    if (getenv("TG_TEST_USB_HOLDER")) {
+        snprintf(holder, holder_n, "%s", getenv("TG_TEST_USB_HOLDER"));
+        errno = EBUSY;
+        return -1;
+    }
+    if (getenv("TG_TEST_USB_SOCK")) {
+        struct sockaddr_un a = { .sun_family = AF_UNIX };
+        snprintf(a.sun_path, sizeof a.sun_path, "%s", getenv("TG_TEST_USB_SOCK"));
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0 || connect(fd, (struct sockaddr *)&a, sizeof a) < 0) {
+            if (fd >= 0) close(fd);
+            errno = ENODEV;
+            return -1;
+        }
+        g_sock_fd = fd;
+        return fd;
+    }
     if (g_busy) {
         g_busy--;
         snprintf(holder, holder_n, "%s", g_busy_by);
@@ -72,7 +62,10 @@ int bulk_open(const char *who, char *holder, size_t holder_n) {
 static int g_signal_ok;                 /* bulk_signal_holder reports a signal sent through the pidfd */
 int bulk_signal_holder(const char *who, const char *holder, int sig) { (void)who; (void)holder; (void)sig; return g_signal_ok; }
 int bulk_drain(int ms) { (void)ms; return 0; }
-void bulk_close(void) { g_closes++; }
+void bulk_close(void) {
+    g_closes++;
+    if (g_sock_fd >= 0) { close(g_sock_fd); g_sock_fd = -1; }
+}
 
 /* ---- the PC side ---- */
 static int g_pc;
@@ -130,6 +123,15 @@ static size_t next_record(char tag[5], uint8_t *body, size_t cap) {
     return n;
 }
 
+/* bridge_listen's conn_fn for the tests: says who connected, then closes */
+static void test_conn(int fd, const char *peer) {
+    char line[64];
+    int n = snprintf(line, sizeof line, "hello %s\n", peer);
+    (void)!write(fd, line, (size_t)n);
+    usleep(50000);
+    close(fd);
+}
+
 static conn_t *g_conn;
 static void *run_session(void *unused) { (void)unused; session(g_conn); return NULL; }
 
@@ -140,6 +142,7 @@ static pthread_t start(void) {
     assert(g_conn);
     g_conn->io.fd = sv[0];
     g_conn->kind = "USB";
+    g_conn->helo_s = 30;
     snprintf(g_conn->peer, sizeof g_conn->peer, "USB");
     g_pc = sv[1];
     pthread_t t;
@@ -253,7 +256,12 @@ static void interface_tests(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "--serve")) return bridge_main(argc - 1, argv + 1);
+    if (getenv("TG_TEST_FRAME_BYTES")) atomic_store(&g_fake_frame_bytes, atoi(getenv("TG_TEST_FRAME_BYTES")));
+    if (getenv("TG_TEST_PERIOD_US")) atomic_store(&g_fake_period_us, atoi(getenv("TG_TEST_PERIOD_US")));
+    if (argc > 1 && !strcmp(argv[1], "--serve")) {
+        if (getenv("TG_TEST_LISTEN")) bridge_listen("test_port", atoi(getenv("TG_TEST_LISTEN")), test_conn);
+        return bridge_main(argc - 1, argv + 1);
+    }
     if (argc > 1 && !strcmp(argv[1], "--hold-usb")) return hold_usb();
     signal(SIGPIPE, SIG_IGN);
     atexit(status_remove);
@@ -283,7 +291,7 @@ int main(int argc, char **argv) {
     char tag[5];
     uint8_t body[64];
     next_record(tag, body, sizeof body);
-    assert(!strcmp(tag, "INFO") && get32(body + 4) == 444 && get32(body + 8) == 720 && get32(body + 12) == 540);
+    assert(!strcmp(tag, "INFO") && get32(body + 4) == 444 && get32(body + 8) == TG_SCREEN_W / 2 && get32(body + 12) == TG_SCREEN_H / 2);
     helo(555, SCREENCAST_PIXFMT_H264, 0, 0);
     why = until_done(555, &frames);
     done(t);
