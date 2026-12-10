@@ -169,6 +169,14 @@ cc -O2 -ffp-contract=off -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I 
 TG_ROOT=/tmp/fhroot TG_UI_FONTS=device/lib/ui/font TG_UI_DUMP=/tmp/f-%03d.ppm /tmp/foxhunt --sim 20
 ```
 
+Install it persistently with the stack's mods: Fox Hunt and Analog FPV are experimental, so `tg install` from the tree
+(which builds without them) fails with `no mod "network" in this bundle`; build first and install that bundle:
+
+```sh
+./tg dev build --experimental
+./tg install --bundle=out/tinkerglass-0.3.0.zip --mods=background,pcdisplay,sounds,network,screencast,analog,foxhunt
+```
+
 ## Profiling
 
 `FH_PROF=1` (or `2`, with the moving fix) writes `prof` lines to `run/foxhunt/foxhunt.log` every 2 s: frame p50, p95
