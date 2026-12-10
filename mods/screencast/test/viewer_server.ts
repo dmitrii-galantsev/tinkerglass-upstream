@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../../../host/cli/src/registry.ts";
+import { accessUnits } from "../web/replay.ts";
 import { PIXFMT, VERSION } from "../web/wire.ts";
 
 const START = [0, 0, 0, 1];
@@ -51,7 +52,16 @@ const u64 = (v: number) => {
   return b;
 };
 
+/** The committed 640x360 clip as access units: real H.264 for a browser. */
+export function fixtureUnits(): Uint8Array[] {
+  return accessUnits(new Uint8Array(readFileSync(new URL("./fixtures/clip.h264", import.meta.url))));
+}
+
 export interface ViewerServerOptions {
+  w?: number;
+  h?: number;
+  /** bind address; loopback by default */
+  host?: string;
   /** the access units to play, looped; syntheticUnits() by default */
   units?: Uint8Array[];
   fps?: number;
@@ -102,7 +112,7 @@ export async function startViewerServer(o: ViewerServerOptions = {}): Promise<Vi
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" })
         .end(JSON.stringify({
           app: "screencast", version: "0.5.0", wire: VERSION, state: "live", source: "h264",
-          w: 1920, h: 1080, fps, viewers: 1, viewers_max: 4, usb: false,
+          w: o.w ?? 1920, h: o.h ?? 1080, fps, viewers: 1, viewers_max: 4, usb: false,
           stream: "/cast/stream", raw: "/cast/live.h264",
         }));
       return;
@@ -123,19 +133,18 @@ export async function startViewerServer(o: ViewerServerOptions = {}): Promise<Vi
     res.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff", Connection: "close" });
     const write = (b: Uint8Array) => { if (!res.destroyed) res.write(b); };
-    write(record("INFO", u32(VERSION, nonce, 1920, 1080, fps, PIXFMT.H264)));
+    write(record("INFO", u32(VERSION, nonce, o.w ?? 1920, o.h ?? 1080, fps, PIXFMT.H264)));
     if (o.refuse) { write(record("DONE", new TextEncoder().encode(o.refuse))); res.end(); return; }
     let at = 0, seq = 0, bytes = 0, min = Infinity, max = 0, keys = 0, since = 0, closed = false;
-    const epoch = performance.now();
     sent = 0;
     const timer = setInterval(() => {
       if (closed) return;
       const au = units[at++ % units.length];
-      write(record("FRAM", u64((performance.now() - epoch) * 1000 + 5_000_000), u32(seq), au));
+      write(record("FRAM", u64(performance.now() * 1000), u32(seq), au));
       seq++; sent++; bytes += au.length; min = Math.min(min, au.length); max = Math.max(max, au.length);
       if (au[4] === 0x67) keys++;
       if (++since >= fps) {
-        write(record("STAT", u64((performance.now() - epoch) * 1000), u32(1000, fps, since, 0, 0, bytes, min, max, keys, 400, 800)));
+        write(record("STAT", u64(performance.now() * 1000), u32(1000, fps, since, 0, 0, bytes, min, max, keys, 400, 800)));
         since = 0; bytes = 0; max = 0; keys = 0; min = Infinity;
       }
       if (o.dropAfter !== undefined && sent >= o.dropAfter) {
@@ -158,7 +167,7 @@ export async function startViewerServer(o: ViewerServerOptions = {}): Promise<Vi
     res.end();
   }
 
-  await new Promise<void>((ok) => server.listen(o.port ?? 0, "127.0.0.1", ok));
+  await new Promise<void>((ok) => server.listen(o.port ?? 0, o.host ?? "127.0.0.1", ok));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   return {

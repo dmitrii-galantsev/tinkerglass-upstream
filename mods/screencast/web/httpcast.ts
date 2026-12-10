@@ -22,10 +22,23 @@ export interface CastInfo {
 
 export interface Ping { t: number; deviceUs: number; rttMs: number }
 
+/** What fetch() takes, plus Local Network Access's address space (not in TypeScript's lib yet). */
+export type CastRequestInit = RequestInit & { targetAddressSpace?: "local" | "private" | "loopback" };
+
+/** The `fetch` to use and the options every request carries (the https app passes `targetAddressSpace: "local"`). */
+export interface FetchOptions {
+  fetch?: typeof fetch;
+  init?: CastRequestInit;
+}
+
+const fetchOptions = (o: FetchOptions | typeof fetch): FetchOptions => (typeof o === "function" ? { fetch: o } : o);
+
 export interface HttpCastOptions {
   /** "http://192.168.4.1:47802", or "" for the page's own origin */
   base?: string;
   fetch?: typeof fetch;
+  /** carried to the stream request; use the same object for castState and pingDevice */
+  init?: CastRequestInit;
   nonce?: number;
   signal?: AbortSignal;
   onFrame?: (data: Uint8Array, ptsUs: number, seq: number) => void;
@@ -49,17 +62,19 @@ const INFO_MS = 5000;
 
 const DEFAULT_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 
-export async function castState(base = "", f: typeof fetch = fetch): Promise<CastInfo> {
-  const r = await f(`${base}/api/cast`, { cache: "no-store" });
+export async function castState(base = "", o: FetchOptions | typeof fetch = {}): Promise<CastInfo> {
+  const { fetch: f = fetch, init } = fetchOptions(o);
+  const r = await f(`${base}/api/cast`, { ...init, cache: "no-store" });
   if (!r.ok) throw new Error(`/api/cast answered ${r.status}`);
   return await r.json() as CastInfo;
 }
 
 /** One round trip of `/api/ping`; `t` is the page's clock in µs, which the bridge echoes. */
-export async function pingDevice(base = "", f: typeof fetch = fetch, now = () => performance.now()): Promise<Ping> {
+export async function pingDevice(base = "", o: FetchOptions | typeof fetch = {}, now = () => performance.now()): Promise<Ping> {
+  const { fetch: f = fetch, init } = fetchOptions(o);
   const t = Math.round(now() * 1000);
   const sent = now();
-  const r = await f(`${base}/api/ping?t=${t}`, { cache: "no-store", headers: DEFAULT_HEADERS });
+  const r = await f(`${base}/api/ping?t=${t}`, { ...init, cache: "no-store", headers: { ...init?.headers, ...DEFAULT_HEADERS } });
   if (!r.ok) throw new Error(`/api/ping answered ${r.status}`);
   const body = await r.json() as { t: number; device_us: number };
   return { t: body.t, deviceUs: body.device_us, rttMs: now() - sent };
@@ -77,7 +92,8 @@ export async function openHttpCast(o: HttpCastOptions = {}): Promise<HttpCast> {
   const nonce = o.nonce ?? newNonce();
   const reader = new Reader(nonce);
   const abort = new AbortController();
-  const signal = o.signal ? AbortSignal.any([o.signal, abort.signal]) : abort.signal;
+  const outer = [o.signal, o.init?.signal].filter((x): x is AbortSignal => !!x);
+  const signal = outer.length ? AbortSignal.any([...outer, abort.signal]) : abort.signal;
   let bytes = 0;
   let running = true;
   let failed = false;
@@ -102,7 +118,7 @@ export async function openHttpCast(o: HttpCastOptions = {}): Promise<HttpCast> {
   const drain = async () => {
     let response: Response;
     try {
-      response = await f(`${base}/cast/stream?nonce=${nonce}`, { signal, cache: "no-store" });
+      response = await f(`${base}/cast/stream?nonce=${nonce}`, { ...o.init, signal, cache: "no-store" });
     } catch (e) {
       return fail(`the stream did not open: ${(e as Error).message}`);
     }

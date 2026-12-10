@@ -154,6 +154,10 @@ export interface InitOptions {
   timescale?: number;
 }
 
+/** Profiles whose avcC carries chroma format and bit depths; the goggles' stream is 4:2:0, 8 bit. */
+const highProfile = (idc: number | undefined) => idc === 100 || idc === 110 || idc === 122 || idc === 244;
+const HIGH_EXT = Uint8Array.of(0xfd, 0xf8, 0xf8, 0);
+
 /** ftyp and moov with one AVC track and no samples: the SourceBuffer takes this once, first. */
 export function initSegment(o: InitOptions): Uint8Array<ArrayBuffer> {
   const ts = o.timescale ?? TIMESCALE;
@@ -162,7 +166,7 @@ export function initSegment(o: InitOptions): Uint8Array<ArrayBuffer> {
     1, o.sps[1] ?? 0x64, o.sps[2] ?? 0, o.sps[3] ?? 0x2a,
     0xff,                       // lengthSizeMinusOne 3
     0xe1,                       // one SPS
-  ), u16(spsLen), o.sps, Uint8Array.of(1), u16(ppsLen), o.pps);
+  ), u16(spsLen), o.sps, Uint8Array.of(1), u16(ppsLen), o.pps, highProfile(o.sps[1]) ? HIGH_EXT : new Uint8Array(0));
 
   const avc1 = box("avc1",
     zeros(6), u16(1),          // reserved, data_reference_index
@@ -191,7 +195,7 @@ export function initSegment(o: InitOptions): Uint8Array<ArrayBuffer> {
     minf,
   );
   const trak = box("trak",
-    full("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), zeros(8), u16(0), u16(0), u16(0), u16(0), MATRIX,
+    full("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(0), zeros(8), u16(0), u16(0), u16(0), u16(0), MATRIX,
       u32(o.w << 16), u32(o.h << 16)),
     mdia,
   );
@@ -221,6 +225,7 @@ export interface SegmentOptions {
   defaultDurUs?: number;
 }
 
+// trun entries are duration, size, flags, composition offset, in that order (14496-12, 8.8.8).
 const SYNC_FLAGS = 0x02000000;     // sample_depends_on: I frame
 const NON_SYNC_FLAGS = 0x01010000; // not a sync sample, depends on others
 const TRUN_FLAGS = 0x000001 | 0x000100 | 0x000200 | 0x000400 | 0x000800;
@@ -236,9 +241,11 @@ export function mediaSegment(samples: Sample[], seq: number, o: SegmentOptions =
   const epoch = o.epochUs ?? samples[0].ptsUs;
   const fallback = o.defaultDurUs ?? 1e6 / 30;
   const ticks = (us: number) => Math.max(0, Math.round((us / 1e6) * ts));
+  // a duration is the difference of two rounded positions, so the next fragment's tfdt is exactly this one's end
   const runs = samples.map((s, i) => {
     const dur = s.durUs ?? (samples[i + 1] ? samples[i + 1].ptsUs - s.ptsUs : fallback);
-    return cat(u32(Math.max(1, ticks(dur))), u32(s.data.length), u32(0), u32(s.key ? SYNC_FLAGS : NON_SYNC_FLAGS));
+    const from = ticks(s.ptsUs - epoch);
+    return cat(u32(Math.max(1, ticks(s.ptsUs - epoch + dur) - from)), u32(s.data.length), u32(s.key ? SYNC_FLAGS : NON_SYNC_FLAGS), u32(0));
   });
   const tfhd = full("tfhd", 0, 0x020002, u32(1), u32(1));
   const tfdt = full("tfdt", 1, 0, u64(ticks(samples[0].ptsUs - epoch)));

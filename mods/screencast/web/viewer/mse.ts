@@ -14,6 +14,18 @@ export const TARGET_BEHIND_S = 0.15;
 /** Two seeks closer together than this are one; the buffer fills in between. */
 const SEEK_EVERY_MS = 500;
 
+/** Playback starts, and resumes after a stall, only with this much buffered ahead. */
+export const CUSHION_S = 0.15;
+/** Less than this ahead means the playhead has caught up with the data. */
+export const STALL_S = 0.01;
+
+/** A short cushion keeps the picture moving instead of waiting for every fragment; null leaves the video alone. */
+export function cushionAction(ahead: number, held: boolean): "pause" | "play" | null {
+  if (!held && ahead < STALL_S) return "pause";
+  if (held && ahead >= CUSHION_S) return "play";
+  return null;
+}
+
 export interface EdgeState { currentTime: number; bufferedStart: number; bufferedEnd: number }
 export interface EdgeTrim { from: number; to: number }
 export interface EdgeAction { rate: number; seekTo: number | null; trim: EdgeTrim | null }
@@ -73,8 +85,14 @@ export function sourceKind(): "managed" | "media" | null {
   return g.MediaSource ? "media" : null;
 }
 
-export const NO_MEDIA_SOURCE =
-  "This browser cannot play the stream here. Open it in Safari (iPhone 17.1 or newer), Chrome or Firefox.";
+export const NO_MEDIA_SOURCE = "This browser cannot play the stream here.";
+
+/** What to do about it on this system, for the card under NO_MEDIA_SOURCE. */
+export function cardAdvice(userAgent: string, secure: boolean): string {
+  if (/iPhone|iPad|iPod/.test(userAgent)) return "On iPhone: update to iOS 17.1 or newer, then open this address in Safari.";
+  if (/Android/.test(userAgent)) return "On Android: open this address in Chrome.";
+  return secure ? "Open this address in Chrome, Edge, Firefox or Safari." : "Open this address in a current Chrome, Edge, Firefox or Safari.";
+}
 
 export interface PlayerEvents {
   /** the first fragment was appended and the picture is there */
@@ -82,6 +100,8 @@ export interface PlayerEvents {
   /** the SourceBuffer refused a segment or the MediaSource ended */
   failed?: (why: string) => void;
 }
+
+const EDGE_TICK_MS = 50;
 
 /** A SourceBuffer fed by whole fragments; appends one at a time, so a slow browser batches. */
 export class MsePlayer {
@@ -92,12 +112,18 @@ export class MsePlayer {
   private queue: Uint8Array<ArrayBuffer>[] = [];
   private url: string | null = null;
   private codec = "";
+  private edge: LiveEdge | null = null;
+  private tick: ReturnType<typeof setInterval> | null = null;
+  private held = false;
   private started = false;
 
   constructor(video: HTMLVideoElement, events: PlayerEvents = {}) {
     this.video = video;
     this.events = events;
   }
+
+  /** Where the playhead is, in seconds of the remuxed timeline. */
+  get currentTime(): number { return this.video.currentTime; }
 
   get buffered(): { start: number; end: number }[] {
     const b = this.video.buffered;
@@ -126,7 +152,33 @@ export class MsePlayer {
     this.buffer = this.source.addSourceBuffer(this.type);
     this.buffer.addEventListener("updateend", () => this.pump());
     this.buffer.addEventListener("error", () => this.events.failed?.("the browser refused the video"));
+    this.video.addEventListener("playing", this.onPlaying);
+    this.edge = new LiveEdge({
+      currentTime: () => this.video.currentTime,
+      buffered: () => this.buffered,
+      setRate: (r) => { if (this.video.playbackRate !== r) this.video.playbackRate = r; },
+      seek: (t) => { this.video.currentTime = t; },
+      trim: (from, to) => this.trim(from, to),
+    });
+    this.tick = setInterval(() => this.hold(), EDGE_TICK_MS);
     void this.video.play().catch(() => {});
+  }
+
+  private readonly onPlaying = () => {
+    if (this.started) return;
+    this.started = true;
+    this.events.playing?.();
+  };
+
+  /** One live-edge step; a browser that paused the video (a managed source, a hidden tab) is told to go on. */
+  hold(): void {
+    this.edge?.tick();
+    const last = this.buffered[this.buffered.length - 1];
+    if (!last) return;
+    const act = cushionAction(last.end - this.video.currentTime, this.held);
+    if (act === "pause") { this.held = true; this.video.pause(); }
+    else if (act === "play") { this.held = false; void this.video.play().catch(() => {}); }
+    else if (!this.held && this.video.paused) void this.video.play().catch(() => {});
   }
 
   /** The init segment first; then fragments in order. */
@@ -138,10 +190,7 @@ export class MsePlayer {
   private pump(): void {
     const b = this.buffer;
     if (!b || b.updating) return;
-    if (!this.queue.length) {
-      if (!this.started && this.buffered.length) { this.started = true; this.events.playing?.(); }
-      return;
-    }
+    if (!this.queue.length) return;
     const next = this.queue.shift()!;
     try {
       b.appendBuffer(next);
@@ -157,6 +206,10 @@ export class MsePlayer {
   }
 
   close(): void {
+    if (this.tick) clearInterval(this.tick);
+    this.tick = null;
+    this.edge = null;
+    this.video.removeEventListener("playing", this.onPlaying);
     this.queue = [];
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
