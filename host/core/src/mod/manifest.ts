@@ -29,7 +29,10 @@ export interface ConfigField {
   live?: boolean;         // the mod picks up a change by itself: saving needs no UI reload
   secret?: boolean;       // string: a password; tg config and the app's form hide it
   help?: string;
+  when?: Record<string, ConfigValue | ConfigValue[]>;   // shown only while these settings hold one of these values
 }
+
+export type ConfigValue = boolean | string | number;
 
 export interface DataSlot {
   label: string;
@@ -193,6 +196,15 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
       if (Number(f.default) < min || Number(f.default) > max) fail(`config ${k}: default out of range`);
       if (f.unit !== undefined && !/^[^\t\r\n|\0]{1,8}$/.test(f.unit)) fail(`config ${k}: bad unit`);
     }
+    for (const [ref, want] of Object.entries(f.when ?? {})) {
+      const r = ref !== k && Object.hasOwn(x.config!, ref) ? x.config![ref] : undefined;
+      // the goggles leave string settings out, so they could not evaluate a condition on one
+      if (!r || r.type === "string") fail(`config ${k}: when needs another bool, enum or int setting of this mod, not ${ref}`);
+      const fits = (v: ConfigValue) => r!.type === "bool" ? typeof v === "boolean"
+        : r!.type === "enum" ? typeof v === "string" && r!.options!.includes(v)
+        : typeof v === "number" && v >= (r!.min ?? 0) && v <= (r!.max ?? 100);
+      for (const v of [want].flat()) if (!fits(v)) fail(`config ${k}: when ${ref} ${JSON.stringify(v)} is not a value of ${ref}`);
+    }
   }
   if (x.home !== undefined) validateHome(x.home, fail);
   return x;
@@ -260,6 +272,12 @@ export function hiddenSettings(m: Manifest | undefined, values: Record<string, u
     const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
     return !f || f.secret === true;
   });
+}
+
+/** Whether a setting applies: every setting its `when` names holds one of the listed values
+ *  (values not given count as their defaults). */
+export function settingShown(config: Record<string, ConfigField>, f: ConfigField, values: Record<string, unknown>): boolean {
+  return Object.entries(f.when ?? {}).every(([ref, want]) => [want].flat().includes((values[ref] ?? config[ref]?.default) as ConfigValue));
 }
 
 /** Serialize config values as the device-side key=value file. */

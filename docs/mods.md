@@ -169,6 +169,10 @@ requires the same nanopb generator as `./tg dev proto`.
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the
   value unless `--show-secrets`. That only masks it: the config file holds it in plain text,
   mode 0644, readable by any process on the goggles (and over ADB).
+- `"when": { "mode": "ap", "hotspot_5g": [true] }` shows a setting (on the goggles and in the
+  app's form) only while each named setting of the same mod holds that value or one of the listed
+  ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
+  are typed like them. A hidden setting keeps its value.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
@@ -292,8 +296,9 @@ picture on a video plane takes the GUI lease: create and `flock(LOCK_EX)` the fi
 Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length) when it changes:
 
 - `alpha=0` (the default): the UI is hidden and gets no buttons; the app reads them itself.
-- `alpha` 1–255: the UI is shown at that opacity over the app's picture (its home picture is
-  suppressed), and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
+- `alpha` 1–254: the UI is shown at that opacity, as a whole layer, over the app's picture.
+  `alpha=255` shows it as the stock UI draws it: opaque controls, the app's picture through its
+  transparent parts. In both cases its home picture is suppressed, and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
   while it is not busy. `display/ui_busy` exists while the UI shows something that needs its
   buttons (its menu, a panel, a quick bar, a dialog); the app ignores its keys then too.
 

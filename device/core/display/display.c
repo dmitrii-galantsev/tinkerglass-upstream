@@ -6,7 +6,8 @@
  *  - GUI lease: an app (e.g. the PC display) holds flock(LOCK_EX) on
  *    run/display/gui_hide, whose one line says "<pid> [alpha=N] [keys=C,C...]".
  *    While the lock is held the GUI plane gets global alpha N (default 0:
- *    hidden), so the app's own planes below show through. Above 0 the UI's
+ *    hidden), so the app's own planes below show through; at 255 it keeps its
+ *    per-pixel alpha instead (see worker()). Above 0 the UI's
  *    background layer (the home picture without a drone) is suppressed, so the
  *    UI's controls show over the app's picture. The app may rewrite the line
  *    any time; gui_hidden is the acknowledgement ("alpha=N" once applied). The
@@ -963,10 +964,12 @@ static void *worker(void *arg) {
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)dlsym(RTLD_DEFAULT, "duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1. A global alpha replaces
-         * the pixels' own, so at 255 the UI's empty areas would cover the app's picture in black:
-         * full opacity is the stock blending. */
-        gui_blend_t b = { 1, (unsigned char)(held && alpha < 255 ? 1 : 0), 0, 0, held ? (unsigned)alpha : 255u, 0,
+        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1. A lease below 255 sets
+         * a global alpha instead; at 255 the plane keeps per-pixel alpha, because with the global
+         * alpha enabled the VOP draws the whole GUI plane at that alpha and ignores its
+         * transparent pixels: at 255 it covered the app's video completely (seen 2026-12-08). */
+        int glb = held && alpha < 255;
+        gui_blend_t b = { 1, (unsigned char)glb, 0, 0, glb ? (unsigned)alpha : 255u, 0,
                           (unsigned char)(plane == 6 ? 1 : 2), { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
         if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }

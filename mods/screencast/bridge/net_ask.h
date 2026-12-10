@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/* Screen Cast asks the network mod for a link: it runs mods/network/bin/network (mods/network/README.md) and
- * reads its stdout. */
+/* Screen Cast reads the network mod's link: it runs `mods/network/bin/network status` (mods/network/README.md) and
+ * reads its stdout. It never starts or stops the link. */
 #ifndef TG_SCREENCAST_NET_ASK_H
 #define TG_SCREENCAST_NET_ASK_H
 

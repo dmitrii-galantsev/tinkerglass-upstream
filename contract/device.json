@@ -30,7 +30,7 @@
     "legacy_data_root": "/data/vendor/tinkerglass",
     "analog_dir": "/data/tinkerglass/data/analog",
     "analog_record": "/data/tinkerglass/run/analog/record",
-    "sd_media_dir": "/mnt/media_rw/sdcard0/DCIM/100MEDIA",
+    "sd_dcim_dir": "/mnt/media_rw/sdcard0/DCIM",
     "sd_root": "/mnt/media_rw/sdcard0",
     "blackbox_root": "/blackbox",
     "sd_analog_dir": "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG",

@@ -72,6 +72,16 @@ function toolchain(ndk: string) {
     lld: join(bin, `ld.lld${exe}`), objcopy: join(bin, `llvm-objcopy${exe}`) };
 }
 
+/** Run a build tool synchronously; its output goes into the error only when it fails. */
+export function run(cmd: string, args: string[]): void {
+  try {
+    execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    const err = e as { stderr?: Buffer; stdout?: Buffer };
+    throw new Error(`${basename(cmd)} failed:\n${err.stderr?.toString() ?? ""}${err.stdout?.toString() ?? ""}`);
+  }
+}
+
 function expand(base: string, globs: string[]): string[] {
   const out: string[] = [];
   for (const g of globs) {

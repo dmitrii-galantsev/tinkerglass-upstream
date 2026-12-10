@@ -131,7 +131,7 @@ static size_t next_record(char tag[5], uint8_t *body, size_t cap) {
     return n;
 }
 
-static void *run_session(void *unused) { (void)unused; session(NULL); return NULL; }
+static void *run_session(void *unused) { (void)unused; session(); return NULL; }
 
 static pthread_t start(void) {
     int sv[2];

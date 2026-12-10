@@ -11,7 +11,7 @@ import { generateValidators, VALIDATORS_PATH } from "../../cli/src/genschema.ts"
 import { BUNDLE_SCHEMA, readBundle, sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import { validateMod, validateRelease } from "../src/gen/validators.js";
-import { validateManifest } from "../src/mod/manifest.ts";
+import { settingShown, validateManifest } from "../src/mod/manifest.ts";
 import { readModRelease, sdkCompatible, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { validateModSchema, validateReleaseSchema } from "../src/schema.ts";
 
@@ -59,6 +59,34 @@ test("schema rejects malformed manifest fields while preserving semantic checks"
   const legacy = { schema: 2, id: "legacy", name: "Legacy", version: "old", summary: "s",
     build: { preload: { src: [] } }, conflicts: ["old-name"] };
   assert.throws(() => validateManifest(legacy), /\/conflicts\/0/);
+});
+
+test("a setting's when names other bool, enum or int settings of the mod, with values they can hold", () => {
+  const config = {
+    mode: { type: "enum", label: "Mode", default: "ap", options: ["ap", "join"] },
+    fast: { type: "bool", label: "Fast", default: true },
+    level: { type: "int", label: "Level", default: 5, min: 1, max: 9 },
+    name: { type: "string", label: "Name", default: "" },
+  };
+  const withWhen = (when: unknown) =>
+    ({ ...manifest, config: { ...config, extra: { type: "bool", label: "Extra", default: false, when } } });
+  const good = validateManifest(withWhen({ mode: "ap", fast: [true], level: [5, 9] }));
+  const extra = good.config!.extra;
+  assert.equal(settingShown(good.config!, extra, {}), true, "defaults count");
+  assert.equal(settingShown(good.config!, extra, { mode: "join" }), false);
+  assert.equal(settingShown(good.config!, extra, { level: 1 }), false);
+  for (const [when, error] of [
+    [{}, /\/config\/extra\/when/],
+    [{ mode: [] }, /\/config\/extra\/when/],
+    [{ mode: "ap", fast: true, level: 1, extra: true, name: "x" }, /\/config\/extra\/when/],
+    [{ missing: "ap" }, /config extra: when needs .* not missing/],
+    [{ extra: true }, /config extra: when needs .* not extra/],
+    [{ name: "x" }, /config extra: when needs .* not name/],
+    [{ mode: "both" }, /when mode "both" is not a value of mode/],
+    [{ fast: "1" }, /when fast "1" is not a value of fast/],
+    [{ level: 10 }, /when level 10 is not a value of level/],
+    [{ level: [2, 2.5] }, /\/config\/extra\/when\/level/],
+  ] as const) assert.throws(() => validateManifest(withWhen(when)), error, JSON.stringify(when));
 });
 
 test("build discovery and bundle reader reject schema-invalid manifests", async () => {

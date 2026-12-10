@@ -26,7 +26,7 @@ typedef struct __attribute__((packed)) {
 } fld_field_t;
 #define FLD_SLOT_BYTES (sizeof(fld_field_t) + FLD_W * FIELD_H * 3 / 2)
 
-int fieldrec_open(const char *ctl, const char *dir, const char *own, const char *channel, int mhz);
+int fieldrec_open(const char *ctl, const char *dcim, const char *own, const char *channel, int mhz);
 void fieldrec_offer(const field_t *f, int clear);
 void fieldrec_close(void);
 /* Our own recording selected: the writer keeps the last fields before a press */

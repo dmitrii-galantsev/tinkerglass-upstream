@@ -34,7 +34,7 @@
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
 #define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
-#define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
+#define TG_PATH_SD_DCIM_DIR "/mnt/media_rw/sdcard0/DCIM"
 #define TG_PATH_SD_ROOT "/mnt/media_rw/sdcard0"
 #define TG_PATH_BLACKBOX_ROOT "/blackbox"
 #define TG_PATH_SD_ANALOG_DIR "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG"

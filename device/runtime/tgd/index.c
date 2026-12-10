@@ -57,6 +57,7 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
         int nt = 0;
         for (s = strtok_r(line, " ", &save); s && nt < 8; s = strtok_r(NULL, " ", &save)) tok[nt++] = s;
         if (s) FAIL("line %d: too many fields", lineno);
+        if (!nt) continue;                      /* spaces only */
 
         if (!have_header) {
             if (nt != 2 || strcmp(tok[0], "tinkerglass-index") || atoi(tok[1]) != TG_INDEX_FORMAT)

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* The drone source (bridge/drone.c) with a fake media data service: the requested rate holds on
  * average with at most one frame of burst (N+1 frames in any N periods, by the stamps the PC
- * gets, whatever the copy takes), and a stop during the first-frame wait does not go on to the
- * fallback channel, while a plain timeout still does. */
+ * gets, whatever the copy takes), a frame that does not go out costs no slot, and a stop during
+ * the first-frame wait does not go on to the fallback channel, while a plain timeout still does. */
 #include <assert.h>
 #include <stdarg.h>
 #include "tg_contract.h"
@@ -31,7 +31,8 @@ static int f_receiver_release(void *rx) { (void)rx; return 0; }
 static uint8_t g_fb[0x100], g_planes[4 * 4 * 3 / 2];
 static int f_get_fb(void *buf, void **fb) { (void)buf; *fb = g_fb; return 0; }
 static uint64_t g_copy_us;             /* how long the fake copy takes */
-static int f_mem_map(uint64_t h, void **va) { (void)h; *va = g_planes; g_clock += g_copy_us; return 0; }
+static int g_map_fails;
+static int f_mem_map(uint64_t h, void **va) { (void)h; *va = g_planes; g_clock += g_copy_us; return g_map_fails ? -1 : 0; }
 static int f_mem_unmap(uint64_t h) { (void)h; return 0; }
 struct mdc_api mdc = { f_connect, f_disconnect, f_get_channel, f_create_receiver, f_receiver_release, NULL, f_get_fb,
                        f_mem_map, f_mem_unmap };
@@ -103,6 +104,17 @@ int main(void) {
     if (frame_at(t)) got[n++] = g_pts;
     for (int i = 0; i < 40; i++) { t = g_next_us; if (frame_at(t)) got[n++] = g_pts; }
     assert(n == 41 && burst_ok(got, n, 30));
+
+    /* a frame that is refused, or cannot be mapped, leaves its slot to the next one */
+    g_period_us = period_us(1);
+    g_next_us = 300000000u;
+    put(FB_FORMAT, FMT_NV12 + 1);
+    assert(!frame_at(300000000u));
+    put(FB_FORMAT, FMT_NV12);
+    g_map_fails = 1;
+    assert(!frame_at(300000001u));
+    g_map_fails = 0;
+    assert(frame_at(300000002u) && !frame_at(300000003u));
     g_open = 0;
     g_clock = 0;
 
