@@ -482,6 +482,21 @@ test("tg ui drives Fox Hunt: PICK, Width, a channel, HUNT's numbers, the panel, 
     assert.match(hunt!.fields.ant, /^-?\d+ -?\d+ -?\d+ -?\d+$/);
     await d.expect("field:cal=None field:conf>=0 field:el>=-90 field:el<=90");
     await d.expect("field:level_db<-20");
+    const seqs = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const text = read(r.state);
+      if (/^screen\thunt$/m.test(text)) assert.match(text, /^field\tchannel\t5695$/m, "a hunt state without its fields");
+      seqs.add(/^seq\t(\d+)$/m.exec(text)?.[1] ?? "");
+      await sleep(50);
+    }
+    assert.ok(seqs.size <= 12, `${seqs.size} writes in 2 s: live fields at most four a second`);
+    await d.end();
+    await sleep(600);
+    assert.ok(!existsSync(r.state), "nothing is written once the request is withdrawn");
+    const fresh = await new UiDriver(deviceTransport(r.dev), { log: () => {} }).read();
+    assert.equal(fresh?.screen, "hunt", "a new host's first state is the screen that is up");
+    assert.equal(fresh?.fields.channel, "5695", "with its fields");
+    await d.read();
     await d.ok();
     await d.expect("screen=panel row:Width=20");
     await d.back();

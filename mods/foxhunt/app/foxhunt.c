@@ -749,7 +749,7 @@ static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcf
         fh_pick_draw(&f->pick, &cv, *ui, icon_buf);
         if (tg_ui_present(*ui) == 0) *drawn = k ? k : 1;
     }
-    fh_report(*ui, f, hud, in, hcfg, ui_fps(a), mono_us() / 1000);
+    fh_report(*ui, f, hud, in, hcfg, ui_fps(a));
     const int key = tg_ui_key(*ui, 100);
     if (key != TG_UI_NONE) {
         const int before = f->screen;
@@ -976,8 +976,7 @@ static int run_live(void) {
                 t_hud = now + 2000000;
             }
         }
-        if (fl) fh_report(ui, fl, &hud, &in, &hcfg, ui_fps(&a), mono_us() / 1000);
-        else fh_report(ui, NULL, &hud, &in, &hcfg, ui_fps(&a), mono_us() / 1000);
+        fh_report(ui, fl, &hud, &in, &hcfg, ui_fps(&a));
         if (now >= t_cfg) {
             fh_cfg c;
             if (cfg_load(&cw, &c, 0)) {

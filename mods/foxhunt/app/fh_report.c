@@ -62,11 +62,6 @@ static void field(int *n, const char *key, const char *fmt, ...) {
     (*n)++;
 }
 
-static uint32_t hash(uint32_t k, const char *s) {
-    for (; s && *s; s++) k = (k ^ (uint8_t)*s) * 16777619u;
-    return k;
-}
-
 static const char *fh_cal_word(int verdict) {
     return verdict == FH_CAL_PASS ? "Pass" : verdict == FH_CAL_USABLE ? "Usable"
          : verdict == FH_CAL_TURNING ? "Turning" : "Failed";
@@ -136,9 +131,7 @@ static void pick_rows(tg_ui_report *r, const fh_pick *p) {
     }
 }
 
-void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps, uint64_t now_ms) {
-    static uint32_t last_key;
-    static int64_t last_fields_ms;
+void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps) {
     if (!tg_ui_report_wanted(ui)) return;
     tg_ui_report rep;
     memset(&rep, 0, sizeof rep);
@@ -180,9 +173,6 @@ void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, cons
         cal_rows(&rep, in);
         field(&nf, "state", "%s", fh_state_word(in));
         field(&nf, "cal", "%s", fh_cal_word(in->cal.verdict));
-        tg_ui_report_screen(ui, &rep);
-        tg_ui_report_fields(ui, fields, nf);
-        return;
     } else if (h->panel.open) {
         rep.screen = "panel";
         rep.title = "Fox Hunt";
@@ -222,24 +212,6 @@ void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, cons
         field(&nf, "fps", "%d", fps);
         field(&nf, "marks", "%u", (unsigned)in->mark_no);
     }
-    uint32_t k = 2166136261u;
-    k = hash(k, rep.screen);
-    k = hash(k, rep.title);
-    k = hash(k, rep.note);
-    k = (k ^ (uint32_t)(rep.note_failed + 2)) * 16777619u;
-    k = (k ^ (uint32_t)(rep.sel + 1)) * 16777619u;
-    k = (k ^ (uint32_t)(rep.nrows + 1)) * 16777619u;
-    for (int i = 0; i < rep.nrows; i++) {
-        k = hash(k, rows[i].label);
-        k = hash(k, rows[i].value);
-        k = (k ^ (uint32_t)rows[i].kind) * 16777619u;
-    }
-    if (k != last_key) {
-        tg_ui_report_screen(ui, &rep);
-        last_key = k;
-    }
-    if (nf && (int64_t)now_ms - last_fields_ms >= 250) {
-        tg_ui_report_fields(ui, fields, nf);
-        last_fields_ms = (int64_t)now_ms;
-    }
+    tg_ui_report_screen(ui, &rep);
+    if (nf) tg_ui_report_fields(ui, fields, nf);
 }

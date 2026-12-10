@@ -11,9 +11,7 @@
 #include "fh_flow.h"
 
 /* Reports the screen that is up (from `f`, `h` and `in`: PICK, TAKE, the note, the panel, Learn antennas, the
- * hunt) once a frame is cheap; it does nothing while no host asks, writes the screen when it changed and the
- * live numbers four times a second. `fps` is what the app draws at. */
-void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps,
-               uint64_t now_ms);
+ * hunt), once a frame; it does nothing while no host asks. `fps` is what the app draws at. */
+void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps);
 
 #endif
