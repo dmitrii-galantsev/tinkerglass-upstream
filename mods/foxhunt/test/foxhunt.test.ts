@@ -648,7 +648,9 @@ test("Phase log through tg ui: Ready, blocked, Start, REC, Mark, Stop, Saved, th
   const exe = (p: string, text: string) => { writeFileSync(p, text); chmodSync(p, 0o755); };
   writeFileSync(join(cur, "foxhunt/assets/radio4_hook.bin"), "capture hook");
   writeFileSync(join(cur, "analog/assets/radio_hook.bin"), "our hook");
-  execFileSync("cp", [join(REPO, "mods/analog/tools/iqcap/run-cov4.sh"), join(cur, "foxhunt/assets/run-cov4.sh")]);
+  // the copy Fox Hunt ships, which has to be the one iqcap's own tests run
+  assert.equal(readFileSync(join(MOD, "phaselog/run-cov4.sh"), "utf8"), readFileSync(join(REPO, "mods/analog/tools/iqcap/run-cov4.sh"), "utf8"));
+  execFileSync("cp", [join(MOD, "phaselog/run-cov4.sh"), join(cur, "foxhunt/assets/run-cov4.sh")]);
   exe(join(cur, "analog/bin/analog_view"), `#!/bin/sh\necho "$*" >> ${viewLog}\n`);
   exe(join(cur, "foxhunt/bin/plog_hold"), `#!/bin/sh
 exec flock ${r.analog}/list.lock sh -c 'i=0; while [ $i -lt 150 ] && ! grep -q "^state=paused" ${r.analog}/analog.status; do sleep 0.1; i=$((i+1)); done
