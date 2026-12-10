@@ -670,7 +670,7 @@ static void el_stage(fh_hud *h, const fh_hud_in *in, const float q[4], double t)
     if (draw_arrow) {
         for (int i = 0; i < 3; i++) k = hf(k, a.u[i], 2000);
         k = hf(k, a.conf, 1); k = hk(k, (uint32_t)a.style); k = hf(k, a.fade, 100); k = hf(k, a.size, 1000);
-        k = hf(k, a.bob_px, 8); k = hk(k, (uint32_t)a.halo);
+        k = hf(k, a.bob_px, 1); k = hk(k, (uint32_t)a.halo);
         for (int j = 0; j < 2; j++) for (int c = 0; c < 3; c++) k = hf(k, a.colour[j][c], 1);
         for (int i = 0; i < 4; i++) k = hf(k, q[i], 3000);
     }
@@ -693,11 +693,18 @@ static void el_stage(fh_hud *h, const fh_hud_in *in, const float q[4], double t)
     if (draw_alt || draw_arrow) {
         const uint64_t t0 = mono_us();
         h->arrow.drawn.w = 0;
+        fh_dirty_clear(&h->arrow.tiles);
         if (draw_alt) fh_arrow_draw(&h->arrow, &h->cv, &alt);
         if (draw_arrow) fh_arrow_draw(&h->arrow, &h->cv, &a);
-        /* only what the arrows covered is erased next time (an arrow that reports nothing: the whole box) */
+        /* only what the arrows covered is erased next time (an arrow that reports nothing: the whole box); the tiles the
+         * arrows wrote and the previous frame's are pushed without comparing, the rest of the box is compared */
         const tg_ui_box d = h->arrow.drawn;
-        if (d.w > 0) { reg(h, d.x, d.y, d.w, d.h); fh_dirty_add(&h->force, d.x, d.y, d.w, d.h); }
+        if (d.w > 0) {
+            reg(h, d.x, d.y, d.w, d.h);
+            fh_dirty_merge(&h->force, &h->arrow.tiles);
+            fh_dirty_merge(&h->force, &h->arrow_prev);
+            h->arrow_prev = h->arrow.tiles;
+        }
         else reg(h, FH_ARROW_BOX_X, FH_ARROW_BOX_Y, FH_ARROW_BOX_W, FH_ARROW_BOX_H);
         prof_add(h, FH_PROF_ARROW, (uint32_t)(mono_us() - t0));
     }

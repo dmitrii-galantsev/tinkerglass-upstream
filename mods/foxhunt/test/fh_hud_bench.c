@@ -7,6 +7,8 @@
 #include "../hud/fh_arrow.h"
 #include "../hud/fh_map.h"
 #include "../hud/fh_screens.h"
+#include "../hud/fh_hud.h"
+#include <limits.h>
 
 #define W TG_UI_W
 #define H TG_UI_H
@@ -133,17 +135,81 @@ static void bench_map(void) {
     report("minimap", us, N, h);
 }
 
+static fh_hud hud;
+
+static void hud_in(fh_hud_in *in, double az, double sigma) {
+    memset(in, 0, sizeof *in);
+    in->state = FH_ST_FIX; in->has_cal = 1; in->hub_ok = 1; in->src_state = FH_SRC_ST_OK;
+    dir(az, 5, in->fix_u);
+    dir(az + 180, 0, in->alt_u);
+    in->sigma_deg = (float)sigma; in->conf = 80;
+    in->ant_db[0] = -60; in->ant_db[1] = -50; in->ant_db[2] = -70; in->ant_db[3] = -80;
+    in->level_db = -55; in->peak_db = -55; in->dist_m = 120; in->dist_f = 1.9f; in->trend = -1; in->mhz = 5806;
+    in->lag_ms = INT_MIN; in->log_mb = 123; in->free_mb = 4096;
+    for (int b = 0; b < 72; b++) {
+        double d = fmod(b * 5 - az + 540, 360) - 180;
+        in->heat_az[b] = (float)exp(-0.5 * (d / 12) * (d / 12));
+        in->ring_seen[b] = 1;
+        in->ring_db[b] = (float)(-60 - 10 * (1 - cos((b * 5 - az) * DEG)));
+    }
+}
+
+static void bench_hud(const char *name, int map, double sigma, double yaw_amp, int frames) {
+    fh_cfg cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.arrow = FH_ARROW_3D; cfg.minimap = map ? FH_MAP_HEADING_UP : FH_MAP_OFF; cfg.peak_hold_s = 30; cfg.bars = 1; cfg.profile = 1;
+    cfg.log = 1; cfg.log_raw = 1; cfg.log_cap_gb = 8; cfg.noise_dbm = -95;
+    static uint32_t shadow[W * H];
+    fh_hud_init(&hud, ui, &cfg);
+    double t = 100, us_sum = 0, px_sum = 0, tmax = 0;
+    uint64_t h = 1469598103934665603ull;
+    int bad = 0, redraws = 0;
+    double last_map = -1, last_stage = -1;
+    int stage_redraws = 0;
+    for (int f = 0; f < frames; f++) {
+        t += 1.0 / 60;
+        fh_hud_in in;
+        hud_in(&in, 40 + (yaw_amp > 0 ? 30 * sin(f * 0.01) : 0), sigma);
+        float q[4];
+        quat(yaw_amp * sin(f * 0.04) + (yaw_amp > 0 ? 2 * sin(f * 0.31) : 0), 0.5 * sin(f * 0.05), 0, q);
+        fh_hud_out out;
+        fh_hud_frame(&hud, &in, q, t, &out);
+        us_sum += out.draw_us; px_sum += out.px;
+        if (out.draw_us > tmax) tmax = out.draw_us;
+        if (f == 0) memcpy(shadow, px, sizeof shadow);
+        else if (out.nboxes < 0) memcpy(shadow, px, sizeof shadow);
+        else for (int i = 0; i < out.nboxes; i++)
+            for (int y = out.boxes[i].y; y < out.boxes[i].y + out.boxes[i].h; y++)
+                memcpy(&shadow[(size_t)y * W + out.boxes[i].x], &px[(size_t)y * W + out.boxes[i].x], (size_t)out.boxes[i].w * 4);
+        if (memcmp(shadow, px, sizeof shadow)) bad++;
+        if (hud.el[FH_EL_MAP].t_drawn != last_map) { last_map = hud.el[FH_EL_MAP].t_drawn; redraws++; }
+        if (hud.el[FH_EL_STAGE].t_drawn != last_stage) { last_stage = hud.el[FH_EL_STAGE].t_drawn; stage_redraws++; }
+        if (f % 10 == 9) h = hash(h);
+    }
+    printf("%-22s frames %d: frame %6.0f us (max %5.0f), px/frame %7.0f, stage redraws %3d, map redraws %3d, wrong-shadow frames %d, hash %016llx\n", name,
+           frames, us_sum / frames, tmax, px_sum / frames, stage_redraws, redraws, bad, (unsigned long long)h);
+}
+
 int main(int argc, char **argv) {
-    (void)argc; (void)argv;
-    ui = tg_ui_open("fh_hud_bench");
+        ui = tg_ui_open("fh_hud_bench");
     if (!ui) { printf("tg_ui_open failed (TG_UI_FONTS?)\n"); return 1; }
     px = tg_ui_pixels(ui);
-    bench_cal(FH_CAL_FULL, FH_CAL_TURN, "cal full turning");
-    bench_cal(FH_CAL_QUICK, FH_CAL_TURN, "cal quick turning");
-    bench_cal(FH_CAL_FULL, FH_CAL_DONE, "cal full done");
-    bench_cal(FH_CAL_FULL, FH_CAL_READY, "cal full ready");
-    bench_arrow();
-    bench_map();
+    const char *only = argc > 1 ? argv[1] : "";
+#define ON(n) (!*only || !strcmp(only, n))
+    if (ON("cal")) {
+        bench_cal(FH_CAL_FULL, FH_CAL_TURN, "cal full turning");
+        bench_cal(FH_CAL_QUICK, FH_CAL_TURN, "cal quick turning");
+        bench_cal(FH_CAL_FULL, FH_CAL_DONE, "cal full done");
+        bench_cal(FH_CAL_FULL, FH_CAL_READY, "cal full ready");
+    }
+    if (ON("arrow")) bench_arrow();
+    if (ON("map")) bench_map();
+    if (ON("hud")) {
+        bench_hud("hud moving, no map", 0, 4, 12, 300);
+        bench_hud("hud still, no map", 0, 0, 0, 300);
+        bench_hud("hud moving, map", 1, 4, 12, 300);
+        bench_hud("hud still, map", 1, 0, 0, 300);
+    }
     tg_ui_close(ui);
     return 0;
 }

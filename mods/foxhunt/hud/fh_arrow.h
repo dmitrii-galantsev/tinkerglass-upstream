@@ -46,7 +46,8 @@ typedef struct {
     /* the halo at half resolution (a sample per 2 x 2 pixels, a border of one), and its rows' written columns */
     uint8_t halo2[(FH_ARROW_BOX_H / 2 + 2) * (FH_ARROW_BOX_W / 2 + 2)];
     int16_t ext2[FH_ARROW_BOX_H / 2 + 2][2];
-    tg_ui_box drawn;                        /* what the draws since the caller zeroed it covered (w 0: nothing) */      /* per layer (face, rim, core, halo) and row: the columns written, end exclusive */
+    tg_ui_box drawn;                        /* what the draws since the caller zeroed it covered (w 0: nothing) */
+    fh_dirty tiles;                         /* the tiles holding the pixels those draws wrote (the caller clears it with drawn) */      /* per layer (face, rim, core, halo) and row: the columns written, end exclusive */
 } fh_arrow;
 
 void fh_arrow_init(fh_arrow *a);
