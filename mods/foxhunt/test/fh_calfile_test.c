@@ -109,6 +109,10 @@ int main(void) {
     CHECK(cfg.arrow == d.arrow && cfg.peak_hold_s == d.peak_hold_s && cfg.bars == d.bars && cfg.log_cap_gb == 32 &&
           cfg.align_ms == 10 && cfg.noise_dbm == d.noise_dbm && cfg.tx_power_mw == 0 && cfg.profile == 1,
           "bad values give the default, numbers are kept in range and on their step");
+    k = fh_cfg_parse("freq_mhz=5695\nwidth=20\n", &cfg);
+    CHECK(k == 2 && cfg.freq_mhz == 5695 && cfg.width == 20, "the last channel and the width");
+    fh_cfg_parse("freq_mhz=6100\nwidth=40\n", &cfg);
+    CHECK(cfg.freq_mhz == 0 && cfg.width == 10, "a channel out of the band is none, a width other than 10 or 20 is 10");
 
     puts(fails ? "fh_calfile: FAILED" : "fh_calfile: ok");
     return fails != 0;

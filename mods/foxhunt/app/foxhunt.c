@@ -31,6 +31,7 @@
 #include "../engine/fh_front.h"
 #include "../hud/fh_hud.h"
 #include "../hud/fh_panel.h"
+#include "fh_flow.h"
 #ifdef TG_HOST
 #include "../sim/fh_sim.h"
 #endif
@@ -119,10 +120,11 @@ static int cfg_format(const fh_cfg *c, char *out, int max) {
 #define PICK(a, i) a[(i) < 0 || (i) >= (int)(sizeof a / sizeof *a) ? 0 : (i)]
     const int n = snprintf(out, (size_t)max,
                            "arrow=%s\nminimap=%s\npeak_hold=%s\nbars=%d\ntarget=%s\nenvironment=%s\ntx_power=%s\nunits=%s\n"
-                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\n",
+                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\n"
+                           "width=%d\nfreq_mhz=%d\n",
                            PICK(arrow, c->arrow), PICK(map, c->minimap), peak, c->bars, PICK(target, c->target),
                            PICK(env, c->environment), power, PICK(units, c->units), profile, c->expert, c->log,
-                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon);
+                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon, c->width, c->freq_mhz);
 #undef PICK
     return n < max ? n : max - 1;
 }
@@ -131,7 +133,7 @@ static void cfg_persist(const fh_cfg *c, int row) {
     char text[1024], key[24] = "", val[24] = "";
     cfg_format(c, text, sizeof text);
     const char *k = row == FH_ROW_ARROW ? "arrow=" : row == FH_ROW_MINIMAP ? "minimap=" : row == FH_ROW_TARGET ? "target="
-                  : row == FH_ROW_LOGGING ? "log=" : NULL;
+                  : row == FH_ROW_LOGGING ? "log=" : row == FH_ROW_WIDTH ? "width=" : NULL;
     const char *p = k ? strstr(text, k) : NULL;
     if (!p) return;
     snprintf(key, sizeof key, "%.*s", (int)(strlen(k) - 1), k);
@@ -141,6 +143,16 @@ static void cfg_persist(const fh_cfg *c, int row) {
     int reload = 0;
     char bad[64];
     if (tgc_cfg_set("foxhunt", 1, keys, vals, &reload, bad, sizeof bad) < 0) say('W', "cannot store %s=%s", key, val);
+}
+
+/* the channel and width taken, for Last */
+static void cfg_store_take(int mhz, int bw) {
+    char f[16], w[8], bad[64];
+    snprintf(f, sizeof f, "%d", mhz);
+    snprintf(w, sizeof w, "%d", bw);
+    const char *keys[2] = { "freq_mhz", "width" }, *vals[2] = { f, w };
+    int reload = 0;
+    if (tgc_cfg_set("foxhunt", 2, keys, vals, &reload, bad, sizeof bad) < 0) say('W', "cannot store the channel %d, %d MHz", mhz, bw);
 }
 
 typedef struct { char path[TGC_PATH_MAX]; struct timespec mtime; off_t size; int seen; } cfg_watch;
@@ -579,18 +591,46 @@ static const char *state_word(const fh_hud_in *in) {
     return in->state < FH_ST_COUNT ? w[in->state] : "Searching";
 }
 
-static void status_write(app_t *a, const fh_hud_in *in, char *last, size_t lastn) {
+#define DOT "  \xc2\xb7  "
+
+/* Home's row while the radio is not hunting yet (design 4): PICK grey, TAKE amber with seconds, a note in its tone */
+static int flow_home(const fh_flow *f, int last_mhz, int width, char *value, char *detail, size_t n, const char **shortv) {
+    const fh_pick *p = &f->pick;
+    if (f->screen == FH_FLOW_TAKE) {
+        snprintf(value, n, "Radio");
+        snprintf(detail, n, "%d s", p->take_s);
+        *shortv = "Radio";
+        return TG_TONE_AMBER;
+    }
+    snprintf(value, n, "%s", f->screen == FH_FLOW_NOTE ? p->note : "Pick");
+    if (f->screen != FH_FLOW_NOTE && p->note[0]) snprintf(detail, n, "%s", p->note);
+    else if (last_mhz) snprintf(detail, n, "%d" DOT "%d", last_mhz, width);
+    else snprintf(detail, n, "No channel");
+    *shortv = "Pick";
+    return p->tone == FH_TONE_RED ? TG_TONE_RED : p->tone == FH_TONE_AMBER ? TG_TONE_AMBER : TG_TONE_GREY;
+}
+
+static void status_write(app_t *a, const fh_flow *f, const fh_hud_in *in, char *last, size_t lastn) {
     if (!a->status_path[0]) return;
     char text[640];
     int n = tg_status_self(text, sizeof text);
-    const int tone = in->state == FH_ST_CAL ? TG_TONE_BLUE
-                   : in->src_state != FH_SRC_ST_OK ? TG_TONE_AMBER
-                   : in->state == FH_ST_FIX || in->state == FH_ST_NEAR ? TG_TONE_GREEN : TG_TONE_AMBER;
+    int tone = in->state == FH_ST_CAL ? TG_TONE_BLUE
+             : in->src_state != FH_SRC_ST_OK ? TG_TONE_AMBER
+             : in->state == FH_ST_FIX || in->state == FH_ST_NEAR ? TG_TONE_GREEN : TG_TONE_AMBER;
     static const char *const tones[] = { "grey", "green", "amber", "red", "blue" };
-    char detail[96];
+    char value[96], detail[96];
+    const char *shortv = "Hunt";
+    snprintf(value, sizeof value, "%s", state_word(in));
     if (in->mhz) snprintf(detail, sizeof detail, "%d MHz%s", in->mhz, a->log ? ", recording" : "");
     else snprintf(detail, sizeof detail, "%s", a->log ? "Recording" : "Not recording");
-    snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s\nshort=Hunt\n", tones[tone], state_word(in), detail);
+    if (f && f->screen != FH_FLOW_HUNT) tone = flow_home(f, a->cfg.freq_mhz, a->cfg.width, value, detail, sizeof detail, &shortv);
+    else if (f) {
+        snprintf(value, sizeof value, "%d" DOT "%d", f->hunt_mhz, f->hunt_bw);
+        if (in->src_state == FH_SRC_ST_OK && in->level_db > -127) snprintf(detail, sizeof detail, "%d dBm", (int)lrintf(in->level_db));
+        else snprintf(detail, sizeof detail, "%s", state_word(in));
+        if (tone != TG_TONE_BLUE) tone = in->src_state == FH_SRC_ST_OK ? TG_TONE_GREEN : TG_TONE_AMBER;
+    }
+    snprintf(text + n, sizeof text - (size_t)n, "tone=%s\nvalue=%s\ndetail=%s\nshort=%s\n", tones[tone], value, detail, shortv);
     if (!strcmp(text, last)) return;
     snprintf(last, lastn, "%s", text);
     tg_status_store(a->status_path, text);
@@ -641,7 +681,84 @@ static void cal_path_of(char *out, size_t n, const char *data_dir, int profile) 
     tgc_join(out, n, data_dir, name);
 }
 
-static int g_overlay;
+static int g_overlay, g_hunt_only, g_ui_overlay;
+
+static int analog_installed(void) {
+    char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
+    static char text[65536];
+    snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, TG_FILE_INDEX);
+    tgc_path(p, sizeof p, abs);
+    if (tgc_read(p, text, sizeof text) < 0) return 1;      /* no index to ask (host): the radio service answers */
+    return strstr(text, "\nmod analog ") != NULL;
+}
+
+/* Once the hold has stopped Analog FPV's picture the plane is free: the overlay gives way to the full screen */
+static tg_ui *ui_full(tg_ui *ui, fh_hud *hud) {
+    if (!g_ui_overlay || g_overlay) return ui;
+    const uint64_t t0 = mono_us();
+    tg_ui_close(ui);
+    tg_ui *n = tg_ui_open("foxhunt");
+    if (n) g_ui_overlay = 0;
+    else n = tg_ui_open_overlay("foxhunt");
+    const unsigned ms = (unsigned)((mono_us() - t0) / 1000);
+    if (!n) say('E', "the screen is gone after the overlay");
+    else if (g_ui_overlay) say('W', "full screen refused after %u ms: the overlay stays", ms);
+    else say('I', "full screen in %u ms", ms);
+    if (n) fh_hud_rebind(hud, n);
+    return n;
+}
+
+static void flow_events(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcfg, int ev) {
+    if (ev & (FH_FLOW_EV_TOOK | FH_FLOW_EV_WIDTH)) {
+        if (ev & FH_FLOW_EV_TOOK) a->cfg.freq_mhz = f->pick.last_mhz = f->want_mhz;
+        a->cfg.width = hcfg->width = f->pick.width;
+        hcfg->freq_mhz = a->cfg.freq_mhz;
+        fh_hud_config(hud, hcfg);
+        if (a->cfg.freq_mhz) cfg_store_take(a->cfg.freq_mhz, a->cfg.width);
+    }
+    if (ev & FH_FLOW_EV_HUNT) {
+        put_txt(a->log, "radio held on %d MHz, %d MHz wide", f->hunt_mhz, f->hunt_bw);
+        say('I', "radio held on %d MHz, %d MHz wide", f->hunt_mhz, f->hunt_bw);
+        if (*ui) *ui = ui_full(*ui, hud);
+        fh_hud_invalidate(hud);
+    }
+    if (ev & FH_FLOW_EV_LOST) {
+        put_txt(a->log, "radio given back: %s", f->pick.note[0] ? f->pick.note : "cancelled");
+        say(f->pick.tone == FH_TONE_RED ? 'W' : 'I', "radio given back: %s", f->pick.note[0] ? f->pick.note : "cancelled");
+        hud->radio_mhz = hud->radio_bw = 0;
+    }
+}
+
+/* A round of PICK, TAKE or the note (app/fh_flow.c); 0 when the hunt has the screen */
+static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcfg, const fh_hud_in *in, char *last_status,
+                      uint32_t *drawn, uint64_t *next_frame, int *quit) {
+    static uint8_t icon_buf[FH_ICON_BUF * FH_ICON_BUF];
+    flow_events(a, f, ui, hud, hcfg, fh_flow_tick(f, mono_us() / 1000));
+    if (!*ui || f->screen == FH_FLOW_QUIT) { *quit = 1; return 1; }
+    if (f->screen == FH_FLOW_HUNT) {
+        hud->radio_mhz = f->hunt_mhz;
+        hud->radio_bw = f->hunt_bw;
+        if (*drawn) { *drawn = 0; *next_frame = mono_us(); fh_hud_invalidate(hud); }
+        return 0;
+    }
+    status_write(a, f, in, last_status, 640);
+    const uint32_t k = fh_pick_hash(&f->pick);
+    if (k != *drawn) {
+        fh_canvas cv;
+        fh_cv_init(&cv, tg_ui_pixels(*ui), TG_UI_W, TG_UI_H, NULL);
+        fh_pick_draw(&f->pick, &cv, *ui, icon_buf);
+        if (tg_ui_present(*ui) == 0) *drawn = k ? k : 1;
+    }
+    const int key = tg_ui_key(*ui, 100);
+    if (key != TG_UI_NONE) {
+        const int before = f->screen;
+        flow_events(a, f, ui, hud, hcfg, fh_flow_key(f, key, mono_us() / 1000));
+        const fh_rec_key kr = { (uint8_t)key, (uint8_t)(16 + before), (uint8_t)(16 + f->screen) };
+        fh_log_put(a->log, FH_REC_KEY, &kr, sizeof kr);
+        if (f->screen == FH_FLOW_QUIT) *quit = 1;
+    }
+    return 1;
+}
 
 static int run_live(void) {
     static app_t a;
@@ -666,10 +783,16 @@ static int run_live(void) {
     no_levels_yet(&a.in);
     a.in.src_state = FH_SRC_ST_NOFILE;
 
-    tg_ui *ui = g_overlay ? NULL : tg_ui_open("foxhunt");
-    if (!ui) ui = tg_ui_open_overlay("foxhunt");     /* analog's picture holds the video plane */
+    static fh_flow flow;
+    fh_flow *fl = g_hunt_only ? NULL : &flow;
+    char analog_dir[TGC_PATH_MAX];
+    tgc_path(analog_dir, sizeof analog_dir, TG_PATH_ANALOG_DIR);
+    const int over = fl && fh_flow_begin(fl, analog_dir, a.cfg.freq_mhz, a.cfg.width, analog_installed(), mono_us() / 1000);
+    tg_ui *ui = g_overlay || over ? NULL : tg_ui_open("foxhunt");
+    if (!ui) { ui = tg_ui_open_overlay("foxhunt"); g_ui_overlay = 1; }     /* analog's picture holds the video plane */
     if (!ui) {
         say('E', "cannot take the screen");
+        if (fl) fh_flow_end(fl);
         fh_log_close(a.log);
         fh_engine_free(e);
         return 1;
@@ -690,7 +813,7 @@ static int run_live(void) {
     uint64_t next_frame = t0, t_cfg = t0, t_status = t0, t_hud = t0 + 2000000;
     uint64_t cal_pending = 0;
     int present_fail = 0, aimed = 0, mode = MODE_HUNT, quit = 0, rc = 0;
-    uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0;
+    uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0, flow_drawn = 0;
     char last_status[640] = "";
     static fh_hud_in in;
     while (!quit && started[2]) {
@@ -702,6 +825,7 @@ static int run_live(void) {
         pthread_mutex_unlock(&a.mu);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
         if (!in.cal.active && !cal_pending) aimed = 0;
+        if (fl && flow_round(&a, fl, &ui, &hud, &hcfg, &in, last_status, &flow_drawn, &next_frame, &quit)) continue;
         mode = mode_of(&hud, &in, cal_pending);
         if (now >= next_frame) {
             fh_hud_out out;
@@ -740,7 +864,7 @@ static int run_live(void) {
             }
             t_cfg = now + 500000;
         }
-        if (now >= t_status) { status_write(&a, &in, last_status, sizeof last_status); t_status = now + 1000000; }
+        if (now >= t_status) { status_write(&a, fl, &in, last_status, sizeof last_status); t_status = now + 1000000; }
         atomic_store(&a.cpu[CPU_MAIN], thread_cpu_ms());
 
         now = mono_us();
@@ -763,6 +887,8 @@ static int run_live(void) {
                     send_cmd(&a, FH_CMD_CAL_START, NULL);
                     cal_pending = mono_us();
                     aimed = 0;
+                } else if (row == FH_ROW_CHANNEL) {
+                    if (fl) fh_flow_repick(fl);
                 } else send_cmd(&a, row == FH_ROW_WIGGLE ? FH_CMD_WIGGLE : FH_CMD_LAGCHECK, NULL);
             } else if (res == FH_PANEL_CHANGED) {
                 fh_cfg c = hud.cfg;
@@ -774,6 +900,7 @@ static int run_live(void) {
                 cfg_persist(&c, row);
                 cfg_load(&cw, &c, 0);
                 if (row == FH_ROW_LOGGING) say('I', "recording %s from the next start", c.log ? "on" : "off");
+                if (row == FH_ROW_WIDTH && fl) fh_flow_width(fl, c.width);
             }
             break;
         }
@@ -793,12 +920,17 @@ static int run_live(void) {
         next_frame = mono_us();
     }
 
+    if (fl) fh_flow_end(fl);                        /* the radio first, then the plane: a picture waits for both */
+    tg_ui_close(ui);
     atomic_store(&a.stop, 1);
     for (int i = 0; i < 3; i++) if (started[i]) pthread_join(th[i], NULL);
     put_txt(a.log, "leaving");
     fh_log_close(a.log);
-    tg_ui_close(ui);
-    unlink(a.status_path);
+    if (fl && a.cfg.freq_mhz) {                     /* Home's grey row keeps the channel; no pid: it outlives us */
+        char text[128];
+        snprintf(text, sizeof text, "tone=grey\nvalue=Off\ndetail=%d" DOT "%d\nshort=Off\n", a.cfg.freq_mhz, a.cfg.width);
+        tg_status_store(a.status_path, text);
+    } else unlink(a.status_path);
     say('I', "left, session %s", a.sess_dir[0] ? a.sess_dir : "not recorded");
     fh_engine_free(e);
     return rc;
@@ -1083,9 +1215,10 @@ int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--sim"))
         return run_sim(atof(argv[2]), argc >= 4 ? strtoull(argv[3], NULL, 10) : 500);
 #endif
-    if (argc == 2 && !strcmp(argv[1], "--overlay")) { g_overlay = 1; return run_live(); }
+    if (argc == 2 && !strcmp(argv[1], "--overlay")) { g_overlay = g_hunt_only = 1; return run_live(); }
+    if (argc == 2 && !strcmp(argv[1], "--hunt")) { g_hunt_only = 1; return run_live(); }
     if (argc > 1) {
-        fprintf(stderr, "usage: foxhunt [--overlay] [--replay <session dir> [--fps N] [--out DIR]]"
+        fprintf(stderr, "usage: foxhunt [--hunt | --overlay] [--replay <session dir> [--fps N] [--out DIR]]"
 #ifdef TG_HOST
                         " | --sim <hunt seconds> [seed]"
 #endif

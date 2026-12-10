@@ -5,12 +5,14 @@
   "name": "Fox Hunt",
   "version": "0.1.0",
   "summary": "Find a transmitter with the goggles' four antennas and the head tracker.",
-  "description": "A full-screen app that reads the four antenna levels of the analog channel the goggles are parked on, turns them with the head attitude into a direction, and records the hunt on the SD card. Pick the channel in Analog FPV first. Experimental: Goggles 3 with firmware 01.00.1600 only.",
+  "description": "A full-screen app that asks Analog FPV's radio service to hold the goggles' radio on a channel, reads the four antenna levels, turns them with the head attitude into a direction, and records the hunt on the SD card. Pick the channel in the app; leaving gives the radio back. Experimental: Goggles 3 with firmware 01.00.1600 only.",
   "license": "AGPL-3.0-or-later",
   "platforms": { "zv902": "1.0.1600" },
   "default": false,
   "maturity": "alpha",
+  "requires": { "analog": ">=0.3.0" },
   "capabilities": [
+    "asks Analog FPV's radio service to hold the radio on a channel while open and to give it back",
     "reads the radio's level log under /blackbox, read-only",
     "reads the head attitude through core.hub",
     "shows its own full screen while open and gives it back on Back",
@@ -37,13 +39,15 @@
     "log_cap_gb": { "type": "int", "label": "Recording space", "default": 8, "min": 1, "max": 32, "unit": "GB", "live": true },
     "align_ms": { "type": "int", "label": "Radio time offset", "default": 0, "min": -3000, "max": 3000, "step": 5, "unit": "ms", "live": true },
     "noise_dbm": { "type": "int", "label": "Receiver noise", "default": -95, "min": -110, "max": -70, "unit": "dBm", "live": true },
-    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true }
+    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true },
+    "width": { "type": "enum", "label": "Receive width (MHz)", "default": "10", "options": ["10", "20"], "live": true },
+    "freq_mhz": { "type": "int", "label": "Last channel", "default": 0, "min": 0, "max": 5969, "unit": "MHz", "live": true }
   },
   "menu": [
     { "label": "Fox Hunt", "subtitle": "Find a transmitter", "run": "foxhunt", "priority": 210, "in_settings": "Open" }
   ],
   "home": {
-    "order": 30, "glyph": "signal", "idle": "Off", "hint": "Analog on a channel, then Apps, Fox Hunt",
+    "order": 30, "glyph": "signal", "idle": "Off", "hint": "Apps, Fox Hunt",
     "logs": [{ "label": "Fox Hunt", "file": "foxhunt.log" }]
   }
 }

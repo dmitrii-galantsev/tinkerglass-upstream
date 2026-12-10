@@ -18,8 +18,9 @@ typedef enum {
     FH_RADIO_OTHER          /* Analog FPV's own picture or search: the lease ended */
 } fh_radio_state;
 
-/* ours: state=holding with our holder id */
-typedef struct { fh_radio_state state; int ours, freq_mhz, bw_mhz, gain, signal_db, ant; } fh_radio;
+/* ours: state=holding with our holder id. word: the state as written (viewing, searching, ...). stamp: changes with
+ * every rewrite of the file, so a status older than a request can be told from the answer to it. */
+typedef struct { fh_radio_state state; int ours, freq_mhz, bw_mhz, gain, signal_db, ant; char word[16]; uint64_t stamp; } fh_radio;
 
 typedef struct { char dir[200], holder[32]; int fd; uint64_t touched_ms; } fh_hold;
 
@@ -33,4 +34,7 @@ int  fh_hold_held(const fh_hold *h);
 int  fh_hold_armed(const fh_hold *h);                   /* an O4 aircraft is armed: the service refuses */
 int  fh_hold_status(const fh_hold *h, fh_radio *r);     /* 0, or -1 without a status file (r->state FH_RADIO_NONE) */
 void fh_hold_release(fh_hold *h);
+int  fh_hold_busy(const fh_hold *h);                    /* another process holds the lease; nothing is created */
+int  fh_hold_service(const fh_hold *h);                 /* Analog FPV's service runs */
+int  fh_hold_append(const fh_hold *h, const char *line);   /* one whole line to analog.cmd, as the lease's own; 0 or -1 */
 #endif

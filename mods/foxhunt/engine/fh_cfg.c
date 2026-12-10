@@ -7,7 +7,7 @@ void fh_cfg_defaults(fh_cfg *out) {
     *out = (fh_cfg){ .arrow = FH_ARROW_3D, .minimap = FH_MAP_HEADING_UP, .peak_hold_s = 30, .bars = 1,
                      .target = FH_TARGET_STILL, .environment = FH_ENV_OPEN, .tx_power_mw = 0, .units = FH_UNITS_M,
                      .profile = 1, .expert = 0, .log = 1, .log_raw = 1, .log_cap_gb = 8, .align_ms = 0,
-                     .noise_dbm = -95, .horizon = 0 };
+                     .noise_dbm = -95, .horizon = 0, .freq_mhz = 0, .width = 10 };
 }
 
 static int pick(const char *v, const char *const *opt, const int *val, int n, int dflt) {
@@ -54,6 +54,8 @@ static int apply(fh_cfg *c, const fh_cfg *d, const char *k, const char *v) {
     else if (!strcmp(k, "align_ms")) c->align_ms = integer(v, -3000, 3000, 5, d->align_ms);
     else if (!strcmp(k, "noise_dbm")) c->noise_dbm = integer(v, -110, -70, 1, d->noise_dbm);
     else if (!strcmp(k, "horizon")) c->horizon = boolean(v, d->horizon);
+    else if (!strcmp(k, "freq_mhz")) { const int f = integer(v, 0, 9999, 1, 0); c->freq_mhz = f >= 5470 && f <= 5969 ? f : 0; }
+    else if (!strcmp(k, "width")) c->width = !strcmp(v, "20") ? 20 : !strcmp(v, "10") ? 10 : d->width;
     else return 0;
     return 1;
 }
