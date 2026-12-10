@@ -36,6 +36,7 @@ before(() => {
   const probe = join(TMP, "san.c");
   writeFileSync(probe, "int main(void) { return 0; }\n");
   try {
+    if (process.env.TG_ASAN !== "1") throw new Error("sanitizers are opt-in (TG_ASAN=1): the container's ASan crashes at start-up on some kernels");
     execFileSync("cc", [...san, "-o", join(TMP, "san"), probe], { stdio: "ignore" });
     execFileSync(join(TMP, "san"));
     sanitized = true;
