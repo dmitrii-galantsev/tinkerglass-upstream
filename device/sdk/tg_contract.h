@@ -104,6 +104,7 @@
 #define TG_FILE_FOXHUNT_PHASE "tinkerglass/foxhunt/phase"
 #define TG_FILE_FOXHUNT_PHASE_LIVE "phase.live"
 #define TG_FILE_FOXHUNT_ANTENNAS "antennas.txt"
+#define TG_FILE_FOXHUNT_ANTENNAS_PHASE "antennas-phase.txt"
 #define TG_FILE_ANALOG_LIST_LOCK "list.lock"
 #define TG_FILE_ANALOG_CMD "analog.cmd"
 #define TG_FILE_ANALOG_STATUS "analog.status"

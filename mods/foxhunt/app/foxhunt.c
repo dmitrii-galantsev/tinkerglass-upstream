@@ -904,24 +904,33 @@ static void plog_setup(plog_ctx *x, fh_plog *p, app_t *a, fh_flow *f) {
 }
 
 /* What the screen shows: the log's numbers, or outside a run the radio log's levels in dBm; the head as it is */
-static fh_ant_spot g_spots[FH_SPOTS];
-static int g_nspots;
+static fh_ant_spot g_spots[2][FH_SPOTS];     /* antennas.txt (the radio log's chains), antennas-phase.txt (cov4's) */
+static int g_nspots[2];
 
 static void spots_load(const app_t *a) {
+    static const char *const NAME[2] = { TG_FILE_FOXHUNT_ANTENNAS, TG_FILE_FOXHUNT_ANTENNAS_PHASE };
     char p[TGC_PATH_MAX];
     static char text[4096];
-    tgc_join(p, sizeof p, a->data_dir, TG_FILE_FOXHUNT_ANTENNAS);
-    if (tgc_read(p, text, sizeof text) < 0) text[0] = 0;
-    g_nspots = fh_plog_spots(text, g_spots, FH_SPOTS);
+    for (int i = 0; i < 2; i++) {
+        tgc_join(p, sizeof p, a->data_dir, NAME[i]);
+        if (tgc_read(p, text, sizeof text) < 0) text[0] = 0;
+        g_nspots[i] = fh_plog_spots(text, g_spots[i], FH_SPOTS);
+    }
 }
 
 static void plog_view(const fh_plog *p, const fh_hud_in *in, const float q[4], float zero, int imu_hz, long free_mb, fh_plog_view *v) {
     fh_plog_view_of(p, v);
-    v->nspots = g_nspots;
-    memcpy(v->spot, g_spots, sizeof v->spot);
     if (v->src_dbm) {
         for (int i = 0; i < 4; i++) v->ant_db[i] = in->ant_db[i];
         if (in->level_db <= -127 || in->src_state != FH_SRC_ST_OK) v->no_levels = 1;
+    }
+    if (v->map.on) {
+        v->nspots = fh_plog_spots("", v->spot, FH_SPOTS);
+        for (int i = 0; i < v->nspots && i < FH_SPOT_N; i++) { v->spot[i].chain = v->map.place[i]; v->spot[i].known = v->map.conf[i] == FH_MV_SURE; }
+    } else {
+        const int f = v->src_dbm ? 0 : 1;
+        v->nspots = g_nspots[f];
+        memcpy(v->spot, g_spots[f], sizeof v->spot);
     }
     const double w = q[0], x = q[1], y = q[2], z = q[3];
     double yaw = atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * 180 / M_PI - zero;
@@ -1151,7 +1160,8 @@ static int run_live(void) {
     static fh_plog plog;
     static plog_ctx px;
     plog_setup(&px, &plog, &a, &flow);
-    int pl_mhz = 0, pl_bw = 0;
+    fh_plog_map_paths(&plog, a.data_dir, a.sess_dir);
+    int pl_mhz = 0, pl_bw = 0, pl_saves = 0;
     const int attach = fl && fh_plog_running(&plog, mono_us() / 1000, &pl_mhz, &pl_bw);
     if (attach) {
         say('I', "a phase log runs (%d MHz): its screen opens", pl_mhz);
@@ -1225,6 +1235,8 @@ static int run_live(void) {
             fh_plog_tick(&plog, now / 1000, hunting, over_pic, fl ? fl->hunt_mhz : 0, fl ? fl->hunt_bw : 0);
             fh_plog_levels(&plog, now / 1000, in.ant_db, in.level_db > -127 && in.src_state == FH_SRC_ST_OK);
             plog_view(&plog, &in, q, pl_zero, atomic_load(&a.hub) == HUB_OK ? imu_hz : 0, pl_free, &pv);
+            fh_plog_attitude(&plog, pv.yaw, pv.pitch, pv.roll, (float)a.cfg.noise_dbm);
+            if (plog.map_saves != pl_saves) { pl_saves = plog.map_saves; spots_load(&a); }
             hud.plog = &pv;
         } else hud.plog = NULL;
         fh_plog_panel_text(&plog, hud.panel.plog, sizeof hud.panel.plog);

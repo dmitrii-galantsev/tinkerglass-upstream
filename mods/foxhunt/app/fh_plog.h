@@ -5,6 +5,7 @@
 #ifndef FH_PLOG_H
 #define FH_PLOG_H
 #include <stdint.h>
+#include "fh_antmap.h"
 
 enum { FH_PLOG_READY, FH_PLOG_BLOCKED, FH_PLOG_STARTING, FH_PLOG_REC, FH_PLOG_STOPPING, FH_PLOG_SAVED, FH_PLOG_FAILED };
 enum { FH_PLOG_WHY_NONE, FH_PLOG_WHY_ANALOG, FH_PLOG_WHY_SELINUX, FH_PLOG_WHY_FULL, FH_PLOG_WHY_TOOL, FH_PLOG_WHY_STOCK,
@@ -43,6 +44,7 @@ typedef struct {
     float drop[4];                      /* dB under the start of Find */
     int nspots;
     fh_ant_spot spot[FH_SPOTS];
+    fh_amap_view map;                    /* Map antennas, when map.on: the spots are then its six with its chains */
 } fh_plog_view;
 
 typedef struct {
@@ -89,6 +91,11 @@ typedef struct {
     int last_t_s;
     float last_mb;
     fh_find find;
+    fh_amap map;
+    char data_dir[256], sess_dir[256];
+    float acc[4], att[3], floor_db;
+    int acc_n, acc_bad, map_table, map_saves, mark_n;
+    uint64_t t_acc;
 } fh_plog;
 
 /* base: <card>/tinkerglass/foxhunt/phase; run_dir: the app's run dir (phase.live, phase.run) */
@@ -106,8 +113,13 @@ void fh_plog_abort(fh_plog *p, uint64_t now_ms);
 /* The radio is not ours from Start to the end of Saving; the engine is paused then. */
 int  fh_plog_busy(const fh_plog *p);
 void fh_plog_view_of(const fh_plog *p, fh_plog_view *v);
-/* The radio log's levels (dBm) every frame, for Find; ok 0 while there are none */
+/* The radio log's levels (dBm) every frame, for Find and Map; ok 0 while there are none */
 void fh_plog_levels(fh_plog *p, uint64_t now_ms, const float db[4], int ok);
+/* The head (degrees, yaw from the hunt's zero) and the radio log's noise floor, every frame, for Map */
+void fh_plog_attitude(fh_plog *p, float yaw, float pitch, float roll, float floor_dbm);
+/* Where Map writes: antennas.txt and antennas-phase.txt (data_dir), its table antmap-HHMMSS.txt (the session's dir).
+ * map_saves counts the saves, so the app knows to read the spots again. */
+void fh_plog_map_paths(fh_plog *p, const char *data_dir, const char *sess_dir);
 /* antennas.txt: `spot <label> <x_cm> <y_cm> <chain|-> <known|guess>` per line, `_` in a label drawn as a space. Without
  * the file (or a spot in it), the six O4 antennas of a public teardown (foxhunt-research hw/antennas-g3): the two
  * folding ones, two in the brow piece, and two crossed in an X behind the nose-bridge cover (one place, "Nose"), none

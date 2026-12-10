@@ -12,7 +12,7 @@
 #include "../hud/fh_screens.h"
 
 #define RMAX 12
-#define FMAX 32
+#define FMAX 56
 
 static tg_ui_report_row rows[RMAX];
 static char lab[RMAX][40], val[RMAX][48];
@@ -131,9 +131,48 @@ static void pick_rows(tg_ui_report *r, const fh_pick *p) {
     }
 }
 
+/* Map antennas as map.* fields (README.md, "Map antennas") */
+static void map_fields(int *nf, const fh_plog_view *v) {
+    const fh_amap_view *m = &v->map;
+    field(nf, "map.on", "%d", m->on);
+    if (!m->on) return;
+    const int cur = m->summary ? FH_MS_SUMMARY : m->cur;
+    field(nf, "map.step", "%s", FH_AMAP_STEP_KEY[cur]);
+    field(nf, "map.n", "%d", m->cur + 1);
+    field(nf, "map.phase", "%s", FH_AMAP_PHASE_KEY[m->phase >= 0 && m->phase <= FH_MP_DONE ? m->phase : 0]);
+    field(nf, "map.bar", "%d", (int)lroundf(m->bar * 100));
+    field(nf, "map.src", "%s", m->src == FH_AMAP_SRC_PHASE ? "phase" : "log");
+    field(nf, "map.base", "%.1f %.1f %.1f %.1f", (double)m->base[0], (double)m->base[1], (double)m->base[2], (double)m->base[3]);
+    field(nf, "map.drop", "%.1f %.1f %.1f %.1f", (double)m->delta[0], (double)m->delta[1], (double)m->delta[2], (double)m->delta[3]);
+    field(nf, "map.roll", "%d", (int)lroundf(v->roll));
+    field(nf, "map.verdict", "%s", m->summary ? "none" : FH_AMAP_VERDICT_KEY[m->st[m->cur]]);
+    field(nf, "map.result", "%s", m->summary || !m->res[m->cur][0] ? "--" : m->res[m->cur]);
+    char b[128] = "";
+    int n = 0;
+    for (int k = 0; k < 4; k++) if (m->hit >> k & 1) n += snprintf(b + n, sizeof b - (size_t)n, "%s%d", n ? " " : "", k);
+    field(nf, "map.hit", "%s", n ? b : "-");
+    n = 0;
+    for (int i = 0; i < FH_SPOT_N; i++) n += m->place[i] >= 0 ? snprintf(b + n, sizeof b - (size_t)n, "%s%d", i ? " " : "", m->place[i])
+                                                             : snprintf(b + n, sizeof b - (size_t)n, "%s-", i ? " " : "");
+    field(nf, "map.place", "%s", b);
+    n = 0;
+    for (int i = 0; i < FH_SPOT_N; i++)
+        n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", i ? " " : "", m->conf[i] == FH_MV_SURE ? "sure" : m->conf[i] == FH_MV_LIKELY ? "likely" : "-");
+    field(nf, "map.conf", "%s", b);
+    field(nf, "map.placed", "%d", m->placed);
+    field(nf, "map.saved", "%d", m->saved);
+    n = 0;
+    for (int i = 0; i < m->nsteps; i++) n += snprintf(b + n, sizeof b - (size_t)n, "%s%s", i ? " " : "", FH_AMAP_VERDICT_KEY[m->st[i]]);
+    field(nf, "map.steps", "%s", b);
+    if (m->last >= 0)
+        field(nf, "map.last", "%s %.1f %.1f %.1f %.1f %s", FH_AMAP_STEP_KEY[m->last], (double)m->last_drop[0], (double)m->last_drop[1],
+              (double)m->last_drop[2], (double)m->last_drop[3], FH_AMAP_VERDICT_KEY[m->st[m->last]]);
+    else field(nf, "map.last", "--");
+}
+
 /* The Phase log: its buttons as rows (none while Starting, Saving or Blocked), its numbers as plog.* fields */
 static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plog_view *v) {
-    static const char *const KEYS[][2] = { [FH_PLOG_READY] = { "Start", "Find" }, [FH_PLOG_REC] = { "Mark", "Stop" },
+    static const char *const KEYS[][3] = { [FH_PLOG_READY] = { "Start", "Find", "Map" }, [FH_PLOG_REC] = { "Mark", "Stop", "Map" },
                                            [FH_PLOG_SAVED] = { "New log", "Done" }, [FH_PLOG_FAILED] = { "Retry", "Done" } };
     char now[96], hint[160];
     fh_screens_plog_lines(v, now, sizeof now, hint, sizeof hint);
@@ -141,15 +180,20 @@ static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plo
     r->title = "Phase log";
     r->note = now;
     r->note_failed = v->state == FH_PLOG_FAILED;
-    if (v->find) {
+    if (v->map.on) {
+        r->title = "Map antennas";
+        for (int i = 0; i < v->map.nbtn; i++) row(r, v->map.btn[i], TG_ITEM_ACTION);
+        r->sel = v->map.sel;
+    } else if (v->find) {
         row(r, "Again", TG_ITEM_ACTION);
         row(r, "Done", TG_ITEM_ACTION);
         r->sel = v->sel;
     } else if (v->state == FH_PLOG_BLOCKED) {
         row(r, "Find", TG_ITEM_ACTION);
-        r->sel = 0;
+        row(r, "Map", TG_ITEM_ACTION);
+        r->sel = v->sel;
     } else if (v->state == FH_PLOG_READY || v->state == FH_PLOG_REC || v->state == FH_PLOG_SAVED || v->state == FH_PLOG_FAILED) {
-        for (int i = 0; i < 2 && KEYS[v->state][i]; i++) row(r, KEYS[v->state][i], TG_ITEM_ACTION);
+        for (int i = 0; i < 3 && KEYS[v->state][i]; i++) row(r, KEYS[v->state][i], TG_ITEM_ACTION);
         r->sel = v->sel;
     }
     const int rec = v->state == FH_PLOG_REC && !v->no_levels, lv = !v->no_levels;
@@ -183,6 +227,7 @@ static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plo
         field(nf, "plog.drop", "%d %d %d %d", (int)lroundf(v->drop[0]), (int)lroundf(v->drop[1]), (int)lroundf(v->drop[2]), (int)lroundf(v->drop[3]));
         field(nf, "plog.find_chain", "%d", v->find_chain);
     }
+    map_fields(nf, v);
     field(nf, "plog.yaw", "%d", (int)lroundf(v->yaw));
     field(nf, "plog.pitch", "%d", (int)lroundf(v->pitch));
     field(nf, "plog.roll", "%d", (int)lroundf(v->roll));

@@ -15,9 +15,9 @@ exe = sys.argv[1]
 with tempfile.TemporaryDirectory(dir="/tmp/opencode") as d:
     subprocess.run([exe, "--write", d, "20"], check=True)
     with open(os.path.join(d, "marks.txt"), "w") as f:
-        f.write("mark 1 1000\nmark 2 2500000\nbad line\n")
+        f.write("mark 1 1000\nmark 2 2500000 map fold_l hold\nbad line\n")
     r = cov4.read(d)
-    assert r["marks"] == [(1, 1000), (2, 2500000)], r["marks"]
+    assert r["marks"] == [(1, 1000, ""), (2, 2500000, "map fold_l hold")], r["marks"]
     assert len(r["win"]) == 20001 and len(r["imu"]) == 2001 and r["trailing"] == 0, (len(r["win"]), len(r["imu"]))
     assert int(np.sum(r["mark"]["value"] == 1)) == 1
     t = cov4.window_times(r)

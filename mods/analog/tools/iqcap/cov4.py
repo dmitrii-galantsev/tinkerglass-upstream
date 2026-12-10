@@ -80,15 +80,16 @@ def read(d):
 
 
 def read_marks(d):
-    """Fox Hunt's marks.txt beside cov.bin: (number, CLOCK_MONOTONIC us) per line `mark <n> <us>`."""
+    """Fox Hunt's marks.txt beside cov.bin: (number, CLOCK_MONOTONIC us, what) per line `mark <n> <us> [what]`; what is
+    empty for the wearer's own marks and `map <step> <phase>` for Map antennas'."""
     p = os.path.join(d, "marks.txt")
     if not os.path.exists(p):
         return []
     out = []
     for line in open(p):
         f = line.split()
-        if len(f) == 3 and f[0] == "mark" and f[1].isdigit() and f[2].isdigit():
-            out.append((int(f[1]), int(f[2])))
+        if len(f) >= 3 and f[0] == "mark" and f[1].isdigit() and f[2].isdigit():
+            out.append((int(f[1]), int(f[2]), " ".join(f[3:])))
     return out
 
 
@@ -173,8 +174,8 @@ def summary(r, d):
         print(f"  {(t_us - t0) * 1e-6:8.3f} s  {text}")
     for m in r["mark"][r["mark"]["value"] == 1]:
         print(f"  {(m['ev_us'] - t0) * 1e-6:8.3f} s  mark: {KEYS.get(int(m['code']), m['code'])} (event{m['dev']})")
-    for n, t_us in r["marks"]:
-        print(f"  {(t_us - t0) * 1e-6:8.3f} s  mark {n} (Fox Hunt)")
+    for n, t_us, what in r["marks"]:
+        print(f"  {(t_us - t0) * 1e-6:8.3f} s  mark {n} (Fox Hunt{', ' + what if what else ''})")
     if len(st):
         s = st[-1]
         dur = (s["t_us"] - t0) * 1e-6
@@ -229,7 +230,7 @@ def plot(r, a):
     for mk in r["mark"][r["mark"]["value"] == 1]:
         for x in ax:
             x.axvline((mk["ev_us"] - t0) * 1e-6, color="k", lw=0.8)
-    for _, t_us in r["marks"]:
+    for _, t_us, _what in r["marks"]:
         for x in ax:
             x.axvline((t_us - t0) * 1e-6, color="k", lw=0.8)
     for f in r["flip"]:

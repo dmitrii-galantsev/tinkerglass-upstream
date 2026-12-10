@@ -89,7 +89,7 @@ drive it without a screenshot (`docs/dev.md`, "Driving the UI"). `tg ui open fox
 ./tg ui close                                  # leave: the radio goes back
 ```
 
-Screens: `pick`, `take`, `note`, `hunt`, `panel`, `cal`. Rows are named as drawn (`Last`, `Search`, `R2 5695`, `Type`,
+Screens: `pick`, `take`, `note`, `hunt`, `panel`, `cal`, `phase` (the Phase log, below). Rows are named as drawn (`Last`, `Search`, `R2 5695`, `Type`,
 `Width`; the panel's `Channel` through `Close`). The hunt has no rows: its fields are `state`, `channel`, `bw`,
 `level_db`, `ant` (the four antennas), `conf`, `az`, `el`, `range`, `dist_m`, `cal` (`None`, `Quick, Rough`, ...), `radio`
 (the lease's state), `fps` and `marks`. Learn antennas (`cal`) has the rows `Mode`, `Now` (the line that says what to do),
@@ -157,6 +157,69 @@ it replaced. Dying gives it back too: the kernel drops the lock. `app/fh_flow.c`
 (renew and a status read every 200 ms), so a slow frame cannot let the lease go stale. Tested against analog's real
 service on the host (`test/fh_hold_test.c`, and the app itself with `test/fh_analog_stub.c`).
 
+## Phase log
+
+A screen of its own (the panel's row `Phase log`, value `Off` or `REC 02:13`) that lends the radio to the 4-chain
+covariance logger of `mods/analog/tools/iqcap` (`cov4`, `cov.bin` with the head attitude) and takes it back: design in
+`foxhunt-research` `reports/phaselog-ui-design.md`. Only over Analog FPV's picture, with ANALOG on.
+
+| State | Shows | Keys |
+|---|---|---|
+| Ready | free space, the last log, the head, the four levels (dBm, from the radio log) | `Start`, `Find`, `Map` |
+| Blocked | `Needs ANALOG` (no picture), `Needs laptop` (SELinux enforcing), `Card full` (under 300 MB), `No tool` | `Find`, `Map` |
+| Starting | steps 1 to 3: the radio given over, the capture hook loading, cov4's gain search | none |
+| REC | time, segment, restarts, pauses, flips, lost, card rate, size, gain, marks; levels (dB), the three pair phases and coherences from cov4's live file | `Mark`, `Stop`, `Map` |
+| Saving | steps 1 to 3: the file closed, our hook loading back, the radio taken back | none |
+| Saved, Failed | the run, or the reason and what to do | `New log` or `Retry`, `Done` |
+
+Back leaves the screen (a running log ends by itself; the runner loads our hook back). Left/Right and Up/Down move
+between the buttons.
+
+- Start writes `phase.run` (dir, mhz, bw) in the run dir, pauses the engine and the radio log reader, and starts
+  `sh run-cov4.sh <mhz> 600 <dir> --handover 20 -- --no-keys --live <run dir>/phase.live` detached (stdout to
+  `start.log`). Once its hold takes Analog FPV's `list.lock` the lease is lent (`fh_flow_lend`); the runner's exit codes
+  before it detaches (3 tool, 4 SELinux) and `STATUS` lines become the Failed reasons. Stop sends SIGTERM to cov4 only
+  (`/proc/<pid>/comm` is `cov4`); after `restored` the lease is taken again and the hunt goes on.
+- Logs go to `<card>/tinkerglass/foxhunt/phase/YYYYMMDD-HHMMSS/` (cov.bin, run.log, STATUS, start.log, marks.txt).
+  `marks.txt` is `mark <n> <CLOCK_MONOTONIC us>` per wearer's mark, and `mark <n> <us> map <step> <phase>` per Map phase.
+- Opening Fox Hunt while a log runs (`phase.run`, a moving `seq` in the live file, its pid `cov4`) attaches to it.
+- `foxhunt_phase_max_s` 600, `foxhunt_phase_min_free_mb` 300, `foxhunt_phase_handover_s` 20 (contract limits).
+- The capture hook `radio4_hook.bin` is MacieGx's, vendored byte for byte from 6d7fe2ca (`phaselog/radio4/SOURCE`;
+  sha256 `b1aadff1…757d868f`, checked by the runner). It stays out of anything published.
+- **Find**: Ready or Blocked; 2 s of levels with nothing covered, then the chain that falls 6 dB or more under a hand,
+  and by how much. `Again` restarts it, `Done` or Back ends it.
+- The map: six places from a public teardown (Fold L, Fold R, Brow L, Brow R and the crossed pair at Nose), empty and
+  dashed until `antennas.txt` (radio log chains) or `antennas-phase.txt` (cov4 chains) in the data dir names a chain:
+  `spot <label> <x_cm> <y_cm> <chain|-> <known|guess> [sure|likely|none|open]` per line, `_` in a label drawn as a
+  space; other lines are ignored. Under it the four chains in a row with their levels.
+
+### Map antennas
+
+A guided run that finds which chain is which place (`app/fh_antmap.c`, no drawing; thresholds `FH_AMAP_*` in
+`fh_antmap.h`, first values, none measured). Steps: Still, cover Fold L, Fold R, Brow L, Brow R, Nose, Fold down,
+Unfold, Tilt left, Tilt right, and Sweep only in a log. Each step: base (2 s steady), act (the prompt, 10 s for its
+trigger), hold (2 s, the bar), release (back within 3 dB for 1 s), verdict (1 s), then the next by itself. A step that
+fails (`Keep still`, `Hands off`, `Only that spot`) starts again once, then stays unclear. `Again`, `Skip`, and `Done`
+on the fold steps; Back leaves Map at once, nothing saved. Covers, folding and the tilts give points per chain and
+place; a chain goes to its best place when it leads (sure: 4 points and 2 ahead; likely: 2 and 1). The end says
+`3 of 4 placed` and the map in words; `Save` writes `antennas.txt` (radio log's levels) or `antennas-phase.txt` (in a
+log, cov4's), whole, by rename; `Redo` starts again. Every phase is a line in `foxhunt.log` and the session
+(`map <step> <phase> t=<us>`), every verdict its base, hold, release, drops, attitude and points; the whole table goes
+to `antmap-HHMMSS.txt` in the session (and the log) at the end.
+
+tg ui: screen `phase`; rows are the buttons. Fields `plog.state` (`ready`, `blocked`, `starting`, `rec`, `saving`,
+`saved`, `failed`), `plog.why`, `plog.step`, `plog.t_s`, `plog.seg`, `plog.restarts`, `plog.pauses`, `plog.flips`,
+`plog.lost`, `plog.gain`, `plog.marks`, `plog.dir`, `plog.imu_hz`, `plog.level`, `plog.unit` (`dBm` or `dB`),
+`plog.phase`, `plog.coh`, `plog.find`, `plog.drop`, `plog.find_chain`, `plog.yaw`, `plog.pitch`, `plog.roll`; while
+Map runs `map.on`, `map.step`, `map.n`, `map.phase`, `map.bar`, `map.src`, `map.base`, `map.drop` (dB under the base
+now; the step's drops at its verdict), `map.roll`, `map.verdict`, `map.result`, `map.hit`, `map.place` and `map.conf`
+(six words in the places' order), `map.placed`, `map.saved`, `map.steps` (every step's verdict) and `map.last` (the
+step decided last, its four drops and verdict).
+
+Not run on the goggles at all: the runner from the app, the lend and take back, attach, the live file, Find and Map
+(the host tests run the real `run-cov4.sh` with fakes of cov4, the hold and `analog_view`, against Analog FPV's real
+service with a pretended radio). The hook loads need SELinux permissive (`Needs laptop`).
+
 ## The arrow and the sweep
 
 The first hunt outdoors (2026-12-10, session `20261210-042439-3306`): two Quick runs 4 m from the drone, which lay
@@ -207,7 +270,7 @@ meaning in the data review. Two conventions of the app: a KEY record with bit 0x
 applied at that point of the inputs (`FH_CMD_CAL_START` opens Learn antennas in Quick, `CAL_FULL` in Full, `CAL_AIM` starts
 the turn, `CAL_END` ends it early, `CAL_CLOSE` puts the result away; `WIGGLE` is from older builds and does nothing), the
 others are tg_ui keys with the UI mode before and after (0 hunt, 1 panel,
-2 Learn antennas; 16 + the flow's screen for PICK, TAKE and the note: 16 PICK, 17 TAKE, 18 note, 19 hunt, 20 leave); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
+2 Learn antennas, 3 Phase log; 16 + the flow's screen for PICK, TAKE and the note: 16 PICK, 17 TAKE, 18 note, 19 hunt, 20 leave); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
 
 ```sh
 cc -O2 -o fhlog mods/foxhunt/tools/fhlog.c mods/foxhunt/log/fh_logread.c
@@ -389,6 +452,8 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | `sim/fh_sim.h` | the simulated world: antennas, head shadow, fading, gain steps, clipping, tracker drift |
 | `app/foxhunt.c` | the program: threads, keys, status file, replay, simulated sessions |
 | `app/fh_flow.c`, `hud/fh_pick.c` | PICK, TAKE and the note over the radio lease; the screens' model, keys and drawing |
+| `app/fh_plog.c`, `app/fh_antmap.c` | the Phase log's state machine and Find; Map antennas' steps, verdicts and points (drawn by `hud/fh_screens.c`) |
+| `phaselog/` | cov4 and its hold built for the goggles from `mods/analog/tools/iqcap`, and the vendored capture hook (`radio4/`) |
 | `radio/`, `log/`, `engine/`, `hud/` | radio log parser and tail; session recorder and reader; front end, engine, calibration file, settings; the HUD |
 | `tools/fhlog.c` | host tool for sessions |
 | `test/` | `foxhunt.test.ts` builds and runs every C test there and the app; `fh_trace.c` writes a hunt for the HUD prototype |

@@ -72,10 +72,11 @@ before(() => {
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
   const engine = readdirSync(join(MOD, "engine")).filter((f) => f.endsWith(".c")).map((f) => `engine/${f}`);
   C("foxhunt", [...UI_FLAGS, "-pthread", "-lm"],
-    ...m("app/foxhunt.c", "app/fh_flow.c", "app/fh_plog.c", "app/fh_report.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
+    ...m("app/foxhunt.c", "app/fh_flow.c", "app/fh_plog.c", "app/fh_antmap.c", "app/fh_report.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
       ...engine, ...hud), ...UI_SRC);
   C("fh_pick_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_pick_test.c", ...hud), ...UI_SRC);
-  C("fh_plog_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_plog_test.c", "app/fh_plog.c", "engine/fh_cfg.c", ...hud), ...UI_SRC);
+  C("fh_plog_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_plog_test.c", "app/fh_plog.c", "app/fh_antmap.c", "engine/fh_cfg.c", ...hud), ...UI_SRC);
+  C("fh_antmap_test", [...UI_FLAGS, "-lm"], ...m("test/fh_antmap_test.c", "app/fh_antmap.c", "app/fh_plog.c"));
   C("fh_analog_stub", ["-D_GNU_SOURCE", "-I", join(REPO, "device/sdk")], join(DIR, "fh_analog_stub.c"));
   C("fh_s2w_feed", ["-I", DIR], ...m("test/fh_s2w_feed.c"));
   buildHostHub(REPO, bin("tinkerglass_hub"));
@@ -95,6 +96,7 @@ before(() => {
   start("fh_pick_test", [], { TG_UI_FONTS: FONTS });
   start("fh_blend_test", []);
   start("fh_plog_test", [], { TG_UI_FONTS: FONTS });
+  start("fh_antmap_test", []);
 });
 after(async () => {
   await killAll(procs);
@@ -115,6 +117,7 @@ test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
 test("PICK: scan results, rows, keys and the digit editor", () => passes("fh_pick_test"));
 test("Phase log: the flow against a pretended runner, Find, the screen, its words, the head's signs and its cost", () => passes("fh_plog_test"));
+test("Map antennas: the steps, verdicts and points against a model of the goggles and a wearer", () => passes("fh_antmap_test"));
 
 // libm rounds exp, log, pow and the trigonometry differently on the goggles (Android 9) and on a PC, so a replay there
 // would not match the live session bit for bit: the engine uses core/fh_dmath.h instead.
@@ -573,6 +576,36 @@ test("tg mcp opens Fox Hunt through a launch request and drives it", { timeout: 
   }
 });
 
+// Map antennas through tg ui, as the worker on the goggles checks it: Skip through, Done on the folds, nothing written
+// without Save, Redo, Back leaves Map and keeps the screen
+async function mapScript(d: UiDriver, r: UiRig) {
+  await d.select("Map");
+  await d.ok();
+  await d.wait("field:map.on=1 field:map.src=log field:map.step=still", 3000);
+  for (const step of ["still", "fold_l", "fold_r", "brow_l", "brow_r", "nose", "fold_down", "unfold", "tilt_l", "tilt_r"]) {
+    const st = await d.wait(`field:map.step=${step}`, 15000);
+    if (step === "fold_down" || step === "unfold") {
+      assert.deepEqual(st!.items.map((i) => i.label), ["Done", "Again", "Skip"], step);
+      await d.select("Done");
+      await d.ok();
+      await d.wait(`field:map.last~${step}`, 15000);
+    } else {
+      await d.select("Skip");
+      await d.ok();
+    }
+  }
+  const end = await d.wait("field:map.step=summary", 5000);
+  assert.deepEqual(end!.items.map((i) => i.label), ["Redo"], "nothing placed: only Redo");
+  assert.match(end!.fields["map.steps"], /^skipped( skipped){5} \w+ \w+ skipped skipped$/);
+  assert.equal(end!.fields["map.place"], "- - - - - -");
+  assert.ok(!existsSync(join(r.root, "data/tinkerglass/data/foxhunt/antennas.txt")), "nothing written without Save");
+  await d.select("Redo");
+  await d.ok();
+  await d.wait("field:map.step=still field:map.n=1", 3000);
+  await d.back();
+  await d.wait("screen=phase field:map.on=0 field:plog.state=ready", 3000);
+}
+
 // The Phase log end to end: Analog FPV's real service (pretended radio) shows its picture, Fox Hunt holds the radio
 // over it, and the real run-cov4.sh runs fakes of cov4, hold and analog_view: the radio lent, a log, a mark, Stop,
 // our hook back, the radio held again; driven through tg ui as the indoor check will.
@@ -616,6 +649,7 @@ w $((i+1)) ended $(( i * 100 )); echo "COV4 OK"
     await d.select("Phase log");
     await d.ok();
     await d.wait("screen=phase field:plog.state=ready field:plog.unit=dBm field:plog.find=off", 5000);
+    await mapScript(d, r);
     writeFileSync(enforce, "1");
     await d.wait("field:plog.state=blocked field:plog.why=selinux", 3000);
     writeFileSync(enforce, "0");

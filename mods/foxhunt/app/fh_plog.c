@@ -145,7 +145,10 @@ static void end_run(fh_plog *p, int why, uint64_t now) {
         (unsigned long long)p->live.lost, p->marks, p->dir);
 }
 
+static void map_leave(fh_plog *p, const char *why);
+static void map_feed_live(fh_plog *p, uint64_t now);
 static void to_saving(fh_plog *p, uint64_t now) {
+    if (p->map.on && p->map.src == FH_AMAP_SRC_PHASE) map_leave(p, "the log ended");
     enter(p, FH_PLOG_STOPPING, p->live.state == FH_LIVE_ENDED || !p->io.is_cov4(p->io.ctx, p->live.pid) ? 2 : 1, now);
 }
 
@@ -175,7 +178,7 @@ static void start(fh_plog *p, uint64_t now, int hunting, int over_picture, int m
     for (int i = 2; p->io.mkdir(p->io.ctx, p->dir) != 0 && i < 10; i++) snprintf(p->dir, sizeof p->dir, "%s/%s-%d", p->base, name, i);
     memset(&p->live, 0, sizeof p->live);
     p->status[0] = 0;
-    p->marks = p->stopped_by_us = 0;
+    p->marks = p->mark_n = p->stopped_by_us = 0;
     p->card_mbs = 0;
     p->written_prev = p->t_written = 0;
     p->mhz = mhz; p->bw = bw;
@@ -208,6 +211,7 @@ static void fail_early(fh_plog *p, int why, uint64_t now) {
 
 void fh_plog_abort(fh_plog *p, uint64_t now) {
     if (!fh_plog_busy(p)) return;
+    if (p->map.on && p->map.src == FH_AMAP_SRC_PHASE) map_leave(p, "the log ended");
     say(p, "phase log: the hunt lost the radio");
     end_run(p, FH_PLOG_WHY_RADIO, now);
 }
@@ -229,6 +233,7 @@ void fh_plog_tick(fh_plog *p, uint64_t now, int hunting, int over_picture, int m
     p->t_poll = now;
     poll_live(p, now);
     poll_status(p);
+    if (p->state == FH_PLOG_REC) map_feed_live(p, now);
     const uint64_t in_state = now - p->t_state;
     switch (p->state) {
     case FH_PLOG_STARTING: {
@@ -317,7 +322,9 @@ void fh_plog_open(fh_plog *p, uint64_t now, int hunting, int over_picture) {
         char path[400], b[4096];
         snprintf(path, sizeof path, "%s/marks.txt", p->dir);
         p->marks = 0;
-        if (read_text(p, path, b, sizeof b) > 0) for (const char *s = b; (s = strstr(s, "mark ")); s += 5) p->marks++;
+        p->mark_n = 0;
+        if (read_text(p, path, b, sizeof b) > 0)
+            for (const char *s = b; (s = strstr(s, "mark ")); s += 5) { p->mark_n++; if (!strstr(s, " map ") || strchr(s, '\n') < strstr(s, " map ")) p->marks++; }
         p->lent = 1;
         p->io.pause(p->io.ctx, 1);
         enter(p, p->live.state == FH_LIVE_REC ? FH_PLOG_REC : FH_PLOG_STARTING, p->live.state == FH_LIVE_REC ? 0 : 3, now);
@@ -407,7 +414,123 @@ int fh_plog_spots_format(const fh_ant_spot *s, int n, char *out, int max) {
     return k < max ? k : -1;
 }
 
-void fh_plog_levels(fh_plog *p, uint64_t now, const float db[4], int ok) { fh_find_feed(&p->find, now, db, ok); }
+void fh_plog_map_paths(fh_plog *p, const char *data_dir, const char *sess_dir) {
+    snprintf(p->data_dir, sizeof p->data_dir, "%s", data_dir);
+    snprintf(p->sess_dir, sizeof p->sess_dir, "%s", sess_dir);
+}
+
+void fh_plog_attitude(fh_plog *p, float yaw, float pitch, float roll, float floor_dbm) {
+    p->att[0] = yaw; p->att[1] = pitch; p->att[2] = roll;
+    p->floor_db = floor_dbm;
+}
+
+static uint64_t mono_us_(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000;
+}
+
+static void map_mark(fh_plog *p, const char *line) {
+    char step[16] = "", ph[16] = "", path[400], out[96];
+    if (sscanf(line, "map %15s %15s", step, ph) < 1) return;
+    if (!strncmp(ph, "t=", 2)) snprintf(ph, sizeof ph, "end");
+    snprintf(path, sizeof path, "%s/marks.txt", p->dir);
+    snprintf(out, sizeof out, "mark %d %llu map %s %s\n", ++p->mark_n, (unsigned long long)mono_us_(), step, ph);
+    if (p->io.append(p->io.ctx, path, out) < 0) say(p, "phase log: cannot write %s", path);
+}
+
+static void map_drain(fh_plog *p) {
+    char l[8][320];
+    int mk[8], n;
+    while ((n = fh_amap_drain(&p->map, l, mk, 8)) > 0)
+        for (int i = 0; i < n; i++) {
+            say(p, "%s", l[i]);
+            if (mk[i] && p->map.src == FH_AMAP_SRC_PHASE && fh_plog_busy(p)) map_mark(p, l[i]);
+        }
+}
+
+/* the whole table, saved or not, once per run: the session's dir, and the log's when the levels were cov4's */
+static void map_table(fh_plog *p) {
+    if (p->map_table) return;
+    p->map_table = 1;
+    static char t[8192];
+    if (fh_amap_table(&p->map, t, sizeof t) < 0) return;
+    char name[32], path[400];
+    const time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(name, sizeof name, "antmap-%H%M%S.txt", &tm);
+    const char *dirs[2] = { p->sess_dir, p->map.src == FH_AMAP_SRC_PHASE ? p->dir : "" };
+    for (int i = 0; i < 2; i++) {
+        if (!dirs[i][0]) continue;
+        snprintf(path, sizeof path, "%s/%s", dirs[i], name);
+        if (p->io.write(p->io.ctx, path, t) < 0) say(p, "map: cannot write %s", path);
+        else say(p, "map: table %s", path);
+    }
+}
+
+static void map_feed(fh_plog *p, uint64_t now, const fh_amap_in *in) {
+    if (!p->map.on) return;
+    fh_amap_feed(&p->map, now, in);
+    if (p->map.summary) map_table(p);
+    map_drain(p);
+}
+
+static void map_leave(fh_plog *p, const char *why) {
+    if (!p->map.on) return;
+    if (why) say(p, "map: %s", why);
+    fh_amap_key(&p->map, TG_UI_BACK, 0);
+    map_drain(p);
+    p->sel = 0;
+}
+
+static void map_start(fh_plog *p, uint64_t now) {
+    p->find.phase = FH_FIND_OFF;
+    p->map_table = 0;
+    p->acc_n = p->acc_bad = 0;
+    p->t_acc = now;
+    fh_amap_start(&p->map, p->state == FH_PLOG_REC ? FH_AMAP_SRC_PHASE : FH_AMAP_SRC_LOG, now);
+    map_drain(p);
+}
+
+static void map_save(fh_plog *p, int mhz, int bw) {
+    static char t[4096];
+    char made[32], path[400];
+    const time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(made, sizeof made, "%Y-%m-%dT%H:%M:%S", &tm);
+    if (p->map.src == FH_AMAP_SRC_PHASE) { mhz = p->mhz; bw = p->bw; }
+    snprintf(path, sizeof path, "%s/%s", p->data_dir, p->map.src == FH_AMAP_SRC_PHASE ? TG_FILE_FOXHUNT_ANTENNAS_PHASE : TG_FILE_FOXHUNT_ANTENNAS);
+    const int ok = p->data_dir[0] && fh_amap_file(&p->map, made, mhz, bw, t, sizeof t) > 0 && p->io.write(p->io.ctx, path, t) == 0;
+    fh_amap_saved(&p->map, ok);
+    if (ok) { p->map_saves++; say(p, "map: saved %s", path); }
+    map_table(p);
+    map_drain(p);
+}
+
+void fh_plog_levels(fh_plog *p, uint64_t now, const float db[4], int ok) {
+    fh_find_feed(&p->find, now, db, ok);
+    if (!p->map.on || p->map.src != FH_AMAP_SRC_LOG) return;
+    if (ok) { for (int k = 0; k < 4; k++) p->acc[k] = p->acc_n ? p->acc[k] + db[k] : db[k]; p->acc_n++; }
+    else p->acc_bad++;
+    if (now - p->t_acc < FH_AMAP_RATE_MS) return;
+    p->t_acc = now;
+    fh_amap_in in = { { 0 }, p->acc_n > 0, p->att[0], p->att[1], p->att[2], p->floor_db, 1, 0, 0, 0 };
+    for (int k = 0; k < 4 && p->acc_n; k++) in.L[k] = p->acc[k] / (float)p->acc_n;
+    p->acc_n = p->acc_bad = 0;
+    map_feed(p, now, &in);
+}
+
+static void map_feed_live(fh_plog *p, uint64_t now) {
+    if (!p->map.on || p->map.src != FH_AMAP_SRC_PHASE) return;
+    const fh_plog_live *l = &p->live;
+    int coh = 0;
+    for (int i = 0; i < 3; i++) if (l->co[i] >= 50) coh = 1;
+    fh_amap_in in = { { 0 }, l->have_p, p->att[0], p->att[1], p->att[2], 0, l->gain < 30 && coh, l->clip, (float)l->ph[0], l->have_p };
+    for (int k = 0; k < 4; k++) in.L[k] = l->p[k] / 10.0f;
+    map_feed(p, now, &in);
+}
 
 static void find_start(fh_plog *p, uint64_t now) {
     fh_find_start(&p->find, now);
@@ -423,35 +546,48 @@ static void mark(fh_plog *p) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     char path[400], line[64];
     snprintf(path, sizeof path, "%s/marks.txt", p->dir);
-    snprintf(line, sizeof line, "mark %d %llu\n", ++p->marks, (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000);
+    ++p->marks;
+    snprintf(line, sizeof line, "mark %d %llu\n", ++p->mark_n, (unsigned long long)ts.tv_sec * 1000000ull + (unsigned long long)ts.tv_nsec / 1000);
     if (p->io.append(p->io.ctx, path, line) < 0) say(p, "phase log: cannot write %s", path);
 }
 
-static int sel_key(fh_plog *p, int key) {
+static int sel_key(fh_plog *p, int key, int n) {
     if (key != TG_UI_LEFT && key != TG_UI_RIGHT && key != TG_UI_UP && key != TG_UI_DOWN) return 0;
-    p->sel = key == TG_UI_RIGHT || key == TG_UI_DOWN;
+    if (key == TG_UI_RIGHT || key == TG_UI_DOWN) { if (p->sel < n - 1) p->sel++; }
+    else if (p->sel > 0) p->sel--;
     return 1;
 }
 
 int fh_plog_key(fh_plog *p, int key, uint64_t now, int mhz, int bw) {
+    if (p->map.on) {
+        const int r = fh_amap_key(&p->map, key, now);
+        if (r == 2) map_save(p, mhz, bw);
+        else if (r == 1) { map_drain(p); p->sel = 0; }
+        else { if (p->map.summary) map_table(p); map_drain(p); }
+        return 0;
+    }
     if (p->find.phase && (p->state == FH_PLOG_READY || p->state == FH_PLOG_BLOCKED)) {      /* Again, Done */
-        if (sel_key(p, key)) return 0;
+        if (sel_key(p, key, 2)) return 0;
         if (key == TG_UI_OK && p->sel == 0) find_start(p, now);
         else if (key == TG_UI_OK || key == TG_UI_BACK) { p->find.phase = FH_FIND_OFF; p->sel = 0; }
         return 0;
     }
     switch (p->state) {
-    case FH_PLOG_READY:                                                                 /* Start, Find */
-        if (sel_key(p, key)) return 0;
+    case FH_PLOG_READY:                                                                 /* Start, Find, Map */
+        if (sel_key(p, key, 3)) return 0;
         if (key == TG_UI_OK && p->sel == 1) find_start(p, now);
+        else if (key == TG_UI_OK && p->sel == 2) map_start(p, now);
         else if (key == TG_UI_OK) start(p, now, p->hunting, p->over, mhz, bw);
         return key == TG_UI_BACK;
-    case FH_PLOG_BLOCKED:                                                               /* Find */
-        if (key == TG_UI_OK) find_start(p, now);
+    case FH_PLOG_BLOCKED:                                                               /* Find, Map */
+        if (sel_key(p, key, 2)) return 0;
+        if (key == TG_UI_OK && p->sel == 1) map_start(p, now);
+        else if (key == TG_UI_OK) find_start(p, now);
         return key == TG_UI_BACK;
-    case FH_PLOG_REC:
-        if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_UP || key == TG_UI_DOWN) p->sel = key == TG_UI_RIGHT || key == TG_UI_DOWN;
+    case FH_PLOG_REC:                                                                   /* Mark, Stop, Map */
+        if (sel_key(p, key, 3)) return 0;
         else if (key == TG_UI_OK && p->sel == 0) mark(p);
+        else if (key == TG_UI_OK && p->sel == 2) map_start(p, now);
         else if (key == TG_UI_OK) {
             p->stopped_by_us = 1;
             say(p, "phase log: stop (cov4 pid %d)", p->live.pid);
@@ -461,7 +597,7 @@ int fh_plog_key(fh_plog *p, int key, uint64_t now, int mhz, int bw) {
         return 0;
     case FH_PLOG_SAVED:
     case FH_PLOG_FAILED:
-        if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_UP || key == TG_UI_DOWN) { p->sel = key == TG_UI_RIGHT || key == TG_UI_DOWN; return 0; }
+        if (sel_key(p, key, 2)) return 0;
         if (key == TG_UI_OK && p->sel == 0) { start(p, now, p->hunting, p->over, mhz, bw); return 0; }
         return key == TG_UI_BACK || key == TG_UI_OK;
     default:
@@ -503,6 +639,7 @@ void fh_plog_view_of(const fh_plog *p, fh_plog_view *v) {
     }
     v->find = (p->state == FH_PLOG_READY || p->state == FH_PLOG_BLOCKED) ? p->find.phase : FH_FIND_OFF;
     v->find_chain = v->find ? fh_find_result(&p->find, v->drop, NULL) : -1;
+    fh_amap_view_of(&p->map, &v->map);
     if (p->last_t_s || p->last_mb > 0)
         snprintf(v->last, sizeof v->last, "%02d:%02d, %.0f MB", p->last_t_s / 60, p->last_t_s % 60, (double)p->last_mb);
 }
