@@ -400,8 +400,8 @@ test("the radio lease: the radio fails while it is taken", { timeout: 30_000 }, 
 // ---- tg ui and tg mcp over the host build (device/core/settings/test/rig.ts is the console's; this is
 // Fox Hunt's): a fake sendevent turns the driver's key presses into lines on the app's stdin, and a
 // watcher takes launch requests as core.menu does.
-type UiRig = {
-  root: string; analog: string; env: Record<string, string>; run: string; fifo: string;
+type UiRig = Rig & {
+  run: string; fifo: string;
   state: string; req: string; dev: Device; transport: UiTransport;
   app: ChildProcess | null; watcher: ReturnType<typeof setInterval> | null;
 };
