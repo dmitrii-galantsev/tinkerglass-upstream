@@ -11,6 +11,15 @@
 #define FH_MAP_BINS 72
 #define FH_MAP_CELLS 24
 
+/* what a pixel's distance from the centre alone decides, per 1/64 pixel (fh_map.cell): the disc's base, the rings, and
+ * the edge's fade and rim lines, each as p * m + c on premultiplied colour */
+#define FH_MAP_RMAX ((FH_MAP_BOX / 2 + 1) * 64)
+typedef struct {
+    float r, base[4], m1, c1[4], m2, c2[4], fj;
+    int16_t j0;
+    uint8_t zone, heat_ok;                  /* zone 0: disc, 1: between disc and rim, 2: rim */
+} fh_map_r;
+
 typedef struct {
     float k;                                /* 0.5..1 (the box is sized for 1) */
     int cx, cy;
@@ -22,6 +31,7 @@ typedef struct {
     float zero_last, lost_conf;
     int last_state, peak_cell;              /* peak_cell: bin * FH_MAP_CELLS + cell of the strongest heat, -1 none */
     float peak_level;
+    fh_map_r rt[FH_MAP_RMAX];
 } fh_map;
 
 void fh_map_init(fh_map *m, float k);

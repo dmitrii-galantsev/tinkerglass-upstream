@@ -100,11 +100,12 @@ int main(void) {
     CHECK(k == 0 && !memcmp(&cfg, &d, sizeof d), "empty text gives the defaults");
     k = fh_cfg_parse("arrow=Flat\nminimap=North up\r\npeak_hold=5 s\nbars=0\ntarget=Moving\nenvironment=Indoor\n"
                      "tx_power=200\nunits=ft\nprofile=3\nexpert=1\nlog=0\nlog_raw=0\nlog_cap_gb=12\nalign_ms=-1250\n"
-                     "noise_dbm=-101\nhorizon=1\nsomething_new=7\n", &cfg);
-    CHECK(k == 16 && cfg.arrow == FH_ARROW_FLAT && cfg.minimap == FH_MAP_NORTH_UP && cfg.peak_hold_s == 5 && !cfg.bars &&
+                     "noise_dbm=-101\nhorizon=1\nfps=30\nsomething_new=7\n", &cfg);
+    CHECK(k == 17 && cfg.fps == 30 && cfg.arrow == FH_ARROW_FLAT && cfg.minimap == FH_MAP_NORTH_UP && cfg.peak_hold_s == 5 && !cfg.bars &&
           cfg.target == FH_TARGET_MOVING && cfg.environment == FH_ENV_INDOOR && cfg.tx_power_mw == 200 &&
           cfg.units == FH_UNITS_FT && cfg.profile == 3 && cfg.expert && !cfg.log && !cfg.log_raw && cfg.log_cap_gb == 12 &&
           cfg.align_ms == -1250 && cfg.noise_dbm == -101 && cfg.horizon, "every key read, the unknown one ignored (%d known)", k);
+    CHECK(d.fps == 60, "60 frames a second by default");
     k = fh_cfg_parse("arrow=Huge\npeak_hold=7 s\nbars=maybe\nlog_cap_gb=99\nalign_ms=12\nnoise_dbm=loud\ntx_power=?\nprofile=Default\n", &cfg);
     CHECK(cfg.arrow == d.arrow && cfg.peak_hold_s == d.peak_hold_s && cfg.bars == d.bars && cfg.log_cap_gb == 32 &&
           cfg.align_ms == 10 && cfg.noise_dbm == d.noise_dbm && cfg.tx_power_mw == 0 && cfg.profile == 1,

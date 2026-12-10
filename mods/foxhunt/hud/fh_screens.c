@@ -122,7 +122,7 @@ static void ring(fh_canvas *c, const fh_hud_in *in) {
             if (cs > 0) over(&p, full[band][s] ? LINE_DONE : LINE, (full[band][s] ? 0.8f : 0.38f) * cs);
             if (p.a > 0.002f) {
                 float col[3] = { p.r / p.a, p.g / p.a, p.b / p.a };
-                fh_blend_px(c, x, y, argb(p.a, col));
+                fh_blend_px_in(c, x, y, argb(p.a, col));
             }
         }
     }

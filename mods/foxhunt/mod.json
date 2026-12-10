@@ -20,7 +20,7 @@
   ],
   "build": {
     "bins": {
-      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off"] }
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off", "-mcpu=cortex-a55"] }
     }
   },
   "config": {
@@ -41,7 +41,8 @@
     "noise_dbm": { "type": "int", "label": "Receiver noise", "default": -95, "min": -110, "max": -70, "unit": "dBm", "live": true },
     "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true },
     "width": { "type": "enum", "label": "Receive width (MHz)", "default": "10", "options": ["10", "20"], "live": true },
-    "freq_mhz": { "type": "int", "label": "Last channel", "default": 0, "min": 0, "max": 5969, "unit": "MHz", "live": true }
+    "freq_mhz": { "type": "int", "label": "Last channel", "default": 0, "min": 0, "max": 5969, "unit": "MHz", "live": true },
+    "fps": { "type": "enum", "label": "Frame rate", "default": "60", "options": ["30", "60"], "live": true }
   },
   "menu": [
     { "label": "Fox Hunt", "subtitle": "Find a transmitter", "run": "foxhunt", "priority": 210, "in_settings": "Open" }

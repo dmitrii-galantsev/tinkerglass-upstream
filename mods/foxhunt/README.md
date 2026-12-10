@@ -30,14 +30,18 @@ transmitter you can see as the beacon: aim at it, OK, then four slow body turns;
 
 What it does while open (`app/foxhunt.c`): a tail thread reads DJI's `/blackbox/<flight>/sdrs/S2Whole-*.log` read-only
 every 20 ms; a hub thread takes the head attitude from `core.hub` (reconnects every second when it is gone); an engine
-thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at 30 Hz with
-`tg_ui_present_rects`; the recorder's thread writes the session; `app/fh_flow.c`'s thread keeps the radio lease. It
-writes `run/foxhunt/status` for Home: grey `Pick` with the last channel, amber `Radio` with the seconds of a take, green
-`5695 · 10` with the level while hunting, and a note's tone and text. On leaving it lets the radio go, gives the screen
-back, stops the threads, closes the session (final `meta.txt`) and leaves a grey `Off` row with the last channel (no
-`pid=`, so Home keeps it). Without a radio log, a channel or the head tracker it keeps running and says which is missing.
-`foxhunt --hunt` skips the radio and hunts on whatever channel the radio is on (the old way); `--overlay` does that over
-Analog FPV's picture.
+thread cuts 10 ms blocks and runs the ring, the estimator and Learn antennas; the main thread draws the HUD at the `fps`
+setting (60 by default, 30 in the overlay) with `tg_ui_present_rects`, and a map thread draws the minimap; the recorder's
+thread writes the session; `app/fh_flow.c`'s thread keeps the radio lease. PICK, TAKE and the note are static: drawn
+only when what they show changes. It writes `run/foxhunt/status` for Home: grey `Pick` with the last channel, amber
+`Radio` with the seconds of a take, green `5695 · 10` with the level while hunting, and a note's tone and text. On
+leaving it lets the radio go, gives the screen back, stops the threads, closes the session (final `meta.txt`) and leaves
+a grey `Off` row with the last channel (no `pid=`, so Home keeps it). Without a radio log, a channel or the head tracker
+it keeps running and says which is missing. `foxhunt --hunt` skips the radio and hunts on whatever channel the radio is
+on (the old way); `--overlay` does that over Analog FPV's picture.
+
+`FH_PROF=1` in the environment logs frame times, draw time per element and the present's parts to `foxhunt.log` and TXT
+records every 2 s; `FH_PROF=2` also feeds a moving fix, to measure the arrow and the minimap without a transmitter.
 
 ## The flow
 

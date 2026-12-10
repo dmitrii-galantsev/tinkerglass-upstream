@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "fh_arrow.h"
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #define NV 7
@@ -226,6 +227,9 @@ static void build_luts(void) {
 
 void fh_arrow_init(fh_arrow *a) {
     memset(a, 0, sizeof *a);
+    for (int l = 0; l < 3; l++)
+        for (int y = 0; y < FH_ARROW_BOX_H; y++) { a->ext[l][y][0] = INT16_MAX; a->ext[l][y][1] = INT16_MIN; }
+    for (int y = 0; y < FH_ARROW_BOX_H / 2 + 2; y++) { a->ext2[y][0] = INT16_MAX; a->ext2[y][1] = INT16_MIN; }
     build_luts();
 }
 
@@ -236,7 +240,15 @@ typedef struct { int x0, y0, x1, y1; } reg;          /* screen pixels, end exclu
 #define LW FH_ARROW_BOX_W
 #define LIX(x, y) (((y) - FH_ARROW_BOX_Y) * LW + ((x) - FH_ARROW_BOX_X))
 
-static void fill_tri(uint8_t *L, reg g, const float *a, const float *b, const float *c, uint8_t id) {
+typedef int16_t ext_t[2];
+static inline void ext_add(ext_t *ex, int y, int x0, int x1) {
+    if (x0 >= x1) return;
+    int16_t *e = ex[y - FH_ARROW_BOX_Y];
+    if (x0 < e[0]) e[0] = (int16_t)x0;
+    if (x1 > e[1]) e[1] = (int16_t)x1;
+}
+
+static void fill_tri(uint8_t *L, ext_t *ex, reg g, const float *a, const float *b, const float *c, uint8_t id) {
     float area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
     if (fabsf(area) < 1e-6f) return;
     if (area < 0) { const float *s = b; b = c; c = s; }
@@ -246,23 +258,37 @@ static void fill_tri(uint8_t *L, reg g, const float *a, const float *b, const fl
     if (y0 < g.y0) y0 = g.y0;
     if (x1 > g.x1) x1 = g.x1;
     if (y1 > g.y1) y1 = g.y1;
+    const float *v[3] = { a, b, c };
     for (int y = y0; y < y1; y++) {
         float py = y + 0.5f;
-        for (int x = x0; x < x1; x++) {
-            float px = x + 0.5f;
-            float w0 = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
-            float w1 = (c[0] - b[0]) * (py - b[1]) - (c[1] - b[1]) * (px - b[0]);
-            float w2 = (a[0] - c[0]) * (py - c[1]) - (a[1] - c[1]) * (px - c[0]);
-            if (w0 >= 0 && w1 >= 0 && w2 >= 0) L[LIX(x, y)] = id;
+#define IN(x_) ((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * ((x_) + 0.5f - a[0]) >= 0 && \
+                (c[0] - b[0]) * (py - b[1]) - (c[1] - b[1]) * ((x_) + 0.5f - b[0]) >= 0 && \
+                (a[0] - c[0]) * (py - c[1]) - (a[1] - c[1]) * ((x_) + 0.5f - c[0]) >= 0)
+        /* each edge bounds the row from one side; the bounds are widened by a pixel and the ends settled with the
+         * exact test, so the span is the pixels the test accepts */
+        int lo = x0, hi = x1;
+        for (int i = 0; i < 3; i++) {
+            const float *p = v[i], *q = v[(i + 1) % 3];
+            const float A = -(q[1] - p[1]), B = (q[0] - p[0]) * (py - p[1]);
+            if (A == 0) { if (B < 0) lo = hi; continue; }
+            const float xb = p[0] - B / A - 0.5f;
+            if (!(xb > -1e6f && xb < 1e6f)) continue;
+            if (A > 0) { const int k = (int)floorf(xb) - 1; if (k > lo) lo = k; }
+            else { const int k = (int)ceilf(xb) + 2; if (k < hi) hi = k; }
         }
+        while (lo < hi && !IN(lo)) lo++;
+        while (hi > lo && !IN(hi - 1)) hi--;
+#undef IN
+        if (lo < hi) { memset(L + LIX(lo, y), id, (size_t)(hi - lo)); ext_add(ex, y, lo, hi); }
     }
 }
 
 enum { ST_LINE, ST_HALO, ST_RIM };
 
 /* Max-combines the coverage of a segment into a layer; with face != NULL only where no face nearer than maxid covers
- * the pixel (the prototype's per-face erase of the rim). */
-static void stroke(uint8_t *L, reg g, const float *p0, const float *p1, int mode, float w, float alpha, int dash,
+ * the pixel (the prototype's per-face erase of the rim). Each row is done in two passes: the distances (they vectorise),
+ * then the coverage. */
+static void stroke(uint8_t *L, ext_t *exr, reg g, const float *p0, const float *p1, int mode, float w, float alpha, int dash,
                    const uint8_t *face, int maxid) {
     float ext = mode == ST_HALO ? FH_ARROW_HALO_PX + 1 : mode == ST_RIM ? RIM_EXT : w / 2 + 1;
     int x0 = (int)floorf(fminf(p0[0], p1[0]) - ext), x1 = (int)ceilf(fmaxf(p0[0], p1[0]) + ext);
@@ -274,6 +300,10 @@ static void stroke(uint8_t *L, reg g, const float *p0, const float *p1, int mode
     float dx = p1[0] - p0[0], dy = p1[1] - p0[1], ll = dx * dx + dy * dy, len = sqrtf(ll);
     const uint8_t *lut = mode == ST_HALO ? halo_lut : rim_lut;
     const int n = mode == ST_HALO ? (int)sizeof halo_lut : (int)sizeof rim_lut;
+    const float inv_ll = ll > 0 ? 1 / ll : 0, nf = (float)n, hw = w / 2 + 0.5f;
+    const int a256 = (int)(alpha * 256 + 0.5f);
+    float d2r[LW];
+    int16_t vr[LW];
     for (int y = y0; y < y1; y++) {
         float py = y + 0.5f - p0[1];
         int xa = x0, xb = x1;
@@ -283,37 +313,198 @@ static void stroke(uint8_t *L, reg g, const float *p0, const float *p1, int mode
             if (lo > xa) xa = lo;
             if (hi < xb) xb = hi;
         }
-        for (int x = xa; x < xb; x++) {
-            int ix = LIX(x, y);
-            if (face && face[ix] > maxid) continue;
-            float px = x + 0.5f - p0[0];
-            float s = ll > 0 ? clampf((px * dx + py * dy) / ll, 0, 1) : 0;
-            float ex = px - s * dx, ey = py - s * dy, d2 = ex * ex + ey * ey, v;
-            if (mode == ST_LINE) {
-                v = clampf(w / 2 + 0.5f - sqrtf(d2), 0, 1);
-                if (dash && v > 0) {
+        const int cnt = xb - xa;
+        if (cnt <= 0) continue;
+        ext_add(exr, y, xa, xb);
+        const float pyd = py * dy, fx0 = xa + 0.5f - p0[0];
+        uint8_t *row = L + LIX(xa, y);
+        const uint8_t *frow = face ? face + LIX(xa, y) : NULL;
+        if (mode != ST_LINE) {
+            for (int k = 0; k < cnt; k++) {
+                const float px = fx0 + k, t = (px * dx + pyd) * inv_ll;
+                const float s = t < 0 ? 0 : t > 1 ? 1 : t;
+                const float ex = px - s * dx, ey = py - s * dy, q = (ex * ex + ey * ey) * D2_STEP;
+                vr[k] = (int16_t)(q < nf ? (int)q : n);
+            }
+            for (int k = 0; k < cnt; k++) {
+                const int i = vr[k];
+                if (i >= n || (frow && frow[k] > maxid)) continue;
+                const int b = (lut[i] * a256 + 128) >> 8;
+                if (b > row[k]) row[k] = (uint8_t)(b > 255 ? 255 : b);
+            }
+            continue;
+        }
+        if (dash) {
+            for (int k = 0; k < cnt; k++) {
+                if (frow && frow[k] > maxid) continue;
+                float px = fx0 + k;
+                float s = clampf((px * dx + pyd) * inv_ll, 0, 1);
+                float ex = px - s * dx, ey = py - s * dy, v = clampf(hw - sqrtf(ex * ex + ey * ey), 0, 1);
+                if (v > 0) {
                     float ph = fmodf(s * len, DASH_PERIOD);
                     v *= clampf(fminf(ph + 0.5f, DASH_ON + 0.5f - ph), 0, 1);
                 }
-            } else {
-                int i = (int)(d2 * D2_STEP);
-                if (i >= n) continue;
-                v = lut[i] / 255.f;
+                const int b = (int)(v * alpha * 255 + 0.5f);
+                if (b > row[k]) row[k] = (uint8_t)(b > 255 ? 255 : b);
             }
-            v *= alpha;
-            int b = (int)(v * 255 + 0.5f);
-            if (b > L[ix]) L[ix] = (uint8_t)(b > 255 ? 255 : b);
+            continue;
+        }
+        for (int k = 0; k < cnt; k++) {
+            const float px = fx0 + k, t = (px * dx + pyd) * inv_ll;
+            const float s = t < 0 ? 0 : t > 1 ? 1 : t;
+            const float ex = px - s * dx, ey = py - s * dy;
+            float v = hw - sqrtf(ex * ex + ey * ey);
+            v = v < 0 ? 0 : v > 1 ? 1 : v;
+            d2r[k] = v * alpha * 255 + 0.5f;
+        }
+        for (int k = 0; k < cnt; k++) {
+            if (frow && frow[k] > maxid) continue;
+            const int b = (int)d2r[k];
+            if (b > row[k]) row[k] = (uint8_t)(b > 255 ? 255 : b);
         }
     }
 }
 
-static void clear_reg(fh_arrow *a, reg g) {
-    for (int y = g.y0; y < g.y1; y++) {
-        int ix = LIX(g.x0, y), n = g.x1 - g.x0;
-        memset(a->face + ix, 0, (size_t)n);
-        memset(a->rim + ix, 0, (size_t)n);
-        memset(a->core + ix, 0, (size_t)n);
+/* The solid arrow's rim edge: the rim's coverage table and its 1.3 px white core line from one distance per pixel,
+ * where no nearer face covers the pixel (stroke's ST_RIM and ST_LINE at alpha 0.95, together). */
+static void rim_core(fh_arrow *a, reg g, const float *p0, const float *p1, int maxid) {
+    const float ext = RIM_EXT, hw = 1.3f / 2 + 0.5f;
+    int x0 = (int)floorf(fminf(p0[0], p1[0]) - ext), x1 = (int)ceilf(fmaxf(p0[0], p1[0]) + ext);
+    int y0 = (int)floorf(fminf(p0[1], p1[1]) - ext), y1 = (int)ceilf(fmaxf(p0[1], p1[1]) + ext);
+    if (x0 < g.x0) x0 = g.x0;
+    if (y0 < g.y0) y0 = g.y0;
+    if (x1 > g.x1) x1 = g.x1;
+    if (y1 > g.y1) y1 = g.y1;
+    const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], ll = dx * dx + dy * dy, len = sqrtf(ll);
+    const float inv_ll = ll > 0 ? 1 / ll : 0, nf = (float)sizeof rim_lut, hw2 = hw * hw;
+    float d2r[LW];
+    for (int y = y0; y < y1; y++) {
+        const float py = y + 0.5f - p0[1];
+        int xa = x0, xb = x1;
+        if (fabsf(dy) > 1e-3f) {
+            const float m = (py * dx) / dy, e = fabsf(ext * len / dy);
+            const int lo = (int)floorf(p0[0] + m - e), hi = (int)ceilf(p0[0] + m + e) + 1;
+            if (lo > xa) xa = lo;
+            if (hi < xb) xb = hi;
+        }
+        const int cnt = xb - xa;
+        if (cnt <= 0) continue;
+        ext_add(a->ext[1], y, xa, xb);
+        ext_add(a->ext[2], y, xa, xb);
+        const float pyd = py * dy, fx0 = xa + 0.5f - p0[0];
+        for (int k = 0; k < cnt; k++) {
+            const float px = fx0 + k, t = (px * dx + pyd) * inv_ll;
+            const float s = t < 0 ? 0 : t > 1 ? 1 : t;
+            const float ex = px - s * dx, ey = py - s * dy;
+            d2r[k] = ex * ex + ey * ey;
+        }
+        uint8_t *rim = a->rim + LIX(xa, y), *core = a->core + LIX(xa, y);
+        const uint8_t *frow = a->face + LIX(xa, y);
+        for (int k = 0; k < cnt; k++) {
+            if (frow[k] > maxid) continue;
+            const float d2 = d2r[k], q = d2 * D2_STEP;
+            if (q >= nf) continue;
+            const int b = rim_lut[(int)q];
+            if (b > rim[k]) rim[k] = (uint8_t)b;
+            if (d2 < hw2) {
+                float v = hw - sqrtf(d2);
+                v = v < 0 ? 0 : v > 1 ? 1 : v;
+                const int c = (int)(v * 0.95f * 255 + 0.5f);
+                if (c > core[k]) core[k] = (uint8_t)c;
+            }
+        }
     }
+}
+
+/* ---- the halo at half resolution: a soft glow, sampled at the centre of each 2 x 2 block and upsampled bilinearly
+ * (four times fewer distance evaluations than per pixel) ---- */
+#define HW2 (FH_ARROW_BOX_W / 2 + 2)
+#define H2IX(X, Y) (((Y) + 1) * HW2 + (X) + 1)
+
+static void halo_half(fh_arrow *a, reg g, const float *p0, const float *p1, float alpha) {
+    const float ext = FH_ARROW_HALO_PX + 1;
+    const int gx0 = (g.x0 - FH_ARROW_BOX_X) >> 1, gx1 = (g.x1 - FH_ARROW_BOX_X + 1) >> 1;
+    const int gy0 = (g.y0 - FH_ARROW_BOX_Y) >> 1, gy1 = (g.y1 - FH_ARROW_BOX_Y + 1) >> 1;
+    int Y0 = (int)floorf((fminf(p0[1], p1[1]) - ext - FH_ARROW_BOX_Y - 1) / 2), Y1 = (int)ceilf((fmaxf(p0[1], p1[1]) + ext - FH_ARROW_BOX_Y - 1) / 2) + 1;
+    int X0 = (int)floorf((fminf(p0[0], p1[0]) - ext - FH_ARROW_BOX_X - 1) / 2), X1 = (int)ceilf((fmaxf(p0[0], p1[0]) + ext - FH_ARROW_BOX_X - 1) / 2) + 1;
+    if (Y0 < gy0) Y0 = gy0;
+    if (Y1 > gy1) Y1 = gy1;
+    if (X0 < gx0) X0 = gx0;
+    if (X1 > gx1) X1 = gx1;
+    const float dx = p1[0] - p0[0], dy = p1[1] - p0[1], ll = dx * dx + dy * dy, len = sqrtf(ll);
+    const float inv_ll = ll > 0 ? 1 / ll : 0, nf = (float)sizeof halo_lut;
+    const int n = (int)sizeof halo_lut, a256 = (int)(alpha * 256 + 0.5f);
+    int16_t vr[HW2];
+    for (int Y = Y0; Y < Y1; Y++) {
+        const float py = FH_ARROW_BOX_Y + 2 * Y + 1.0f - p0[1];
+        int xa = X0, xb = X1;
+        if (fabsf(dy) > 1e-3f) {
+            const float m = (py * dx) / dy, e = fabsf(ext * len / dy);
+            const int lo = (int)floorf((p0[0] + m - e - FH_ARROW_BOX_X - 1) / 2), hi = (int)ceilf((p0[0] + m + e - FH_ARROW_BOX_X - 1) / 2) + 1;
+            if (lo > xa) xa = lo;
+            if (hi < xb) xb = hi;
+        }
+        const int cnt = xb - xa;
+        if (cnt <= 0) continue;
+        int16_t *e = a->ext2[Y + 1];
+        if (xa < e[0]) e[0] = (int16_t)xa;
+        if (xb > e[1]) e[1] = (int16_t)xb;
+        const float pyd = py * dy, fx0 = FH_ARROW_BOX_X + 2 * xa + 1.0f - p0[0];
+        for (int k = 0; k < cnt; k++) {
+            const float px = fx0 + 2 * k, t = (px * dx + pyd) * inv_ll;
+            const float s = t < 0 ? 0 : t > 1 ? 1 : t;
+            const float ex = px - s * dx, ey = py - s * dy, q = (ex * ex + ey * ey) * D2_STEP;
+            vr[k] = (int16_t)(q < nf ? (int)q : n);
+        }
+        uint8_t *row = a->halo2 + H2IX(xa, Y);
+        for (int k = 0; k < cnt; k++) {
+            if (vr[k] >= n) continue;
+            const int b = (halo_lut[vr[k]] * a256 + 128) >> 8;
+            if (b > row[k]) row[k] = (uint8_t)(b > 255 ? 255 : b);
+        }
+    }
+}
+
+/* One row of the halo at full resolution, into out[x - FH_ARROW_BOX_X + 2] for x in [*x0, *x1) (clipped to g); 0 when the
+ * row has none.
+ * Each pixel mixes its four nearest samples 9:3:3:1, the vertical mix first. */
+static int halo_row(const fh_arrow *a, reg g, int y, uint8_t *out, int *x0, int *x1) {
+    const int yr = y - FH_ARROW_BOX_Y, Y = yr >> 1, Yn = yr & 1 ? Y + 1 : Y - 1;
+    const int16_t *ea = a->ext2[Y + 1], *eb = a->ext2[Yn + 1];
+    const int lo = ea[0] < eb[0] ? ea[0] : eb[0], hi = ea[1] > eb[1] ? ea[1] : eb[1];
+    if (lo >= hi) return 0;
+    int xa = FH_ARROW_BOX_X + 2 * lo - 1, xb = FH_ARROW_BOX_X + 2 * hi + 1;
+    if (xa < g.x0) xa = g.x0;
+    if (xb > g.x1) xb = g.x1;
+    if (xa >= xb) return 0;
+    const int Xa = ((xa - FH_ARROW_BOX_X) >> 1) - 1, Xb = ((xb - 1 - FH_ARROW_BOX_X) >> 1) + 2;
+    const uint8_t *A = a->halo2 + H2IX(0, Y), *B = a->halo2 + H2IX(0, Yn);
+    uint16_t v[HW2 + 2];
+    uint16_t *vv = v + 1;
+    for (int X = Xa; X < Xb; X++) vv[X] = (uint16_t)(3 * A[X] + B[X]);
+    for (int X = Xa + 1; X < Xb - 1; X++) {
+        out[2 * X + 2] = (uint8_t)((3 * vv[X] + vv[X - 1] + 8) >> 4);
+        out[2 * X + 3] = (uint8_t)((3 * vv[X] + vv[X + 1] + 8) >> 4);
+    }
+    *x0 = xa;
+    *x1 = xb;
+    return 1;
+}
+
+/* Every layer is zero outside the columns its rows say were written; only those are cleared. */
+static void clear_layers(fh_arrow *a) {
+    for (int y = 0; y < FH_ARROW_BOX_H / 2 + 2; y++) {
+        int16_t *e = a->ext2[y];
+        if (e[0] < e[1]) memset(a->halo2 + y * HW2 + e[0] + 1, 0, (size_t)(e[1] - e[0]));
+        e[0] = INT16_MAX; e[1] = INT16_MIN;
+    }
+    uint8_t *L[3] = { a->face, a->rim, a->core };
+    for (int l = 0; l < 3; l++)
+        for (int y = 0; y < FH_ARROW_BOX_H; y++) {
+            int16_t *e = a->ext[l][y];
+            if (e[0] < e[1]) memset(L[l] + y * LW + (e[0] - FH_ARROW_BOX_X), 0, (size_t)(e[1] - e[0]));
+            e[0] = INT16_MAX; e[1] = INT16_MIN;
+        }
 }
 
 static uint32_t argb(float a, float r, float g, float b) {
@@ -323,14 +514,25 @@ static uint32_t argb(float a, float r, float g, float b) {
 }
 static uint32_t rgb_of(const float c[3]) { return argb(0, c[0], c[1], c[2]) & 0xffffffu; }
 
-static void blit(fh_canvas *c, uint8_t *L, reg g, const float col[3], float alpha) {
-    int al = (int)(clampf(alpha, 0, 1) * 255 + 0.5f);
-    if (al <= 0) return;
-    fh_canvas l;
-    fh_cv_init_a8(&l, L + LIX(g.x0, g.y0), g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0);
-    l.stride = LW;
-    fh_blit_a8(c, &l, rgb_of(col), al);
+enum { L_FACE, L_RIM, L_CORE };
+
+/* a layer's written columns of one row onto the canvas */
+static void blend_layer(fh_canvas *c, const fh_arrow *a, const uint8_t *L, int l, reg g, int y, uint32_t rgb, int al) {
+    const int16_t *e = a->ext[l][y - FH_ARROW_BOX_Y];
+    const int x0 = e[0] > g.x0 ? e[0] : g.x0, x1 = e[1] < g.x1 ? e[1] : g.x1;
+    if (al > 0 && x0 < x1) fh_blend_row_a8(c->px + fh_cv_at(c, x0, y), L + LIX(x0, y), x1 - x0, rgb, al);
 }
+
+static void drawn(fh_arrow *a, fh_canvas *c, reg g) {
+    fh_cv_mark(c, g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0);
+    tg_ui_box *d = &a->drawn;
+    if (d->w <= 0) { *d = (tg_ui_box){ (int16_t)g.x0, (int16_t)g.y0, (int16_t)(g.x1 - g.x0), (int16_t)(g.y1 - g.y0) }; return; }
+    const int x0 = d->x < g.x0 ? d->x : g.x0, y0 = d->y < g.y0 ? d->y : g.y0;
+    const int x1 = d->x + d->w > g.x1 ? d->x + d->w : g.x1, y1 = d->y + d->h > g.y1 ? d->y + d->h : g.y1;
+    *d = (tg_ui_box){ (int16_t)x0, (int16_t)y0, (int16_t)(x1 - x0), (int16_t)(y1 - y0) };
+}
+
+static int alpha8(float a) { return (int)(clampf(a, 0, 1) * 255 + 0.5f); }
 
 static int region(const fh_canvas *c, float (*xy)[2], int n, float pad, reg *g) {
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
@@ -357,23 +559,25 @@ static void draw_flat(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
     reg g;
     project_flat(in, xy);
     if (!region(c, xy, NV, 8, &g)) return;
-    clear_reg(a, g);
+    clear_layers(a);
     int filled = in->conf >= LOW_CONF;
     if (filled) {
-        for (int t = 0; t < 5; t++) fill_tri(a->face, g, xy[CAP_TRIS[t][0]], xy[CAP_TRIS[t][1]], xy[CAP_TRIS[t][2]], 1);
+        for (int t = 0; t < 5; t++) fill_tri(a->face, a->ext[L_FACE], g, xy[CAP_TRIS[t][0]], xy[CAP_TRIS[t][1]], xy[CAP_TRIS[t][2]], 1);
         float al = in->fade * 0.55f * (0.4f + 0.5f * in->conf / 100);
         uint32_t col = argb(al, in->colour[0][0], in->colour[0][1], in->colour[0][2]);
-        for (int y = g.y0; y < g.y1; y++)
-            for (int x = g.x0; x < g.x1; x++)
-                if (a->face[LIX(x, y)]) fh_blend_px(c, x, y, col);
+        for (int y = g.y0; y < g.y1; y++) {
+            const int16_t *e = a->ext[L_FACE][y - FH_ARROW_BOX_Y];
+            for (int x = e[0]; x < e[1]; x++)
+                if (a->face[LIX(x, y)]) fh_blend_px_in(c, x, y, col);
+        }
     }
     for (int i = 0; i < NV; i++) {
         const float *p0 = xy[i], *p1 = xy[(i + 1) % NV];
-        if (filled) stroke(a->rim, g, p0, p1, ST_LINE, 11, 0.14f, 0, NULL, 0);
-        stroke(a->rim, g, p0, p1, ST_LINE, 3, 1, !filled, NULL, 0);
+        if (filled) stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_LINE, 11, 0.14f, 0, NULL, 0);
+        stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_LINE, 3, 1, !filled, NULL, 0);
     }
-    blit(c, a->rim, g, in->colour[1], in->fade);
-    fh_cv_mark(c, g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0);
+    for (int y = g.y0; y < g.y1; y++) blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+    drawn(a, c, g);
 }
 
 void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
@@ -393,7 +597,7 @@ void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
     int solid = in->style == FH_ARROW_SOLID;
     reg g;
     if (!region(c, vis, nv, solid && in->halo && FH_ARROW_HALO_PX > 0 ? FH_ARROW_HALO_PX + 2 : 4, &g)) return;
-    clear_reg(a, g);
+    clear_layers(a);
     float by0 = 1e9f, by1 = -1e9f;
     for (int i = 0; i < nv; i++) { by0 = fminf(by0, vis[i][1]); by1 = fmaxf(by1, vis[i][1]); }
 
@@ -401,44 +605,25 @@ void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
         int k = p.order[o];
         if (k < 2) {
             for (int t = 0; t < 5; t++)
-                fill_tri(a->face, g, p.xy[CAP_TRIS[t][0] + k * NV], p.xy[CAP_TRIS[t][1] + k * NV],
+                fill_tri(a->face, a->ext[L_FACE], g, p.xy[CAP_TRIS[t][0] + k * NV], p.xy[CAP_TRIS[t][1] + k * NV],
                          p.xy[CAP_TRIS[t][2] + k * NV], (uint8_t)(o + 1));
         } else {
             int v[NV];
             face_verts(k, v);
-            fill_tri(a->face, g, p.xy[v[0]], p.xy[v[1]], p.xy[v[2]], (uint8_t)(o + 1));
-            fill_tri(a->face, g, p.xy[v[0]], p.xy[v[2]], p.xy[v[3]], (uint8_t)(o + 1));
+            fill_tri(a->face, a->ext[L_FACE], g, p.xy[v[0]], p.xy[v[1]], p.xy[v[2]], (uint8_t)(o + 1));
+            fill_tri(a->face, a->ext[L_FACE], g, p.xy[v[0]], p.xy[v[2]], p.xy[v[3]], (uint8_t)(o + 1));
         }
     }
 
-    if (solid && in->halo && FH_ARROW_HALO_PX > 0) {
+    const int halo = solid && in->halo && FH_ARROW_HALO_PX > 0;
+    if (halo) {
         /* silhouette edges: one adjacent face front facing, the other not */
         float hk = in->halo > 1 ? 2.f : 1.f;
         for (int i = 0; i < NV; i++) {
             int side = 2 + i, prev = 2 + (i + NV - 1) % NV, j = (i + 1) % NV;
-            if (p.front[0] != p.front[side]) stroke(a->rim, g, p.xy[i], p.xy[j], ST_HALO, 0, hk, 0, NULL, 0);
-            if (p.front[1] != p.front[side]) stroke(a->rim, g, p.xy[i + NV], p.xy[j + NV], ST_HALO, 0, hk, 0, NULL, 0);
-            if (p.front[prev] != p.front[side]) stroke(a->rim, g, p.xy[i], p.xy[i + NV], ST_HALO, 0, hk, 0, NULL, 0);
-        }
-        blit(c, a->rim, g, in->colour[1], in->fade);
-        for (int y = g.y0; y < g.y1; y++) memset(a->rim + LIX(g.x0, y), 0, (size_t)(g.x1 - g.x0));
-    }
-
-    if (solid) {
-        uint32_t cols[FH_ARROW_FACES + 1][8];
-        float al = in->fade * (0.4f + 0.5f * clampf(in->conf, 0, 100) / 100);
-        for (int o = 0; o < p.nvis; o++)
-            for (int s = 0; s < 8; s++) {
-                float k = p.shade[p.order[o]] * (1.2f - 0.4f * (s + 0.5f) / 8);
-                cols[o + 1][s] = argb(al, in->colour[0][0] * k, in->colour[0][1] * k, in->colour[0][2] * k);
-            }
-        float span = by1 - by0 > 1 ? by1 - by0 : 1;
-        for (int y = g.y0; y < g.y1; y++) {
-            int s = (int)clampf((y + 0.5f - by0) / span * 8, 0, 7);
-            for (int x = g.x0; x < g.x1; x++) {
-                int id = a->face[LIX(x, y)];
-                if (id) fh_blend_px(c, x, y, cols[id][s]);
-            }
+            if (p.front[0] != p.front[side]) halo_half(a, g, p.xy[i], p.xy[j], hk);
+            if (p.front[1] != p.front[side]) halo_half(a, g, p.xy[i + NV], p.xy[j + NV], hk);
+            if (p.front[prev] != p.front[side]) halo_half(a, g, p.xy[i], p.xy[i + NV], hk);
         }
     }
 
@@ -447,20 +632,44 @@ void fh_arrow_draw(fh_arrow *a, fh_canvas *c, const fh_arrow_in *in) {
         for (int e = 0; e < m; e++) {
             const float *p0 = p.xy[v[e]], *p1 = p.xy[v[(e + 1) % m]];
             if (solid) {
-                stroke(a->rim, g, p0, p1, ST_RIM, 3.2f, 1, 0, a->face, o + 1);
-                if (FH_ARROW_RIM_PASSES > 1) stroke(a->core, g, p0, p1, ST_LINE, 1.3f, 0.95f, 0, a->face, o + 1);
+                if (FH_ARROW_RIM_PASSES > 1) rim_core(a, g, p0, p1, o + 1);
+                else stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_RIM, 3.2f, 1, 0, a->face, o + 1);
             } else {
-                stroke(a->rim, g, p0, p1, ST_LINE, 3.5f, 0.95f, in->style == FH_ARROW_DASHED, a->face, o + 1);
+                stroke(a->rim, a->ext[L_RIM], g, p0, p1, ST_LINE, 3.5f, 0.95f, in->style == FH_ARROW_DASHED, a->face, o + 1);
             }
         }
     }
-    if (solid) {
-        float rc[3], white[3] = { 255, 255, 255 }, ra = 0.55f + 0.45f * clampf(in->conf, 0, 100) / 100;
-        for (int i = 0; i < 3; i++) rc[i] = in->colour[1][i] + (255 - in->colour[1][i]) * 0.25f;
-        blit(c, a->rim, g, rc, in->fade * ra);
-        blit(c, a->core, g, white, in->fade * ra);
-    } else {
-        blit(c, a->rim, g, in->colour[1], in->fade);
+    if (!solid) {
+        for (int y = g.y0; y < g.y1; y++) blend_layer(c, a, a->rim, L_RIM, g, y, rgb_of(in->colour[1]), alpha8(in->fade));
+        drawn(a, c, g);
+        return;
     }
-    fh_cv_mark(c, g.x0, g.y0, g.x1 - g.x0, g.y1 - g.y0);
+
+    /* halo, body, rim and its white core in one pass, blended per pixel in that order */
+    uint32_t cols[8][16];
+    memset(cols, 0, sizeof cols);
+    float al = in->fade * (0.4f + 0.5f * clampf(in->conf, 0, 100) / 100);
+    for (int o = 0; o < p.nvis; o++)
+        for (int s = 0; s < 8; s++) {
+            float k = p.shade[p.order[o]] * (1.2f - 0.4f * (s + 0.5f) / 8);
+            cols[s][o + 1] = argb(al, in->colour[0][0] * k, in->colour[0][1] * k, in->colour[0][2] * k);
+        }
+    float rc[3], ra = 0.55f + 0.45f * clampf(in->conf, 0, 100) / 100;
+    for (int i = 0; i < 3; i++) rc[i] = in->colour[1][i] + (255 - in->colour[1][i]) * 0.25f;
+    const int ha = halo ? alpha8(in->fade) : 0, rka = alpha8(in->fade * ra);
+    const uint32_t hc = rgb_of(in->colour[1]), rcc = rgb_of(rc);
+    float span = by1 - by0 > 1 ? by1 - by0 : 1;
+    uint8_t hrow[LW + 4];
+    for (int y = g.y0; y < g.y1; y++) {
+        int hx0, hx1;
+        if (ha > 0 && halo_row(a, g, y, hrow, &hx0, &hx1))
+            fh_blend_row_a8(c->px + fh_cv_at(c, hx0, y), hrow + (hx0 - FH_ARROW_BOX_X + 2), hx1 - hx0, hc, ha);
+        const int s = (int)clampf((y + 0.5f - by0) / span * 8, 0, 7);
+        const int16_t *e = a->ext[L_FACE][y - FH_ARROW_BOX_Y];
+        const uint8_t *F = a->face + LIX(0, y);
+        if (e[0] < e[1]) fh_blend_row_ids(c->px + fh_cv_at(c, e[0], y), F + e[0], e[1] - e[0], cols[s]);
+        blend_layer(c, a, a->rim, L_RIM, g, y, rcc, rka);
+        blend_layer(c, a, a->core, L_CORE, g, y, 0xffffffu, rka);
+    }
+    drawn(a, c, g);
 }

@@ -8,6 +8,9 @@
 // Skipped files keep `after` (cleanup of what the file made at import, e.g. its temp directory);
 // `before`, `beforeEach` and `afterEach` don't run, and every test or suite is one skipped entry.
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import * as node from "node:test";
 
 /** A C compiler for this machine (`cc`). */
@@ -43,3 +46,25 @@ function gate(ok: boolean, why: string): Gate {
 export const hostC = gate(HAVE_CC, "needs a C compiler (cc)");
 /** For tests of device code built for the host: need Linux and a C compiler. */
 export const linuxC = gate(HAVE_LINUX_CC, "needs Linux and a C compiler (cc)");
+
+/** The Android NDK's clang, for code built for the goggles in tests (null without an NDK). */
+function ndkClang(): string | null {
+  const dirs = [process.env.ANDROID_NDK_HOME, process.env.ANDROID_NDK_ROOT].filter((d): d is string => !!d);
+  const base = join(homedir(), "Android/Sdk/ndk");
+  if (existsSync(base)) dirs.push(...readdirSync(base).sort().reverse().map((v) => join(base, v)));
+  for (const d of dirs) {
+    const cc = join(d, "toolchains/llvm/prebuilt/linux-x86_64/bin/clang");
+    if (existsSync(cc)) return cc;
+  }
+  return null;
+}
+const NDK_CLANG = process.platform === "linux" ? ndkClang() : null;
+/** aarch64 code (the NEON paths) can be built static with the NDK and run here under qemu-aarch64. */
+export const HAVE_ARM64 = !!NDK_CLANG && spawnSync("qemu-aarch64", ["--version"], { stdio: "ignore" }).status === 0;
+/** Build `srcs` for the goggles' CPU as a static program (run it with runArm64). */
+export function ccArm64(bin: string, srcs: string[], flags: string[]): void {
+  execFileSync(NDK_CLANG!, ["--target=aarch64-linux-android29", "-static", "-mcpu=cortex-a55", ...flags, "-o", bin, ...srcs]);
+}
+export const arm64Cmd = "qemu-aarch64";
+/** For tests of the goggles' NEON code: need the Android NDK and qemu-aarch64 (Linux). */
+export const arm64C = gate(HAVE_ARM64, "needs the Android NDK and qemu-aarch64");

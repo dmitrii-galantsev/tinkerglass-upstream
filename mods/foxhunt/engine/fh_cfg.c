@@ -7,7 +7,7 @@ void fh_cfg_defaults(fh_cfg *out) {
     *out = (fh_cfg){ .arrow = FH_ARROW_3D, .minimap = FH_MAP_HEADING_UP, .peak_hold_s = 30, .bars = 1,
                      .target = FH_TARGET_STILL, .environment = FH_ENV_OPEN, .tx_power_mw = 0, .units = FH_UNITS_M,
                      .profile = 1, .expert = 0, .log = 1, .log_raw = 1, .log_cap_gb = 8, .align_ms = 0,
-                     .noise_dbm = -95, .horizon = 0, .freq_mhz = 0, .width = 10 };
+                     .noise_dbm = -95, .horizon = 0, .freq_mhz = 0, .width = 10, .fps = 60 };
 }
 
 static int pick(const char *v, const char *const *opt, const int *val, int n, int dflt) {
@@ -35,9 +35,9 @@ static int apply(fh_cfg *c, const fh_cfg *d, const char *k, const char *v) {
                              *const peak[] = { "Off", "5 s", "30 s", "60 s" }, *const target[] = { "Still", "Moving" },
                              *const env[] = { "Open", "Trees", "Indoor" },
                              *const power[] = { "?", "25", "200", "400", "800", "1600" }, *const units[] = { "m", "ft" },
-                             *const profile[] = { "Default", "2", "3" };
+                             *const profile[] = { "Default", "2", "3" }, *const fps[] = { "30", "60" };
     static const int i3[] = { 0, 1, 2 }, peak_v[] = { 0, 5, 30, 60 }, power_v[] = { 0, 25, 200, 400, 800, 1600 },
-                     profile_v[] = { 1, 2, 3 };
+                     profile_v[] = { 1, 2, 3 }, fps_v[] = { 30, 60 };
     if (!strcmp(k, "arrow")) c->arrow = pick(v, arrow, i3, 3, d->arrow);
     else if (!strcmp(k, "minimap")) c->minimap = pick(v, map, i3, 3, d->minimap);
     else if (!strcmp(k, "peak_hold")) c->peak_hold_s = pick(v, peak, peak_v, 4, d->peak_hold_s);
@@ -56,6 +56,7 @@ static int apply(fh_cfg *c, const fh_cfg *d, const char *k, const char *v) {
     else if (!strcmp(k, "horizon")) c->horizon = boolean(v, d->horizon);
     else if (!strcmp(k, "freq_mhz")) { const int f = integer(v, 0, 9999, 1, 0); c->freq_mhz = f >= 5470 && f <= 5969 ? f : 0; }
     else if (!strcmp(k, "width")) c->width = !strcmp(v, "20") ? 20 : !strcmp(v, "10") ? 10 : d->width;
+    else if (!strcmp(k, "fps")) c->fps = pick(v, fps, fps_v, 2, d->fps);
     else return 0;
     return 1;
 }

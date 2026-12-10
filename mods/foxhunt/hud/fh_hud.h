@@ -4,6 +4,7 @@
  * 4.4). fh_hud is large (the arrow's layers, the map's tables): keep it static. */
 #ifndef FH_HUD_H
 #define FH_HUD_H
+#include <pthread.h>
 #include <stdint.h>
 #include "tg_ui.h"
 #include "fh_raster.h"
@@ -45,11 +46,33 @@ typedef struct {
 
 #define FH_ICON_BUF 192
 
+/* Draw time per element, then the text, arrow and map inside them, and the tile diff: sums and maxima in µs, and the
+ * frames each ran in, since the caller last cleared it. */
+enum { FH_PROF_TEXT = FH_EL_COUNT, FH_PROF_ARROW, FH_PROF_MAP, FH_PROF_DIFF, FH_PROF_N };
+typedef struct { uint32_t sum_us[FH_PROF_N], max_us[FH_PROF_N], n[FH_PROF_N]; } fh_hud_prof;
+
+/* fh_hud_async: the minimap drawn on a thread of its own into back, shown from front when it is done */
+enum { FH_MAPW_IDLE, FH_MAPW_BUSY, FH_MAPW_DONE };
+typedef struct {
+    int on, quit, state, have;
+    pthread_t th;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    fh_hud_in in;
+    float yaw, zero;
+    int north_up, peak;
+    double t;
+    uint32_t key, us;
+    uint32_t *front, *back;
+    uint32_t buf[2][FH_MAP_BOX * FH_MAP_BOX];
+} fh_hud_mapw;
+
 typedef struct {
     tg_ui *ui;
     fh_cfg cfg;
     fh_canvas cv;
     fh_dirty frame;
+    fh_dirty force, stale;                  /* tiles pushed without comparing them; tiles whose shadow is behind */
     fh_hud_el el[FH_EL_COUNT];
     fh_arrow arrow;
     fh_map map;
@@ -67,6 +90,9 @@ typedef struct {
     uint32_t frame_no;
     int cur;                                /* the element being drawn */
     int radio_mhz, radio_bw;                /* the radio's hold (analog.status); 0: the log's channel alone */
+    int throttled;                          /* throttled elements redrawn in this frame */
+    fh_hud_prof prof;
+    fh_hud_mapw mapw;
     uint8_t icon[FH_ICON_BUF * FH_ICON_BUF];
     uint32_t shadow[TG_UI_W * TG_UI_H];     /* what was last presented, to push only tiles that differ */
 } fh_hud;
@@ -76,6 +102,8 @@ typedef struct { uint32_t draw_us, px; int nboxes; tg_ui_box boxes[FH_HUD_BOXES]
 void fh_hud_init(fh_hud *h, tg_ui *ui, const fh_cfg *c);
 void fh_hud_config(fh_hud *h, const fh_cfg *c);                       /* live settings; redraws what they change */
 void fh_hud_rezero(fh_hud *h, const float q_now[4]);
+/* on: the minimap is drawn on its own thread and shows one draw later; off (the default) stops the thread. */
+void fh_hud_async(fh_hud *h, int on);
 /* Draws what changed since the last frame and returns the boxes to present (nboxes 0: nothing changed). q_now is
  * (w, x, y, z), head to world, the hub's unit quaternion. */
 void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t_s, fh_hud_out *out);

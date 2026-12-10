@@ -43,6 +43,24 @@ void ui_log(tg_ui *ui, char level, const char *fmt, ...) {
 
 uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 
+static uint32_t ui_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
+}
+
+void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out) { *out = ui->stat; }
+
+uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us) {
+    pthread_mutex_lock(&ui->mu);
+    const uint32_t n = ui->shown;
+    if (last_us) *last_us = ui->shown_us;
+    pthread_mutex_unlock(&ui->mu);
+    return n;
+}
+
+int tg_ui_key_repeat(const tg_ui *ui) { return ui->repeat; }
+
 /* ---- NV12 (BT.709, limited range), 2048-byte stride ---------------------- */
 
 #define STRIDE 2048                     /* the video plane wants 256-aligned NV12 strides */
@@ -71,19 +89,51 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
     }
 }
 
+#ifdef __aarch64__
+#include <arm_neon.h>
+
+static inline uint8x8_t luma8(uint8x8_t r, uint8x8_t g, uint8x8_t b) {
+    uint16x8_t v = vmlal_u8(vmlal_u8(vmull_u8(r, vdup_n_u8(47)), g, vdup_n_u8(157)), b, vdup_n_u8(16));
+    return vadd_u8(vshrn_n_u16(vaddq_u16(v, vdupq_n_u16(128)), 8), vdup_n_u8(16));
+}
+
+/* 16 pixels of two rows: their luma, and the 8 chroma pairs of their 2x2 blocks; conv_rect's arithmetic exactly */
+static inline void conv16(const uint32_t *r0, const uint32_t *r1, uint8_t *y0, uint8_t *y1, uint8_t *c) {
+    const uint8x16x4_t a = vld4q_u8((const uint8_t *)r0), b = vld4q_u8((const uint8_t *)r1);   /* b, g, r, a */
+    vst1q_u8(y0, vcombine_u8(luma8(vget_low_u8(a.val[2]), vget_low_u8(a.val[1]), vget_low_u8(a.val[0])),
+                             luma8(vget_high_u8(a.val[2]), vget_high_u8(a.val[1]), vget_high_u8(a.val[0]))));
+    vst1q_u8(y1, vcombine_u8(luma8(vget_low_u8(b.val[2]), vget_low_u8(b.val[1]), vget_low_u8(b.val[0])),
+                             luma8(vget_high_u8(b.val[2]), vget_high_u8(b.val[1]), vget_high_u8(b.val[0]))));
+    const int16x8_t rs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[2]), vpaddlq_u8(b.val[2])), 2));
+    const int16x8_t gs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[1]), vpaddlq_u8(b.val[1])), 2));
+    const int16x8_t bs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[0]), vpaddlq_u8(b.val[0])), 2));
+    /* both sums stay within +-28943, so 16 bits hold them; >> is arithmetic as in the scalar code */
+    int16x8_t u = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(rs, -26), gs, -87), bs, 112);
+    int16x8_t v = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(rs, 112), gs, -102), bs, -10);
+    u = vaddq_s16(vshrq_n_s16(vaddq_s16(u, vdupq_n_s16(128)), 8), vdupq_n_s16(128));
+    v = vaddq_s16(vshrq_n_s16(vaddq_s16(v, vdupq_n_s16(128)), 8), vdupq_n_s16(128));
+    const uint8x8x2_t uv = { { vmovn_u16(vreinterpretq_u16_s16(u)), vmovn_u16(vreinterpretq_u16_s16(v)) } };
+    vst2_u8(c, uv);
+}
+#endif
+
 /* The same arithmetic over a rectangle, with the luma rows split from the chroma so the compiler vectorises them
- * (14 ns/px scalar, measured). */
+ * (14 ns/px scalar, measured); on the goggles NEON does 16 pixels at a time. */
 static void conv_rect(const uint32_t *px, uint8_t *out, ui_rect r) {
     uint8_t *uv = out + LUMA;
     for (int y = r.y0; y < r.y1; y += 2) {
         const uint32_t *r0 = px + (size_t)y * TG_UI_W, *r1 = r0 + TG_UI_W;
         uint8_t *y0 = out + (size_t)y * STRIDE, *y1 = y0 + STRIDE, *c = uv + (size_t)(y / 2) * STRIDE;
-        for (int x = r.x0; x < r.x1; x++) {
+        int x0 = r.x0;
+#ifdef __aarch64__
+        for (; x0 + 16 <= r.x1; x0 += 16) conv16(r0 + x0, r1 + x0, y0 + x0, y1 + x0, c + x0);
+#endif
+        for (int x = x0; x < r.x1; x++) {
             const uint32_t a = r0[x], b = r1[x];
             y0[x] = (uint8_t)(16 + ((47 * ((a >> 16) & 255) + 157 * ((a >> 8) & 255) + 16 * (a & 255) + 128) >> 8));
             y1[x] = (uint8_t)(16 + ((47 * ((b >> 16) & 255) + 157 * ((b >> 8) & 255) + 16 * (b & 255) + 128) >> 8));
         }
-        for (int x = r.x0; x < r.x1; x += 2) {
+        for (int x = x0; x < r.x1; x += 2) {
             const uint32_t q0 = r0[x], q1 = r0[x + 1], q2 = r1[x], q3 = r1[x + 1];
             const int rs = (((q0 >> 16) & 255) + ((q1 >> 16) & 255) + ((q2 >> 16) & 255) + ((q3 >> 16) & 255)) >> 2;
             const int gs = (((q0 >> 8) & 255) + ((q1 >> 8) & 255) + ((q2 >> 8) & 255) + ((q3 >> 8) & 255)) >> 2;
@@ -125,6 +175,7 @@ static void dirty_add(ui_dirty *d, ui_rect r) {
 static int stage_boxes(tg_ui *ui, const tg_ui_box *boxes, int n) {
     if (!boxes || !ui->staged) {
         conv_rect(ui->px, ui->nv12, (ui_rect){ 0, 0, TG_UI_W, TG_UI_H });
+        ui->stat.px = TG_UI_W * TG_UI_H;
         for (int s = 0; s < UI_FRAMES; s++) ui->dirty[s].n = -1;
         ui->staged = 1;
         return 1;
@@ -134,6 +185,7 @@ static int stage_boxes(tg_ui *ui, const tg_ui_box *boxes, int n) {
         ui_rect r;
         if (!rect_norm(boxes[i], &r)) continue;
         conv_rect(ui->px, ui->nv12, r);
+        ui->stat.px += (uint32_t)((r.x1 - r.x0) * (r.y1 - r.y0));
         for (int s = 0; s < UI_FRAMES; s++) dirty_add(&ui->dirty[s], r);
         k++;
     }
@@ -416,7 +468,10 @@ static int popup_present(tg_ui *ui, const tg_ui_box *boxes, int n) {
             if (r.y1 - h->y > a.y1) a.y1 = r.y1 - h->y;
         }
     }
+    const uint32_t t0 = ui_us();
     if (tg_popup_write_area(h, ui->px, TG_UI_W, a) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    ui->stat.conv_us = ui_us() - t0;
+    ui->stat.px = a.x1 > a.x0 && a.y1 > a.y0 ? (uint32_t)((a.x1 - a.x0) * (a.y1 - a.y0)) : 0;
     return 0;
 }
 
@@ -495,8 +550,12 @@ static int hal_load(void) {
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
     (void)inst; (void)plane;
     tg_ui *ui = user;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     pthread_mutex_lock(&ui->mu);
     for (int i = 0; i < UI_FRAMES; i++) if (ui->desc[i] == fb) ui->busy[i] = 0;
+    ui->shown++;
+    ui->shown_us = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
     pthread_mutex_unlock(&ui->mu);
     return 0;
 }
@@ -565,9 +624,13 @@ static void screen_close(tg_ui *ui) {
 int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     ui_state_flush(ui);
     if (boxes && n <= 0) return 0;
+    ui->stat = (tg_ui_present_stat){ 0 };
     if (ui->popup) return popup_present(ui, boxes, n);
     if (!ui->disp) return -1;
+    uint32_t t = ui_us();
     if (!stage_boxes(ui, boxes, n)) return 0;
+    uint32_t t1 = ui_us();
+    ui->stat.conv_us = t1 - t;
     int slot = -1;
     for (int t = 0; t < 50 && slot < 0; t++) {   /* the display returns a frame once the next one shows */
         pthread_mutex_lock(&ui->mu);
@@ -576,9 +639,15 @@ int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
         pthread_mutex_unlock(&ui->mu);
         if (slot < 0) usleep(10000);
     }
+    t = ui_us();
+    ui->stat.wait_us = t - t1;
     if (slot < 0) { ui_log(ui, 'W', "no free frame"); return -1; }
     slot_fill(ui, slot);
-    if (H.push_frame(ui->disp, ui->plane, ui->desc[slot]) != 0) {
+    t1 = ui_us();
+    ui->stat.copy_us = t1 - t;
+    const int pr = H.push_frame(ui->disp, ui->plane, ui->desc[slot]);
+    ui->stat.push_us = ui_us() - t1;
+    if (pr != 0) {
         pthread_mutex_lock(&ui->mu);
         ui->busy[slot] = 0;
         pthread_mutex_unlock(&ui->mu);
@@ -698,7 +767,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
         if (r < 0 && errno != EINTR) return TG_UI_EXIT;
         if (r == 0) {
             int k = held_key(ui, tgc_mono_ms());
-            if (k) return k;
+            if (k) { ui->repeat = 1; return k; }
         }
         if (r <= 0) continue;
         for (int i = 0; i < 2; i++) {
@@ -797,6 +866,7 @@ int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     ui_state_flush(ui);
     int shown = !boxes;
     for (int i = 0; boxes && i < n && !shown; i++) shown = rect_norm(boxes[i], &(ui_rect){ 0 });
+    ui->stat = (tg_ui_present_stat){ 0 };
     if (ui->check_rects) {
         check_canvas(ui, boxes, n);
         if (shown) check_slot(ui, boxes, n);
@@ -850,6 +920,9 @@ static int key_next(tg_ui *ui, int timeout_ms) {
         pos = strchr(pos, ',');
         if (pos) *pos++ = 0;
         if (!strcmp(tok, "TIMEOUT") && timeout_ms >= 0) return TG_UI_NONE;
+        const size_t n = strlen(tok);
+        ui->repeat = n > 1 && tok[n - 1] == '*';
+        if (ui->repeat) tok[n - 1] = 0;
         for (int i = 1; i < 8; i++) if (!strcmp(tok, names[i])) return i;
     }
     return TG_UI_EXIT;
@@ -859,6 +932,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 /* keys counts the keys handed to the app; written when it next waits, it says the last one was handled */
 int tg_ui_key(tg_ui *ui, int timeout_ms) {
     ui_state_flush(ui);
+    ui->repeat = 0;
     int k = key_next(ui, timeout_ms);
     if (k != TG_UI_NONE) ui->st_keys++;
     return k;

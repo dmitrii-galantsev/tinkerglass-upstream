@@ -45,7 +45,6 @@ void fh_log_wait_idle(fh_log *l);
 #define KEY_CMD 0x80                /* KEY.key with this bit: an engine command, applied at this point of the inputs */
 #define READ_MAX (24 * (FH_REC_LVL_MAX - 1))
 #define POLL_MS 20
-#define FRAME_US 33333
 #define RQ_N 64
 #define IQ_N 1024
 #define CQ_N 32
@@ -120,11 +119,11 @@ static int cfg_format(const fh_cfg *c, char *out, int max) {
 #define PICK(a, i) a[(i) < 0 || (i) >= (int)(sizeof a / sizeof *a) ? 0 : (i)]
     const int n = snprintf(out, (size_t)max,
                            "arrow=%s\nminimap=%s\npeak_hold=%s\nbars=%d\ntarget=%s\nenvironment=%s\ntx_power=%s\nunits=%s\n"
-                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\n"
+                           "profile=%s\nexpert=%d\nlog=%d\nlog_raw=%d\nlog_cap_gb=%d\nalign_ms=%d\nnoise_dbm=%d\nhorizon=%d\nfps=%d\n"
                            "width=%d\nfreq_mhz=%d\n",
                            PICK(arrow, c->arrow), PICK(map, c->minimap), peak, c->bars, PICK(target, c->target),
                            PICK(env, c->environment), power, PICK(units, c->units), profile, c->expert, c->log,
-                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon, c->width, c->freq_mhz);
+                           c->log_raw, c->log_cap_gb, c->align_ms, c->noise_dbm, c->horizon, c->fps, c->width, c->freq_mhz);
 #undef PICK
     return n < max ? n : max - 1;
 }
@@ -733,7 +732,11 @@ static void flow_events(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *h
 static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcfg, const fh_hud_in *in, char *last_status,
                       uint32_t *drawn, uint64_t *next_frame, int *quit) {
     static uint8_t icon_buf[FH_ICON_BUF * FH_ICON_BUF];
-    flow_events(a, f, ui, hud, hcfg, fh_flow_tick(f, mono_us() / 1000));
+    static uint64_t t_tick;
+    const uint64_t now = mono_us();
+    if (f->screen == FH_FLOW_HUNT && !*drawn && now < t_tick) return 0;    /* the hunt looks at the lease 4 times a second */
+    t_tick = now + 250000;
+    flow_events(a, f, ui, hud, hcfg, fh_flow_tick(f, now / 1000));
     if (!*ui || f->screen == FH_FLOW_QUIT) { *quit = 1; return 1; }
     if (f->screen == FH_FLOW_HUNT) {
         hud->radio_mhz = f->hunt_mhz;
@@ -758,6 +761,117 @@ static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcf
         if (f->screen == FH_FLOW_QUIT) *quit = 1;
     }
     return 1;
+}
+
+/* FH_PROF=1: every 2 s, the frame times (draw plus present: p50, p95, max), the interval between frames, the draw time
+ * per element and where the present's time went, as TXT records and lines in foxhunt.log. */
+#define PROF_MAX 256
+typedef struct {
+    int on, n;
+    uint32_t frame_us[PROF_MAX], gap_us[PROF_MAX], shown_us[PROF_MAX];
+    uint64_t last_us, shown_last;
+    uint32_t shown, nshown, shown0;
+    uint64_t t_win;
+    tg_ui_present_stat sum, max;
+    uint32_t presents;
+} prof_t;
+
+static int cmp_u32(const void *a, const void *b) {
+    const uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+static void prof_frame(prof_t *p, tg_ui *ui, uint32_t frame_us, uint64_t now, const tg_ui_present_stat *ps) {
+    if (!p->on) return;
+    uint64_t t;
+    const uint32_t shown = tg_ui_frames_shown(ui, &t);
+    if (shown == p->shown + 1 && p->shown_last && p->nshown < PROF_MAX) p->shown_us[p->nshown++] = (uint32_t)(t - p->shown_last);
+    if (shown != p->shown) { p->shown = shown; p->shown_last = t; }
+    if (p->n < PROF_MAX) {
+        p->frame_us[p->n] = frame_us;
+        p->gap_us[p->n] = p->last_us ? (uint32_t)(now - p->last_us) : 0;
+        p->n++;
+    }
+    p->last_us = now;
+    if (!ps->px) return;
+    p->presents++;
+#define S(f) p->sum.f += ps->f; if (ps->f > p->max.f) p->max.f = ps->f
+    S(conv_us); S(wait_us); S(copy_us); S(push_us); S(px);
+#undef S
+}
+
+/* FH_PROF=2: a hunt with a fix that moves, for measuring the arrow and the minimap without a transmitter */
+static void prof_demo(fh_hud_in *in, const float q[4], double t) {
+    const double yaw = atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]));
+    const double az = yaw + 50 * M_PI / 180 * sin(0.4 * t), el = 10 * M_PI / 180 * sin(0.23 * t), alt = az + 2.6;
+    in->state = FH_ST_FIX; in->has_cal = 1; in->src_state = FH_SRC_ST_OK; in->ambiguous = 1;
+    in->fix_u[0] = (float)(cos(el) * cos(az)); in->fix_u[1] = (float)(cos(el) * sin(az)); in->fix_u[2] = (float)-sin(el);
+    in->alt_u[0] = (float)cos(alt); in->alt_u[1] = (float)sin(alt); in->alt_u[2] = 0;
+    in->sigma_deg = 12; in->conf = (float)(65 + 20 * sin(0.3 * t));
+    for (int i = 0; i < 4; i++) in->ant_db[i] = (float)(-60 + 8 * sin(0.7 * t + i));
+    in->level_db = (float)(-55 + 6 * sin(0.5 * t)); in->peak_db = -50;
+    const double azd = fmod(az * 180 / M_PI + 720, 360);
+    for (int b = 0; b < 72; b++) {
+        double d = fabs(b * 5 - azd);
+        if (d > 180) d = 360 - d;
+        in->heat_az[b] = (float)exp(-d * d / 800);
+        in->ring_db[b] = (float)(-70 + 14 * exp(-d * d / 1800));
+        in->ring_seen[b] = 1;
+    }
+    in->ring_az_deg = (float)azd; in->ring_quality = 0.5f;
+    in->dist_m = 120; in->dist_f = 2; in->trend = -1; in->mhz = 5695;
+}
+
+static void prof_flush(prof_t *p, fh_hud *hud, fh_log *log) {
+    static const char *const EL[FH_PROF_N] = { "chan", "state", "notes", "stage", "msg", "dist", "level", "map", "bars",
+                                               "lvltxt", "ladder", "expert", "panel", "cal", "text", "arrow", "mapdraw", "diff" };
+    if (!p->on || !p->n) return;
+    uint32_t f[PROF_MAX], g[PROF_MAX];
+    memcpy(f, p->frame_us, sizeof f[0] * p->n);
+    memcpy(g, p->gap_us, sizeof g[0] * p->n);
+    qsort(f, (size_t)p->n, sizeof f[0], cmp_u32);
+    qsort(g, (size_t)p->n, sizeof g[0], cmp_u32);
+    const int n = p->n, d = p->presents ? (int)p->presents : 1;
+    char line[256];
+    snprintf(line, sizeof line, "prof frames %d frame_us p50 %u p95 %u max %u gap_us p50 %u p95 %u max %u", n, f[n / 2],
+             f[n * 95 / 100], f[n - 1], g[n / 2], g[n * 95 / 100], g[n - 1]);
+    put_txt(log, "%s", line);
+    say('I', "%s", line);
+    if (p->nshown) {
+        uint32_t s[PROF_MAX];
+        const int m = (int)p->nshown;
+        memcpy(s, p->shown_us, sizeof s[0] * (size_t)m);
+        qsort(s, (size_t)m, sizeof s[0], cmp_u32);
+        const uint64_t tw = p->last_us - p->t_win;
+        snprintf(line, sizeof line, "prof shown %.1f fps gap_us min %u p50 %u p95 %u max %u", p->t_win && tw ? (p->shown - p->shown0) * 1e6 / (double)tw : 0,
+                 s[0], s[m / 2], s[m * 95 / 100], s[m - 1]);
+        put_txt(log, "%s", line);
+        say('I', "%s", line);
+        p->nshown = 0;
+    }
+    p->shown0 = p->shown;
+    p->t_win = p->last_us;
+    snprintf(line, sizeof line, "prof present %u conv %u/%u wait %u/%u copy %u/%u push %u/%u px %u/%u (mean/max)", p->presents,
+             p->sum.conv_us / d, p->max.conv_us, p->sum.wait_us / d, p->max.wait_us, p->sum.copy_us / d, p->max.copy_us,
+             p->sum.push_us / d, p->max.push_us, p->sum.px / d, p->max.px);
+    put_txt(log, "%s", line);
+    say('I', "%s", line);
+    int k = 0;
+    for (int i = 0; i <= FH_PROF_N; i++) {
+        if (k > 180 || (i == FH_PROF_N && k)) {
+            put_txt(log, "%s", line);
+            say('I', "%s (count/mean/max us)", line);
+            k = 0;
+        }
+        if (i == FH_PROF_N || !hud->prof.n[i]) continue;
+        if (!k) k = snprintf(line, sizeof line, "prof draw");
+        k += snprintf(line + k, sizeof line - (size_t)k, " %s %u/%u/%u", EL[i], hud->prof.n[i],
+                      hud->prof.sum_us[i] / hud->prof.n[i], hud->prof.max_us[i]);
+    }
+    memset(&hud->prof, 0, sizeof hud->prof);
+    p->n = 0;
+    p->presents = 0;
+    p->sum = p->max = (tg_ui_present_stat){ 0 };
 }
 
 static int run_live(void) {
@@ -801,6 +915,7 @@ static int run_live(void) {
     fh_cfg hcfg = a.cfg;
     int expert = a.cfg.expert;
     fh_hud_init(&hud, ui, &hcfg);
+    fh_hud_async(&hud, 1);
 
     pthread_t th[3];
     int started[3] = { 0 };
@@ -816,6 +931,8 @@ static int run_live(void) {
     uint32_t dropped = 0, hud_frames = 0, draw_sum = 0, conv_sum = 0, px_sum = 0, boxes_max = 0, flow_drawn = 0;
     char last_status[640] = "";
     static fh_hud_in in;
+    static prof_t prof;
+    prof.on = getenv("FH_PROF") ? atoi(getenv("FH_PROF")) : 0;
     while (!quit && started[2]) {
         uint64_t now = mono_us();
         float q[4];
@@ -823,10 +940,13 @@ static int run_live(void) {
         in = a.in;
         memcpy(q, a.q_now, sizeof q);
         pthread_mutex_unlock(&a.mu);
+        if (prof.on == 2 && !in.cal.active) prof_demo(&in, q, (now - t0) / 1e6);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
         if (!in.cal.active && !cal_pending) aimed = 0;
         if (fl && flow_round(&a, fl, &ui, &hud, &hcfg, &in, last_status, &flow_drawn, &next_frame, &quit)) continue;
         mode = mode_of(&hud, &in, cal_pending);
+        /* the overlay is shown by core.display, which takes a new frame at most every 20 ms */
+        const uint64_t frame_us = 1000000 / (g_ui_overlay || a.cfg.fps < 60 ? 30 : 60);
         if (now >= next_frame) {
             fh_hud_out out;
             fh_hud_frame(&hud, &in, q, (now - t0) / 1e6, &out);
@@ -834,15 +954,19 @@ static int run_live(void) {
             int r = 0;
             if (out.nboxes < 0) r = tg_ui_present_rects(ui, NULL, 0);
             else if (out.nboxes > 0) r = tg_ui_present_rects(ui, out.boxes, out.nboxes);
-            const uint32_t conv = (uint32_t)(mono_us() - tp);
+            const uint64_t te = mono_us();
+            const uint32_t conv = (uint32_t)(te - tp);
+            tg_ui_present_stat ps = { 0 };
+            if (out.nboxes) tg_ui_present_stats(ui, &ps);
+            prof_frame(&prof, ui, out.draw_us + conv, te, &ps);
             if (r < 0) {
                 fh_hud_invalidate(&hud);
                 if (++present_fail >= 3) { say('E', "the screen is gone (present failed three times)"); rc = 1; break; }
             } else present_fail = 0;
             hud_frames++; draw_sum += out.draw_us; conv_sum += conv; px_sum += out.px;
             if ((uint32_t)out.nboxes > boxes_max && out.nboxes > 0) boxes_max = (uint32_t)out.nboxes;
-            next_frame += FRAME_US;
-            if (next_frame + FRAME_US < now) { dropped += (uint32_t)((now - next_frame) / FRAME_US); next_frame = now + FRAME_US; }
+            next_frame += frame_us;
+            if (next_frame + frame_us < now) { dropped += (uint32_t)((now - next_frame) / frame_us); next_frame = now + frame_us; }
             if (now >= t_hud && hud_frames) {
                 const fh_rec_hud h = { hud.frame_no, (uint16_t)fmin(65535, draw_sum / hud_frames / 10.0),
                                        (uint16_t)fmin(65535, conv_sum / hud_frames / 10.0),
@@ -850,6 +974,7 @@ static int run_live(void) {
                                        (uint8_t)boxes_max, (uint8_t)(dropped > 255 ? 255 : dropped) };
                 fh_log_put(a.log, FH_REC_HUD, &h, sizeof h);
                 hud_frames = draw_sum = conv_sum = px_sum = boxes_max = dropped = 0;
+                prof_flush(&prof, &hud, a.log);
                 t_hud = now + 2000000;
             }
         }
@@ -871,6 +996,8 @@ static int run_live(void) {
         const int wait = next_frame > now ? (int)((next_frame - now + 999) / 1000) : 0;
         const int k = tg_ui_key(ui, wait);
         if (k == TG_UI_NONE) continue;
+        /* a held UP or DOWN marks or re-zeroes once */
+        if (mode == MODE_HUNT && (k == TG_UI_UP || k == TG_UI_DOWN) && tg_ui_key_repeat(ui)) continue;
         const int before = mode;
         switch (mode) {
         case MODE_CAL:
@@ -923,6 +1050,7 @@ static int run_live(void) {
     if (fl) fh_flow_end(fl);                        /* the radio first, then the plane: a picture waits for both */
     tg_ui_close(ui);
     atomic_store(&a.stop, 1);
+    fh_hud_async(&hud, 0);
     for (int i = 0; i < 3; i++) if (started[i]) pthread_join(th[i], NULL);
     put_txt(a.log, "leaving");
     fh_log_close(a.log);

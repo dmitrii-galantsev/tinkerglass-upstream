@@ -44,6 +44,56 @@ static float radius_of(float d, float k) {
     return k * (20 + 106 * t);
 }
 
+typedef struct { float r, g, b, a; } pm;              /* premultiplied */
+
+static void over(pm *p, float r, float g, float b, float a) {
+    if (a <= 0) return;
+    p->r = r * a + p->r * (1 - a);
+    p->g = g * a + p->g * (1 - a);
+    p->b = b * a + p->b * (1 - a);
+    p->a = a + p->a * (1 - a);
+}
+
+/* over(p, rgb, a) as p * m + c, after p * m0 + c0 */
+static void aff_over(float *m0, float c0[4], float r, float g, float b, float a) {
+    if (a <= 0) return;
+    const float k = 1 - a;
+    c0[0] = r * a + c0[0] * k; c0[1] = g * a + c0[1] * k; c0[2] = b * a + c0[2] * k; c0[3] = a + c0[3] * k;
+    *m0 *= k;
+}
+
+static void build_rt(fh_map *m) {
+    const float k = m->k, R = 140 * k, Rd = R - 10 * k;
+    const float rings[3] = { radius_of(10, k), radius_of(100, k), radius_of(1000, k) };
+    for (int i = 0; i < FH_MAP_RMAX; i++) {
+        fh_map_r *e = &m->rt[i];
+        memset(e, 0, sizeof *e);
+        const float r = i / 64.f;
+        e->r = r;
+        e->m1 = e->m2 = 1;
+        if (r <= Rd) {
+            e->zone = 0;
+            const float da = r > Rd - 1.5f * k ? 0.31f : 0.62f;
+            e->base[0] = 7 * da; e->base[1] = 13 * da; e->base[2] = 24 * da; e->base[3] = da;
+            const float sv = (r / k - 20) / 106, jf = sv * FH_MAP_CELLS - 0.5f;
+            if (sv >= 0 && sv <= 1 && jf > -1 && jf < FH_MAP_CELLS) {
+                e->heat_ok = 1;
+                e->j0 = (int16_t)floorf(jf);
+                e->fj = jf - e->j0;
+            }
+            if (r < Rd - 1)
+                for (int n = 0; n < 3; n++) {
+                    const float w = n == 1 ? 2 : 1.5f, cov = clampf(w / 2 + 0.5f - fabsf(r - rings[n]), 0, 1);
+                    if (cov > 0) aff_over(&e->m1, e->c1, 170, 225, 255, cov * (n == 1 ? 0.34f : 0.2f));
+                }
+        } else e->zone = r > Rd + 2 * k ? 2 : 1;
+        if (r > R - 0.5f) e->m2 = clampf(R + 0.5f - r, 0, 1);
+        const float cr = clampf(1 - fabsf(r - R), 0, 1) * 0.55f, cd = clampf(1 - fabsf(r - Rd), 0, 1) * 0.25f;
+        if (cr > 0) aff_over(&e->m2, e->c2, 150, 215, 255, cr);
+        if (cd > 0) aff_over(&e->m2, e->c2, 150, 215, 255, cd);
+    }
+}
+
 static void clear_holds(fh_map *m) {
     memset(m->heat_hold, 0, sizeof m->heat_hold);
     for (int b = 0; b < FH_MAP_BINS; b++) m->ring_hold[b] = -1;
@@ -69,6 +119,7 @@ void fh_map_init(fh_map *m, float k) {
             m->ang[i] = (uint16_t)((int)(th * 65536) & 0xffff);
             m->cell[i] = r > R + 0.5f ? 0xffff : (uint16_t)(r * 64);
         }
+    build_rt(m);
     clear_holds(m);
     m->zero_last = NAN;
     m->last_state = -1;
@@ -152,16 +203,6 @@ static int harmonic(const fh_map *m, float *az) {
     return 1;
 }
 
-typedef struct { float r, g, b, a; } pm;              /* premultiplied */
-
-static void over(pm *p, float r, float g, float b, float a) {
-    if (a <= 0) return;
-    p->r = r * a + p->r * (1 - a);
-    p->g = g * a + p->g * (1 - a);
-    p->b = b * a + p->b * (1 - a);
-    p->a = a + p->a * (1 - a);
-}
-
 static void desat(float *r, float *g, float *b, float k) {
     float l = 0.3f * *r + 0.59f * *g + 0.11f * *b;
     *r += (l * 0.8f - *r) * k; *g += (l * 0.85f - *g) * k; *b += (l * 0.9f - *b) * k;
@@ -213,31 +254,29 @@ void fh_map_draw(fh_map *m, fh_canvas *c, const fh_hud_in *in, float yaw_deg, fl
     const float conf = lost ? m->lost_conf : in->conf, a_conf = 0.3f + 0.65f * clampf(conf, 0, 100) / 100;
     const float ring_alpha = search ? 0.2f : 0.95f;
     const float rings[3] = { radius_of(10, k), radius_of(100, k), radius_of(1000, k) };
+    (void)R;
     const float sweep = search ? wrap360((float)fmod(t_s * 1.6, 2 * M_PI) / DEG + 90) : 0;
 
     int bx = m->cx - HALF, by = m->cy - HALF;
     int x0 = bx > c->cx0 ? bx : c->cx0, y0 = by > c->cy0 ? by : c->cy0;
     int x1 = bx + FH_MAP_BOX < c->cx1 ? bx + FH_MAP_BOX : c->cx1, y1 = by + FH_MAP_BOX < c->cy1 ? by + FH_MAP_BOX : c->cy1;
+    const float *H = m->heat_hold;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
-            int i = (y - by) * FH_MAP_BOX + (x - bx);
+            const int i = (y - by) * FH_MAP_BOX + (x - bx);
             if (m->cell[i] == 0xffff) continue;
-            float r = m->cell[i] / 64.f, th = m->ang[i] * (360.f / 65536);
-            float bf = wrap360(th + rot) / 5;
-            int b0 = (int)bf % FH_MAP_BINS, b1 = (b0 + 1) % FH_MAP_BINS;
-            float fb = bf - floorf(bf);
+            const fh_map_r *e = &m->rt[m->cell[i]];
+            const float r = e->r, th = m->ang[i] * (360.f / 65536);
             pm p = { 0, 0, 0, 0 };
-            if (r <= Rd) {
-                float da = r > Rd - 1.5f * k ? 0.31f : 0.62f;
-                over(&p, 7, 13, 24, da);
-                float s = (r / k - 20) / 106, jf = s * FH_MAP_CELLS - 0.5f;
-                if (heat && s >= 0 && s <= 1 && jf > -1 && jf < FH_MAP_CELLS) {
-                    int j0 = (int)floorf(jf);
-                    float fj = jf - j0;
-                    int ja = j0 < 0 ? 0 : j0, jb = j0 + 1 > FH_MAP_CELLS - 1 ? FH_MAP_CELLS - 1 : j0 + 1;
-                    const float *H = m->heat_hold;
-                    float hv = (H[b0 * FH_MAP_CELLS + ja] * (1 - fj) + H[b0 * FH_MAP_CELLS + jb] * fj) * (1 - fb) +
-                               (H[b1 * FH_MAP_CELLS + ja] * (1 - fj) + H[b1 * FH_MAP_CELLS + jb] * fj) * fb;
+            if (e->zone == 0) {
+                p.r = e->base[0]; p.g = e->base[1]; p.b = e->base[2]; p.a = e->base[3];
+                if (heat && e->heat_ok) {
+                    const float bf = wrap360(th + rot) / 5;
+                    const int b0 = (int)bf % FH_MAP_BINS, b1 = (b0 + 1) % FH_MAP_BINS;
+                    const float fb = bf - floorf(bf), fj = e->fj;
+                    const int j0 = e->j0, ja = j0 < 0 ? 0 : j0, jb = j0 + 1 > FH_MAP_CELLS - 1 ? FH_MAP_CELLS - 1 : j0 + 1;
+                    const float hv = (H[b0 * FH_MAP_CELLS + ja] * (1 - fj) + H[b0 * FH_MAP_CELLS + jb] * fj) * (1 - fb) +
+                                     (H[b1 * FH_MAP_CELLS + ja] * (1 - fj) + H[b1 * FH_MAP_CELLS + jb] * fj) * fb;
                     if (hv > 0.02f) {
                         const float *rc = ramp_lut[(int)(clampf(hv, 0, 1) * 255)];
                         float tr = rc[0], tg = rc[1], tb = rc[2], a = fminf(1, hv * 1.5f) * a_conf;
@@ -246,11 +285,9 @@ void fh_map_draw(fh_map *m, fh_canvas *c, const fh_hud_in *in, float yaw_deg, fl
                     }
                 }
                 if (r < Rd - 1) {
-                    for (int n = 0; n < 3; n++) {
-                        float w = n == 1 ? 2 : 1.5f, cov = clampf(w / 2 + 0.5f - fabsf(r - rings[n]), 0, 1);
-                        if (cov > 0) over(&p, 170, 225, 255, cov * (n == 1 ? 0.34f : 0.2f));
-                    }
-                    float ad = fabsf(wrap180(th - head_psi));
+                    p.r = p.r * e->m1 + e->c1[0]; p.g = p.g * e->m1 + e->c1[1];
+                    p.b = p.b * e->m1 + e->c1[2]; p.a = p.a * e->m1 + e->c1[3];
+                    const float ad = fabsf(wrap180(th - head_psi));
                     if (ad < 22) over(&p, 150, 235, 255, 0.30f - 0.24f * r / Rd);
                     float cov = clampf(1.25f - r * fabsf(ad - 22) * DEG, 0, 1);
                     if (cov > 0) over(&p, 190, 245, 255, 0.45f * cov);
@@ -261,7 +298,10 @@ void fh_map_draw(fh_map *m, fh_canvas *c, const fh_hud_in *in, float yaw_deg, fl
                         if (cov > 0) over(&p, 140, 235, 255, 0.75f * cov);
                     }
                 }
-            } else if (r > Rd + 2 * k) {
+            } else if (e->zone == 2) {
+                const float bf = wrap360(th + rot) / 5;
+                const int b0 = (int)bf % FH_MAP_BINS, b1 = (b0 + 1) % FH_MAP_BINS;
+                const float fb = bf - floorf(bf);
                 float v0 = m->ring_hold[b0], v1 = m->ring_hold[b1], v = -1;
                 if (v0 >= 0 && v1 >= 0) v = v0 * (1 - fb) + v1 * fb;
                 else if (v0 >= 0 && fb < 0.5f) v = v0;
@@ -275,11 +315,9 @@ void fh_map_draw(fh_map *m, fh_canvas *c, const fh_hud_in *in, float yaw_deg, fl
                     over(&p, 70, 84, 102, 0.28f);
                 }
             }
-            if (r > R - 0.5f) { float f = clampf(R + 0.5f - r, 0, 1); p.r *= f; p.g *= f; p.b *= f; p.a *= f; }
-            float cr = clampf(1 - fabsf(r - R), 0, 1) * 0.55f, cd = clampf(1 - fabsf(r - Rd), 0, 1) * 0.25f;
-            if (cr > 0) over(&p, 150, 215, 255, cr);
-            if (cd > 0) over(&p, 150, 215, 255, cd);
-            if (p.a > 0.002f) fh_blend_px(c, x, y, argb(p.a, p.r / p.a, p.g / p.a, p.b / p.a));
+            p.r = p.r * e->m2 + e->c2[0]; p.g = p.g * e->m2 + e->c2[1];
+            p.b = p.b * e->m2 + e->c2[2]; p.a = p.a * e->m2 + e->c2[3];
+            if (p.a > 0.002f) fh_blend_px_in(c, x, y, argb(p.a, p.r / p.a, p.g / p.a, p.b / p.a));
         }
     fh_cv_mark(c, bx, by, FH_MAP_BOX, FH_MAP_BOX);
 
