@@ -554,6 +554,23 @@ test("/release: 32 addresses are kept in RAM, the oldest makes room for a new on
   } finally { await stopServer(s); }
 });
 
+test("/release: one client calling it again and again does not push another client out", async () => {
+  const s = await startServer();
+  try {
+    const apple = (from: string) => get(s.http, "/hotspot-detect.html", "captive.apple.com", "", from).then(statusOf);
+    await get(s.http, "/release", ADDRESS, "", "127.0.0.2");
+    for (let i = 0; i < 40; i++) await get(s.http, "/release", ADDRESS, "", "127.0.0.3");
+    assert.equal(await apple("127.0.0.3"), 200);
+    assert.equal(await apple("127.0.0.2"), 200, "the first client is still released");
+  } finally { await stopServer(s); }
+});
+
+test("HTTP: a request without a Host (HTTP/1.0) is read as for the link's own address", async () => {
+  const r = await request(srv.http, "GET / HTTP/1.0\r\n\r\n");
+  assert.equal(statusOf(r), statusOf(await get(srv.http, "/")));
+  assert.equal(statusOf(await request(srv.http, "GET /release HTTP/1.0\r\n\r\n")), 204);
+});
+
 test("registrations: none, one, several in id order; a link, a FIFO, a dead or zombie writer, odd ids and values are ignored", async () => {
   const s = await startServer();
   try {
