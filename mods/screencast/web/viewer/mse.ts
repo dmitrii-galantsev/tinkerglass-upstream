@@ -14,6 +14,18 @@ export const TARGET_BEHIND_S = 0.15;
 /** Two seeks closer together than this are one; the buffer fills in between. */
 const SEEK_EVERY_MS = 500;
 
+/** Playback starts, and resumes after a stall, only with this much buffered ahead. */
+export const CUSHION_S = 0.15;
+/** Less than this ahead means the playhead has caught up with the data. */
+export const STALL_S = 0.01;
+
+/** A short cushion keeps the picture moving instead of waiting for every fragment; null leaves the video alone. */
+export function cushionAction(ahead: number, held: boolean): "pause" | "play" | null {
+  if (!held && ahead < STALL_S) return "pause";
+  if (held && ahead >= CUSHION_S) return "play";
+  return null;
+}
+
 export interface EdgeState { currentTime: number; bufferedStart: number; bufferedEnd: number }
 export interface EdgeTrim { from: number; to: number }
 export interface EdgeAction { rate: number; seekTo: number | null; trim: EdgeTrim | null }
@@ -89,7 +101,7 @@ export interface PlayerEvents {
   failed?: (why: string) => void;
 }
 
-const EDGE_TICK_MS = 250;
+const EDGE_TICK_MS = 50;
 
 /** A SourceBuffer fed by whole fragments; appends one at a time, so a slow browser batches. */
 export class MsePlayer {
@@ -102,6 +114,7 @@ export class MsePlayer {
   private codec = "";
   private edge: LiveEdge | null = null;
   private tick: ReturnType<typeof setInterval> | null = null;
+  private held = false;
   private started = false;
 
   constructor(video: HTMLVideoElement, events: PlayerEvents = {}) {
@@ -160,7 +173,12 @@ export class MsePlayer {
   /** One live-edge step; a browser that paused the video (a managed source, a hidden tab) is told to go on. */
   hold(): void {
     this.edge?.tick();
-    if (this.video.paused && this.buffered.length) void this.video.play().catch(() => {});
+    const last = this.buffered[this.buffered.length - 1];
+    if (!last) return;
+    const act = cushionAction(last.end - this.video.currentTime, this.held);
+    if (act === "pause") { this.held = true; this.video.pause(); }
+    else if (act === "play") { this.held = false; void this.video.play().catch(() => {}); }
+    else if (!this.held && this.video.paused) void this.video.play().catch(() => {});
   }
 
   /** The init segment first; then fragments in order. */

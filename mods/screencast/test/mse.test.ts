@@ -9,7 +9,7 @@ import { splitAnnexB } from "../web/h264.ts";
 import { avcC, parseBoxes } from "../web/viewer/fmp4.ts";
 import { Fragments } from "../web/viewer/fragments.ts";
 import { ClockSync, clockOffsetUs, latencyMs } from "../web/viewer/latency.ts";
-import { cardAdvice, edgeAction, KEEP_BEHIND_S, LIVE_SPEED, LiveEdge, SEEK_AHEAD_S } from "../web/viewer/mse.ts";
+import { cardAdvice, CUSHION_S, cushionAction, edgeAction, KEEP_BEHIND_S, LIVE_SPEED, LiveEdge, SEEK_AHEAD_S } from "../web/viewer/mse.ts";
 import { keepPlaying, POLL_MS } from "../web/viewer/session.ts";
 import { startViewerServer } from "./viewer_server.ts";
 
@@ -296,4 +296,11 @@ test("fetch options reach the stream, /api/cast and /api/ping", async () => {
   } finally {
     await server.close();
   }
+});
+
+test("a playhead that caught up waits for a small cushion, then goes on", () => {
+  assert.equal(cushionAction(0.005, false), "pause");
+  assert.equal(cushionAction(0.08, false), null, "data ahead: keep playing");
+  assert.equal(cushionAction(0.1, true), null, "held until the cushion is there");
+  assert.equal(cushionAction(CUSHION_S, true), "play");
 });
