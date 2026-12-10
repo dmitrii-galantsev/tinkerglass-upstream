@@ -245,6 +245,6 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 First hour on hardware (the owner decides): readability of the radio log from the app, then a hunt with analog parked,
 Learn antennas with a beacon, meter linearity, noise floors, tracker drift.
 
-## Known issue
+## The overlay
 
-While ANALOG shows its picture the video plane is taken, so the app opens as a full-screen overlay (`tg_ui_open_overlay`, a popup shown by core.display). In that mode the app does not receive the buttons yet (checked with `tg dev key` and by hand); in stock O4 mode, with the full-screen path, they work. Cause not found. Opening over the picture now takes the radio at once and switches to full screen once the hold has stopped the picture, so the overlay lasts only through TAKE (Back there cannot work until this is fixed; the take still ends by itself after 45 s at most).
+While ANALOG shows its picture the video plane is taken, so the app opens as a full-screen overlay (`tg_ui_open_overlay`, a popup shown by core.display) until the hold has stopped the picture, then switches to full screen. The overlay gets the buttons (fixed in `34a09ef0`: the toolkit used to skip reading them when a late frame asked with no wait) and runs at 30 fps, because core.display picks up a new popup frame every 20 ms.
