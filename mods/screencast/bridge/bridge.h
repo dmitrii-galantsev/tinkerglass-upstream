@@ -68,6 +68,19 @@ int stopping(void);
 /* $TG_RUN_DIR/<name>, default tinkerglass's run/screencast */
 const char *tmp_path(const char *name);
 
+/* ---- transports (WP1: every transport goes through these) ----------------------------------- */
+
+/* One socket writer: fd, whether a record went out in part (nothing may follow), and the time a
+ * DONE after a stop may still go out until. */
+typedef struct { int fd; int broken; uint64_t close_by; } io_t;
+/* 0, or -1 (stalled, closed or stopping): the record-level writer below must mark io->broken. */
+int io_write(io_t *io, const void *data, size_t n);
+/* Runs on a connection thread; it owns fd and closes it. */
+typedef void (*conn_fn)(int fd, const char *peer);
+/* A TCP listener on the link's address that the main loop binds, rebinds on a config change and
+ * closes with the link. The port is conf_key in $TG_CONFIG_FILE, default_port when unset. */
+void bridge_listen(const char *conf_key, int default_port, conn_fn fn);
+
 /* ---- liveview.c: the encoded liveview stream of dji_media_server (contract "liveview") --- */
 typedef struct {
     uint8_t *data;              /* malloc'd; the receiver frees it */
