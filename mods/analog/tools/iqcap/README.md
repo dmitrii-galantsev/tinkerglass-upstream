@@ -83,7 +83,7 @@ mods/analog/tools/iqcap/build-with.sh 6d7fe2ca     # -> out/iqcap/cap4, hold, ra
 
 On the goggles the hook is loaded for the recording only, inside `hold`, with the installed `analog_view load`, and the
 installed hook is loaded again before the lock goes (`load.c` and the command numbers are the same in both trees).
-`run-with-hook.sh <mhz> <seconds> <bursts> <outdir>` does that on the goggles, from the folder with the three files:
+`run-with-hook.sh <mhz> <seconds> <bursts> <outdir> [pause s]` does that on the goggles, from the folder with the three files:
 
 ```sh
 busybox setsid sh /data/local/tmp/iq4/run-with-hook.sh 5695 0.5 4 /mnt/media_rw/sdcard0/TINKERGLASS/IQ4 > /data/local/tmp/iq4/run.log 2>&1 < /dev/null &
