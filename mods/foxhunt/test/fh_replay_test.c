@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
         fh_cfg cfg;
         fh_cfg_defaults(&cfg);
         cfg.noise_dbm = -96;
+        cfg.align_ms = 0;
         vec ses = { 0 }, rep = { 0 };
         static pipe_t live, replay;
         pipe_init(&live, &cfg, cal_path, &ses);

@@ -41,6 +41,7 @@
 #define CAL_FAR_DB 20               /* the strongest antenna this far over the noise, or its fades reach the floor */
 #define CAL_NEAR_M 3
 #define CAL_HINT_US 1000000
+#define CAL_RADIO_US 1000000        /* no levels this long is the radio log's trouble, not a gap */
 #define LAG_RATE_DPS 10
 #define LAG_TIMEOUT_US 90000000
 
@@ -249,6 +250,7 @@ static int cal_count(const fh_engine *e, int n[3]) {
 /* Why a run gave nothing: what the looks were lost to, else that the turn was not finished. */
 static int cal_why_short(const fh_engine *e) {
     const int heard = e->sig_us && e->last.t_us <= e->sig_us + FH_FRONT_GAP_US;
+    if (e->last.t_us > e->lvl_us + CAL_RADIO_US) return FH_CAL_WHY_RADIO;
     if (e->cr.n_nosig > e->cr.n_ok) return heard ? FH_CAL_WHY_FAR : FH_CAL_WHY_SIGNAL;
     return e->cr.n_fast > e->cr.n_ok ? FH_CAL_WHY_FAST : FH_CAL_WHY_TURN;
 }
@@ -314,7 +316,9 @@ static void cal_hint(fh_engine *e, int h) {
 
 /* The beacon as the radio hears it now: gone, weak, or so strong that it must be within a few metres. */
 static int cal_signal(fh_engine *e, const fh_fblock *b, int lvl) {
-    if (!lvl || !e->sig_us || b->t_us > e->sig_us + FH_FRONT_GAP_US) return FH_CAL_HINT_SIGNAL;
+    if (b->t_us > e->lvl_us + CAL_RADIO_US) return FH_CAL_HINT_RADIO;
+    if (!lvl) return e->cr.hint;
+    if (!e->sig_us || b->t_us > e->sig_us + FH_FRONT_GAP_US) return FH_CAL_HINT_SIGNAL;
     float mx = -200;
     for (int i = 0; i < FH_ANT; i++) if (b->mean_db[i] > mx) mx = b->mean_db[i];
     e->cr.lvl = e->cr.lvl ? e->cr.lvl + 0.01f * (e->level_db - e->cr.lvl) : e->level_db;
@@ -613,6 +617,7 @@ void fh_engine_cmd(fh_engine *e, int cmd, int arg) {
         break;
     case FH_CMD_CAL_AIM:
         if (!e->cr.active || e->cr.phase != FH_CAL_READY || !e->have_R) break;
+        if (e->cr.hint == FH_CAL_HINT_RADIO || e->last.t_us > e->lvl_us + CAL_RADIO_US) { e->cr.hint = FH_CAL_HINT_RADIO; e->cr.hint_us = e->last.t_us; break; }
         if (e->cr.hint == FH_CAL_HINT_SIGNAL || !e->sig_us) { e->cr.hint = FH_CAL_HINT_SIGNAL; e->cr.hint_us = e->last.t_us; break; }
         fh_cal_begin(&e->cal, &e->R);
         e->cr.phase = FH_CAL_TURN; e->cr.t0 = e->last.t_us; e->cr.R_prev = e->R;

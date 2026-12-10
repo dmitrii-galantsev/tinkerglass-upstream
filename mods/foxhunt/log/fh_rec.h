@@ -95,7 +95,7 @@ typedef struct FH_PACKED {
     uint64_t file_size, behind;
 } fh_rec_sync;
 
-enum { FH_SRC_OPEN = 1, FH_SRC_SWITCH, FH_SRC_TRUNC, FH_SRC_NOFILE, FH_SRC_DENIED, FH_SRC_IO };
+enum { FH_SRC_OPEN = 1, FH_SRC_SWITCH, FH_SRC_TRUNC, FH_SRC_NOFILE, FH_SRC_DENIED, FH_SRC_IO, FH_SRC_FULL, FH_SRC_STOPPED };
 typedef struct FH_PACKED { uint8_t event; int32_t err; uint32_t file_id; char name[64]; } fh_rec_src;
 
 typedef struct FH_PACKED { uint8_t hub_state, analog_state; uint32_t free_mb; } fh_rec_svc;

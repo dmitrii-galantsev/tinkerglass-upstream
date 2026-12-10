@@ -11,8 +11,9 @@
 /* States as the prototype names them; BEHIND and NEAR are the HUD's, derived from FIX. */
 enum { FH_ST_SEARCH, FH_ST_TURN, FH_ST_FIX, FH_ST_BEHIND, FH_ST_NEAR, FH_ST_LOST, FH_ST_NOCAL, FH_ST_STALE,
        FH_ST_PICK, FH_ST_CAL, FH_ST_COUNT };
-/* fh_hud_in.src_state */
-enum { FH_SRC_ST_OK, FH_SRC_ST_NOFILE, FH_SRC_ST_DENIED, FH_SRC_ST_LATE, FH_SRC_ST_NOCHAN };
+/* fh_hud_in.src_state. FULL: DJI's radio log reached the last file of the boot; STOPPED: it stands still though the
+ * radio is held. Both are the app's (the tail and the lease); the engine only sees the blocks come late. */
+enum { FH_SRC_ST_OK, FH_SRC_ST_NOFILE, FH_SRC_ST_DENIED, FH_SRC_ST_LATE, FH_SRC_ST_NOCHAN, FH_SRC_ST_FULL, FH_SRC_ST_STOPPED };
 
 /* what the HUD reads (a superset of a TRACE.md frame) */
 typedef struct {
@@ -38,9 +39,11 @@ enum { FH_CAL_QUICK, FH_CAL_FULL };
 enum { FH_CAL_READY, FH_CAL_TURN, FH_CAL_DONE };
 enum { FH_CAL_ROUGH = 1, FH_CAL_USABLE, FH_CAL_GOOD };
 enum { FH_CAL_WANT_LEVEL, FH_CAL_WANT_DOWN, FH_CAL_WANT_UP };
-/* what stops the looks right now, most urgent first */
-enum { FH_CAL_HINT_NONE, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL, FH_CAL_HINT_CLOSE };
-enum { FH_CAL_WHY_NONE, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
+/* what stops the looks right now, most urgent first. RADIO: the radio log gives no levels (not the drone's doing);
+ * SIGNAL: it does, and they are noise */
+enum { FH_CAL_HINT_NONE, FH_CAL_HINT_RADIO, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL,
+       FH_CAL_HINT_CLOSE };
+enum { FH_CAL_WHY_NONE, FH_CAL_WHY_RADIO, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
        FH_CAL_WHY_CLOSE, FH_CAL_WHY_UNSTEADY };
 
 /* Recorded in sessions as KEY records: append only. CAL_START opens Learn antennas in Quick, CAL_FULL in Full; CAL_AIM

@@ -37,11 +37,11 @@ next what follows, and shows the drone's level, a ring of the directions already
 
 | Step | Screen | What the engine does |
 |---|---|---|
-| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing | strongest antenna 10 dB over the noise, or no start |
+| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing; `No radio levels` when the radio log itself gives none for 1 s (then: leave Fox Hunt and open it again) | strongest antenna 10 dB over the noise, or no start |
 | 2 | `Face the drone, press OK` (Left / Right: Quick or Full) | where the head points at OK is the drone's direction |
 | 3 | `Turn slowly in place`, `Keep turning: 60%. It ends by itself`; Full then asks for a turn looking down a little and one looking up | looks every 40 ms into 15 degree cells; none while there is no signal (`Turn the drone on`, `Too far: go closer`), above 60 deg/s (`Too fast: slow down`) or, in Quick, with the head more than 25 degrees off the pitch it started at (`Keep your head level`). Within about 3 m by level: `Too close: step back`, a warning |
 | end | by itself at 90 % of the cells (Quick: 24 around, about 20 to 40 s; Full: those and 14 of each band above and below, three turns), on OK, or after 90 s (Full 240 s) | the fit and its scores |
-| result | `Done: Rough` (a Quick), `Done: Usable` or `Done: Good` (a Full), or two words for why not and what to do: `Turn more`, `Too fast`, `No signal`, `Too far`, `Too close`, `Wrong way`, `Unsteady`. It stays until OK or Back (60 s at most) | a pattern is saved to `data/foxhunt/cal-<profile>.txt` and used at once, unless the saved one is better: a Quick never replaces a better Full, and a draw goes to the Full (`The saved Full is better and stays`) |
+| result | `Done: Rough` (a Quick), `Done: Usable` or `Done: Good` (a Full), or two words for why not and what to do: `Turn more`, `Too fast`, `No signal`, `Too far`, `Too close`, `Wrong way`, `Unsteady`, `No radio`. It stays until OK or Back (60 s at most) | a pattern is saved to `data/foxhunt/cal-<profile>.txt` and used at once, unless the saved one is better: a Quick never replaces a better Full, and a draw goes to the Full (`The saved Full is better and stays`) |
 
 Scores (`engine/fh_calfile.h`, `core/fh_cal.h`): the run is split into interleaved halves of 0.5 s; each half's fit
 points the other half's levels over the drone's cone, and the median error of that over 8 s windows is `xerr` (shown as
@@ -49,7 +49,7 @@ Repeat). Saved needs xerr 30 degrees or less, the two fits within 3 dB (split), 
 level facing the drone 1 dB over the level facing away (fb) and the cells (Quick 80 %, Full 60 %). A Quick is Rough
 whatever it scores; a Full is Usable at xerr 20 and split 2, Good at xerr 10, split 1.2 and 85 % of the cells. The
 scatter of one look around the fit (resid) is shown and stored but gates nothing: outdoors it was 4 to 5 dB on runs
-whose halves agreed to 5 to 10 degrees. Limits and what the field runs gave: "What the field says" below.
+whose halves agreed to 5 to 10 degrees, and on a fan indoors 4 to 5 dB with levels that repeated to 1.5 dB. Limits and what the field runs gave: "What the field says" below.
 
 The pattern is a function of the drone's direction in the head's frame (azimuth and elevation, from the full attitude:
 pitch and roll are in it, here and in the estimator). It knows nothing of where the user stands: walking during the run
@@ -156,6 +156,23 @@ says `holding` for Fox Hunt); `fh_hold_release` closes the lock, and the radio g
 it replaced. Dying gives it back too: the kernel drops the lock. `app/fh_flow.c` drives it from a thread of its own
 (renew and a status read every 200 ms), so a slow frame cannot let the lease go stale. Tested against analog's real
 service on the host (`test/fh_hold_test.c`, and the app itself with `test/fh_analog_stub.c`).
+
+## The radio log runs out
+
+DJI's logger numbers its `S2Whole` files 0 to 99 within one boot (one `flight` directory), ends a file at 100 MiB (5.6
+minutes of a listening radio) and at every reload of the radio (a take, a release, a width change, Analog FPV's picture
+or search starting), and after file 99 writes nothing until the goggles restart. So a boot has at most 9.3 hours of
+levels, less by up to one file per reload. On 2026-12-10 the goggles ran on external power: file 50 was reached 2.9 hours
+after the boot, before Fox Hunt first ran (Analog FPV work), 28 Fox Hunt starts took files 50 to 97 in 2.7 hours, and
+the log ended 5.9 hours after the boot. A day on batteries restarts the goggles before that (an hour of hunting is 11
+files); a long day on external power does not.
+
+- The tail reports it (`fh_tail_full`: the current file is number 99, at 100 MiB, idle for 2 s): the hunt says `Radio
+  log full` in red with `Restart goggles`, Home's row and `tg ui` say the same, Learn antennas says it instead of asking
+  for the drone, and the session gets a SRC record (event 7) and a TXT line.
+- A log that gives nothing for 15 s while the lease holds the radio, whatever its number, is `Radio log stopped`, `Open
+  Fox Hunt again` (SRC event 8). A retune takes about 11 s without levels, hence 15.
+- The way out of this limit is the radio hook's own level meters ("Plan").
 
 ## Sessions
 
@@ -264,6 +281,38 @@ facing it), three Learn antennas runs of 41 to 55 s, all failed by the first rul
 | What a Quick's pattern is worth, with the estimator | on later levels of its own run: 15 degrees median error. On another run: 16 degrees (run 1's on run 2), but 105 (run 2's, learned looking 45 degrees down, on run 1) and 86 (on run 3, made about 2 m from the drone). So: Rough, and Full for more |
 | Levels with their antennas shuffled every 0.3 s | xerr 80, discr 0.8: failed |
 
+The fan (the same night): the goggles on an oscillating fan, 78 degrees each way in 6.1 s, the drone in another room
+through a wall, nobody near, 124 s of sweeps with levels (18 sweeps).
+
+| What | Result |
+|---|---|
+| The same yaw across the 14 sweeps after the room was empty | 1.2 to 1.6 dB per antenna (0.9 to 1.2 relative to the mean of the four, 0.9 the total): the meter and a still room repeat. Outdoors with the owner turning: 3.4 to 5.2 |
+| One look against the fit, on 30 and 60 s stretches | 4.1 to 5.0 dB, as outdoors: each antenna's level swings 14 to 18 dB within the 78 degrees, in features about 10 degrees wide that repeat sweep after sweep. The residual is this fine structure of the place, which harmonics of degree 4 cannot follow; a person turning does not retrace it, so outdoors it looked like noise |
+| Lag | rightward and leftward sweeps agree best with the levels paired with the attitude 40 ms later (0.89 dB; 1.49 at 0; within 0.05 dB from 30 to 45 ms), and the front end cut with `align_ms=40` puts the best at 0. The default is now 40. At 60 deg/s that is 2.4 degrees |
+| A pattern from one stretch on the levels of another, with the estimator | the bearing stays within 3 degrees of the same direction between stretches of the empty room (60 s stretches: +3 and -2), 9 to 10 from the first stretch, when the room was not yet empty. Hold-out xerr 0 to 5 (15 on the first stretch), split 0.3 to 0.75, discr 2.8 to 4.2 |
+| Learn antennas on a stretch | `Turn more`: 78 degrees is 25 % of a Quick's cells |
+| The radio log | DJI's `S2Whole-0367-99.log` stopped growing at 104,866,590 bytes 17.5 minutes into the session and nothing followed (a listing 40 minutes later: no file after 99, other logs still growing, 26 files kept). See "The radio log runs out" |
+
+The fan in line of sight (a new boot, session `20261210-031233-b046`): the drone 3.05 m away in the same room, the
+fan's base turned to six positions (8 minutes at the first, 61 s at the second, 15 to 25 s at the others), 82 degrees
+each way in 6.1 s.
+
+| What | Result |
+|---|---|
+| The same yaw across sweeps, the room empty | 0.3 to 0.7 dB per antenna and 0.2 the total at the first position, 0.5 to 0.7 at the second; 1.2 to 2.0 while the owner was near. Each antenna against the mean of the four spans 10 to 22 dB within a sweep |
+| One look against the fit | 3.2 to 4.0 dB on one position, 4.6 to 4.9 on the stitched circle: the fine structure again |
+| Lag | 35 to 40 ms at both positions (0.56 dB against 1.17 at 0): the second boot to say so, `align_ms` stays 40 |
+| Distance from the level (25 mW, Open) | facing the drone 2.9 to 3.8 m (0.4 over to 1.8 dB under the model); looking away 6 to 8 m, since the total drops 4 to 5 dB. `Too close` (under 3 m by level) showed 9 to 21 % of the time while facing; left as it is |
+| The head tracker's yaw | crept 0.43 deg/s all through the 28 minutes on the fan (the sweeps' centre; 0.007 on the boot before, on the same fan) and 0.003 lying on a desk afterwards. Why is open (see below). Left in, a pattern from one minute points another minute of the same position 64 degrees off; a 40 s Quick turns 17 degrees under it |
+| A pattern on other levels, creep taken out, with the estimator | the first position's on another of its minutes: -1 degree. On a position that looks elsewhere: no bearing (confidence 0), as it must. On a later position that overlaps it: +12 with a wide spread; the later positions' pattern on the first: +16. The base was moved between them, and the fine structure belongs to the spot |
+| A circle stitched from 13 s of each position, through the engine | a Quick: Rough (xerr 10, split 0.87, discr 3.1, fb 5.2, cover 83 %), and three other minutes at the first position then point +11 degrees from the aim. A Full: `Turn more`, a fan does not look up or down (`fh_field_test`) |
+
+The tracker's creep is not understood. It was there for a whole boot that began on the moving fan and absent on a boot
+that had lain still before; when the goggles were laid on a desk the yaw rate faded from 0.41 deg/s to nothing in 16 s,
+which reads as a tracker that learns its gyro's zero only when still, but the goggles may have been touched then. Until
+that is settled: let the goggles lie still for 20 s after power-on before Learn antennas. A correction inside the app
+was tried and dropped: it can measure the creep only while the goggles lie still, which is when there is none.
+
 Not measured: a Full on hardware (its limits rest on the simulator and on the field values of xerr and split), a
 calibration at the 5 to 20 m the screen now asks for, and how far a pattern carries to another place.
 
@@ -345,7 +394,9 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 ## Plan
 
 1. Hot/cold and the recorder (this version): level bar, antenna bars, yaw ring, trend, Learn antennas, the grid estimator
-   and arrow, the session log. The hook's own 1 kHz meters as a finer source than DJI's log, later.
+   and arrow, the session log.
+1a. The hook's own level meters instead of DJI's log: no 100-file limit per boot ("The radio log runs out"), no 1 dB
+   steps, no log latency. Next after Learn antennas is confirmed on hardware; first for anyone hunting on external power.
 2. Range reference, antenna page, PICK spectrum page, More menu entry.
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 

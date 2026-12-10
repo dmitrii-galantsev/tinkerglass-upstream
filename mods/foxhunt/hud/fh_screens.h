@@ -26,7 +26,9 @@ const char *fh_cal_why_word(int why);
 const char *fh_cal_why_fix(int why);
 /* Radius of an elevation on the Full ring: up 70..140 for 90..12, level 140..250 for 12..-12, down 250..320 below. */
 float fh_cal_el_to_r(float el_deg);
-/* The hunt's state as Home and tg ui word it ("Searching", "Turn", "Fix", ..., "No radio log"). */
+/* The hunt's state as Home and tg ui word it ("Searching", "Turn", "Fix", ..., "No radio log", "Radio log full"). */
 const char *fh_state_word(const fh_hud_in *in);
+/* What the user can do about a radio log that is full ("Restart goggles") or stopped; NULL otherwise. */
+const char *fh_src_fix(const fh_hud_in *in);
 
 #endif

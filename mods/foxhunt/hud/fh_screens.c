@@ -26,6 +26,8 @@ const char *fh_state_word(const fh_hud_in *in) {
     if (in->src_state == FH_SRC_ST_DENIED) return "Radio log not readable";
     if (in->src_state == FH_SRC_ST_NOCHAN) return "No channel";
     if (in->src_state == FH_SRC_ST_LATE) return "Radio log late";
+    if (in->src_state == FH_SRC_ST_FULL) return "Radio log full";
+    if (in->src_state == FH_SRC_ST_STOPPED) return "Radio log stopped";
     static const char *const w[FH_ST_COUNT] = { "Searching", "Turn", "Fix", "Behind", "Near", "Lost", "No calibration",
                                                 "Stale", "Pick", "Learning antennas" };
     return in->state < FH_ST_COUNT ? w[in->state] : "Searching";
@@ -43,38 +45,46 @@ float fh_cal_el_to_r(float el) {
     return BANDS[2][0] + (-BAND_EL - fmaxf(el, -90)) / (90 - BAND_EL) * (BANDS[2][1] - BANDS[2][0]);
 }
 
+const char *fh_src_fix(const fh_hud_in *in) {
+    return in->src_state == FH_SRC_ST_FULL ? "Restart goggles" : in->src_state == FH_SRC_ST_STOPPED ? "Open Fox Hunt again" : NULL;
+}
+
 const char *fh_cal_grade_word(int grade) {
     static const char *const w[] = { "Failed", "Rough", "Usable", "Good" };
     return grade >= FH_CAL_ROUGH && grade <= FH_CAL_GOOD ? w[grade] : w[0];
 }
 
 const char *fh_cal_hint_text(int hint) {
-    static const char *const w[] = { "", "Turn the drone on", "Too far: go closer", "Too fast: slow down", "Keep your head level",
-                                     "Too close: step back" };
+    static const char *const w[] = { "", "No radio levels", "Turn the drone on", "Too far: go closer", "Too fast: slow down",
+                                     "Keep your head level", "Too close: step back" };
     return hint >= 0 && hint <= FH_CAL_HINT_CLOSE ? w[hint] : "";
 }
 
 const char *fh_cal_why_word(int why) {
-    static const char *const w[] = { "Not saved", "No signal", "Too far", "Too fast", "Turn more", "Wrong way", "Too close", "Unsteady" };
+    static const char *const w[] = { "Not saved", "No radio", "No signal", "Too far", "Too fast", "Turn more", "Wrong way", "Too close",
+                                     "Unsteady" };
     return why >= 0 && why <= FH_CAL_WHY_UNSTEADY ? w[why] : w[0];
 }
 
 const char *fh_cal_why_fix(int why) {
-    static const char *const w[] = { "Try again", "Turn the drone on", "Go closer", "Turn slower", "Go all the way round",
+    static const char *const w[] = { "Try again", "Leave Fox Hunt and open it again", "Turn the drone on", "Go closer", "Turn slower",
+                                     "Go all the way round",
                                      "Face the drone before OK", "Step back to 5 m or more", "Stand in one spot, turn slower" };
     return why >= 0 && why <= FH_CAL_WHY_UNSTEADY ? w[why] : w[0];
 }
 
 /* The step in hand: 0 the drone, 1 face it and OK, 2.. the turns (Full: level, looking down, looking up). */
 int fh_cal_step(const fh_hud_in *in) {
-    if (in->cal.phase == FH_CAL_READY) return in->cal.hint == FH_CAL_HINT_SIGNAL ? 0 : 1;
+    if (in->cal.phase == FH_CAL_READY) return in->cal.hint == FH_CAL_HINT_SIGNAL || in->cal.hint == FH_CAL_HINT_RADIO ? 0 : 1;
     if (in->cal.phase == FH_CAL_TURN) return 2 + (in->cal.mode == FH_CAL_FULL ? in->cal.want : 0);
     return in->cal.verdict > 0 ? 9 : -1;
 }
 
 const char *fh_cal_now_text(const fh_hud_in *in) {
     static const char *const turn[] = { "Turn slowly, head level", "Look down a little, keep turning", "Look up a little, keep turning" };
-    if (in->cal.phase == FH_CAL_READY) return in->cal.hint == FH_CAL_HINT_SIGNAL ? "Turn the drone on" : "Face the drone, press OK";
+    if (in->cal.phase != FH_CAL_DONE && in->cal.hint == FH_CAL_HINT_RADIO && fh_src_fix(in)) return fh_state_word(in);
+    if (in->cal.phase == FH_CAL_READY)
+        return in->cal.hint == FH_CAL_HINT_SIGNAL || in->cal.hint == FH_CAL_HINT_RADIO ? fh_cal_hint_text(in->cal.hint) : "Face the drone, press OK";
     if (in->cal.phase == FH_CAL_TURN) {
         if (in->cal.hint != FH_CAL_HINT_NONE && in->cal.hint != FH_CAL_HINT_CLOSE) return fh_cal_hint_text(in->cal.hint);
         return in->cal.mode == FH_CAL_FULL ? turn[in->cal.want <= FH_CAL_WANT_UP ? in->cal.want : 0] : "Turn slowly in place";
@@ -245,14 +255,14 @@ static void steps(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
 static void numbers(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
     char b[24];
     if (in->cal.phase != FH_CAL_DONE) {
-        const int no = in->cal.hint == FH_CAL_HINT_SIGNAL, weak = in->cal.hint == FH_CAL_HINT_FAR, near = in->cal.hint == FH_CAL_HINT_CLOSE;
+        const int no = in->cal.hint == FH_CAL_HINT_SIGNAL || in->cal.hint == FH_CAL_HINT_RADIO, weak = in->cal.hint == FH_CAL_HINT_FAR, near = in->cal.hint == FH_CAL_HINT_CLOSE;
         text(c, ui, TG_FONT_SMALL, 1500, 400, -1, "Drone", argb(1, DIM));
         if (no || in->level_db <= -127) snprintf(b, sizeof b, "--");
         else snprintf(b, sizeof b, "%d dBm", iround(in->level_db));
         text(c, ui, TG_FONT_STRONG, 1740, 400, 1, b, argb(1, no ? RED : weak || near ? AMBER : GREEN));
         return;
     }
-    if (in->cal.why == FH_CAL_WHY_SIGNAL || in->cal.why == FH_CAL_WHY_FAR || in->cal.why == FH_CAL_WHY_FAST) return;
+    if (in->cal.why == FH_CAL_WHY_RADIO || in->cal.why == FH_CAL_WHY_SIGNAL || in->cal.why == FH_CAL_WHY_FAR || in->cal.why == FH_CAL_WHY_FAST) return;
     struct { const char *label, *fmt; float v; int bad; } row[5] = {
         { "Repeat", "%.0f deg", in->cal.xerr, in->cal.xerr > 30 },
         { "Cover", "%.0f%%", in->cal.cover, in->cal.cover < (in->cal.mode == FH_CAL_FULL ? 60 : 80) },
@@ -285,11 +295,13 @@ static void lines(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
     const float *col = TEXT;
     snprintf(now, sizeof now, "%s", fh_cal_now_text(in));
     if (ph == FH_CAL_READY) {
-        if (in->cal.hint == FH_CAL_HINT_SIGNAL) col = AMBER;
-        snprintf(next, sizeof next, "Then turn slowly on the spot. Back leaves");
+        if (in->cal.hint == FH_CAL_HINT_SIGNAL || in->cal.hint == FH_CAL_HINT_RADIO) col = AMBER;
+        if (in->cal.hint == FH_CAL_HINT_RADIO) snprintf(next, sizeof next, "%s. Back leaves", fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(FH_CAL_WHY_RADIO));
+        else snprintf(next, sizeof next, "Then turn slowly on the spot. Back leaves");
     } else if (ph == FH_CAL_TURN) {
         if (in->cal.hint != FH_CAL_HINT_NONE && in->cal.hint != FH_CAL_HINT_CLOSE) col = AMBER;
-        if (in->cal.hint == FH_CAL_HINT_CLOSE) snprintf(next, sizeof next, "%s. Keep turning: %d%%", fh_cal_hint_text(in->cal.hint), iround(in->cal.progress * 100));
+        if (in->cal.hint == FH_CAL_HINT_RADIO && fh_src_fix(in)) snprintf(next, sizeof next, "%s. Back leaves", fh_src_fix(in));
+        else if (in->cal.hint == FH_CAL_HINT_CLOSE) snprintf(next, sizeof next, "%s. Keep turning: %d%%", fh_cal_hint_text(in->cal.hint), iround(in->cal.progress * 100));
         else snprintf(next, sizeof next, "Keep turning: %d%%. It ends by itself", iround(in->cal.progress * 100));
     } else if (ok) {
         col = GREEN;
@@ -298,7 +310,8 @@ static void lines(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
         else snprintf(next, sizeof next, full ? "Full, saved. OK hunts" : "Quick, saved. OK hunts. Full gives a better arrow");
     } else {
         col = RED;
-        snprintf(next, sizeof next, "Not saved. %s. OK tries again, Back leaves", fh_cal_why_fix(in->cal.why));
+        const char *fix = in->cal.why == FH_CAL_WHY_RADIO && fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(in->cal.why);
+        snprintf(next, sizeof next, "Not saved. %s. OK tries again, Back leaves", fix);
     }
     text(c, ui, TG_FONT_TITLE, FH_CAL_CX, 916, 0, now, argb(1, col));
     text(c, ui, TG_FONT_BODY, FH_CAL_CX, 966, 0, next, argb(1, ph == FH_CAL_DONE && !ok ? AMBER : DIM));
@@ -318,7 +331,7 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
                (FH_CAL_CY - r_out - 18) * FH_Q4, 3 * FH_Q4, argb(0.5f, LINE));
     head_icon(c, in, 1.6f);
 
-    if (in->cal.phase != FH_CAL_DONE && in->cal.hint != FH_CAL_HINT_SIGNAL) {
+    if (in->cal.phase != FH_CAL_DONE && in->cal.hint != FH_CAL_HINT_SIGNAL && in->cal.hint != FH_CAL_HINT_RADIO) {
         float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f, ba = in->cal.beacon_az * DEG;
         int bx = iround(FH_CAL_CX + sinf(ba) * br), by = iround(FH_CAL_CY - cosf(ba) * br);
         float pulse = 0.5f + 0.5f * sinf((float)t_s * 5);
