@@ -239,7 +239,9 @@ thread), `conv_rect` 13 %, `fh_arrow_draw` 12 %, `fh_blend_row_a8` 7 %, `stroke`
 
 ## Not verified on hardware
 
-Nothing of the app has run on the goggles. Open: whether the app's SELinux domain may read `/blackbox`; the radio log's
+The app has run on the goggles since 2026-12-09: its log of 2026-12-10 shows it reading the radio log, the radio held
+about 10 s after the start, the switch from the overlay to full screen in under 0.5 s and sessions recorded to the card.
+None of the points below was checked there on purpose; the reworked Learn antennas has not run there at all. Open: whether the app's SELinux domain may read `/blackbox`; the radio log's
 write latency in use; whether the channel message repeats (the tail starts at the end of the newest file, so until one
 arrives the channel chip says "No channel" while levels still work); frame time and pixel counts on the A55 (HUD
 records); the estimator's cost per block (STAT); free space and the pruning on the real card; the tick to IMU offset.
