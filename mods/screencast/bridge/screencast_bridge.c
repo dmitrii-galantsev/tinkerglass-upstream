@@ -49,6 +49,7 @@
 #include "fanout.h"
 #include "net.h"
 #include "net_ask.h"
+#include "http.h"
 #include "tg_contract.h"
 #include "tg_status.h"
 
@@ -75,6 +76,7 @@ static atomic_int g_usb_rc;            /* how that thread's last session ended: 
 static atomic_int g_usb_handback;      /* that thread's PC has left and the interface is being given back */
 static atomic_int g_usb_again;         /* a usb request came during the hand-back: serve the next PC at once */
 static char g_link_ip[INET_ADDRSTRLEN];/* the address the listeners are bound to (g_status_mu) */
+static char g_net_portal[8];           /* the Network state's portal= port, empty when off (g_status_mu) */
 static int g_net_port;                 /* the bound TCP port, for the waiting line (g_status_mu) */
 
 uint64_t now_us(void) {
@@ -219,8 +221,11 @@ static void status_update(void) {
         snprintf(detail, sizeof detail, "%d watching", n);
         status_put(TG_TONE_GREEN, usb && net ? "USB + LAN" : usb ? "USB" : "LAN", detail, "Casting", n, peers);
     } else if (g_net_serving) {
+        int web = bridge_listen_port(TG_HTTP_CONF_KEY);
         pthread_mutex_lock(&g_status_mu);
-        snprintf(detail, sizeof detail, "Waiting for a viewer on %s:%d", g_link_ip, g_net_port);
+        if (web && g_net_portal[0]) snprintf(detail, sizeof detail, "http://%s or tg screencast --discover", g_link_ip);
+        else if (web) snprintf(detail, sizeof detail, "http://%s:%d or tg screencast --discover", g_link_ip, web);
+        else snprintf(detail, sizeof detail, "Waiting for a viewer on %s:%d", g_link_ip, g_net_port);
         pthread_mutex_unlock(&g_status_mu);
         status_put(TG_TONE_BLUE, "LAN", detail, "On", 0, "");
     } else {
@@ -1178,6 +1183,7 @@ static int net_up(net_t *n, const net_link_t *link) {
     if (inet_pton(AF_INET, link->ip, &n->ip) != 1) { vlog("the network's address %s is not IPv4", link->ip); return -1; }
     pthread_mutex_lock(&g_status_mu);
     snprintf(g_link_ip, sizeof g_link_ip, "%s", link->ip);
+    snprintf(g_net_portal, sizeof g_net_portal, "%s", link->portal);
     pthread_mutex_unlock(&g_status_mu);
     listeners_apply(&n->l, link->ip, &n->cfg);
     extras_apply(link->ip);
@@ -1418,6 +1424,7 @@ int main(int argc, char **argv) {
     }
     vlog("mode %s", net ? (tap ? "network" : "network (asked)") : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
     status_put(TG_TONE_AMBER, "Starting…", net ? "Opening the network listener" : "Opening the USB video interface", "Starting", 0, "");
+    http_listen();
     int rc = run(net ? &link : NULL, !net);
     return finish(rc);
 }
