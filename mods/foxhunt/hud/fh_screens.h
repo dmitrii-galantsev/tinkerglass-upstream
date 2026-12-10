@@ -20,5 +20,7 @@ enum { FH_CAL_FAILED = -1, FH_CAL_TURNING = 0, FH_CAL_PASS = 1, FH_CAL_USABLE = 
 void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s);
 /* Radius of an elevation on the ring: up 70..140 for 90..15, level 140..250 for 15..-15, down 250..320 below. */
 float fh_cal_el_to_r(float el_deg);
+/* The hunt's state as Home and tg ui word it ("Searching", "Turn", "Fix", ..., "No radio log"). */
+const char *fh_state_word(const fh_hud_in *in);
 
 #endif

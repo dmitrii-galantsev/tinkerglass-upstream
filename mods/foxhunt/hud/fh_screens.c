@@ -19,6 +19,16 @@ static float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : 
 static float wrap180(float a) { a = fmodf(a + 180, 360); return (a < 0 ? a + 360 : a) - 180; }
 static int iround(float x) { return (int)lroundf(x); }
 
+const char *fh_state_word(const fh_hud_in *in) {
+    if (in->src_state == FH_SRC_ST_NOFILE) return "No radio log";
+    if (in->src_state == FH_SRC_ST_DENIED) return "Radio log not readable";
+    if (in->src_state == FH_SRC_ST_NOCHAN) return "No channel";
+    if (in->src_state == FH_SRC_ST_LATE) return "Radio log late";
+    static const char *const w[FH_ST_COUNT] = { "Searching", "Turn", "Fix", "Behind", "Near", "Lost", "No calibration",
+                                                "Stale", "Pick", "Learning antennas" };
+    return in->state < FH_ST_COUNT ? w[in->state] : "Searching";
+}
+
 static uint32_t argb(float a, const float c[3]) {
     int A = (int)(clampf(a, 0, 1) * 255 + 0.5f);
     return (uint32_t)A << 24 | (uint32_t)clampf(c[0], 0, 255) << 16 | (uint32_t)clampf(c[1], 0, 255) << 8 |

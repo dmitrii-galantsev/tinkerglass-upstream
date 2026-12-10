@@ -31,7 +31,9 @@
 #include "../engine/fh_front.h"
 #include "../hud/fh_hud.h"
 #include "../hud/fh_panel.h"
+#include "../hud/fh_screens.h"
 #include "fh_flow.h"
+#include "fh_report.h"
 #ifdef TG_HOST
 #include "../sim/fh_sim.h"
 #endif
@@ -580,15 +582,7 @@ static void send_cmd(app_t *a, int cmd, const fh_cfg *c) {
     if (!q_push(&a->cq, &m)) say('W', "command %d dropped", cmd);
 }
 
-static const char *state_word(const fh_hud_in *in) {
-    if (in->src_state == FH_SRC_ST_NOFILE) return "No radio log";
-    if (in->src_state == FH_SRC_ST_DENIED) return "Radio log not readable";
-    if (in->src_state == FH_SRC_ST_NOCHAN) return "No channel";
-    if (in->src_state == FH_SRC_ST_LATE) return "Radio log late";
-    static const char *const w[FH_ST_COUNT] = { "Searching", "Turn", "Fix", "Behind", "Near", "Lost", "No calibration",
-                                                "Stale", "Pick", "Learning antennas" };
-    return in->state < FH_ST_COUNT ? w[in->state] : "Searching";
-}
+static const char *state_word(const fh_hud_in *in) { return fh_state_word(in); }
 
 #define DOT "  \xc2\xb7  "
 
@@ -728,6 +722,9 @@ static void flow_events(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *h
     }
 }
 
+/* the app's frame rate: the overlay is shown by core.display, which takes a new frame at most every 20 ms */
+static int ui_fps(const app_t *a) { return g_ui_overlay || a->cfg.fps < 60 ? 30 : 60; }
+
 /* A round of PICK, TAKE or the note (app/fh_flow.c); 0 when the hunt has the screen */
 static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcfg, const fh_hud_in *in, char *last_status,
                       uint32_t *drawn, uint64_t *next_frame, int *quit) {
@@ -752,6 +749,7 @@ static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcf
         fh_pick_draw(&f->pick, &cv, *ui, icon_buf);
         if (tg_ui_present(*ui) == 0) *drawn = k ? k : 1;
     }
+    fh_report(*ui, f, hud, in, hcfg, ui_fps(a), mono_us() / 1000);
     const int key = tg_ui_key(*ui, 100);
     if (key != TG_UI_NONE) {
         const int before = f->screen;
@@ -978,6 +976,8 @@ static int run_live(void) {
                 t_hud = now + 2000000;
             }
         }
+        if (fl) fh_report(ui, fl, &hud, &in, &hcfg, ui_fps(&a), mono_us() / 1000);
+        else fh_report(ui, NULL, &hud, &in, &hcfg, ui_fps(&a), mono_us() / 1000);
         if (now >= t_cfg) {
             fh_cfg c;
             if (cfg_load(&cw, &c, 0)) {
