@@ -175,6 +175,9 @@ static inline void badge_slots(badge_show show, const badge_state *s, int w, int
     }
 }
 
+/* The pills are part of the GUI plane: a lease that shows the GUI (alpha above 0, as analog's 255) keeps them */
+static inline int badge_blocked_by(int lease, int alpha, int busy, int popup) { return (lease && !alpha) || busy || popup; }
+
 /* Compare only pills that can reach the bitmap; hidden, clipped or non-signal levels don't dirty it. */
 static inline badge_state badge_visible(const badge_state *s, badge_show show, int width, int hidden) {
     if (hidden || show == BADGE_SHOW_OFF) return (badge_state){0};
