@@ -316,13 +316,28 @@ static int restart(const state_t *me, const char *want, int held, net_mode_t was
 /* the address the link has now, published: a DHCP renewal may have changed it */
 static void publish_address(state_t *me) {
     char ip[INET_ADDRSTRLEN];
-    if (wifi_dry_run() || !me->ifname[0] || iface_addr(me->ifname, ip, sizeof ip) || !strcmp(ip, me->address)) return;
+    if (!me->ifname[0] || iface_addr(me->ifname, ip, sizeof ip) || !strcmp(ip, me->address)) return;
     int lock = lock_take(0, 0);     /* busy: the next poll tries again */
     if (lock < 0) return;
     state_t cur;
     if (state_names(me, &cur) && cur.kind == ST_UP) {
         snprintf(cur.address, sizeof cur.address, "%s", ip);
         if (state_store(&cur, 0) == 0) snprintf(me->address, sizeof me->address, "%s", ip);
+    }
+    close(lock);
+}
+
+/* portal= in the state follows the portal process: empty once it is gone, the port again when it is back */
+static void publish_portal(state_t *me, int on) {
+    char want[sizeof me->portal] = "";
+    if (on) snprintf(want, sizeof want, "%d", TG_NETWORK_PORTAL_PORT);
+    if (!strcmp(want, me->portal)) return;
+    int lock = lock_take(0, 0);     /* busy: the next poll tries again */
+    if (lock < 0) return;
+    state_t cur;
+    if (state_names(me, &cur) && cur.kind == ST_UP) {
+        snprintf(cur.portal, sizeof cur.portal, "%s", want);
+        if (state_store(&cur, 0) == 0) snprintf(me->portal, sizeof me->portal, "%s", want);
     }
     close(lock);
 }
@@ -362,11 +377,12 @@ static void hold(const state_t *held, const net_link_t *link, const net_cfg_t *c
             say("%s %s: %s, taking it down", me.link, me.mode, why);
             break;
         }
+        publish_address(&me);
         net_addr_t a = {0};
         snprintf(a.ifname, sizeof a.ifname, "%s", me.ifname);
         snprintf(a.ip, sizeof a.ip, "%s", me.address);
         portal_keep(cfg, &a);
-        publish_address(&me);
+        publish_portal(&me, cfg->portal && portal_alive());
         status_publish(1);
     }
     int lock;
@@ -847,7 +863,7 @@ static void status_publish(int measure) {
         net_cfg_t cfg;
         net_config(&cfg);
         /* the README prints the default password: say so on the card while it is in use */
-        const char *tag = !strcmp(cfg.psk, "tinkerglass") ? "public pw" : "AP";
+        const char *tag = !strcmp(cfg.psk, net_default_psk()) ? "public pw" : "AP";
         n = snprintf(text, sizeof text,
                      "pid=%ld\nstart=%llu\ntone=green\nvalue=%s\ndetail=%s  ·  %d device%s\nshort=Hotspot\ntag=%s\n"
                      "glyph=router\npill=router green -\npill=person %s %d\n%s",

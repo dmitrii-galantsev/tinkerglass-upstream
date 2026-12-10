@@ -29,7 +29,7 @@ static int read_name(const unsigned char *in, size_t n, size_t *off, char *out, 
         if ((len & 0xc0) == 0xc0) {
             if (at + 1 >= n || ++jumps > DNS_MAX_JUMPS) return 0;
             size_t to = ((size_t)(len & 0x3f) << 8) | in[at + 1];
-            if (to >= at) return 0;     /* a pointer must go back: that is what stops a loop */
+            if (to >= at || to < DNS_HEADER) return 0;     /* a pointer goes back into the question, never forward: that stops a loop */
             if (!jumped) *off = at + 2;
             jumped = 1;
             at = to;
@@ -41,7 +41,11 @@ static int read_name(const unsigned char *in, size_t n, size_t *off, char *out, 
             break;
         }
         if (at + 1 + len > n || blen + len > DNS_MAX_NAME) return 0;
-        for (size_t i = 0; i < len; i++) buf[blen++] = (char)tolower(in[at + 1 + i]);
+        for (size_t i = 0; i < len; i++) {
+            unsigned char c = in[at + 1 + i];
+            if (c == 0 || c == '.') return 0;   /* a dot inside a label would read as another name */
+            buf[blen++] = (char)tolower(c);
+        }
         buf[blen++] = '.';
         at += 1 + len;
     }
@@ -56,7 +60,8 @@ int dns_handle(const unsigned char *in, size_t n, const unsigned char ip[4], uns
     if (n < DNS_HEADER || cap < DNS_HEADER) return 0;
     unsigned qd = (unsigned)(in[4] << 8 | in[5]);
     unsigned opcode = (in[2] >> 3) & 0x0f;
-    if (qd != 1 || opcode != 0) return 0;    /* the portal is an answerer, not a resolver */
+    /* A packet that is itself a response is never answered: two answerers would feed each other. */
+    if ((in[2] & 0x80) || qd != 1 || opcode != 0) return 0;
     size_t off = DNS_HEADER;
     char name[DNS_MAX_NAME + 1];
     if (!read_name(in, n, &off, name, sizeof name)) return 0;

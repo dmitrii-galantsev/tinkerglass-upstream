@@ -102,6 +102,6 @@ int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n) {
      * a portal that cannot start leaves the link up and the log says why */
     char perr[160];
     if (portal_start(c, a, perr, sizeof perr)) dprintf(2, "network: portal: %s\n", perr);
-    if (start_dnsmasq(ifname, c->portal, err, n) || (!wifi_dry_run() && check_running(ifname, err, n))) return -1;
+    if (start_dnsmasq(ifname, portal_running(), err, n) || (!wifi_dry_run() && check_running(ifname, err, n))) return -1;
     return 0;
 }

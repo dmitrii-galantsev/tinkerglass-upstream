@@ -12,9 +12,10 @@ typedef struct {
     int mode_ap;
     char run[256];                  /* the run root: run/<mod>/portal */
     char root[64];                  /* prefix for /proc lookups (host tests); "" on the goggles */
+    int detach;                     /* fork into the background once the sockets are bound */
 } portal_opts_t;
 
-/* Serves until SIGTERM/SIGINT; -1 when neither socket could be bound. */
+/* Serves until SIGTERM/SIGINT; -1 when a requested socket could not be bound. */
 int portal_run(const portal_opts_t *o);
 
 #endif

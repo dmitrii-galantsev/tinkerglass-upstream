@@ -9,10 +9,27 @@
 static const char *const PROBE_NAMES[] = TG_WIFI_PORTAL_NAMES;
 #define PROBE_COUNT (sizeof PROBE_NAMES / sizeof *PROBE_NAMES)
 
-/* host without its port, in place: "Captive.Apple.Com.:80" -> "captive.apple.com." */
+/* A Host header value without its port, lower-cased, without a trailing dot: "Captive.Apple.Com.:80" ->
+ * "captive.apple.com". Anything that is not a host name or an address with an all-digit port (a slash, an
+ * at sign, a blank) gives "" and so matches nothing. */
 static size_t bare_host(const char *host, char *out, size_t n) {
     size_t len = 0;
-    for (const char *p = host; *p && *p != ':' && *p != '/' && len + 1 < n; p++) out[len++] = (char)tolower((unsigned char)*p);
+    const char *p = host;
+    out[0] = 0;
+    for (; *p && *p != ':'; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!(isalnum(c) || c == '.' || c == '-' || c == '_') || len + 1 >= n) {
+            out[0] = 0;
+            return 0;
+        }
+        out[len++] = (char)tolower(c);
+    }
+    if (*p == ':')
+        for (p++; *p; p++)
+            if (!isdigit((unsigned char)*p)) {
+                out[0] = 0;
+                return 0;
+            }
     out[len] = 0;
     while (len && out[len - 1] == '.') out[--len] = 0;
     return len;

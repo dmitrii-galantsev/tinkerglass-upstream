@@ -116,6 +116,8 @@ void net_config_mode(net_cfg_t *c, net_mode_t mode) { config_load(c, (int)mode);
 
 void net_config(net_cfg_t *c) { config_load(c, -1); }
 
+const char *net_default_psk(void) { return DEFAULT_PSK; }
+
 static int bad_text(const char *s, int ascii) {
     for (const unsigned char *p = (const unsigned char *)s; *p; p++)
         if (*p < 0x20 || *p == 0x7f || *p == '"' || *p == '\\' || (ascii && *p > 0x7e)) return 1;

@@ -147,7 +147,7 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
     `/vendor/tinkerglass/current/mods/network/bin/network_portal <root>/run/network_portal.conf`,
     `/system/bin/dnsmasq -C <root>/run/dnsmasq.conf`,
   ]);
-  assert.match(file(e, "network_portal.conf"), new RegExp(`^address=192\\.168\\.4\\.1\\nmode=ap\\nport=80\\ndns=1\\nrun=${e.run}/\\n$`));
+  assert.match(file(e, "network_portal.conf"), new RegExp(`^address=192\\.168\\.4\\.1\\nmode=ap\\nport=80\\ndns=53\\nrun=${e.root}/data/tinkerglass/run\\n$`));
 });
 
 test("AP: an empty psk is an open network", () => {

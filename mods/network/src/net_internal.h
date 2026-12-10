@@ -75,6 +75,8 @@ int net_cli(int argc, char **argv);
  * net_config_mode: the settings as they would be in that mode. */
 void net_config_mode(net_cfg_t *c, net_mode_t mode);
 void net_config(net_cfg_t *c);
+/* the hotspot password a fresh install has (the default of mod.json's ap_psk, which the Panel shows) */
+const char *net_default_psk(void);
 int net_cfg_check(const net_cfg_t *c, char *err, size_t n);
 int net_cfg_same(const net_cfg_t *a, const net_cfg_t *b);
 /* key's value in key=value text (the first line of it); 1 when there */
@@ -112,6 +114,8 @@ pid_t proc_find(const char *comm);
 unsigned long long proc_start(const char *proc, pid_t pid);
 int daemon_alive(const char *comm);
 int daemon_start(const char *comm, const char *const argv[], char *err, size_t n);
+/* one recorded daemon of ours: SIGTERM, SIGKILL after ms; 1 when it was ours and is stopped */
+int daemon_stop(const char *comm, int ms);
 void daemon_pidfile(char *out, size_t n, const char *comm);
 /* stops our daemons (by pidfile, proved by name, start time and config); how many were ours */
 int daemons_stop(int ms);
@@ -139,6 +143,7 @@ void wifi_adopt(const char *ifname);
 /* wifi.c portal wiring: recorded as the fourth daemon; a failed bind or start never fails the link */
 int portal_start(const net_cfg_t *c, const net_addr_t *a, char *err, size_t n);
 int portal_running(void);
+int portal_alive(void);
 int portal_keep(const net_cfg_t *c, const net_addr_t *a);
 
 /* wifi_ap.c, wifi_join.c: a->ifname is set; they set a->ip */
