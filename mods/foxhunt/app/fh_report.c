@@ -75,6 +75,11 @@ static void cal_rows(tg_ui_report *r, const fh_hud_in *in) {
     value(row(r, "Now", TG_ITEM_ROW), "%s", fh_cal_now_text(in));
     value(row(r, "Progress", TG_ITEM_ROW), "%d%%", (int)lroundf(done ? in->cal.cover : in->cal.progress * 100));
     if (done && in->cal.verdict < 0) value(row(r, "Next", TG_ITEM_ROW), "%s", fh_cal_why_fix(in->cal.why));
+    else if (!done) {
+        char next[128];
+        fh_cal_next_text(in, next, sizeof next);
+        value(row(r, "Next", TG_ITEM_ROW), "%s", next);
+    }
     if (done) {
         value(row(r, "Repeat", TG_ITEM_ROW), "%.0f deg", (double)in->cal.xerr);
         value(row(r, "Spread", TG_ITEM_ROW), "%.1f dB", (double)in->cal.discr);

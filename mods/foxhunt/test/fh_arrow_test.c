@@ -513,8 +513,16 @@ static void test_cal(void) {
     uint32_t quick = at(75, 230), inner = at(75, 110);
     CHECK(((quick >> 16) & 255) > 120 && (quick & 255) > 230 && inner == 0, "Quick draws one band (%06x, %06x inside it)", quick, inner);
     CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Too fast: slow down"), "a hint takes the line that says what to do");
+    char next[128];
+    fh_cal_next_text(&hin, next, sizeof next);
+    CHECK(!strcmp(next, "Paused at 40%"), "and the line under it says the count stands still (%s)", next);
+    hin.cal.hint = FH_CAL_HINT_SIGNAL;
+    fh_cal_next_text(&hin, next, sizeof next);
+    CHECK(!strcmp(fh_cal_now_text(&hin), "Turn the drone on") && !strcmp(next, "Paused at 40%"), "the signal gone in the turn: Turn the drone on, %s", next);
     hin.cal.hint = 0;
-    CHECK(!strcmp(fh_cal_now_text(&hin), "Turn slowly in place") && fh_cal_step(&hin) == 2, "Quick: the turn is step 3");
+    fh_cal_next_text(&hin, next, sizeof next);
+    CHECK(!strcmp(fh_cal_now_text(&hin), "Turn slowly in place") && fh_cal_step(&hin) == 2 && !strcmp(next, "Keep turning: 40%. It ends by itself"),
+          "Quick: the turn is step 3 (%s)", next);
     dump("cal-quick-fast");
 
     memset(&hin.cal, 0, sizeof hin.cal);
@@ -533,6 +541,13 @@ static void test_cal(void) {
     dump("cal-log-full");
     hin.src_state = FH_SRC_ST_OK; hin.cal.hint = 0;
     CHECK(!strcmp(fh_cal_now_text(&hin), "Face the drone, press OK") && fh_cal_step(&hin) == 1, "ready with a signal: Face the drone, press OK");
+    hin.cal.hint = FH_CAL_HINT_FAR;
+    reset();
+    fh_screens_cal(&cv, ui, &hin, 1.0);
+    fh_cal_next_text(&hin, next, sizeof next);
+    CHECK(outside(boxes, 8) == 0 && !strcmp(fh_cal_now_text(&hin), "Face the drone, press OK") && !strcmp(next, "Too far: go closer. Back leaves"),
+          "ready with a weak signal: OK still starts, the line under it says %s", next);
+    hin.cal.hint = 0;
     dump("cal-ready");
 
     for (int i = 0; i < 72; i++) hin.cal.fill[i] = 1;

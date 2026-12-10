@@ -17,7 +17,12 @@
 #define EST_EVERY 10                /* blocks: EST at 10 Hz */
 #define RING_EVERY 50
 #define POST_EVERY 100
-#define SIGNAL_DB 10                /* strongest antenna above the noise: a signal */
+#define SIGNAL_DB 12                /* the strongest antenna this far over the noise for 2 s: a transmitter. With nobody
+                                     * transmitting the strongest antenna's 10th percentile over 2 s was -95 to -90 dBm
+                                     * on fresh boots, -84 after a drone at 3 m (the floor stays up), -76 at worst */
+#define SUS_N 200
+#define SUS_MIN 50
+#define SUS_EVERY 10
 #define LOST_US 2000000
 #define FIX_IN_DEG 40
 #define FIX_OUT_DEG 50
@@ -39,6 +44,10 @@
 #define CAL_FULL_US 240000000ull
 #define CAL_SHOW_US 60000000ull
 #define CAL_FAR_DB 20               /* the strongest antenna this far over the noise, or its fades reach the floor */
+#define CAL_FOLLOW_DB 1.5           /* each antenna against the mean of the four, averaged per 15 degree sector, rms over
+                                     * the sectors: 2.5 to 4.6 dB with a beacon, 0.4 to 0.8 with none (a fan, 2026-12-10) */
+#define CAL_FOLLOW_SECTORS 5
+#define CAL_FOLLOW_LOOKS 40
 #define CAL_NEAR_M 3
 #define CAL_HINT_US 1000000
 #define CAL_RADIO_US 1000000        /* no levels this long is the radio log's trouble, not a gap */
@@ -65,6 +74,7 @@ struct fh_engine {
     fh_r3 R; int have_R; uint64_t att_us;
     double yaw_prev, yaw_rate; int have_yaw;
     uint64_t lvl_us, sig_us;
+    struct { float v[SUS_N]; uint32_t n; float db; } sus;      /* the strongest antenna's last 2 s and their 10th percentile */
     uint8_t src_state;
     int mhz;
     int state, had_fix;
@@ -85,10 +95,11 @@ struct fh_engine {
     int lag_ms;
 
     struct {
-        int active, shown, phase, mode, verdict, why, hint, want, kept, nb, n_front, n_back, done;
+        int active, shown, phase, mode, verdict, why, hint, want, kept, nb, n_front, n_back, done, flat;
         uint32_t n_ok, n_nosig, n_fast;
         uint64_t t0, t_done, hint_us;
-        float looks[72], beacon_az, beacon_el, rate_dps, resid, split, discr, fb, cover, xerr, lvl, near_m;
+        float looks[72], beacon_az, beacon_el, rate_dps, resid, split, discr, fb, cover, xerr, lvl, near_m, follow;
+        float rel[24][FH_ANT]; uint16_t rel_n[24];             /* every block of the turn, by sector: antenna minus the mean of four */
         double front_db, back_db, looks_sum;
         fh_r3 R_prev;
     } cr;
@@ -251,6 +262,7 @@ static int cal_count(const fh_engine *e, int n[3]) {
 static int cal_why_short(const fh_engine *e) {
     const int heard = e->sig_us && e->last.t_us <= e->sig_us + FH_FRONT_GAP_US;
     if (e->last.t_us > e->lvl_us + CAL_RADIO_US) return FH_CAL_WHY_RADIO;
+    if (e->cr.flat) return FH_CAL_WHY_SIGNAL;
     if (e->cr.n_nosig > e->cr.n_ok) return heard ? FH_CAL_WHY_FAR : FH_CAL_WHY_SIGNAL;
     return e->cr.n_fast > e->cr.n_ok ? FH_CAL_WHY_FAST : FH_CAL_WHY_TURN;
 }
@@ -266,8 +278,9 @@ static void cal_finish(fh_engine *e) {
     static const char *const MODE[] = { "quick", "full" };
     static fh_pattern np;
     if (e->cr.phase != FH_CAL_TURN) { e->cr.active = 0; e->cr.verdict = -1; mark(e, FH_MARK_CAL_END); return; }
-    if (e->cal.n < 50 || fh_cal_solve(&e->cal, &np)) {
-        txt(e, "calibration (%s): too few looks (%d; %u without signal, %u too fast)", MODE[e->cr.mode], e->cal.n, e->cr.n_nosig, e->cr.n_fast);
+    if (e->cal.n < 50 || e->cr.flat || fh_cal_solve(&e->cal, &np)) {
+        txt(e, "calibration (%s): too few looks (%d; %u without signal, %u too fast; antennas follow the head by %.1f dB)", MODE[e->cr.mode],
+            e->cal.n, e->cr.n_nosig, e->cr.n_fast, e->cr.follow);
         cal_done(e, -1, cal_why_short(e));
         return;
     }
@@ -281,8 +294,8 @@ static void cal_finish(fh_engine *e) {
         why = sc.cover < fh_calfile_cover_min(e->cr.mode) ? cal_why_short(e)
             : sc.fb < FH_CALFILE_FB_MIN ? FH_CAL_WHY_FACE
             : e->cr.near_m < CAL_NEAR_M ? FH_CAL_WHY_CLOSE : FH_CAL_WHY_UNSTEADY;
-    txt(e, "calibration (%s): %d looks, xerr %.0f deg, split %.2f discr %.2f fb %.2f resid %.2f dB, cover %.0f%%, nearest %.1f m, grade %d why %d",
-        MODE[e->cr.mode], e->cal.n, e->cr.xerr, e->cr.split, e->cr.discr, e->cr.fb, e->cr.resid, e->cr.cover, e->cr.near_m, grade, why);
+    txt(e, "calibration (%s): %d looks, xerr %.0f deg, split %.2f discr %.2f fb %.2f resid %.2f follow %.1f dB, cover %.0f%%, nearest %.1f m, grade %d why %d",
+        MODE[e->cr.mode], e->cal.n, e->cr.xerr, e->cr.split, e->cr.discr, e->cr.fb, e->cr.resid, e->cr.follow, e->cr.cover, e->cr.near_m, grade, why);
     cal_done(e, grade ? grade : -1, why);
     if (!grade) return;
     /* a Quick never replaces a better Full, and a draw goes to the Full */
@@ -314,18 +327,35 @@ static void cal_hint(fh_engine *e, int h) {
     else if (h == FH_CAL_HINT_NONE && t > e->cr.hint_us + CAL_HINT_US) e->cr.hint = FH_CAL_HINT_NONE;
 }
 
-/* The beacon as the radio hears it now: gone, weak, or so strong that it must be within a few metres. */
+/* The beacon as the radio hears it now: gone, weak, or so strong that it must be within a few metres. Gone is by the
+ * level held for 2 s, or by a turn that the antennas' differences did not follow: noise reads the same wherever the
+ * head points, at whatever level the receiver's gain has left the floor. */
 static int cal_signal(fh_engine *e, const fh_fblock *b, int lvl) {
     if (b->t_us > e->lvl_us + CAL_RADIO_US) return FH_CAL_HINT_RADIO;
     if (!lvl) return e->cr.hint;
-    if (!e->sig_us || b->t_us > e->sig_us + FH_FRONT_GAP_US) return FH_CAL_HINT_SIGNAL;
-    float mx = -200;
-    for (int i = 0; i < FH_ANT; i++) if (b->mean_db[i] > mx) mx = b->mean_db[i];
+    if (!e->sig_us || b->t_us > e->sig_us + FH_FRONT_GAP_US || e->cr.flat) return FH_CAL_HINT_SIGNAL;
     e->cr.lvl = e->cr.lvl ? e->cr.lvl + 0.01f * (e->level_db - e->cr.lvl) : e->level_db;
     const float d = (float)fh_range_of(&e->rc, e->cr.lvl - 6, 0).d_m;
     if (!e->cr.near_m || d < e->cr.near_m) e->cr.near_m = d;
-    if (mx < e->cfg.noise_dbm + CAL_FAR_DB) return FH_CAL_HINT_FAR;
+    if (e->sus.db < e->cfg.noise_dbm + CAL_FAR_DB) return FH_CAL_HINT_FAR;
     return d < CAL_NEAR_M ? FH_CAL_HINT_CLOSE : FH_CAL_HINT_NONE;
+}
+
+/* How far the antennas' differences follow the head, dB rms over the sectors seen so far; -1 before a quarter turn. */
+static float cal_follow(const fh_engine *e) {
+    double mean[FH_ANT] = { 0 }, d2 = 0;
+    int ns = 0;
+    for (int s = 0; s < 24; s++) {
+        if (e->cr.rel_n[s] < CAL_FOLLOW_LOOKS) continue;
+        for (int i = 0; i < FH_ANT; i++) mean[i] += e->cr.rel[s][i] / e->cr.rel_n[s];
+        ns++;
+    }
+    if (ns < CAL_FOLLOW_SECTORS) return -1;
+    for (int s = 0; s < 24; s++) {
+        if (e->cr.rel_n[s] < CAL_FOLLOW_LOOKS) continue;
+        for (int i = 0; i < FH_ANT; i++) { const double d = e->cr.rel[s][i] / e->cr.rel_n[s] - mean[i] / ns; d2 += d * d; }
+    }
+    return (float)sqrt(d2 / (ns * FH_ANT));
 }
 
 static int cal_head_level(const fh_engine *e) {
@@ -341,7 +371,14 @@ static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
     const fh_v3 v = fh_unrot(R, e->cal.u0);
     e->cr.beacon_az = (float)(fh_az(v) * 180 / FH_PI);
     e->cr.beacon_el = (float)(fh_el(v) * 180 / FH_PI);
-    int hint = sig;
+    const int sec = (int)lround(e->cr.beacon_az / 15 + 24) % 24;
+    if (lvl && e->cr.rel_n[sec] < 60000) {
+        const float m4 = (b->mean_db[0] + b->mean_db[1] + b->mean_db[2] + b->mean_db[3]) / FH_ANT;
+        for (int i = 0; i < FH_ANT; i++) e->cr.rel[sec][i] += b->mean_db[i] - m4;
+        e->cr.rel_n[sec]++;
+        if (e->cr.nb % 50 == 0) { e->cr.follow = cal_follow(e); e->cr.flat = e->cr.follow >= 0 && e->cr.follow < CAL_FOLLOW_DB; }
+    }
+    int hint = e->cr.flat ? FH_CAL_HINT_SIGNAL : sig;
     if (lvl && fabs(e->cr.beacon_az) < 30) { e->cr.front_db += e->level_db; e->cr.n_front++; }
     else if (lvl && fabs(e->cr.beacon_az) > 150) { e->cr.back_db += e->level_db; e->cr.n_back++; }
     if (e->cr.nb++ % CAL_STEP == 0) {
@@ -349,7 +386,7 @@ static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
         for (int k = 0; k < 9; k++) tr += e->cr.R_prev.m[k] * R->m[k];
         const double eta = fh_clamp(fh_m_acos(fh_clamp((tr - 1) / 2, -1, 1)) / (15 * FH_PI / 180) + b->eta_t, 0, 1);
         double z[FH_ANT];
-        int ok = lvl;
+        int ok = lvl && sig != FH_CAL_HINT_SIGNAL && sig != FH_CAL_HINT_RADIO;
         const double nl = fh_m_exp10(e->cfg.noise_dbm / 10.0);
         for (int i = 0; ok && i < FH_ANT; i++) {
             const double pl = fh_m_exp10(b->mean_db[i] / 10.0);
@@ -361,7 +398,7 @@ static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
         else {
             e->cr.n_ok++;
             fh_cal_add(&e->cal, R, (b->t_us - e->cr.t0) * 1e-6, eta, z);
-            const int s = (int)lround(e->cr.beacon_az / 15 + 24) % 24, full = e->cr.mode == FH_CAL_FULL;
+            const int s = sec, full = e->cr.mode == FH_CAL_FULL;
             const int band = !full ? (cal_head_level(e) ? 1 : -1)
                            : e->cr.beacon_el > CAL_BAND_EL ? 0 : e->cr.beacon_el < -CAL_BAND_EL ? 2 : 1;
             if (band >= 0) {
@@ -539,6 +576,7 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
     if (src != e->src_state) txt(e, "%s", src == FH_SRC_ST_LATE ? "Radio log late" : src == FH_SRC_ST_NOCHAN ? "No channel" : "Radio levels back");
     e->src_state = src;
     if (b->mhz && b->mhz != e->mhz) {
+        e->sus.n = 0;
         if (e->mhz) {
             txt(e, "channel %d MHz", b->mhz);
             ring_clear(e);
@@ -558,8 +596,22 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
             if (b->mean_db[i] > mxdb) mxdb = b->mean_db[i];
         }
         e->level_db = (float)(10 * fh_m_log10(lin));
+        if (b->t_us > e->lvl_us + FH_FRONT_GAP_US) e->sus.n = 0;
         e->lvl_us = b->t_us;
-        if (mxdb > e->cfg.noise_dbm + SIGNAL_DB) e->sig_us = b->t_us;
+        e->sus.v[e->sus.n++ % SUS_N] = (float)mxdb;
+        if (e->sus.n < SUS_MIN) e->sus.db = -200;
+        else if (e->sus.n % SUS_EVERY == 0) {
+            float v[SUS_N];
+            const int n = e->sus.n < SUS_N ? (int)e->sus.n : SUS_N, k = n / 10;
+            memcpy(v, e->sus.v, (size_t)n * sizeof *v);
+            for (int a = 0; a <= k; a++) {
+                int m = a;
+                for (int c = a + 1; c < n; c++) if (v[c] < v[m]) m = c;
+                const float t = v[a]; v[a] = v[m]; v[m] = t;
+            }
+            e->sus.db = v[k];
+        }
+        if (e->sus.db > e->cfg.noise_dbm + SIGNAL_DB) e->sig_us = b->t_us;
         const uint64_t hold = (uint64_t)e->cfg.peak_hold_s * 1000000;
         if (!hold || e->level_db >= e->peak_db) { e->peak_db = e->level_db; e->peak_us = b->t_us; }
         else if (b->t_us > e->peak_us + hold) e->peak_db = fmaxf(e->level_db, e->peak_db - (float)(2 * dt));
@@ -677,7 +729,8 @@ void fh_engine_snapshot(const fh_engine *e, fh_hud_in *o) {
     o->cal.kept = (uint8_t)e->cr.kept; o->cal.verdict = (int8_t)e->cr.verdict;
     o->cal.want = (uint8_t)e->cr.want;
     for (int k = 0; k < 72; k++) o->cal.fill[k] = fminf(1, e->cr.looks[k] / cal_want(e, k));
-    o->cal.progress = fminf(1, e->cr.done * 100.f / (cal_cells(e) * CAL_DONE_PCT));
+    /* the cell the turn starts in fills where the head stands: progress is the cells after it */
+    o->cal.progress = fh_clamp((e->cr.done - 1) * 100.f / (cal_cells(e) * CAL_DONE_PCT - 100), 0, 1);
     o->cal.beacon_az = e->cr.beacon_az; o->cal.beacon_el = e->cr.beacon_el; o->cal.rate_dps = e->cr.rate_dps;
     o->cal.resid = e->cr.resid; o->cal.split = e->cr.split; o->cal.discr = e->cr.discr; o->cal.fb = e->cr.fb;
     o->cal.cover = e->cr.cover; o->cal.xerr = e->cr.xerr;

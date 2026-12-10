@@ -19,6 +19,7 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s);
 /* The screen's words, for the report: the line that says what to do now, the step in hand (0 the drone, 1 face it,
  * 2.. the turns, 9 done, -1 failed), and the words of a grade, a hint and a failure. */
 const char *fh_cal_now_text(const fh_hud_in *in);
+void fh_cal_next_text(const fh_hud_in *in, char *next, int n);
 int fh_cal_step(const fh_hud_in *in);
 const char *fh_cal_grade_word(int grade);
 const char *fh_cal_hint_text(int hint);
