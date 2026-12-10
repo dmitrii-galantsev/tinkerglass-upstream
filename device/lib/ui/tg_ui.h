@@ -66,8 +66,13 @@ int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n);
  * frame slot, copying into the slot, push_frame; px is the pixels converted. */
 typedef struct { uint32_t conv_us, wait_us, copy_us, push_us, px; } tg_ui_present_stat;
 void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out);
+/* The display's frame clock: how many frames it has handed back (one each time it shows the next) and when it last
+ * did (CLOCK_MONOTONIC µs). 0 in popup mode and on the host. */
+uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us);
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
+/* 1 if the last key tg_ui_key returned was an auto-repeat of a held UP or DOWN (on the host: a key written UP*). */
+int tg_ui_key_repeat(const tg_ui *ui);
 
 /* ---- drawing ---------------------------------------------------------- */
 void tg_ui_gradient(tg_ui *ui, uint32_t top, uint32_t bottom);

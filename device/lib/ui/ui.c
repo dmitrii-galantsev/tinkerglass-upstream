@@ -51,6 +51,16 @@ static uint32_t ui_us(void) {
 
 void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out) { *out = ui->stat; }
 
+uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us) {
+    pthread_mutex_lock(&ui->mu);
+    const uint32_t n = ui->shown;
+    if (last_us) *last_us = ui->shown_us;
+    pthread_mutex_unlock(&ui->mu);
+    return n;
+}
+
+int tg_ui_key_repeat(const tg_ui *ui) { return ui->repeat; }
+
 /* ---- NV12 (BT.709, limited range), 2048-byte stride ---------------------- */
 
 #define STRIDE 2048                     /* the video plane wants 256-aligned NV12 strides */
@@ -540,8 +550,12 @@ static int hal_load(void) {
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
     (void)inst; (void)plane;
     tg_ui *ui = user;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     pthread_mutex_lock(&ui->mu);
     for (int i = 0; i < UI_FRAMES; i++) if (ui->desc[i] == fb) ui->busy[i] = 0;
+    ui->shown++;
+    ui->shown_us = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
     pthread_mutex_unlock(&ui->mu);
     return 0;
 }
@@ -753,7 +767,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
         if (r < 0 && errno != EINTR) return TG_UI_EXIT;
         if (r == 0) {
             int k = held_key(ui, tgc_mono_ms());
-            if (k) return k;
+            if (k) { ui->repeat = 1; return k; }
         }
         if (r <= 0) continue;
         for (int i = 0; i < 2; i++) {
@@ -906,6 +920,9 @@ static int key_next(tg_ui *ui, int timeout_ms) {
         pos = strchr(pos, ',');
         if (pos) *pos++ = 0;
         if (!strcmp(tok, "TIMEOUT") && timeout_ms >= 0) return TG_UI_NONE;
+        const size_t n = strlen(tok);
+        ui->repeat = n > 1 && tok[n - 1] == '*';
+        if (ui->repeat) tok[n - 1] = 0;
         for (int i = 1; i < 8; i++) if (!strcmp(tok, names[i])) return i;
     }
     return TG_UI_EXIT;
@@ -915,6 +932,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 /* keys counts the keys handed to the app; written when it next waits, it says the last one was handled */
 int tg_ui_key(tg_ui *ui, int timeout_ms) {
     ui_state_flush(ui);
+    ui->repeat = 0;
     int k = key_next(ui, timeout_ms);
     if (k != TG_UI_NONE) ui->st_keys++;
     return k;

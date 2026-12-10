@@ -60,6 +60,9 @@ struct tg_ui {
     pthread_mutex_t mu;
     uint32_t pushed;
     tg_ui_present_stat stat;         /* the last present */
+    uint32_t shown;                  /* frames the display handed back, and when it last did */
+    uint64_t shown_us;
+    int repeat;                      /* the last key was an auto-repeat */
     int dump_n;                      /* host builds */
     int check_rects;                 /* TG_UI_CHECK_RECTS=1 */
     uint32_t *shadow;                /* the canvas as the declared boxes say it is */
