@@ -64,6 +64,40 @@ static inline double fh_m_log(double x) {
     return e * FH_DM_LN2_HI + (e * FH_DM_LN2_LO + 2 * s * p);
 }
 
+/* The same arithmetic as fh_m_log and fh_m_exp, without their guards: for a normal positive x, and for |x| <= 700.
+ * Without branches, independent calls interleave on an in-order core (the guards end the basic block); the caller
+ * checks the range (FH_DM_LOG_OK, FH_DM_EXP_OK) and falls back to the guarded versions. */
+#define FH_DM_LOG_OK(x) ((x) > 1e-290 && (x) < 1e300)
+#define FH_DM_EXP_OK(x) ((x) >= -700 && (x) <= 700)
+static inline double fh_dm_log_nb(double x) {
+    uint64_t u;
+    memcpy(&u, &x, sizeof u);
+    int e = (int)(u >> 52) - 1022;
+    u = (u & 0x000fffffffffffffull) | 0x3fe0000000000000ull;
+    double m;
+    memcpy(&m, &u, sizeof m);
+    if (m < 0.70710678118654752440) { m *= 2; e--; }
+    const double s = (m - 1) / (m + 1), z = s * s;
+    double p = 1.0 / 21;
+    p = p * z + 1.0 / 19; p = p * z + 1.0 / 17; p = p * z + 1.0 / 15;
+    p = p * z + 1.0 / 13; p = p * z + 1.0 / 11; p = p * z + 1.0 / 9; p = p * z + 1.0 / 7; p = p * z + 1.0 / 5;
+    p = p * z + 1.0 / 3; p = p * z + 1;
+    return e * FH_DM_LN2_HI + (e * FH_DM_LN2_LO + 2 * s * p);
+}
+static inline double fh_dm_exp_nb(double x) {
+    const int ki = fh_dm_round(x * 1.44269504088896338700);
+    const double k = ki;
+    const double r = (x - k * FH_DM_LN2_HI) - k * FH_DM_LN2_LO;
+    double p = 1.0 / 6227020800;
+    p = p * r + 1.0 / 479001600; p = p * r + 1.0 / 39916800; p = p * r + 1.0 / 3628800; p = p * r + 1.0 / 362880;
+    p = p * r + 1.0 / 40320; p = p * r + 1.0 / 5040; p = p * r + 1.0 / 720; p = p * r + 1.0 / 120;
+    p = p * r + 1.0 / 24; p = p * r + 1.0 / 6; p = p * r + 0.5; p = p * r + 1; p = p * r + 1;
+    const uint64_t u = (uint64_t)(ki + 1023) << 52;
+    double sc;
+    memcpy(&sc, &u, sizeof sc);
+    return p * sc;
+}
+
 static inline double fh_m_log10(double x) { return fh_m_log(x) * 0.43429448190325182765; }
 static inline double fh_m_exp10(double x) { return fh_m_exp(x * 2.30258509299404568402); }
 
