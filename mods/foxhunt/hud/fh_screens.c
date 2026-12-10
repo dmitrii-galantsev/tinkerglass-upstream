@@ -56,8 +56,8 @@ const char *fh_cal_grade_word(int grade) {
 
 const char *fh_cal_hint_text(int hint) {
     static const char *const w[] = { "", "No radio levels", "Turn the drone on", "Too far: go closer", "Too fast: slow down",
-                                     "Keep your head level", "Too close: step back" };
-    return hint >= 0 && hint <= FH_CAL_HINT_CLOSE ? w[hint] : "";
+                                     "Keep your head level", "Too close: step back", "Too steep: step back" };
+    return hint >= 0 && hint <= FH_CAL_HINT_STEEP ? w[hint] : "";
 }
 
 const char *fh_cal_why_word(int why) {
@@ -98,7 +98,7 @@ void fh_cal_next_text(const fh_hud_in *in, char *next, int n) {
     const int ph = in->cal.phase, hint = in->cal.hint, pct = iround(in->cal.progress * 100);
     if (ph == FH_CAL_READY) {
         if (hint == FH_CAL_HINT_RADIO) snprintf(next, (size_t)n, "%s. Back leaves", fh_src_fix(in) ? fh_src_fix(in) : fh_cal_why_fix(FH_CAL_WHY_RADIO));
-        else if (hint == FH_CAL_HINT_FAR) snprintf(next, (size_t)n, "%s. Back leaves", fh_cal_hint_text(hint));
+        else if (hint == FH_CAL_HINT_FAR || hint == FH_CAL_HINT_STEEP) snprintf(next, (size_t)n, "%s. Back leaves", fh_cal_hint_text(hint));
         else snprintf(next, (size_t)n, "Then turn slowly on the spot. Back leaves");
     } else if (ph == FH_CAL_TURN) {
         if (hint == FH_CAL_HINT_RADIO && fh_src_fix(in)) snprintf(next, (size_t)n, "%s. Back leaves", fh_src_fix(in));
@@ -252,8 +252,8 @@ static void chip(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
 
 /* the steps down the left side: done ones ticked, the one in hand lit */
 static void steps(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
-    static const char *const QUICK[] = { "Drone on, 5 to 20 m away", "Face it, press OK", "Turn once, slowly" };
-    static const char *const FULL[] = { "Drone on, 5 to 20 m away", "Face it, press OK", "Turn once, head level", "Turn once, looking down",
+    static const char *const QUICK[] = { "Antenna up, 10 m or more", "Face it, press OK", "Turn once, slowly" };
+    static const char *const FULL[] = { "Antenna up, 10 m or more", "Face it, press OK", "Turn once, head level", "Turn once, looking down",
                                         "Turn once, looking up" };
     const int full = in->cal.mode == FH_CAL_FULL, n = full ? 5 : 3, now = fh_cal_step(in);
     const char *const *line = full ? FULL : QUICK;
@@ -326,7 +326,7 @@ static void lines(fh_canvas *c, tg_ui *ui, const fh_hud_in *in) {
         col = GREEN;
         snprintf(now, sizeof now, "Done: %s", fh_cal_grade_word(in->cal.verdict));
     } else col = RED;
-    const int warn = (ph == FH_CAL_DONE && !ok) || (ph == FH_CAL_READY && in->cal.hint == FH_CAL_HINT_FAR);
+    const int warn = (ph == FH_CAL_DONE && !ok) || (ph == FH_CAL_READY && (in->cal.hint == FH_CAL_HINT_FAR || in->cal.hint == FH_CAL_HINT_STEEP));
     text(c, ui, TG_FONT_TITLE, FH_CAL_CX, 916, 0, now, argb(1, col));
     text(c, ui, TG_FONT_BODY, FH_CAL_CX, 966, 0, next, argb(1, warn ? AMBER : DIM));
 }

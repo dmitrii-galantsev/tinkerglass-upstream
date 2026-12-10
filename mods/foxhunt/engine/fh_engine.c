@@ -44,6 +44,19 @@
 #define CAL_FULL_US 240000000ull
 #define CAL_SHOW_US 60000000ull
 #define CAL_FAR_DB 20               /* the strongest antenna this far over the noise, or its fades reach the floor */
+#define CAL_AIM_PITCH 15            /* degrees: a beacon further off the horizon than this (4 m away on the ground is 25
+                                     * to 38 down) teaches a tilted cone that says nothing about a level head */
+#define SWEEP_N 200                 /* the level against the head's yaw, 10 a second: the last 20 s */
+#define SWEEP_S 20.0
+#define SWEEP_MIN_N 80
+#define SWEEP_MIN_BINS 6            /* of twelve 30 degree bins of yaw */
+#define SWEEP_MIN_DB 1.5
+#define SWEEP_HOLD_US 30000000      /* how long an answer stands in for a head that has stopped turning */
+#define SWEEP_FRESH_US 10000000     /* how long it vouches for the calibrated arrow */
+#define SWEEP_AGREE_DEG 55          /* the calibrated arrow within this of it is believed; */
+#define SWEEP_DISAGREE_DEG 75       /* beyond this it is not, and the sweep's bearing is shown instead */
+#define SWEEP_SIGMA_DEG 35
+enum { FH_SHOWN_CAL, FH_SHOWN_SWEEP, FH_SHOWN_NONE };
 #define CAL_FOLLOW_DB 1.5           /* each antenna against the mean of the four, averaged per 15 degree sector, rms over
                                      * the sectors: 2.5 to 4.6 dB with a beacon, 0.4 to 0.8 with none (a fan, 2026-12-10) */
 #define CAL_FOLLOW_SECTORS 5
@@ -68,6 +81,11 @@ struct fh_engine {
 
     fh_ring ring; uint16_t ring_looks[FH_RING_N];
     fh_ring_fix ring_fix;
+    /* sweep: the day-one bearing. agree: 1 the calibrated arrow matched it, 0 it did not, -1 nothing to hold it against */
+    struct { double t[SWEEP_N]; float yaw[SWEEP_N], db[SWEEP_N]; uint32_t n; double acc; int nacc;
+             int valid; double az_deg, amp_db, resid_db, quality; uint64_t us; } sw;
+    int agree, shown;
+    struct { fh_v3 dir; double sigma_deg, conf; } show;        /* what the arrow gets */
     fh_range_cfg rc;
 
     fh_fblock last; int have_last;
@@ -101,6 +119,7 @@ struct fh_engine {
         float looks[72], beacon_az, beacon_el, rate_dps, resid, split, discr, fb, cover, xerr, lvl, near_m, follow;
         float rel[24][FH_ANT]; uint16_t rel_n[24];             /* every block of the turn, by sector: antenna minus the mean of four */
         double front_db, back_db, looks_sum;
+        double lobe[9];                                        /* sums for level = a + c cos(az) + d sin(az), az the beacon's in the head frame */
         fh_r3 R_prev;
     } cr;
     struct { int active; uint64_t t0; fh_ring ring[2]; double w[2]; int n[2]; } lc;
@@ -150,6 +169,7 @@ static void est_setup(fh_engine *e) {
     e->est.moving = e->cfg.target == FH_TARGET_MOVING;
     if (e->cfg.expert) { e->est.rho[0] = 0.02f; e->est.rho[1] = 0.05f; e->est.rho[2] = 0.2f; }
     e->have_fix = 0;
+    e->agree = -1;
     memset(e->innov_avg, 0, sizeof e->innov_avg);
     memset(e->suspect, 0, sizeof e->suspect);
 }
@@ -310,6 +330,12 @@ static void cal_finish(fh_engine *e) {
     cf.made = (long)time(NULL);
     snprintf(cf.pol, sizeof cf.pol, "?");
     cf.mode = e->cr.mode; cf.grade = grade;
+    {
+        const double *l = e->cr.lobe;
+        double a[9] = { l[0], l[1], l[3], l[1], l[2], l[4], l[3], l[4], l[5] }, b[3] = { l[6], l[7], l[8] };
+        if (fh_chol_solve(a, b, 3) == 0) { cf.lobe_deg = (float)(fh_m_atan2(b[2], b[1]) * 180 / FH_PI); cf.lobe_db = (float)sqrt(b[1] * b[1] + b[2] * b[2]); }
+        txt(e, "calibration: the sum of the four is strongest %+.0f degrees off the nose, by %.1f dB", cf.lobe_deg, cf.lobe_db);
+    }
     cf.score = sc;
     cf.rho = e->est.rho[0];
     memcpy(cf.coef, e->cal.coef, sizeof cf.coef);
@@ -366,7 +392,13 @@ static int cal_head_level(const fh_engine *e) {
 static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
     const fh_r3 *R = &e->R;
     const int sig = cal_signal(e, b, lvl);
-    if (e->cr.phase != FH_CAL_TURN) { cal_hint(e, sig); return; }
+    if (e->cr.phase != FH_CAL_TURN) {
+        const int steep = fabs(fh_el(fh_rot(R, fh_v(1, 0, 0)))) * 180 / FH_PI > CAL_AIM_PITCH;
+        if (sig == FH_CAL_HINT_NONE && steep) { e->cr.hint = FH_CAL_HINT_STEEP; e->cr.hint_us = b->t_us; }
+        else if (e->cr.hint == FH_CAL_HINT_STEEP) e->cr.hint = sig;
+        else cal_hint(e, sig);
+        return;
+    }
     e->cr.rate_dps = (float)(0.9 * e->cr.rate_dps + 0.1 * fabs(e->yaw_rate));
     const fh_v3 v = fh_unrot(R, e->cal.u0);
     e->cr.beacon_az = (float)(fh_az(v) * 180 / FH_PI);
@@ -377,6 +409,12 @@ static void cal_block(fh_engine *e, const fh_fblock *b, int lvl) {
         for (int i = 0; i < FH_ANT; i++) e->cr.rel[sec][i] += b->mean_db[i] - m4;
         e->cr.rel_n[sec]++;
         if (e->cr.nb % 50 == 0) { e->cr.follow = cal_follow(e); e->cr.flat = e->cr.follow >= 0 && e->cr.follow < CAL_FOLLOW_DB; }
+    }
+    if (lvl) {
+        double sn, cs;
+        fh_m_sincos(e->cr.beacon_az * FH_PI / 180, &sn, &cs);
+        const double x[3] = { 1, cs, sn };
+        for (int i = 0, k = 0; i < 3; i++) { for (int j = 0; j <= i; j++) e->cr.lobe[k++] += x[i] * x[j]; e->cr.lobe[6 + i] += x[i] * e->level_db; }
     }
     int hint = e->cr.flat ? FH_CAL_HINT_SIGNAL : sig;
     if (lvl && fabs(e->cr.beacon_az) < 30) { e->cr.front_db += e->level_db; e->cr.n_front++; }
@@ -435,10 +473,70 @@ static void lag_block(fh_engine *e, double total_db) {
     txt(e, "lag check: levels late by %d ms (bearings %.1f and %.1f at %.0f deg/s)", e->lag_ms, a.az_deg, b.az_deg, w / 2);
 }
 
+/* The level against the head's yaw over the last 20 s, with the walk's trend taken out: level = a + b t + c cos(yaw -
+ * az). The head and the nose antennas shadow a transmitter behind by 5 to 9 dB whatever its polarisation, which the
+ * antennas' differences do not survive. On the outdoor run of 2026-12-10 it was within 45 degrees of the drone in 83 to
+ * 100 % of its answers, the calibrated arrow 33 to 95 degrees off. Needs half a turn of the head. */
+static void sweep_fit(fh_engine *e) {
+    const int n = e->sw.n < SWEEP_N ? (int)e->sw.n : SWEEP_N;
+    const double now = e->last.t_us * 1e-6;
+    double a[16] = { 0 }, b[4] = { 0 }, zz = 0;
+    int used = 0, bins = 0;
+    uint32_t seen = 0;
+    for (int k = 0; k < n; k++) {
+        const double tau = e->sw.t[k] - now;
+        if (tau < -SWEEP_S) continue;
+        double s, c;
+        fh_m_sincos(e->sw.yaw[k], &s, &c);
+        const double x[4] = { 1, tau, c, s }, z = e->sw.db[k];
+        for (int i = 0; i < 4; i++) { for (int j = 0; j < 4; j++) a[i * 4 + j] += x[i] * x[j]; b[i] += x[i] * z; }
+        zz += z * z;
+        seen |= 1u << ((int)((e->sw.yaw[k] + FH_PI) / (FH_PI / 6)) % 12);
+        used++;
+    }
+    for (int i = 0; i < 12; i++) bins += seen >> i & 1;
+    e->sw.valid = 0;
+    if (used < SWEEP_MIN_N || bins < SWEEP_MIN_BINS) return;
+    double rhs[4];
+    memcpy(rhs, b, sizeof rhs);
+    for (int i = 0; i < 4; i++) a[i * 4 + i] += 1e-9;
+    if (fh_chol_solve(a, b, 4) < 0) return;
+    double fit = 0;
+    for (int i = 0; i < 4; i++) fit += b[i] * rhs[i];
+    const double amp = sqrt(b[2] * b[2] + b[3] * b[3]), resid = sqrt(fmax(0, zz - fit) / used);
+    if (amp < SWEEP_MIN_DB || amp < 0.8 * resid) return;
+    e->sw.valid = 1; e->sw.us = e->last.t_us;
+    /* the level peaks where the head puts the transmitter in the sum's lobe, which a calibration knows */
+    e->sw.az_deg = wrap180(fh_m_atan2(b[3], b[2]) * 180 / FH_PI + (e->has_cal ? e->cf.lobe_deg : 0)); e->sw.amp_db = amp; e->sw.resid_db = resid;
+    e->sw.quality = amp / (resid + 0.5) * fmin(1.0, bins / 9.0);
+}
+
+static void sweep_clear(fh_engine *e) { memset(&e->sw, 0, sizeof e->sw); e->agree = -1; }
+
 static void update_fix(fh_engine *e) {
     if (!e->has_cal || !e->est.started || e->cr.active) { e->have_fix = 0; return; }
     e->fix = fh_est_fix(&e->est);
     e->have_fix = 1;
+    /* The calibrated arrow is shown while a sweep of the last 10 s bears it out: a calibration made in another place or
+     * at another tilt points somewhere else with a small sigma. Without that the sweep's own bearing stands for 30 s,
+     * and after it there is no arrow until the head has turned again. */
+    const uint64_t t = e->last.t_us;
+    const int recent = e->sw.us && t <= e->sw.us + SWEEP_HOLD_US, fresh = e->sw.us && t <= e->sw.us + SWEEP_FRESH_US;
+    if (e->sw.valid) {
+        const double d = fabs(wrap180(e->fix.az - e->sw.az_deg));
+        e->agree = d <= SWEEP_AGREE_DEG ? 1 : d >= SWEEP_DISAGREE_DEG ? 0 : e->agree < 0 ? 1 : e->agree;
+    } else if (!recent) e->agree = -1;
+    e->show.dir = e->fix.dir; e->show.sigma_deg = e->fix.sigma_deg; e->show.conf = e->fix.conf;
+    e->shown = FH_SHOWN_CAL;
+    /* a Full that graded Usable or better answers for itself; a Rough one has pointed 95 degrees off with a sigma of 8 */
+    if (e->cf.grade > FH_CAL_ROUGH) e->agree = -1;
+    else if (!recent) { e->show.sigma_deg = 180; e->show.conf = 0; e->shown = FH_SHOWN_NONE; }
+    else if (e->agree != 1 || !fresh) {
+        e->show.dir = fh_dir(e->sw.az_deg * FH_PI / 180, 0);
+        e->show.sigma_deg = SWEEP_SIGMA_DEG;
+        e->show.conf = fmin(e->fix.conf, 15);
+        e->shown = FH_SHOWN_SWEEP;
+    }
     static float post[FH_N];
     fh_est_posterior(&e->est.f[e->fix.best], post);
     float mx = 0;
@@ -485,7 +583,7 @@ static void update_state(fh_engine *e) {
     else if (!e->have_fix) s = FH_ST_TURN;
     else {
         const int was = e->state == FH_ST_FIX || e->state == FH_ST_STALE || e->state == FH_ST_NEAR;
-        const int fix = e->fix.sigma_deg < (was ? FIX_OUT_DEG : FIX_IN_DEG);
+        const int fix = e->show.sigma_deg < (was ? FIX_OUT_DEG : FIX_IN_DEG);
         s = !fix ? FH_ST_TURN : (e->suspect[0] | e->suspect[1] | e->suspect[2] | e->suspect[3]) ? FH_ST_STALE : FH_ST_FIX;
     }
     if (s == FH_ST_FIX || s == FH_ST_STALE || s == FH_ST_NEAR) e->had_fix = 1;
@@ -497,9 +595,10 @@ static void emit_est(fh_engine *e) {
     fh_rec_est r;
     memset(&r, 0, sizeof r);
     if (e->have_fix) {
-        r.u[0] = (float)e->fix.dir.x; r.u[1] = (float)e->fix.dir.y; r.u[2] = (float)e->fix.dir.z;
-        r.sigma_deg = (float)e->fix.sigma_deg; r.conf = (float)e->fix.conf; r.level = (float)e->fix.level_z;
-        r.ambiguous = (uint8_t)e->fix.ambiguous; r.best = (uint8_t)e->fix.best;
+        r.u[0] = (float)e->show.dir.x; r.u[1] = (float)e->show.dir.y; r.u[2] = (float)e->show.dir.z;
+        r.sigma_deg = (float)e->show.sigma_deg; r.conf = (float)e->show.conf; r.level = (float)e->fix.level_z;
+        /* best: the bank member, and in its upper half what the arrow shows (FH_SHOWN_...) */
+        r.ambiguous = (uint8_t)e->fix.ambiguous; r.best = (uint8_t)(e->fix.best | e->shown << 4);
         for (int b = 0; b < FH_BANK; b++) r.ev[b] = e->est.f[b].ev;
         r.p = e->est.f[e->fix.best].p; r.chi2 = e->est.chi2;
         memcpy(r.innov, e->innov, sizeof r.innov);
@@ -577,6 +676,7 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
     e->src_state = src;
     if (b->mhz && b->mhz != e->mhz) {
         e->sus.n = 0;
+        sweep_clear(e);
         if (e->mhz) {
             txt(e, "channel %d MHz", b->mhz);
             ring_clear(e);
@@ -596,7 +696,7 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
             if (b->mean_db[i] > mxdb) mxdb = b->mean_db[i];
         }
         e->level_db = (float)(10 * fh_m_log10(lin));
-        if (b->t_us > e->lvl_us + FH_FRONT_GAP_US) e->sus.n = 0;
+        if (b->t_us > e->lvl_us + FH_FRONT_GAP_US) { e->sus.n = 0; e->sw.n = 0; e->sw.nacc = 0; e->sw.acc = 0; }
         e->lvl_us = b->t_us;
         e->sus.v[e->sus.n++ % SUS_N] = (float)mxdb;
         if (e->sus.n < SUS_MIN) e->sus.db = -200;
@@ -620,6 +720,12 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
         const fh_range rg = fh_range_of(&e->rc, lz, 0);
         e->dist_m = (float)rg.d_m; e->dist_f = (float)rg.factor; e->band = (uint8_t)rg.band;
         if (att) {
+            e->sw.acc += e->level_db;
+            if (++e->sw.nacc == EST_EVERY) {
+                const int k = (int)(e->sw.n++ % SWEEP_N);
+                e->sw.t[k] = b->t_us * 1e-6; e->sw.yaw[k] = (float)fh_yaw_of(&e->R); e->sw.db[k] = (float)(e->sw.acc / EST_EVERY);
+                e->sw.acc = 0; e->sw.nacc = 0;
+            }
             fh_ring_push(&e->ring, e->level_db, &e->R);
             double y = fh_yaw_of(&e->R);
             if (y < 0) y += 2 * FH_PI;
@@ -647,7 +753,14 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
         update_state(e);
         emit_est(e);
     }
-    if (e->blocks % RING_EVERY == 0) { e->ring_fix = fh_ring_estimate(&e->ring); emit_ring(e); }
+    if (e->blocks % RING_EVERY == 0) {
+        e->ring_fix = fh_ring_estimate(&e->ring);
+        sweep_fit(e);
+        const double age = e->sw.us ? (e->last.t_us - e->sw.us) / (double)SWEEP_HOLD_US : 1;
+        e->ring_fix.az_deg = e->sw.az_deg;
+        e->ring_fix.quality = e->sw.us && age < 1 ? e->sw.quality * (1 - age) : 0;
+        emit_ring(e);
+    }
     if (e->blocks % POST_EVERY == 0 && e->have_fix) emit_post(e);
 }
 
@@ -657,6 +770,7 @@ void fh_engine_cmd(fh_engine *e, int cmd, int arg) {
     case FH_CMD_MARK: mark(e, FH_MARK_USER); break;
     case FH_CMD_REZERO:
         ring_clear(e);
+        sweep_clear(e);
         e->peak_db = e->level_db;
         break;
     case FH_CMD_CAL_START:
@@ -671,6 +785,7 @@ void fh_engine_cmd(fh_engine *e, int cmd, int arg) {
         if (!e->cr.active || e->cr.phase != FH_CAL_READY || !e->have_R) break;
         if (e->cr.hint == FH_CAL_HINT_RADIO || e->last.t_us > e->lvl_us + CAL_RADIO_US) { e->cr.hint = FH_CAL_HINT_RADIO; e->cr.hint_us = e->last.t_us; break; }
         if (e->cr.hint == FH_CAL_HINT_SIGNAL || !e->sig_us) { e->cr.hint = FH_CAL_HINT_SIGNAL; e->cr.hint_us = e->last.t_us; break; }
+        if (fabs(fh_el(fh_rot(&e->R, fh_v(1, 0, 0)))) * 180 / FH_PI > CAL_AIM_PITCH) { e->cr.hint = FH_CAL_HINT_STEEP; e->cr.hint_us = e->last.t_us; break; }
         fh_cal_begin(&e->cal, &e->R);
         e->cr.phase = FH_CAL_TURN; e->cr.t0 = e->last.t_us; e->cr.R_prev = e->R;
         e->cr.near_m = 0;
@@ -702,9 +817,10 @@ void fh_engine_snapshot(const fh_engine *e, fh_hud_in *o) {
     o->hub_ok = e->have_R && e->last.t_us < e->att_us + FH_FRONT_NOIMU_US;
     o->src_state = e->src_state;
     if (e->have_fix) {
-        o->fix_u[0] = (float)e->fix.dir.x; o->fix_u[1] = (float)e->fix.dir.y; o->fix_u[2] = (float)e->fix.dir.z;
-        o->sigma_deg = (float)e->fix.sigma_deg; o->conf = (float)e->fix.conf;
-        o->ambiguous = (uint8_t)e->fix.ambiguous; o->best = (uint8_t)e->fix.best;
+        o->fix_u[0] = (float)e->show.dir.x; o->fix_u[1] = (float)e->show.dir.y; o->fix_u[2] = (float)e->show.dir.z;
+        o->sigma_deg = (float)e->show.sigma_deg; o->conf = (float)e->show.conf;
+        o->ambiguous = (uint8_t)(e->fix.ambiguous && e->shown == FH_SHOWN_CAL); o->best = (uint8_t)e->fix.best;
+        o->shown = (uint8_t)e->shown;
         memcpy(o->alt_u, e->alt_u, sizeof o->alt_u);
         memcpy(o->heat_az, e->heat_az, sizeof o->heat_az);
     } else {

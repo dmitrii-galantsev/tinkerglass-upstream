@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define FH_CALFILE_VERSION 2
+#define FH_CALFILE_VERSION 3         /* 3: aimed within 15 degrees of the horizon, and the level's lobe stored */
 #define FH_CALFILE_ANT 4
 #define FH_CALFILE_COEF 25
 #define FH_CALFILE_MASK_EL 37
@@ -19,6 +19,7 @@ typedef struct { float resid, split, discr, fb, cover, xerr; } fh_calscore;
 
 typedef struct { int version, order, freq_mhz, looks, mode, grade; long made; char pol[8], fw[16];
                  fh_calscore score; float rho;
+                 float lobe_deg, lobe_db;       /* where in the head frame the four antennas' sum is strongest (azimuth), and by how much */
                  double coef[FH_CALFILE_ANT][FH_CALFILE_COEF];
                  uint8_t mask[FH_CALFILE_MASK_EL][FH_CALFILE_MASK_AZ]; } fh_calfile;
 

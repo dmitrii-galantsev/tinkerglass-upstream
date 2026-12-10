@@ -36,13 +36,22 @@ void fh_log_close(fh_log *l) { (void)l; }
 
 enum { AS_IS, DRONE_OFF, SCRAMBLED, STILL, AWAY, LOG_STOPS };
 #define AWAY_US 9500000             /* run 2: the head is 200 degrees past the drone 9.5 s after the recorded start */
-typedef struct { const char *name, *session; uint64_t start_us, aim_us, end_us; } run_t;
+/* up_deg: how far below the horizon the head pointed at the recorded OK. Learn antennas now refuses an aim more than
+ * 15 degrees off the horizon, so the runs are fed with the head's frame raised by that much (as if the goggles sat
+ * that much higher on the face); as recorded they are refused. */
+typedef struct { const char *name, *session; uint64_t start_us, aim_us, end_us; double up_deg; } run_t;
 
 static const run_t RUNS[3] = {
-    { "run 1", "20261210-020210-6cc5", 19861977052ull, 19873197065ull, 19927867136ull },
-    { "run 2", "20261210-020210-6cc5", 19962167161ull, 19966377163ull, 20015977219ull },
-    { "run 3", "20261210-020813-ed1f", 20342977530ull, 20347507535ull, 20388937573ull },
+    { "run 1", "20261210-020210-6cc5", 19861977052ull, 19873197065ull, 19927867136ull, 26 },
+    { "run 2", "20261210-020210-6cc5", 19962167161ull, 19966377163ull, 20015977219ull, 27 },
+    { "run 3", "20261210-020813-ed1f", 20342977530ull, 20347507535ull, 20388937573ull, 35 },
 };
+static int as_recorded;
+
+static void raise(float q[4], double deg) {
+    const double h = deg * FH_PI / 360, c = cos(h), sn = sin(h), w = q[0], x = q[1], y = q[2], z = q[3];
+    q[0] = (float)(w * c - y * sn); q[1] = (float)(x * c - z * sn); q[2] = (float)(y * c + w * sn); q[3] = (float)(z * c + x * sn);
+}
 
 /* One Learn antennas run: opened at the recorded start, begun where the owner pressed OK, left to end by itself or
  * ended where the recorded run ended. how: the levels as recorded, replaced by noise (the drone off), with the four
@@ -91,6 +100,7 @@ static int learn(const char *dir, const run_t *r, int mode, int how, const char 
                 fh_rec_imu_s s; memcpy(&s, pl + 1 + (size_t)i * sizeof s, sizeof s);
                 float q[4];
                 memcpy(q, s.q, sizeof q);
+                if (!as_recorded) raise(q, r->up_deg);
                 if (how == STILL && rec.t_us > r->start_us) memcpy(q, q_still, sizeof q); else memcpy(q_still, q, sizeof q);
                 fh_front_imu(&f, s.seq, s.hub_t_us, s.mcu_us, q);
             }
@@ -111,6 +121,59 @@ static int learn(const char *dir, const run_t *r, int mode, int how, const char 
 }
 
 static const char *const GRADE[] = { "failed", "rough", "usable", "good" };
+static double blocks_up_deg;
+static fh_fblock *blocks_of(const char *dir, const char *session, double t0, double t1, double creep_dps, int *count);
+
+/* The first hunt outdoors (session 20261210-042439-3306 next to this directory in outdoor-20261210): two Quick runs 4 m
+ * from a drone lying on the ground, aimed 36 and 38 degrees down, then a walk away, a look round and a straight walk
+ * back at the drone. The arrow of that build stood 95 degrees off the nose for the 45 s of the walk back with a sigma
+ * of 8. Truth: the aim at the spot (azimuth 116), the heading of the walk back afterwards (170). up_deg raises the
+ * head's frame so that the runs are let through. Counts, once a second while hunting: the seconds the arrow was
+ * shown, of those the ones over 60 degrees off, and the sweep's answers and how many were within 45. */
+typedef struct { int refused, saved, shown, wrong, turn, sweep, sweep_ok, secs; } hunt_t;
+static int outdoor(const char *dir, double up_deg, hunt_t *h) {
+    static const struct { double t; int cmd; } KEYS[] = { { 87.34, FH_CMD_CAL_START }, { 95.40, FH_CMD_CAL_AIM }, { 116.27, FH_CMD_CAL_CLOSE },
+        { 120.10, FH_CMD_CAL_START }, { 125.53, FH_CMD_CAL_AIM }, { 142.04, FH_CMD_CAL_CLOSE } };
+    int n, k = 0;
+    blocks_up_deg = up_deg;
+    fh_fblock *b = blocks_of(dir, "../outdoor-20261210/20261210-042439-3306", 0, 312, 0, &n);
+    blocks_up_deg = 0;
+    memset(h, 0, sizeof *h);
+    if (n < 20000) { free(b); return -1; }
+    static fh_log log;
+    fh_cfg cfg;
+    fh_cfg_defaults(&cfg);
+    fh_engine *e = fh_engine_new();
+    fh_engine_init(e, &cfg, NULL);
+    log.quiet = up_deg == 0;
+    fh_engine_set_log(e, &log);
+    fh_hud_in in;
+    for (int i = 0; i < n; i++) {
+        fh_engine_block(e, &b[i]);
+        const double t = b[i].t_us * 1e-6;
+        while (k < 6 && t >= KEYS[k].t) {
+            fh_engine_cmd(e, KEYS[k].cmd, 0);
+            fh_engine_snapshot(e, &in);
+            if (KEYS[k].cmd == FH_CMD_CAL_AIM) h->refused += in.cal.phase == FH_CAL_READY && in.cal.hint == FH_CAL_HINT_STEEP;
+            if (KEYS[k].cmd == FH_CMD_CAL_CLOSE) h->saved += in.has_cal;
+            k++;
+        }
+        if (t < 170 || i % 100) continue;
+        fh_engine_snapshot(e, &in);
+        double off = atan2(in.fix_u[1], in.fix_u[0]) * 180 / FH_PI - 170, soff = in.ring_az_deg - 170;
+        while (off > 180) off -= 360;
+        while (off < -180) off += 360;
+        while (soff > 180) soff -= 360;
+        while (soff < -180) soff += 360;
+        const int arrow = in.state == FH_ST_FIX || in.state == FH_ST_STALE || in.state == FH_ST_NEAR;
+        h->secs++;
+        h->shown += arrow; h->wrong += arrow && fabs(off) > 60; h->turn += in.state == FH_ST_TURN;
+        h->sweep += in.ring_quality > 0.05f; h->sweep_ok += in.ring_quality > 0.05f && fabs(soff) <= 45;
+    }
+    fh_engine_free(e);
+    free(b);
+    return 0;
+}
 
 /* The fan session. On that boot the head tracker's yaw crept 0.434 deg/s (the sweeps' centre, steady over 28 minutes;
  * 0.007 on the boot before, on the same fan). The creep is taken out here. Each span is one sweep there and back
@@ -163,6 +226,7 @@ static fh_fblock *blocks_of(const char *dir, const char *session, double t0, dou
             const double th = -creep_dps * FH_PI / 180 * (b.t_us * 1e-6 - LOS_T0_S) / 2, cw = cos(th), sz = sin(th);
             const double w = b.q[0], x = b.q[1], y = b.q[2], z = b.q[3];
             b.q[0] = (float)(cw * w - sz * z); b.q[1] = (float)(cw * x - sz * y); b.q[2] = (float)(cw * y + sz * x); b.q[3] = (float)(cw * z + sz * w);
+            if (blocks_up_deg != 0) raise(b.q, blocks_up_deg);
             out[n++] = b;
         }
     }
@@ -296,6 +360,14 @@ int main(int argc, char **argv) {
     char cal[600];
     static fh_hud_in in;
     double took;
+    as_recorded = 1;
+    for (int i = 0; i < 3; i++) {
+        snprintf(cal, sizeof cal, "%s/cal-steep-%d.txt", tdir, i);
+        if (learn(dir, &RUNS[i], FH_CAL_QUICK, AS_IS, cal, &in, &took)) continue;
+        CHECK(in.cal.active && in.cal.phase == FH_CAL_READY && !in.has_cal && access(cal, R_OK) != 0,
+              "%s as recorded, aimed %.0f degrees down: OK does not start it (hint %d)", RUNS[i].name, RUNS[i].up_deg, in.cal.hint);
+    }
+    as_recorded = 0;
     for (int i = 0; i < 3; i++)
         for (int mode = FH_CAL_QUICK; mode <= FH_CAL_FULL; mode++) {
             snprintf(cal, sizeof cal, "%s/cal-%d-%d.txt", tdir, i, mode);
@@ -332,8 +404,8 @@ int main(int argc, char **argv) {
 
     snprintf(cal, sizeof cal, "%s/cal-away.txt", tdir);
     learn(dir, &RUNS[1], FH_CAL_QUICK, AWAY, cal, &in, NULL);
-    CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_FACE && !in.has_cal,
-          "OK pressed with the drone behind: failed with Wrong way (why %d, fb %.1f dB, cover %.0f%%)", in.cal.why, in.cal.fb, in.cal.cover);
+    CHECK(in.cal.verdict == -1 && (in.cal.why == FH_CAL_WHY_FACE || in.cal.why == FH_CAL_WHY_TURN) && !in.has_cal && in.cal.fb < 0,
+          "OK pressed with the drone behind: nothing saved, Wrong way or Turn more (why %d, fb %.1f dB, cover %.0f%%)", in.cal.why, in.cal.fb, in.cal.cover);
 
     /* a Quick never replaces a better Full; a Full replaces a Quick */
     snprintf(cal, sizeof cal, "%s/cal-0-0.txt", tdir);
@@ -365,6 +437,18 @@ int main(int argc, char **argv) {
                   q.starts, q.no_signal);
         }
         free(b);
+    }
+
+    hunt_t h;
+    if (outdoor(dir, 0, &h)) printf("SKIP: no outdoor-20261210 next to %s\n", dir);
+    else {
+        CHECK(h.refused == 2 && h.saved == 0, "the outdoor run as recorded, aimed 38 and 36 degrees down at a drone 4 m away: both starts refused with Too steep (%d), nothing saved", h.refused);
+        CHECK(h.sweep * 10 >= h.secs * 7 && h.sweep_ok * 10 >= h.sweep * 8,
+              "and without a calibration the level against the head's yaw answers in %d of %d s of the walk, within 45 degrees of the drone in %d", h.sweep, h.secs, h.sweep_ok);
+        outdoor(dir, 37, &h);
+        CHECK(h.saved == 2 && h.shown * 2 >= h.secs && h.wrong * 10 <= h.shown,
+              "the same with the head's frame raised 37 degrees: both Quick runs save, and in the walk the arrow is shown %d of %d s and is over 60 degrees off in %d (Turn head for %d s)",
+              h.shown, h.secs, h.wrong, h.turn);
     }
 
     if (los_load(dir)) printf("SKIP: no %s under %s\n", LOS, dir);

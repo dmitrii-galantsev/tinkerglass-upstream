@@ -26,6 +26,7 @@ typedef struct {
     float dist_m, dist_f; int8_t trend; uint8_t band;
     int mhz; uint16_t mark_no; uint32_t log_mb, free_mb; int lag_ms;   /* levels late by this much (lower align_ms by it), INT_MIN = none */
     uint8_t cal_mode, cal_grade;                       /* the calibration in use: FH_CAL_QUICK or FULL, FH_CAL_ROUGH.. (0 none) */
+    uint8_t shown;                                     /* with a calibration: 0 its arrow, 1 the sweep's bearing instead, 2 neither (turn the head) */
     /* Learn antennas. active: waiting for the start or turning; shown: the result stays up until it is closed.
      * fill: each cell's looks against what the mode asks, 0..1, [band * 24 + sector], bands up, level, down (Quick
      * uses the level band only). want: how to hold the head for the cells still missing. verdict: 0 running, FH_CAL_ROUGH.. when it gave a pattern, -1 failed (why says why);
@@ -42,7 +43,7 @@ enum { FH_CAL_WANT_LEVEL, FH_CAL_WANT_DOWN, FH_CAL_WANT_UP };
 /* what stops the looks right now, most urgent first. RADIO: the radio log gives no levels (not the drone's doing);
  * SIGNAL: it does, and they are noise */
 enum { FH_CAL_HINT_NONE, FH_CAL_HINT_RADIO, FH_CAL_HINT_SIGNAL, FH_CAL_HINT_FAR, FH_CAL_HINT_FAST, FH_CAL_HINT_LEVEL,
-       FH_CAL_HINT_CLOSE };
+       FH_CAL_HINT_CLOSE, FH_CAL_HINT_STEEP };    /* STEEP: before the start, the head points too far off the horizon */
 enum { FH_CAL_WHY_NONE, FH_CAL_WHY_RADIO, FH_CAL_WHY_SIGNAL, FH_CAL_WHY_FAR, FH_CAL_WHY_FAST, FH_CAL_WHY_TURN, FH_CAL_WHY_FACE,
        FH_CAL_WHY_CLOSE, FH_CAL_WHY_UNSTEADY };
 
