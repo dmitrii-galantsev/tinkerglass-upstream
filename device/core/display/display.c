@@ -573,8 +573,8 @@ static const tg_status *badge_status(badge_source *s) {
 }
 
 static int badge_blocked(void) {
-    return __atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) || __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED) ||
-           __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
+    return badge_blocked_by(__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED), __atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED),
+                            __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED), __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED));
 }
 
 static int badge_copy(void *raw) {
