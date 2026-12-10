@@ -24,7 +24,17 @@ export class Fragments {
   private epoch = 0;
   private batch: Sample[] = [];
 
-  constructor(private readonly emit: (segment: Uint8Array<ArrayBuffer>) => void) {}
+  private readonly emit: (segment: Uint8Array<ArrayBuffer>) => void;
+  private readonly w: number;
+  private readonly h: number;
+  private readonly durUs: number;
+
+  constructor(emit: (segment: Uint8Array<ArrayBuffer>) => void, info: { w: number; h: number; fps: number }) {
+    this.emit = emit;
+    this.w = info.w || 1920;
+    this.h = info.h || 1080;
+    this.durUs = info.fps > 0 ? 1e6 / info.fps : 1e6 / 30;
+  }
 
   /** A key frame before the init segment starts one; SPS and PPS are the first ones seen. */
   push(data: Uint8Array, ptsUs: number): void {
@@ -34,7 +44,7 @@ export class Fragments {
     if (conv.sps && conv.pps) { this.sps = conv.sps; this.pps = conv.pps; }
     if (!this.init) {
       if (!sample.key || !this.sps || !this.pps) return;
-      this.init = initSegment({ sps: this.sps, pps: this.pps, w: 1920, h: 1080 });
+      this.init = initSegment({ sps: this.sps, pps: this.pps, w: this.w, h: this.h });
       this.epoch = ptsUs;
       this.emit(this.init);
     }
@@ -44,7 +54,7 @@ export class Fragments {
 
   flush(): void {
     if (!this.init || !this.batch.length) return;
-    this.emit(mediaSegment(this.batch, this.seq++, { epochUs: this.epoch }));
+    this.emit(mediaSegment(this.batch, this.seq++, { epochUs: this.epoch, defaultDurUs: this.durUs }));
     this.batch = [];
   }
 
@@ -145,7 +155,7 @@ export function main(): void {
   /** Plays one stream to its end; resolves with why. */
   const play = async (cast: HttpCast): Promise<string> => {
     const sink = new Sink(video, () => setChip("live", "live"));
-    const frags = new Fragments((s) => sink.push(s));
+    const frags = new Fragments((s) => sink.push(s), cast.info);
     cast.onFrame = (data, ptsUs) => frags.push(data, ptsUs);
     const flush = setInterval(() => frags.flush(), FLUSH_MS);
     try {
