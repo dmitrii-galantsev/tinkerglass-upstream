@@ -10,6 +10,7 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 OUT="${1:-$ROOT/out/iqcap}"
+SRC="${IQCAP_SRC:-$ROOT}"
 
 NDK=""
 for c in "$ANDROID_NDK_HOME" "$ANDROID_NDK_LATEST_HOME" "$ANDROID_NDK_ROOT"; do
@@ -27,7 +28,7 @@ case "$(uname -s)" in Darwin) HOST=darwin-x86_64 ;; *) HOST=linux-x86_64 ;; esac
 BIN="$NDK/toolchains/llvm/prebuilt/$HOST/bin"
 CC=("$BIN/clang" --target=aarch64-linux-android28)
 CFLAGS=(-O2 -Wall -Wextra -Wno-unused-parameter -std=gnu11 -fPIE -pie
-        -I"$ROOT/mods/analog/view" -I"$ROOT/device/sdk")
+        -I"$SRC/mods/analog/view" -I"$SRC/device/sdk")
 
 mkdir -p "$OUT"
 "${CC[@]}" "${CFLAGS[@]}" -o "$OUT/cap4" "$HERE/cap4.c" "$HERE/radio_dump.c" -lm

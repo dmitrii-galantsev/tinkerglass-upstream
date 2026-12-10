@@ -71,6 +71,19 @@ mods/analog/tools/iqcap/build.sh            # -> out/iqcap/cap4, out/iqcap/hold
 Needs the Android NDK (r25 or newer), found the same way as `./tg dev build` does (`ANDROID_NDK_HOME`, or the newest
 version in `~/Android/Sdk/ndk`). The mod's build does not compile this folder.
 
+### With another tree's hook
+
+`cap4` needs a hook that knows `IQP_F_FOUR` and sends `IQP_FMT_IQ8X4` frames (MacieGx's analog branch). A tree whose
+`view/iq_pack.h` lacks them cannot build it, and its installed hook would not send four antennas. `build-with.sh` builds
+`cap4`, `hold` and that commit's `radio_hook.bin` from a commit that has them, without changing the tree:
+
+```sh
+mods/analog/tools/iqcap/build-with.sh 6d7fe2ca     # -> out/iqcap/cap4, hold, radio_hook.bin, REV
+```
+
+On the goggles the hook is loaded for the recording only, inside `hold`, with the installed `analog_view load`, and the
+installed hook is loaded again before the lock goes (`load.c` and the command numbers are the same in both trees).
+
 ## Record
 
 ```sh
