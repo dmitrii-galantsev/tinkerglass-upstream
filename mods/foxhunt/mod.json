@@ -16,13 +16,20 @@
     "reads the radio's level log under /blackbox, read-only",
     "reads the head attitude through core.hub",
     "shows its own full screen while open and gives it back on Back",
-    "records each hunt to the SD card (tinkerglass/foxhunt), within size limits"
+    "records each hunt to the SD card (tinkerglass/foxhunt), within size limits",
+    "Phase log (needs Analog FPV's picture and permissive SELinux): loads MacieGx's four-antenna capture hook into the radio for the log's length, then Analog FPV's hook again, and records to the SD card (tinkerglass/foxhunt/phase)"
   ],
   "build": {
     "bins": {
-      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off", "-mcpu=cortex-a55"] }
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m"], "cflags": ["-O2", "-ffp-contract=off", "-mcpu=cortex-a55"] },
+      "cov4": { "src": ["phaselog/cov4.c"], "include": ["phaselog/radio4/view"], "libs": ["m"] },
+      "plog_hold": { "src": ["phaselog/plog_hold.c"], "include": ["../analog/view"] }
+    },
+    "images": {
+      "radio4_hook.bin": { "src": "phaselog/radio4/hook/hook.c", "ld": "phaselog/radio4/hook/hook.ld", "max": 24576 }
     }
   },
+  "assets": ["phaselog/run-cov4.sh"],
   "config": {
     "arrow": { "type": "enum", "label": "Arrow", "default": "3D", "options": ["3D", "Flat", "Off"], "live": true },
     "minimap": { "type": "enum", "label": "Minimap", "default": "Heading up", "options": ["Heading up", "North up", "Off"], "live": true },

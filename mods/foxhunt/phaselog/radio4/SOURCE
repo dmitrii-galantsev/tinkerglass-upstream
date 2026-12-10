@@ -1,0 +1,6 @@
+MacieGx's four-antenna receive hook and its radio code, unchanged: mods/analog/{view,hook} of
+6d7fe2cad5f4e2859d2fccf31d2b5e462a7539dc (github.com/MacieGx, branch iq-capture).
+view/radio.c view/radio.h view/iq_pack.h view/antenna.h hook/hook.c hook/hook.ld hook/iq_pack_lut.h
+The image built from hook/hook.c is 24270 bytes, sha256
+b1aadff1a92b632182d59820a59a61e69137c0c184de5dfb646e103e757d868f, the one that ran on the owner's goggles for the
+burst captures. Kept out of anything published until the hook is upstream or MacieGx agrees (../../README.md, "Phase log").
