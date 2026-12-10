@@ -293,6 +293,26 @@ through a wall, nobody near, 124 s of sweeps with levels (18 sweeps).
 | Learn antennas on a stretch | `Turn more`: 78 degrees is 25 % of a Quick's cells |
 | The radio log | DJI's `S2Whole-0367-99.log` stopped growing at 104,866,590 bytes 17.5 minutes into the session and nothing followed (a listing 40 minutes later: no file after 99, other logs still growing, 26 files kept). See "The radio log runs out" |
 
+The fan in line of sight (a new boot, session `20261210-031233-b046`): the drone 3.05 m away in the same room, the
+fan's base turned to six positions (8 minutes at the first, 61 s at the second, 15 to 25 s at the others), 82 degrees
+each way in 6.1 s.
+
+| What | Result |
+|---|---|
+| The same yaw across sweeps, the room empty | 0.3 to 0.7 dB per antenna and 0.2 the total at the first position, 0.5 to 0.7 at the second; 1.2 to 2.0 while the owner was near. Each antenna against the mean of the four spans 10 to 22 dB within a sweep |
+| One look against the fit | 3.2 to 4.0 dB on one position, 4.6 to 4.9 on the stitched circle: the fine structure again |
+| Lag | 35 to 40 ms at both positions (0.56 dB against 1.17 at 0): the second boot to say so, `align_ms` stays 40 |
+| Distance from the level (25 mW, Open) | facing the drone 2.9 to 3.8 m (0.4 over to 1.8 dB under the model); looking away 6 to 8 m, since the total drops 4 to 5 dB. `Too close` (under 3 m by level) showed 9 to 21 % of the time while facing; left as it is |
+| The head tracker's yaw | crept 0.43 deg/s all through the 28 minutes on the fan (the sweeps' centre; 0.007 on the boot before, on the same fan) and 0.003 lying on a desk afterwards. Why is open (see below). Left in, a pattern from one minute points another minute of the same position 64 degrees off; a 40 s Quick turns 17 degrees under it |
+| A pattern on other levels, creep taken out, with the estimator | the first position's on another of its minutes: -1 degree. On a position that looks elsewhere: no bearing (confidence 0), as it must. On a later position that overlaps it: +12 with a wide spread; the later positions' pattern on the first: +16. The base was moved between them, and the fine structure belongs to the spot |
+| A circle stitched from 13 s of each position, through the engine | a Quick: Rough (xerr 10, split 0.87, discr 3.1, fb 5.2, cover 83 %), and three other minutes at the first position then point +11 degrees from the aim. A Full: `Turn more`, a fan does not look up or down (`fh_field_test`) |
+
+The tracker's creep is not understood. It was there for a whole boot that began on the moving fan and absent on a boot
+that had lain still before; when the goggles were laid on a desk the yaw rate faded from 0.41 deg/s to nothing in 16 s,
+which reads as a tracker that learns its gyro's zero only when still, but the goggles may have been touched then. Until
+that is settled: let the goggles lie still for 20 s after power-on before Learn antennas. A correction inside the app
+was tried and dropped: it can measure the creep only while the goggles lie still, which is when there is none.
+
 Not measured: a Full on hardware (its limits rest on the simulator and on the field values of xerr and split), a
 calibration at the 5 to 20 m the screen now asks for, and how far a pattern carries to another place.
 
