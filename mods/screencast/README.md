@@ -169,9 +169,9 @@ tg screencast --serve                               # start the network cast fro
 tg screencast --stop                                # end it (a watching PC gets DONE; the link stays up)
 ```
 
-A web page cannot play the network stream (a browser opens no raw TCP or UDP connections):
+A web page cannot play the TCP stream (a browser opens no raw TCP or UDP connections):
 `tg screencast` receives it (ffplay, `--tcp` for OBS, `--out` to record); the panel's own viewer
-always uses USB.
+always uses USB. Browsers use the HTTP stream ("Phones in the browser" below).
 
 Changing `port`, `discovery` or `discovery_port` while serving updates the listeners without
 restarting the session or interrupting a connected viewer. The panel saves a port only when it is
@@ -201,6 +201,36 @@ active and the bridge logs the reason; choose a free port instead.
   address; `discovery=0` closes it.
 - Host tests: `test/net.test.ts` (discovery and the listener), `test/net_client.test.ts` (the PC
   side), `test/net_ask.test.ts` (reading the Network mod's link with `network status`, against its program); `test/bridge.test.ts` covers `--network` and `--stop`, `host/cli/test/serve.test.ts` the CLI side.
+
+## Phones in the browser
+
+`assets/viewer.html` is the page a phone or a browser on the goggles' network opens at
+`http://<goggles>:<http_port>/` (served by the bridge's HTTP listener). It reads `GET /cast/stream`
+with `fetch()` (the same records as below, through `web/wire.ts`'s `Reader`), remuxes the H.264 access
+units to fragmented MP4 in the page (`web/viewer/fmp4.ts`) and plays them with `MediaSource`, or
+`ManagedMediaSource` on an iPhone (iOS 17.1 or newer; older iPhones get a card saying so). In a secure
+context with WebCodecs (the https app) it decodes into a canvas instead; `#mse` in the address forces
+MediaSource there. It stays at the live edge (more than 0.35 s ahead plays at 1.1x, more than 1 s
+seeks, buffer older than 5 s is removed), ends a session whose picture stops for 6 s, reconnects by
+itself (1 s, then up to 5 s; `/api/cast` every 2 s while nothing plays) and shows one chip plus
+viewers, Mbit/s and its latency estimate (from the frames' stamps and `/api/ping`). A browser that
+refuses the stream's level 5.2 gets it as 4.2.
+
+- **Build**: the page is generated: edit `web/viewer/` (`main.ts`, `page.html`, ...), then
+  `./tg dev viewer` (esbuild from `node_modules`) and commit the new `assets/viewer.html`.
+  `test/viewer-asset.test.ts` fails when the committed file is stale or over
+  `limits.screencast_viewer_bytes`.
+- **Without goggles**: `test/viewer_server.ts` speaks the bridge's endpoints from the clip in
+  `test/fixtures/`. `node mods/screencast/test/viewer_browser.ts <chromium> [shot.png] [/#mse]
+  [--soak=<s>] [--drop=<frames>]` plays it in a headless Chromium (not on a laptop shared with other
+  work) and prints one JSON line; `--soak` samples the buffer, JS heap and listeners every 10 s, `--drop`
+  cuts the stream after that many frames to exercise the reconnect. `TG_VIEWER_CHROMIUM=<chromium>` makes
+  `test/viewer-browser.test.ts` run the same.
+- Host tests: `test/fmp4.test.ts` (boxes against ISO BMFF; with ffmpeg, the pictures decoded from the
+  remuxed file equal those of the Annex B clip), `test/mse.test.ts` (live edge, reconnect, watchdog,
+  timeline, requests).
+- **Not checked on a phone yet**: iPhone Safari, the iOS captive sheet, Android Chrome and its sign-in
+  view, the level patch on a real refusal, an hour of play.
 
 ## Wire format
 
