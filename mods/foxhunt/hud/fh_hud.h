@@ -72,6 +72,7 @@ typedef struct {
     fh_cfg cfg;
     fh_canvas cv;
     fh_dirty frame;
+    fh_dirty arrow_prev;                    /* the tiles the arrow wrote last time */
     fh_dirty force, stale;                  /* tiles pushed without comparing them; tiles whose shadow is behind */
     fh_hud_el el[FH_EL_COUNT];
     fh_arrow arrow;

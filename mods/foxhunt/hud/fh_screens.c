@@ -2,6 +2,8 @@
 #include "fh_screens.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define DEG ((float)(M_PI / 180))
 #define GAP_DEG 1.1f
@@ -159,71 +161,205 @@ static void over(pm *p, const float c[3], float a) {
     p->a = a + p->a * (1 - a);
 }
 
-static void ring(fh_canvas *c, const fh_hud_in *in) {
-    static const float LINE_DONE[3] = { 220, 255, 255 }, LINE[3] = { 110, 160, 200 };
-    const int full_mode = in->cal.mode == FH_CAL_FULL, nb = full_mode ? 3 : 1;
+typedef struct { int16_t x, y; uint8_t cell; float d; } ring_edge;
+typedef struct { int16_t y, x0, x1; uint8_t cell; } ring_span;
+#define RING_CELLS (3 * FH_CAL_SECTORS)
+typedef struct {
+    ring_edge *edge;
+    ring_span *span;
+    uint32_t *col;                          /* each edge pixel as last drawn */
+    int nedge, nspan, e0[RING_CELLS + 1], s0[RING_CELLS + 1];   /* both sorted by cell: a cell's range */
+    float lvl[RING_CELLS];                  /* the fill each cell's edge pixels were drawn for; < 0: none */
+    int R, rx0[2 * 330], rx1[2 * 330];      /* the ring's box and the columns the cells touch in each row of it */
+    uint32_t *img, ibg;                     /* the cells drawn over ibg, in the box: what the canvas gets while they do not change */
+    int iok;
+    float ilvl[RING_CELLS];
+} ring_geo;
+
+static void geo_pixel(const int (*bands)[2], int nb, float dx, float dy, float r, int *cell, float *d) {
+    int band = 0;
+    while (band < nb - 1 && r >= bands[band][1]) band++;
+    int s = (int)(360.f - fh_atan2_ang(iround(dx * 16), iround(dy * 16)) * (360.f / FH_ANG_TURN) + 7.5f) / 15 % FH_CAL_SECTORS;
+    const float a = (-s * 15 - 7.5f + GAP_DEG) * DEG, b = (-s * 15 + 7.5f - GAP_DEG) * DEG;
+    const float ex = sinf(a), ey = -cosf(a), fx = sinf(b), fy = -cosf(b);
+    float da = ex * dy - ey * dx, db = dx * fy - dy * fx;
+    float dr = fminf(r - (bands[band][0] + 2), (bands[band][1] - 2) - r);
+    *d = fminf(fminf(da, db), dr);
+    *cell = band * FH_CAL_SECTORS + s;
+}
+
+/* what the cells' geometry alone decides, found once per mode: the pixels near an edge (their coverage depends on the
+ * distance d) and, per row, the runs of whole-cell interior that only take the cell's colour */
+static const ring_geo *ring_geometry(int full_mode) {
+    static ring_geo geo[2];
+    ring_geo *g = &geo[full_mode];
+    if (g->edge) return g;
+    const int nb = full_mode ? 3 : 1;
     const int (*bands)[2] = full_mode ? BANDS : &QUICK_BAND;
-    float ea[FH_CAL_SECTORS][2], eb[FH_CAL_SECTORS][2];
-    float fill[3][FH_CAL_SECTORS][4];
-    int full[3][FH_CAL_SECTORS];
-    for (int s = 0; s < FH_CAL_SECTORS; s++) {
-        float a = (s * 15 - 7.5f + GAP_DEG) * DEG, b = (s * 15 + 7.5f - GAP_DEG) * DEG;
-        ea[s][0] = sinf(a); ea[s][1] = -cosf(a);
-        eb[s][0] = sinf(b); eb[s][1] = -cosf(b);
-        for (int band = 0; band < nb; band++) {
-            float l = clampf(in->cal.fill[(full_mode ? band : 1) * FH_CAL_SECTORS + s], 0, 1), *f = fill[band][s];
-            full[band][s] = l >= 1;
-            if (l >= 1) { f[0] = CAL_FULL[0]; f[1] = CAL_FULL[1]; f[2] = CAL_FULL[2]; f[3] = 0.95f; continue; }
-            for (int i = 0; i < 3; i++) f[i] = CAL_LO[i] + (CAL_HI[i] - CAL_LO[i]) * l;
-            f[3] = l > 0 ? 0.25f + 0.45f * l : 0;
-        }
-    }
     const int R = bands[nb - 1][1] + 1, R0 = bands[0][0] - 1;
-    int x0 = FH_CAL_CX - R, x1 = FH_CAL_CX + R, y0 = FH_CAL_CY - R, y1 = FH_CAL_CY + R;
-    if (x0 < c->cx0) x0 = c->cx0;
-    if (y0 < c->cy0) y0 = c->cy0;
-    if (x1 > c->cx1) x1 = c->cx1;
-    if (y1 > c->cy1) y1 = c->cy1;
-    for (int y = y0; y < y1; y++) {
-        float dy = y + 0.5f - FH_CAL_CY;
-        for (int x = x0; x < x1; x++) {
-            float dx = x + 0.5f - FH_CAL_CX, r2 = dx * dx + dy * dy;
-            if (r2 < R0 * R0 || r2 > R * R) continue;
-            float r = sqrtf(r2);
-            int band = 0;
-            while (band < nb - 1 && r >= bands[band][1]) band++;
-            int s = (int)(fh_atan2_ang(iround(dx * 16), iround(dy * 16)) * (360.f / FH_ANG_TURN) + 7.5f) / 15 %
-                    FH_CAL_SECTORS;
-            float da = ea[s][0] * dy - ea[s][1] * dx, db = dx * eb[s][1] - dy * eb[s][0];
-            float dr = fminf(r - (bands[band][0] + 2), (bands[band][1] - 2) - r);
-            float d = fminf(fminf(da, db), dr);
-            if (d < -1.5f) continue;
-            const float *f = fill[band][s];
-            pm p = { 0, 0, 0, 0 };
-            if (f[3] > 0) over(&p, f, f[3] * clampf(d + 0.5f, 0, 1));
-            float cs = clampf(1.5f - fabsf(d), 0, 1);
-            if (cs > 0) over(&p, full[band][s] ? LINE_DONE : LINE, (full[band][s] ? 0.8f : 0.38f) * cs);
-            if (p.a > 0.002f) {
-                float col[3] = { p.r / p.a, p.g / p.a, p.b / p.a };
-                fh_blend_px_in(c, x, y, argb(p.a, col));
+    int ecap = 1 << 15, scap = 1 << 12;
+    g->edge = malloc((size_t)ecap * sizeof *g->edge);
+    g->span = malloc((size_t)scap * sizeof *g->span);
+    for (int y = FH_CAL_CY - R; y < FH_CAL_CY + R; y++) {
+        const float dy = y + 0.5f - FH_CAL_CY;
+        int run_x0 = 0, run_cell = -1;
+        for (int x = FH_CAL_CX - R; x <= FH_CAL_CX + R; x++) {
+            int cell = -1;
+            if (x < FH_CAL_CX + R) {
+                const float dx = x + 0.5f - FH_CAL_CX, r2 = dx * dx + dy * dy;
+                if (!(r2 < R0 * R0 || r2 > R * R)) {
+                    float d;
+                    int c;
+                    geo_pixel(bands, nb, dx, dy, sqrtf(r2), &c, &d);
+                    if (d >= 1.5f) cell = c;
+                    else if (d >= -1.5f) {
+                        if (g->nedge == ecap) g->edge = realloc(g->edge, (size_t)(ecap *= 2) * sizeof *g->edge);
+                        g->edge[g->nedge++] = (ring_edge){ (int16_t)x, (int16_t)y, (uint8_t)c, d };
+                    }
+                }
+            }
+            if (cell != run_cell) {
+                if (run_cell >= 0) {
+                    if (g->nspan == scap) g->span = realloc(g->span, (size_t)(scap *= 2) * sizeof *g->span);
+                    g->span[g->nspan++] = (ring_span){ (int16_t)y, (int16_t)run_x0, (int16_t)x, (uint8_t)run_cell };
+                }
+                run_x0 = x;
+                run_cell = cell;
             }
         }
     }
-    fh_cv_mark(c, FH_CAL_CX - R, FH_CAL_CY - R, 2 * R, 2 * R);
+    ring_edge *e2 = malloc((size_t)(g->nedge + 1) * sizeof *e2);
+    ring_span *s2 = malloc((size_t)(g->nspan + 1) * sizeof *s2);
+    for (int i = 0; i < g->nedge; i++) g->e0[g->edge[i].cell + 1]++;
+    for (int i = 0; i < g->nspan; i++) g->s0[g->span[i].cell + 1]++;
+    for (int k = 0; k < RING_CELLS; k++) { g->e0[k + 1] += g->e0[k]; g->s0[k + 1] += g->s0[k]; g->lvl[k] = -1; }
+    int en[RING_CELLS] = { 0 }, sn[RING_CELLS] = { 0 };
+    for (int i = 0; i < g->nedge; i++) { const int k = g->edge[i].cell; e2[g->e0[k] + en[k]++] = g->edge[i]; }
+    for (int i = 0; i < g->nspan; i++) { const int k = g->span[i].cell; s2[g->s0[k] + sn[k]++] = g->span[i]; }
+    free(g->edge); free(g->span);
+    g->edge = e2; g->span = s2;
+    g->col = malloc((size_t)(g->nedge + 1) * sizeof *g->col);
+    g->R = R;
+    for (int i = 0; i < 2 * R; i++) { g->rx0[i] = 1 << 30; g->rx1[i] = 0; }
+    for (int i = 0; i < g->nedge; i++) {
+        const int j = g->edge[i].y - (FH_CAL_CY - R), x = g->edge[i].x;
+        if (x < g->rx0[j]) g->rx0[j] = x;
+        if (x + 1 > g->rx1[j]) g->rx1[j] = x + 1;
+    }
+    for (int i = 0; i < g->nspan; i++) {
+        const int j = g->span[i].y - (FH_CAL_CY - R);
+        if (g->span[i].x0 < g->rx0[j]) g->rx0[j] = g->span[i].x0;
+        if (g->span[i].x1 > g->rx1[j]) g->rx1[j] = g->span[i].x1;
+    }
+    return g;
 }
 
-static void head_icon(fh_canvas *c, const fh_hud_in *in, float k) {
+static void fill_run(uint32_t *p, int n, uint32_t argb) {
+    static uint8_t solid[656];
+    if (!solid[0]) memset(solid, 255, sizeof solid);
+    fh_blend_row_a8(p, solid, n, argb, (int)(argb >> 24));
+}
+
+static void paint_cell(const ring_geo *g, fh_canvas *t, int k, uint32_t inner, uint32_t bg, int reset) {
+    for (int i = g->s0[k]; i < g->s0[k + 1]; i++) {
+        const ring_span *sp = &g->span[i];
+        if (sp->y < t->cy0 || sp->y >= t->cy1) continue;
+        const int x0 = sp->x0 < t->cx0 ? t->cx0 : sp->x0, x1 = sp->x1 > t->cx1 ? t->cx1 : sp->x1;
+        if (x1 <= x0) continue;
+        uint32_t *p = &t->px[fh_cv_at(t, x0, sp->y)];
+        if (reset) for (int j = 0; j < x1 - x0; j++) p[j] = bg;
+        if (inner) fill_run(p, x1 - x0, inner);
+    }
+    for (int i = g->e0[k]; i < g->e0[k + 1]; i++) {
+        const ring_edge *e = &g->edge[i];
+        if (e->x < t->cx0 || e->x >= t->cx1 || e->y < t->cy0 || e->y >= t->cy1) continue;
+        if (reset) t->px[fh_cv_at(t, e->x, e->y)] = bg;
+        if (g->col[i]) fh_cv_put(t, e->x, e->y, g->col[i], 255);
+    }
+}
+
+static void ring(fh_canvas *c, const fh_hud_in *in) {
+    static const float LINE_DONE[3] = { 220, 255, 255 }, LINE[3] = { 110, 160, 200 };
+    const int full_mode = in->cal.mode == FH_CAL_FULL, nb = full_mode ? 3 : 1, ncell = nb * FH_CAL_SECTORS;
+    ring_geo *g = (ring_geo *)ring_geometry(full_mode);
+    uint32_t inner[RING_CELLS];
+    float lvl[RING_CELLS];
+    for (int k = 0; k < ncell; k++) {
+        const float l = clampf(in->cal.fill[(full_mode ? k / FH_CAL_SECTORS : 1) * FH_CAL_SECTORS + k % FH_CAL_SECTORS], 0, 1);
+        float f[4];
+        const int full = l >= 1;
+        if (full) { f[0] = CAL_FULL[0]; f[1] = CAL_FULL[1]; f[2] = CAL_FULL[2]; f[3] = 0.95f; }
+        else {
+            for (int i = 0; i < 3; i++) f[i] = CAL_LO[i] + (CAL_HI[i] - CAL_LO[i]) * l;
+            f[3] = l > 0 ? 0.25f + 0.45f * l : 0;
+        }
+        lvl[k] = l;
+        inner[k] = 0;
+        if (f[3] > 0) {
+            pm p = { 0, 0, 0, 0 };
+            over(&p, f, f[3]);
+            float col[3] = { p.r / p.a, p.g / p.a, p.b / p.a };
+            inner[k] = argb(p.a, col);
+        }
+        if (l == g->lvl[k]) continue;
+        g->lvl[k] = l;
+        for (int i = g->e0[k]; i < g->e0[k + 1]; i++) {
+            const float d = g->edge[i].d;
+            pm p = { 0, 0, 0, 0 };
+            if (f[3] > 0) over(&p, f, f[3] * clampf(d + 0.5f, 0, 1));
+            float cs = clampf(1.5f - fabsf(d), 0, 1);
+            if (cs > 0) over(&p, full ? LINE_DONE : LINE, (full ? 0.8f : 0.38f) * cs);
+            if (p.a > 0.002f) {
+                float col[3] = { p.r / p.a, p.g / p.a, p.b / p.a };
+                g->col[i] = argb(p.a, col);
+            } else g->col[i] = 0;
+        }
+    }
+    const int R = g->R, bx = FH_CAL_CX - R, by = FH_CAL_CY - R;
+    const int inside = c->cx0 <= bx && c->cy0 <= by && c->cx1 >= bx + 2 * R && c->cy1 >= by + 2 * R && c->a8 == NULL;
+    const uint32_t bg = inside ? c->px[fh_cv_at(c, FH_CAL_CX, FH_CAL_CY)] : 0;
+    const int plain = inside && c->px[fh_cv_at(c, FH_CAL_CX + 30, FH_CAL_CY)] == bg && c->px[fh_cv_at(c, FH_CAL_CX - 30, FH_CAL_CY + 30)] == bg &&
+                      c->px[fh_cv_at(c, FH_CAL_CX, FH_CAL_CY - 40)] == bg && c->px[fh_cv_at(c, FH_CAL_CX, FH_CAL_CY + 50)] == bg;
+    if (!plain) {
+        for (int k = 0; k < ncell; k++) paint_cell(g, c, k, inner[k], 0, 0);
+    } else {
+        fh_canvas t;
+        if (!g->img) g->img = malloc((size_t)4 * R * R * 4 * sizeof *g->img);
+        fh_cv_init(&t, g->img, 2 * R, 2 * R, NULL);
+        t.ox = bx; t.oy = by; t.cx0 = bx; t.cy0 = by; t.cx1 = bx + 2 * R; t.cy1 = by + 2 * R;
+        if (!g->iok || g->ibg != bg) {
+            for (int i = 0; i < 4 * R * R; i++) g->img[i] = bg;
+            g->ibg = bg;
+            for (int k = 0; k < RING_CELLS; k++) g->ilvl[k] = -1;
+            g->iok = 1;
+        }
+        for (int k = 0; k < ncell; k++) {
+            if (lvl[k] == g->ilvl[k]) continue;
+            paint_cell(g, &t, k, inner[k], bg, 1);
+            g->ilvl[k] = lvl[k];
+        }
+        for (int j = 0; j < 2 * R; j++) {
+            if (g->rx1[j] <= g->rx0[j]) continue;
+            memcpy(&c->px[fh_cv_at(c, g->rx0[j], by + j)], &g->img[(size_t)j * 2 * R + (g->rx0[j] - bx)],
+                   (size_t)(g->rx1[j] - g->rx0[j]) * sizeof *c->px);
+        }
+    }
+    fh_cv_mark(c, bx, by, 2 * R, 2 * R);
+}
+
+static void head_icon(fh_canvas *c, const fh_hud_in *in, float k, float psi) {
     static const float DISC[3] = { 8, 16, 28 }, EDGE[3] = { 200, 230, 250 }, TICK[3] = { 235, 248, 255 };
     for (int i = 0; i < 4; i++) {
         float v = clampf((in->ant_db[i] + 95) / 65, 0, 1);
         int lit = i == in->best;
-        arc_deg(c, FH_CAL_CX, FH_CAL_CY, iround(26 * k), iround((34 + 12 * v) * k), ANT_AZ[i] - 25, ANT_AZ[i] + 25,
+        arc_deg(c, FH_CAL_CX, FH_CAL_CY, iround(26 * k), iround((34 + 12 * v) * k), psi + ANT_AZ[i] - 25, psi + ANT_AZ[i] + 25,
                 argb(lit ? 1 : 0.4f, ANT_COL[i]));
     }
     int r = iround(19 * k);
     fh_fill_disc(c, FH_CAL_CX, FH_CAL_CY, r, argb(0.95f, DISC));
     fh_ring(c, FH_CAL_CX, FH_CAL_CY, r - 1, r + 2, argb(0.9f, EDGE));
-    fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - r) * FH_Q4, FH_CAL_CX * FH_Q4, iround((FH_CAL_CY - 25 * k) * FH_Q4),
+    fh_line_aa(c, iround((FH_CAL_CX + sinf(psi * DEG) * r) * FH_Q4), iround((FH_CAL_CY - cosf(psi * DEG) * r) * FH_Q4),
+               iround((FH_CAL_CX + sinf(psi * DEG) * 25 * k) * FH_Q4), iround((FH_CAL_CY - cosf(psi * DEG) * 25 * k) * FH_Q4),
                4 * FH_Q4, argb(0.95f, TICK));
 }
 
@@ -343,11 +479,23 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
     ring(c, in);
     fh_line_aa(c, FH_CAL_CX * FH_Q4, (FH_CAL_CY - r_in + 10) * FH_Q4, FH_CAL_CX * FH_Q4,
                (FH_CAL_CY - r_out - 18) * FH_Q4, 3 * FH_Q4, argb(0.5f, LINE));
-    head_icon(c, in, 1.6f);
+    const float psi = turning ? -in->cal.beacon_az : 0;
+    head_icon(c, in, 1.6f, psi);
+    if (turning) {
+        const float pr = r_out + 4, s0 = sinf(psi * DEG), c0 = cosf(psi * DEG);
+        const float tip[3][2] = { { 0, -pr }, { 10, -pr - 18 }, { -10, -pr - 18 } };
+        int q[6];
+        for (int i = 0; i < 3; i++) {
+            q[2 * i] = iround((FH_CAL_CX + tip[i][0] * c0 - tip[i][1] * s0) * FH_Q4);
+            q[2 * i + 1] = iround((FH_CAL_CY + tip[i][0] * s0 + tip[i][1] * c0) * FH_Q4);
+        }
+        fh_fill_tri(c, q[0], q[1], q[2], q[3], q[4], q[5], argb(1, CYAN));
+        fh_line_aa(c, iround((FH_CAL_CX + s0 * 40) * FH_Q4), iround((FH_CAL_CY - c0 * 40) * FH_Q4), q[0], q[1], 3 * FH_Q4, argb(0.8f, CYAN));
+    }
 
     if (in->cal.phase != FH_CAL_DONE && in->cal.hint != FH_CAL_HINT_SIGNAL && in->cal.hint != FH_CAL_HINT_RADIO) {
-        float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f, ba = in->cal.beacon_az * DEG;
-        int bx = iround(FH_CAL_CX + sinf(ba) * br), by = iround(FH_CAL_CY - cosf(ba) * br);
+        float br = full ? fh_cal_el_to_r(in->cal.beacon_el) : (QUICK_BAND[0] + QUICK_BAND[1]) / 2.f;
+        int bx = FH_CAL_CX, by = iround(FH_CAL_CY - br);
         float pulse = 0.5f + 0.5f * sinf((float)t_s * 5);
         int pr = iround(20 + 5 * pulse);
         fh_fill_disc(c, bx, by, pr + 4, 0xb004070cu);
@@ -368,7 +516,7 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
         int right = best < 0;
         for (int i = 0; i < 3; i++) {
             float al = 0.3f + 0.7f * fmaxf(0, sinf((float)t_s * 6 - i * 0.9f));
-            float x = right ? FH_CAL_CX + 338 + i * 20 : FH_CAL_CX - 338 - i * 20;
+            float x = right ? FH_CAL_CX + 360 + i * 20 : FH_CAL_CX - 360 - i * 20;
             icon_segs(c, right ? CHEV_R : CHEV_L, 2, x - 28, FH_CAL_CY - 28, 56, 2.8f, argb(al, CYAN));
         }
     } else if (in->cal.phase == FH_CAL_DONE && in->cal.verdict > 0) check(c, FH_CAL_CX + 366, FH_CAL_CY, 2.4f, argb(1, GREEN));
