@@ -3,11 +3,15 @@
  * away, all of which the first thresholds (tuned on the simulator) failed. The sessions' LVL, CHAN and IMU records go
  * through the front end and the engine; the commands are given here at the recorded times. Captures stay out of the
  * repository: the sessions are read from FH_FIELD_DIR (or the directory given), and the test is skipped without them.
+ * With fan-los-20261210-031233-b046 there as well (the goggles on an oscillating fan, the beacon 3.05 m away in line
+ * of sight, the fan's base turned to six positions), a full circle stitched from those positions is learned too.
  * Usage: fh_field_test [dir with 20261210-020210-6cc5 and 20261210-020813-ed1f] */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "../core/fh_math.h"
 #include "../engine/fh_engine.h"
 #include "../engine/fh_front.h"
 #include "../log/fh_logread.h"
@@ -106,6 +110,122 @@ static int learn(const char *dir, const run_t *r, int mode, int how, const char 
 
 static const char *const GRADE[] = { "failed", "rough", "usable", "good" };
 
+/* The fan session. On that boot the head tracker's yaw crept 0.434 deg/s (the sweeps' centre, steady over 28 minutes;
+ * 0.007 on the boot before, on the same fan). The creep is taken out here. Each span is one sweep there and back
+ * (13 s, 82 degrees) at one position of the fan's base; the first starts where the head faces the beacon. */
+#define LOS "fan-los-20261210-031233-b046"
+#define LOS_CREEP_DPS 0.434
+#define LOS_T0_S 225.0
+#define LOS_REF_DEG 37.0
+typedef struct { double t0, t1; } span;
+static fh_fblock *los_b;
+static int los_n;
+
+static int los_load(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%.900s/%s", dir, LOS);
+    fh_logread *lr = fh_logread_open(path);
+    if (!lr) return -1;
+    static fh_front f;
+    fh_cfg cfg;
+    fh_cfg_defaults(&cfg);
+    fh_front_init(&f, cfg.align_ms);
+    int cap = 0;
+    fh_rec rec;
+    static fh_s2w_level v[FH_REC_LVL_MAX];
+    while (fh_logread_next(lr, &rec)) {
+        const uint8_t *pl = rec.payload;
+        if (rec.type == FH_REC_LVL) {
+            fh_rec_lvl h; memcpy(&h, pl, sizeof h);
+            for (int i = 0; i < h.n; i++) { fh_rec_lvl_s s; memcpy(&s, pl + sizeof h + (size_t)i * sizeof s, sizeof s); v[i].tick = s.tick; memcpy(v[i].dbm, s.dbm, 4); }
+            fh_front_levels(&f, v, h.n, h.t_read1_us);
+        } else if (rec.type == FH_REC_CHAN) {
+            fh_rec_chan c; memcpy(&c, pl, sizeof c);
+            fh_front_channel(&f, c.mhz, rec.t_us);
+        } else if (rec.type == FH_REC_IMU) {
+            for (int i = 0; i < pl[0]; i++) {
+                fh_rec_imu_s s; memcpy(&s, pl + 1 + (size_t)i * sizeof s, sizeof s);
+                float q[4];
+                memcpy(q, s.q, sizeof q);
+                fh_front_imu(&f, s.seq, s.hub_t_us, s.mcu_us, q);
+            }
+        } else continue;
+        fh_fblock b;
+        while (fh_front_next(&f, &b)) {
+            if (los_n == cap) { cap = cap ? cap * 2 : 65536; los_b = realloc(los_b, (size_t)cap * sizeof b); }
+            const double th = -LOS_CREEP_DPS * FH_PI / 180 * (b.t_us * 1e-6 - LOS_T0_S) / 2, cw = cos(th), sz = sin(th);
+            const double w = b.q[0], x = b.q[1], y = b.q[2], z = b.q[3];
+            b.q[0] = (float)(cw * w - sz * z); b.q[1] = (float)(cw * x - sz * y); b.q[2] = (float)(cw * y + sz * x); b.q[3] = (float)(cw * z + sz * w);
+            los_b[los_n++] = b;
+        }
+    }
+    fh_logread_close(lr);
+    return los_n > 70000 ? 0 : -1;
+}
+
+static int los_at(double t_s) { int i = 0; while (i < los_n - 1 && los_b[i].t_us < (uint64_t)(t_s * 1e6)) i++; return i; }
+static double los_yaw(int i) {
+    const float *q = los_b[i].q;
+    return atan2(2 * (q[1] * q[2] + q[0] * q[3]), 1 - 2 * (q[2] * q[2] + q[3] * q[3])) * 180 / FH_PI;
+}
+
+/* Learn antennas on the spans one after another as one turn, then the hunt on three later minutes at the first
+ * position: off_deg is the arrow's median distance from where the head was aimed. */
+static void los_learn(int mode, const char *cal_path, fh_hud_in *out, double *off_deg) {
+    static fh_log log;
+    fh_cfg cfg;
+    fh_cfg_defaults(&cfg);
+    fh_engine *e = fh_engine_new();
+    fh_engine_init(e, &cfg, cal_path);
+    log.quiet = 0;
+    fh_engine_set_log(e, &log);
+    int ia = los_at(330);
+    while (ia < los_n - 1 && fabs(los_yaw(ia) - LOS_REF_DEG) > 0.4) ia++;
+    const double p1 = los_b[ia].t_us * 1e-6;
+    const span sp[6] = { { p1, p1 + 13 }, { 916, 929 }, { 884, 897 }, { 853, 866 }, { 821, 834 }, { 760, 773 } };
+    uint64_t t = 1000000000ull;
+    for (int i = ia - 600; i < ia; i++) {
+        fh_fblock b = los_b[i];
+        b.t_us = t; t += 10000;
+        fh_engine_block(e, &b);
+        if (i == ia - 300) fh_engine_cmd(e, mode == FH_CAL_FULL ? FH_CMD_CAL_FULL : FH_CMD_CAL_START, 0);
+    }
+    int done = 0;
+    for (int k = 0; k < 6 && !done; k++)
+        for (int i = los_at(sp[k].t0), i1 = los_at(sp[k].t1); i <= i1 && !done; i++) {
+            fh_fblock b = los_b[i];
+            b.t_us = t; t += 10000;
+            fh_engine_block(e, &b);
+            if (!k && i == ia) fh_engine_cmd(e, FH_CMD_CAL_AIM, 0);
+            fh_engine_snapshot(e, out);
+            done = !out->cal.active;
+        }
+    if (!done) fh_engine_cmd(e, FH_CMD_CAL_END, 0);
+    fh_engine_snapshot(e, out);
+    *off_deg = 999;
+    if (out->cal.verdict > 0) {
+        static double off[256];
+        int n = 0;
+        fh_hud_in in;
+        fh_engine_cmd(e, FH_CMD_CAL_CLOSE, 0);
+        for (int i = los_at(420), i1 = los_at(600), k = 0; i <= i1; i++, k++) {
+            fh_fblock b = los_b[i];
+            b.t_us = t; t += 10000;
+            fh_engine_block(e, &b);
+            if (k < 600 || k % 100 || n >= 256) continue;
+            fh_engine_snapshot(e, &in);
+            double d = atan2(in.fix_u[1], in.fix_u[0]) * 180 / FH_PI - LOS_REF_DEG;
+            while (d > 180) d -= 360;
+            while (d < -180) d += 360;
+            int j = n++;
+            for (; j > 0 && off[j - 1] > d; j--) off[j] = off[j - 1];
+            off[j] = d;
+        }
+        if (n) *off_deg = off[n / 2];
+    }
+    fh_engine_free(e);
+}
+
 int main(int argc, char **argv) {
     char dflt[1024];
     const char *home = getenv("HOME"), *dir = argc > 1 ? argv[1] : getenv("FH_FIELD_DIR");
@@ -165,6 +285,21 @@ int main(int argc, char **argv) {
     if (in.cal.verdict >= in.cal_grade && in.cal.verdict > 0)
         CHECK(!in.cal.kept && in.cal_mode == FH_CAL_FULL, "a Full as good as the saved Quick replaces it");
     else CHECK(in.cal.verdict < 0 || in.cal.kept, "a Full worse than the saved Quick leaves it (verdict %d, saved grade %d)", in.cal.verdict, in.cal_grade);
+
+    if (los_load(dir)) printf("SKIP: no %s under %s\n", LOS, dir);
+    else {
+        double off;
+        snprintf(cal, sizeof cal, "%s/cal-los.txt", tdir);
+        los_learn(FH_CAL_QUICK, cal, &in, &off);
+        CHECK(in.cal.verdict == FH_CAL_ROUGH && in.has_cal && in.cal.xerr <= 15 && access(cal, R_OK) == 0,
+              "the fan in line of sight, six positions as one turn: a Quick saves (%s, xerr %.0f deg split %.2f discr %.2f fb %.1f resid %.2f dB cover %.0f%%)",
+              GRADE[in.cal.verdict > 0 ? in.cal.verdict : 0], in.cal.xerr, in.cal.split, in.cal.discr, in.cal.fb, in.cal.resid, in.cal.cover);
+        CHECK(fabs(off) <= 20, "and three other minutes at the first position point %+.0f degrees from the aim", off);
+        snprintf(cal, sizeof cal, "%s/cal-los-full.txt", tdir);
+        los_learn(FH_CAL_FULL, cal, &in, &off);
+        CHECK(in.cal.verdict == -1 && in.cal.why == FH_CAL_WHY_TURN && access(cal, R_OK) != 0,
+              "a fan does not look up or down: a Full on the same turn says Turn more (why %d, cover %.0f%%)", in.cal.why, in.cal.cover);
+    }
 
     puts(fails ? "fh_field: FAILED" : "fh_field: ok");
     return fails != 0;
