@@ -1,5 +1,4 @@
-// The page in a real browser: skipped by name unless TG_VIEWER_CHROMIUM names a Chromium (never
-// started on the laptop; lsttserver6 runs it).
+// The page in a real browser: skipped by name unless TG_VIEWER_CHROMIUM names a Chromium.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runBrowser } from "./viewer_browser.ts";
