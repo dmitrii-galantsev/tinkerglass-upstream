@@ -10,6 +10,48 @@
 
 static char g_if[IFNAMSIZ];
 static int g_used;                      /* wifi_up configured g_if: wifi_down takes it down */
+static int g_portal_ok;                 /* the portal was started for this link */
+static long long g_portal_try;          /* the last restart attempt (at most one every 5 s) */
+
+/* The portal is a recorded daemon like the others, but the link does not depend on it: a bind that
+ * fails keeps the link up. Its config carries the link's address and the mode; the network program
+ * writes it, so the portal itself writes no file. */
+int portal_start(const net_cfg_t *c, const net_addr_t *a, char *err, size_t n) {
+    g_portal_ok = 0;
+    if (!c->portal) return 0;
+    char conf[NET_PATH_MAX], dir[NET_PATH_MAX], text[NET_CONF_MAX], bin[NET_PATH_MAX];
+    sys_run_path(conf, sizeof conf, "network_portal.conf");
+    sys_run_path(dir, sizeof dir, "");
+    int len = snprintf(text, sizeof text, "address=%s\nmode=%s\nport=%d\ndns=%d\nrun=%s\n",
+                       a->ip, mode_name(c->mode), TG_NETWORK_PORTAL_PORT, c->mode == NET_AP ? 1 : 0, dir);
+    if (sys_write_conf(conf, text, len, 0, err, n)) return -1;
+    const char *override = getenv("TG_NETWORK_PORTAL_BIN");
+    snprintf(bin, sizeof bin, "%s", override && *override ? override : TG_PATH_CURRENT "/" TG_NETWORK_PORTAL_BIN);
+    const char *argv[] = { bin, conf, NULL };
+    if (daemon_start("network_portal", argv, err, n)) return -1;
+    g_portal_ok = 1;
+    return 0;
+}
+
+/* 1 when the portal was started for this link */
+int portal_running(void) { return g_portal_ok; }
+
+/* The holder restarts a portal that died, at most every 5 s; it is not part of alive(). */
+int portal_keep(const net_cfg_t *c, const net_addr_t *a) {
+    if (!c->portal) return 0;
+    if (wifi_dry_run() || daemon_alive("network_portal")) return 0;
+    g_portal_ok = 0;
+    long long now = sys_ms();
+    if (now < g_portal_try) return 0;
+    g_portal_try = now + 5000;
+    char err[160];
+    if (portal_start(c, a, err, sizeof err)) {
+        /* stderr only: no file of ours to pollute, and the link stays up */
+        dprintf(2, "network: portal: %s\n", err);
+        return -1;
+    }
+    return 1;
+}
 
 /* DJI's dji_network owns the radio while its Wi-Fi is on */
 static int refuse_if_taken(char *err, size_t n) {
@@ -56,7 +98,8 @@ void wifi_down(void) {
     int mine = g_used || ours;
     if (mine && !proc_find("hostapd") && !proc_find("wpa_supplicant") && (g_if[0] || iface_find(g_if, sizeof g_if) == 0))
         iface_reset(g_if);
-    static const char *const files[] = { "hostapd.conf", "wpa_supplicant.conf", "dnsmasq.conf", "dnsmasq.leases", DHCP_LEASE_FILE };
+    static const char *const files[] = { "hostapd.conf", "wpa_supplicant.conf", "dnsmasq.conf", "dnsmasq.leases", "network_portal.conf",
+                                         DHCP_LEASE_FILE };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
         char p[NET_PATH_MAX];
         sys_run_path(p, sizeof p, files[i]);
@@ -64,6 +107,8 @@ void wifi_down(void) {
     }
     g_used = 0;
     g_if[0] = 0;
+    g_portal_ok = 0;
+    g_portal_try = 0;
 }
 
 /* only a name this link could have used: a damaged state file names nothing else */

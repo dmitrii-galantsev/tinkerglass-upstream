@@ -39,6 +39,7 @@ typedef struct {
     long since;
     char band[8];               /* the Wi-Fi band setting the link came up with */
     char country[3];
+    char portal[8];             /* the captive portal's port while it runs; empty with portal off or gone */
 } state_t;
 
 static volatile sig_atomic_t g_stop;
@@ -136,6 +137,7 @@ static int state_read(state_t *s) {
         else if (!strcmp(l, "since")) s->since = strtol(eq, NULL, 10);
         else if (!strcmp(l, "band")) snprintf(s->band, sizeof s->band, "%s", eq);
         else if (!strcmp(l, "country")) snprintf(s->country, sizeof s->country, "%s", eq);
+        else if (!strcmp(l, "portal")) snprintf(s->portal, sizeof s->portal, "%s", eq);
     }
     return s->kind;
 }
@@ -155,8 +157,10 @@ static const char *kind_name(int k) {
 }
 
 static int state_text(char *b, size_t n, const state_t *s) {
-    return snprintf(b, n, "state=%s\nlink=%s\nmode=%s\npid=%ld\nstart=%llu\ninterface=%s\naddress=%s\nssid=%s\nsince=%ld\nband=%s\ncountry=%s\n",
-                    kind_name(s->kind), s->link, s->mode, s->pid, s->start, s->ifname, s->address, s->ssid, s->since, s->band, s->country);
+    return snprintf(b, n,
+                    "state=%s\nlink=%s\nmode=%s\npid=%ld\nstart=%llu\ninterface=%s\naddress=%s\nssid=%s\nsince=%ld\nband=%s\ncountry=%s\nportal=%s\n",
+                    kind_name(s->kind), s->link, s->mode, s->pid, s->start, s->ifname, s->address, s->ssid, s->since, s->band, s->country,
+                    s->portal);
 }
 
 static int state_store(const state_t *s, int exclusive) {
@@ -358,6 +362,10 @@ static void hold(const state_t *held, const net_link_t *link, const net_cfg_t *c
             say("%s %s: %s, taking it down", me.link, me.mode, why);
             break;
         }
+        net_addr_t a = {0};
+        snprintf(a.ifname, sizeof a.ifname, "%s", me.ifname);
+        snprintf(a.ip, sizeof a.ip, "%s", me.address);
+        portal_keep(cfg, &a);
         publish_address(&me);
         status_publish(1);
     }
@@ -550,6 +558,7 @@ static int cmd_up(const char *want, int restarting, int was) {
         }
         snprintf(mine.ifname, sizeof mine.ifname, "%s", addr.ifname);
         snprintf(mine.address, sizeof mine.address, "%s", addr.ip);
+        if (cfg.portal && portal_running()) snprintf(mine.portal, sizeof mine.portal, "%d", TG_NETWORK_PORTAL_PORT);
         if (cfg.mode == NET_AP && cfg.channel > 14) memcpy(mine.country, cfg.country, sizeof mine.country);
         mine.kind = ST_UP;
         mine.starter_pid = starter.pid;
@@ -835,10 +844,14 @@ static void status_publish(int measure) {
     const char *net = ap ? "router" : "signal", *addr = *s.address ? s.address : "no address yet";
     if (k == ST_UP && ap) {
         int nd = ap_devices(s.ifname, devices, sizeof devices);
+        net_cfg_t cfg;
+        net_config(&cfg);
+        /* the README prints the default password: say so on the card while it is in use */
+        const char *tag = !strcmp(cfg.psk, "tinkerglass") ? "public pw" : "AP";
         n = snprintf(text, sizeof text,
-                     "pid=%ld\nstart=%llu\ntone=green\nvalue=%s\ndetail=%s  ·  %d device%s\nshort=Hotspot\ntag=AP\n"
+                     "pid=%ld\nstart=%llu\ntone=green\nvalue=%s\ndetail=%s  ·  %d device%s\nshort=Hotspot\ntag=%s\n"
                      "glyph=router\npill=router green -\npill=person %s %d\n%s",
-                     s.pid, s.start, s.ssid, addr, nd, nd == 1 ? "" : "s", nd ? "green" : "grey", nd, devices);
+                     s.pid, s.start, s.ssid, addr, nd, nd == 1 ? "" : "s", tag, nd ? "green" : "grey", nd, devices);
     } else if (k == ST_UP) {
         int rssi = 0, have = measure && is_wifi(&s) && join_rssi(s.ifname, &rssi);
         int bars = have ? signal_bars(rssi) : 0;
@@ -906,6 +919,7 @@ static int cmd_status(int json) {
     json_int("since", k != ST_NONE, s.since);
     json_band(band_now(&s, &cfg), &g);
     json_text("country", s.country, ",");
+    json_int("portal", s.portal[0] != 0, s.portal[0] ? atoi(s.portal) : 0);
     json_text("configured", configured, "}\n");
     return 0;
 }

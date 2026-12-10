@@ -60,15 +60,19 @@ static int set_address(const char *ifname, char *err, size_t n) {
     return iface_flush(ifname, err, n) || iface_add(ifname, cidr, err, n) || iface_up(ifname, err, n) ? -1 : 0;
 }
 
-static int start_dnsmasq(const char *ifname, char *err, size_t n) {
+/* Option 3 stays empty (no gateway: a phone keeps mobile data, a PC its route). With the portal,
+ * option 6 names the goggles as DNS: dnsmasq's own resolver stays off (port=0) and network_portal
+ * answers only the probe names. */
+static int start_dnsmasq(const char *ifname, int portal, char *err, size_t n) {
     char conf[NET_PATH_MAX], leases[NET_PATH_MAX], pid[NET_PATH_MAX], text[NET_CONF_MAX];
     sys_run_path(conf, sizeof conf, "dnsmasq.conf");
     sys_run_path(leases, sizeof leases, "dnsmasq.leases");
     daemon_pidfile(pid, sizeof pid, "dnsmasq");
     int len = snprintf(text, sizeof text,
                        "interface=%s\nbind-interfaces\nport=0\nuser=root\ndhcp-authoritative\nno-resolv\nno-hosts\n"
-                       "dhcp-range=%s,%s,%s,%s\ndhcp-option=3\ndhcp-option=6\ndhcp-leasefile=%s\npid-file=%s\n",
-                       ifname, TG_WIFI_DHCP_FIRST, TG_WIFI_DHCP_LAST, TG_WIFI_AP_NETMASK, TG_WIFI_DHCP_LEASE, leases, pid);
+                       "dhcp-range=%s,%s,%s,%s\ndhcp-option=3\n%sdhcp-leasefile=%s\npid-file=%s\n",
+                       ifname, TG_WIFI_DHCP_FIRST, TG_WIFI_DHCP_LAST, TG_WIFI_AP_NETMASK, TG_WIFI_DHCP_LEASE,
+                       portal ? "dhcp-option=6," TG_WIFI_AP_ADDRESS "\n" : "dhcp-option=6\n", leases, pid);
     if (sys_write_conf(conf, text, len, 0, err, n)) return -1;
     const char *argv[] = { TG_WIFI_DNSMASQ, "-C", conf, NULL };
     return daemon_start("dnsmasq", argv, err, n);
@@ -92,9 +96,12 @@ int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n) {
     const char *ifname = a->ifname;
     char sock[NET_PATH_MAX];
     sys_sockets_dir(sock, sizeof sock);
-    if (start_hostapd(c, ifname, sock, err, n) || wait_enabled(ifname, sock, err, n) || set_address(ifname, err, n) ||
-        start_dnsmasq(ifname, err, n) || (!wifi_dry_run() && check_running(ifname, err, n)))
-        return -1;
+    if (start_hostapd(c, ifname, sock, err, n) || wait_enabled(ifname, sock, err, n) || set_address(ifname, err, n)) return -1;
     snprintf(a->ip, sizeof a->ip, "%s", TG_WIFI_AP_ADDRESS);
+    /* before dnsmasq: the lease's option 6 points at us, so the listener should already be there;
+     * a portal that cannot start leaves the link up and the log says why */
+    char perr[160];
+    if (portal_start(c, a, perr, sizeof perr)) dprintf(2, "network: portal: %s\n", perr);
+    if (start_dnsmasq(ifname, c->portal, err, n) || (!wifi_dry_run() && check_running(ifname, err, n))) return -1;
     return 0;
 }

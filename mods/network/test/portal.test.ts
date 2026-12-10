@@ -227,6 +227,8 @@ test("HTTP: one live registration redirects / to it; a dead writer, a bad port a
   // values out of range
   register(srv.run, "bad-port", "Bad", 70000, "/");
   register(srv.run, "bad-path", "Bad", 47804, "nope");
+  register(srv.run, "bad-title", 'Bad "quoted"', 47805, "/");
+  register(srv.run, "bad-path-char", "Bad", 47806, '/"><script>');
   r = await get(srv.http, "/", ADDRESS);
   assert.equal(headerOf(r, "Location"), `http://${ADDRESS}:47802/`, "only the good registration counts");
   const api = JSON.parse(bodyOf(await get(srv.http, "/api/services", ADDRESS)));

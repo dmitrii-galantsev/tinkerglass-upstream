@@ -24,6 +24,7 @@ typedef struct {
     int channel;                /* ap only: channel_5g when set, else channel */
     wifi_band_t band;
     char country[3];            /* a 5 GHz hotspot's regulatory country (hostapd country_code); "" when unset */
+    int portal;                 /* the captive portal (port 80, and DNS in ap); 0 is the link without it */
 } net_cfg_t;
 
 typedef struct {
@@ -134,6 +135,11 @@ int wifi_up(const net_cfg_t *c, const volatile sig_atomic_t *stop, net_addr_t *a
 void wifi_down(void);
 int wifi_alive(const net_cfg_t *c, char *why, size_t n);
 void wifi_adopt(const char *ifname);
+
+/* wifi.c portal wiring: recorded as the fourth daemon; a failed bind or start never fails the link */
+int portal_start(const net_cfg_t *c, const net_addr_t *a, char *err, size_t n);
+int portal_running(void);
+int portal_keep(const net_cfg_t *c, const net_addr_t *a);
 
 /* wifi_ap.c, wifi_join.c: a->ifname is set; they set a->ip */
 int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);

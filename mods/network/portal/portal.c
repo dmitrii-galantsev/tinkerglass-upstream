@@ -98,6 +98,14 @@ static int read_file(const char *path, char *buf, size_t n) {
     return (int)r;
 }
 
+/* Text that is put into HTML or JSON as it is: printable ASCII without the markup characters. A
+ * registration is written by a mod, not a client, but the portal is the one that renders it. */
+static int safe_text(const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p < 0x20 || *p == 0x7f || *p == '"' || *p == '\\' || *p == '<' || *p == '>' || *p == '&') return 0;
+    return 1;
+}
+
 /* One registration file: pid/start prove the writer, title/port/path describe what it serves.
  * Anything incomplete or out of range is ignored, as is a file whose writer is gone. */
 static int reg_read(const char *path, const char *root, const char *id, portal_reg_t *reg) {
@@ -111,14 +119,14 @@ static int reg_read(const char *path, const char *root, const char *id, portal_r
     if (!cfg_value(text, "start", v, sizeof v)) return 0;
     unsigned long long start = strtoull(v, NULL, 10);
     if (!start || proc_start(root, (long)pid) != start) return 0;
-    if (!cfg_value(text, "title", v, sizeof v) || !*v) return 0;
+    if (!cfg_value(text, "title", v, sizeof v) || !*v || !safe_text(v)) return 0;
     snprintf(reg->title, sizeof reg->title, "%.*s", (int)sizeof reg->title - 1, v);
     if (!cfg_value(text, "port", v, sizeof v)) return 0;
     long long port = number(v);
     if (port < 1 || port > 65535) return 0;
     reg->port = (int)port;
-    if (!cfg_value(text, "path", v, sizeof v) || v[0] != '/') return 0;
-    snprintf(reg->path, sizeof reg->path, "%s", v);
+    if (!cfg_value(text, "path", v, sizeof v) || v[0] != '/' || !safe_text(v)) return 0;
+    snprintf(reg->path, sizeof reg->path, "%.*s", (int)sizeof reg->path - 1, v);
     return 1;
 }
 

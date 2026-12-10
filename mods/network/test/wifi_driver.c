@@ -42,7 +42,8 @@ int main(int argc, char **argv) {
     const char *cmd = argv[1];
     if (!strcmp(cmd, "config")) {
         net_config(&c);
-        printf("mode=%s ssid=%s psk=%s channel=%d band=%s country=%s\n", mode_name(c.mode), c.ssid, c.psk, c.channel, band_name(c.band), c.country);
+        printf("mode=%s ssid=%s psk=%s channel=%d band=%s country=%s portal=%d\n", mode_name(c.mode), c.ssid, c.psk, c.channel,
+               band_name(c.band), c.country, c.portal);
     } else if (!strcmp(cmd, "up") || !strcmp(cmd, "updown")) {
         net_config(&c);
         up(&c);

@@ -82,13 +82,13 @@ const file = (e: Env, name: string) => readFileSync(join(e.run, name), "utf8");
 
 test("config: defaults (mod.json's) without a file; valid values; bad ones fall back; first duplicate wins", () => {
   const d = Object.fromEntries(Object.entries(manifest.config).map(([k, f]) => [k, f.default]));
-  const defaults = `mode=${d.mode} ssid=${d.ap_ssid} psk=${d.ap_psk} channel=${d.channel_5g} band=${d.band} country=${d.country}`;
+  const defaults = `mode=${d.mode} ssid=${d.ap_ssid} psk=${d.ap_psk} channel=${d.channel_5g} band=${d.band} country=${d.country} portal=1`;
   assert.deepEqual([d.mode, d.hotspot_5g, d.channel, d.channel_5g, d.band, d.country], ["ap", true, 6, "36", "both", device.wifi.fallback_country]);
   assert.deepEqual(drive(fakeRoot(), "config"), [defaults]);
   const e = fakeRoot({ conf: "mode=join\nssid=My Home\npsk=\nchannel=20\nssid=other\nband=5low\ncountry=DE\n" });
-  assert.deepEqual(drive(e, "config"), ["mode=join ssid=My Home psk= channel=13 band=5low country=DE"]);
+  assert.deepEqual(drive(e, "config"), ["mode=join ssid=My Home psk= channel=13 band=5low country=DE portal=1"]);
   const f = fakeRoot({ conf: "mode=bogus\nchannel=x\nmode=ap\r\nband=5.8\ncountry=de\n" });
-  assert.deepEqual(drive(f, "config"), [defaults.replace(/country=US$/, "country=")]);
+  assert.deepEqual(drive(f, "config"), [defaults.replace(/country=US portal=1$/, "country= portal=1")]);
 });
 
 test("config: the values of 0.2.0 still read: mode off is the hotspot, band auto is both", () => {
@@ -134,7 +134,7 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
   assert.ok(existsSync(join(e.run, "sockets")) && !existsSync(join(e.root, "data/misc/wifi/sockets")), "DJI's socket directory is left alone");
   assert.equal(file(e, "dnsmasq.conf"),
     "interface=wlan0\nbind-interfaces\nport=0\nuser=root\ndhcp-authoritative\nno-resolv\nno-hosts\n" +
-    "dhcp-range=192.168.4.50,192.168.4.150,255.255.255.0,12h\ndhcp-option=3\ndhcp-option=6\n" +
+    "dhcp-range=192.168.4.50,192.168.4.150,255.255.255.0,12h\ndhcp-option=3\ndhcp-option=6,192.168.4.1\n" +
     `dhcp-leasefile=${e.run}/dnsmasq.leases\npid-file=${e.run}/dnsmasq.pid\n`);
   assert.equal(statModeOf(join(e.run, "hostapd.conf")), 0o600);
   assert.deepEqual(commands(e), [
@@ -144,8 +144,10 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
     "/system/bin/ip addr flush dev wlan0",
     "/system/bin/ip addr add 192.168.4.1/24 dev wlan0",
     "/system/bin/ip link set wlan0 up",
+    `/vendor/tinkerglass/current/mods/network/bin/network_portal <root>/run/network_portal.conf`,
     `/system/bin/dnsmasq -C <root>/run/dnsmasq.conf`,
   ]);
+  assert.match(file(e, "network_portal.conf"), new RegExp(`^address=192\\.168\\.4\\.1\\nmode=ap\\nport=80\\ndns=1\\nrun=${e.run}/\\n$`));
 });
 
 test("AP: an empty psk is an open network", () => {
@@ -198,7 +200,10 @@ test("JOIN: wpa_supplicant config, udhcpc with this program as its script, comma
   assert.equal(commands(e)[4], `/system/xbin/busybox udhcpc -n -q -t 4 -T 3 -i wlan0 -s ${BIN}`);
   // still connected after DHCP
   assert.equal(commands(e)[5], "/system/bin/wpa_cli -p <root>/run/sockets -s <root>/run/sockets -i wlan0 status");
-  assert.equal(commands(e).length, 6);
+  // port 80 on the joined network's address, after the lease; no DNS part in join mode
+  assert.equal(commands(e)[6], `/vendor/tinkerglass/current/mods/network/bin/network_portal <root>/run/network_portal.conf`);
+  assert.match(file(e, "network_portal.conf"), /^address=192\.168\.1\.50\nmode=join\nport=80\ndns=0\n/);
+  assert.equal(commands(e).length, 7);
   const o = fakeRoot({ conf: "mode=join\nssid=Cafe\npsk=\n" });
   drive(o, "up");
   assert.ok(file(o, "wpa_supplicant.conf").endsWith("scan_ssid=1\nbgscan=\"\"\nkey_mgmt=NONE\n}\n"));
@@ -573,7 +578,7 @@ test("CLI: up ap prints the state, leaves a holder process and the state file; u
   assert.equal(up.code, 0, up.err);
   const s = fields(up.out);
   assert.deepEqual({ ...s, pid: "", start: "", since: "" },
-    { state: "up", link: "wifi", mode: "ap", pid: "", start: "", interface: "wlan0", address: "192.168.4.1", ssid: "Goggles 5", since: "", band: "both", country: "US", changed: "1" });
+    { state: "up", link: "wifi", mode: "ap", pid: "", start: "", interface: "wlan0", address: "192.168.4.1", ssid: "Goggles 5", since: "", band: "both", country: "US", portal: "80", changed: "1" });
   const pid = Number(s.pid);
   assert.ok(running(pid));
   assert.equal(readFileSync(`/proc/${pid}/comm`, "utf8").trim(), "network");
@@ -601,7 +606,7 @@ test("CLI: up ap prints the state, leaves a holder process and the state file; u
   const json = JSON.parse(cli(e, "status", "--json").out);
   assert.deepEqual(json, {
     state: "up", link: "wifi", mode: "ap", pid, interface: "wlan0", address: "192.168.4.1", ssid: "Goggles 5", since: Number(s.since),
-    band_setting: "both", allowed_mhz: null, band: "5", channel: 36, freq_mhz: 5180, band_warning: null, configured: "ap", country: "US",
+    band_setting: "both", allowed_mhz: null, band: "5", channel: 36, freq_mhz: 5180, band_warning: null, configured: "ap", country: "US", portal: 80,
   });
 
   const down = cli(e, "down");
@@ -615,7 +620,7 @@ test("CLI: up ap prints the state, leaves a holder process and the state file; u
   assert.deepEqual(JSON.parse(cli(e, "status", "--json").out),
     {
       state: "down", link: null, mode: null, pid: null, interface: null, address: null, ssid: null, since: null,
-      band_setting: "both", allowed_mhz: null, band: null, channel: null, freq_mhz: null, band_warning: null, configured: "ap", country: null,
+      band_setting: "both", allowed_mhz: null, band: null, channel: null, freq_mhz: null, band_warning: null, configured: "ap", country: null, portal: null,
     });
 });
 
@@ -765,7 +770,7 @@ test("Home status: the hotspot with its devices, a join with its signal, nothing
   const e = fakeRoot({ conf: "mode=ap\nap_ssid=Goggles 5\n" });
   const up = fields(cli(e, "up").out);
   const holder = `pid=${up.pid}\nstart=${up.start}\n`;
-  assert.equal(statusText(e), `${holder}tone=green\nvalue=Goggles 5\ndetail=192.168.4.1  ·  0 devices\nshort=Hotspot\ntag=AP\n` +
+  assert.equal(statusText(e), `${holder}tone=green\nvalue=Goggles 5\ndetail=192.168.4.1  ·  0 devices\nshort=Hotspot\ntag=public pw\n` +
     "glyph=router\npill=router green -\npill=person grey 0\n");
   mkdirSync(join(e.root, "proc/net"), { recursive: true });
   writeFileSync(join(e.root, "proc/net/arp"), "IP address       HW type     Flags       HW address            Mask     Device\n" +
@@ -775,7 +780,7 @@ test("Home status: the hotspot with its devices, a join with its signal, nothing
     "10.0.0.2         0x1         0x2         aa:bb:cc:dd:ee:04     *        rndis0\n");
   writeFileSync(join(e.run, "dnsmasq.leases"), "1764940000 aa:bb:cc:dd:ee:01 192.168.4.60 laptop 01:aa\n1764940000 aa:bb:cc:dd:ee:03 192.168.4.62 * *\n");
   await until("devices on Home", () => statusText(e).includes("device="));
-  assert.equal(statusText(e), `${holder}tone=green\nvalue=Goggles 5\ndetail=192.168.4.1  ·  2 devices\nshort=Hotspot\ntag=AP\n` +
+  assert.equal(statusText(e), `${holder}tone=green\nvalue=Goggles 5\ndetail=192.168.4.1  ·  2 devices\nshort=Hotspot\ntag=public pw\n` +
     "glyph=router\npill=router green -\npill=person green 2\ndevice=192.168.4.60\tlaptop\ndevice=192.168.4.62\t\n");
   cli(e, "down");
   assert.ok(!existsSync(statusFile(e)), "down: Home shows the idle reading");
@@ -896,7 +901,7 @@ test("status --json: band setting, allowed list, where the radio is and the O3 w
   assert.deepEqual({ ...s, pid: 0, since: 0 }, {
     state: "up", link: "wifi", mode: "join", pid: 0, interface: "wlan0", address: "192.168.1.50", ssid: "home", since: 0,
     band_setting: "5low", allowed_mhz: [5180, 5200, 5220, 5240], band: "5", channel: 48, freq_mhz: 5240, band_warning: null,
-    configured: "join", country: null,
+    configured: "join", country: null, portal: 80,
   });
   assert.equal(s.pid, Number(up.pid));
   cli(e, "down");
@@ -1777,4 +1782,65 @@ test("tg: a switch with a value is refused before anything reaches the goggles",
     assert.match(r.stderr + r.stdout, why);
   }
   assert.ok(!existsSync(calls), "adb was called");
+});
+
+test("portal: off is today's link, byte for byte: no DNS option, no portal, no portal= in the state", () => {
+  const e = fakeRoot({ conf: "mode=ap\nportal=0\n" });
+  assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+  assert.match(file(e, "dnsmasq.conf"), /\ndhcp-option=3\ndhcp-option=6\ndhcp-leasefile=/);
+  assert.ok(!commands(e).some((l) => l.includes("network_portal")));
+  assert.ok(!existsSync(join(e.run, "network_portal.conf")));
+  const up = fields(cli(e, "up").out);
+  assert.equal(up.portal, "");
+  cli(e, "down");
+});
+
+test("portal: a portal that cannot start does not fail the link; portal= stays empty and dnsmasq is still there", () => {
+  const e = fakeRoot({ conf: "mode=ap\n" });
+  writeFileSync(join(e.root, "dry/network_portal.exit"), "1\n");
+  const r = cli(e, "up");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /portal/);
+  const s = fields(readFileSync(stateFile(e), "utf8"));
+  assert.deepEqual([s.state, s.portal], ["up", ""]);
+  assert.ok(commands(e).some((l) => l.endsWith("dnsmasq -C <root>/run/dnsmasq.conf")));
+  cli(e, "down");
+});
+
+test("portal: join mode has port 80 only (no DNS), and off leaves no command at all", () => {
+  const on = fakeRoot({ conf: "mode=join\nssid=Home\npsk=hunter2hunter2\n" });
+  cli(on, "up");
+  assert.match(file(on, "network_portal.conf"), /^address=192\.168\.1\.50\nmode=join\nport=80\ndns=0\n/);
+  cli(on, "down");
+  const off = fakeRoot({ conf: "mode=join\nssid=Home\npsk=hunter2hunter2\nportal=0\n" });
+  cli(off, "up");
+  assert.ok(!commands(off).some((l) => l.includes("network_portal")));
+  assert.ok(!existsSync(join(off.run, "network_portal.conf")));
+  cli(off, "down");
+});
+
+test("portal: the setting is live; turning it off brings the hotspot up again without it", async () => {
+  const e = fakeRoot({ conf: "mode=ap\n" });
+  try {
+    const up = fields(cli(e, "up").out);
+    assert.equal(up.portal, "80");
+    writeFileSync(e.conf, "mode=ap\nportal=0\n");
+    await until("the link is up again without the portal", () => {
+      if (!existsSync(stateFile(e))) return false;
+      const s = fields(readFileSync(stateFile(e), "utf8"));
+      return s.state === "up" && s.portal === "" && Number(s.pid) !== Number(up.pid);
+    });
+    assert.match(file(e, "dnsmasq.conf"), /\ndhcp-option=3\ndhcp-option=6\ndhcp-leasefile=/);
+  } finally { cli(e, "down"); }
+});
+
+test("portal: the hotspot card says tag=public pw only while the default password is in use", () => {
+  const pub = fakeRoot({ conf: "mode=ap\n" });
+  cli(pub, "up");
+  assert.match(statusText(pub), /^tag=public pw$/m);
+  cli(pub, "down");
+  const own = fakeRoot({ conf: "mode=ap\nap_psk=secret123\n" });
+  cli(own, "up");
+  assert.match(statusText(own), /^tag=AP$/m);
+  cli(own, "down");
 });
