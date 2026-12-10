@@ -72,7 +72,7 @@ interface Goggles {
 let runs = 0;
 /** A bridge serving the network on loopback, with the HTTP listener on its own port. `network` is
  *  the Network mod's status text after the link lines (for portal=). */
-async function bridge(o: { network?: string; httpPort?: number } = {}): Promise<Goggles> {
+async function bridge(o: { network?: string; httpPort?: number; extra?: string } = {}): Promise<Goggles> {
   const dir = join(TMP, `run${runs++}`);
   mkdirSync(join(dir, "network"), { recursive: true });
   const [port, http] = await freePorts(2);
@@ -83,10 +83,11 @@ async function bridge(o: { network?: string; httpPort?: number } = {}): Promise<
   };
   if (o.httpPort) saveHttp(o.httpPort);
   else saveHttp(http);
+  if (o.extra) writeFileSync(join(dir, "net_extra"), o.extra);
   const network = join(dir, "network.sh");
   writeFileSync(network, `#!/bin/sh
 case "$1" in
- status) printf 'state=up\\ninterface=lo\\naddress=127.0.0.1\\nlink=wifi\\nmode=ap\\npid=22\\nstart=33\\n${o.network ?? ""}'; echo configured=ap;;
+ status) printf 'state=up\\ninterface=lo\\naddress=127.0.0.1\\nlink=wifi\\nmode=ap\\npid=22\\nstart=33\\n${o.network ?? ""}'; [ -f "${dir}/net_extra" ] && cat "${dir}/net_extra"; echo configured=ap;;
  *) echo "$*" >> "$TG_RUN_DIR/unexpected"; exit 1;;
 esac\n`, { mode: 0o700 });
   const env = { ...process.env, TG_CONFIG_FILE: conf, TG_NETWORK_BIN: network, TG_RUN_ROOT: dir, TG_RUN_DIR: dir, TG_LAUNCHED_BY: "menu",
@@ -566,6 +567,16 @@ test("Home: the waiting line is http://<address> with the portal on, http://<add
       await g.until("Home line", () => g.status().includes(`detail=${want}\n`));
     }, { network });
   }
+});
+
+test("Home: the waiting line follows the Network state's portal= while the bridge runs", async () => {
+  await withBridge(async (g) => {
+    await g.until("portal on", () => g.status().includes(`detail=http://${loop} or tg screencast --discover\n`));
+    writeFileSync(join(g.dir, "net_extra"), "portal=\n");
+    await g.until("portal off", () => g.status().includes(`detail=http://${loop}:${g.http} or tg screencast --discover\n`), 8000);
+    writeFileSync(join(g.dir, "net_extra"), "portal=80\n");
+    await g.until("portal on again", () => g.status().includes(`detail=http://${loop} or tg screencast --discover\n`), 8000);
+  }, { extra: "portal=80\n" });
 });
 
 test("no client string reaches a JSON answer or a header except the validated Origin", async () => {

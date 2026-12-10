@@ -1214,6 +1214,11 @@ static int probe_answer(net_t *n) {
         return 1;
     }
     if (held == 1) {
+        char portal[sizeof g_net_portal] = "";
+        conf_value(n->probe.out, "portal", portal, sizeof portal);
+        pthread_mutex_lock(&g_status_mu);
+        snprintf(g_net_portal, sizeof g_net_portal, "%s", portal);
+        pthread_mutex_unlock(&g_status_mu);
         cast_config(&n->cfg);
         listeners_apply(&n->l, n->link.ip, &n->cfg);
         extras_apply(n->link.ip);
