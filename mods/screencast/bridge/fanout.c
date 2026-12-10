@@ -58,8 +58,6 @@ static int g_nviewers;
 static char g_src_why[200];
 static uint64_t g_linger_until;
 static int g_linger_armed;
-static pthread_t g_reaper;
-static int g_reaper_live;
 static cast_viewer *g_viewers;
 
 static uint64_t now_ms(void) {
@@ -77,9 +75,17 @@ static void wait_slice_locked(int ms) {
     pthread_cond_timedwait(&g_cv, &g_mu, &ts);
 }
 
+#ifdef TG_FANOUT_COUNT
+static atomic_long g_frames_live;       /* host tests: frames allocated and not yet freed */
+#define COUNT(d) atomic_fetch_add(&g_frames_live, (d))
+#else
+#define COUNT(d) ((void)0)
+#endif
+
 cast_frame *cast_frame_new(size_t n) {
     cast_frame *f = malloc(sizeof *f + n);
     if (!f) return NULL;
+    COUNT(1);
     atomic_init(&f->refs, 1);
     f->pts_us = 0;
     f->seq = 0;
@@ -91,7 +97,10 @@ cast_frame *cast_frame_new(size_t n) {
 
 void cast_unref(cast_frame *f) {
     if (!f) return;
-    if (atomic_fetch_sub(&f->refs, 1) == 1) free(f);
+    if (atomic_fetch_sub(&f->refs, 1) == 1) {
+        COUNT(-1);
+        free(f);
+    }
 }
 
 static void ring_evict_locked(void) {
@@ -204,7 +213,8 @@ static void close_from_locked(uint32_t pixfmt) {
     pthread_cond_broadcast(&g_cv);
 }
 
-/* The source closes linger_ms after the last viewer, at once when it died, and when the bridge stops. */
+/* One per open source, detached: the source closes linger_ms after the last viewer, at once when it
+ * died, and when the bridge stops; the thread ends with it. */
 static void *reaper_thread(void *unused) {
     (void)unused;
     pthread_mutex_lock(&g_mu);
@@ -339,9 +349,6 @@ cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int 
     }
 
     /* the first viewer opens the source */
-    int have_old = g_reaper_live;
-    pthread_t old = g_reaper;
-    g_reaper_live = 0;
     g_state = SRC_OPENING;
     g_src_dead = 0;
     g_src_why[0] = 0;
@@ -353,7 +360,6 @@ cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int 
     g_src_w = pixfmt == SCREENCAST_PIXFMT_NV12 ? 0 : TG_SCREEN_W;
     g_src_h = pixfmt == SCREENCAST_PIXFMT_NV12 ? 0 : TG_SCREEN_H;
     pthread_mutex_unlock(&g_mu);
-    if (have_old) pthread_join(old, NULL);
 
     char owhy[200] = "";
     int rc = source_open(pixfmt, g_src_scale, g_src_fps, owhy, sizeof owhy);
@@ -371,12 +377,13 @@ cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int 
         rc = -1;
     } else if (rc == 0) {
         g_state = SRC_OPEN;
-        if (pthread_create(&g_reaper, NULL, reaper_thread, NULL) != 0) {
+        pthread_t reaper;
+        if (pthread_create(&reaper, NULL, reaper_thread, NULL) != 0) {
             snprintf(owhy, sizeof owhy, "cannot start the cast's source thread: %s", strerror(errno));
             close_from_locked(pixfmt);
             rc = -1;
         } else {
-            g_reaper_live = 1;
+            pthread_detach(reaper);
         }
     } else {
         g_state = SRC_CLOSED;
@@ -547,10 +554,6 @@ void cast_shutdown(void) {
     pthread_mutex_lock(&g_mu);
     g_shutdown = 1;
     pthread_cond_broadcast(&g_cv);
-    while (g_state == SRC_OPENING) wait_slice_locked(20);
-    int have = g_reaper_live;
-    pthread_t t = g_reaper;
-    g_reaper_live = 0;
+    while (g_state != SRC_CLOSED) wait_slice_locked(20);
     pthread_mutex_unlock(&g_mu);
-    if (have) pthread_join(t, NULL);
 }
