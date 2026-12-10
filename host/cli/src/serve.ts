@@ -19,11 +19,33 @@ async function readLog(dev: Device): Promise<{ id: string; text: string }> {
   return { id: r.out.slice(0, nl < 0 ? 0 : nl).trim(), text: nl < 0 ? "" : r.out.slice(nl + 1) };
 }
 
+/** One request file for the bridge: `run/screencast/req-<writer>-<pid>-<n>`, written as .<name> and renamed. */
+async function writeRequest(dev: Device, line: string, timeoutMs = 5000): Promise<void> {
+  const name = `${device.files.screencast_req}cli-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  const path = devPath("run", `${RUN}/${name}`);
+  const aside = path.replace(/[^/]+$/, (base) => `.${base}`);
+  if ((await dev.sh(`printf '%s\n' ${shq(line)} > ${shq(aside)} && mv ${shq(aside)} ${shq(path)}`)).code !== 0)
+    throw new Error(`cannot write the request ${path}`);
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    await sleep(100);
+    if ((await dev.sh(`[ -e ${shq(path)} ]`)).code !== 0) return;
+  }
+}
+
 /** Start the bridge serving the network link (no USB fallback), replacing a running one. Resolves with the
  *  line that says where it listens; throws with the bridge's reason when it does not. */
 export async function serveNetwork(dev: Device, log: (s: string) => void, timeoutMs = SERVE_MS): Promise<string> {
   const before = await readLog(dev);
-  await launchApp(dev, "screencast", ["--network"]);
+  if (await bridgeRunning(dev)) {
+    log("asking the running bridge to serve the network");
+    await writeRequest(dev, "net");
+    const now = await readLog(dev);
+    const up = /\blistening on (\S+) TCP (\d+)$/m.exec(now.text);
+    if (up) return `serving the network on ${up[1]}:${up[2]} (tg screencast --discover, or --host=${up[1]})`;
+  } else {
+    await launchApp(dev, "screencast", ["--network"]);
+  }
   log("asked the goggles to serve the network");
   const end = Date.now() + timeoutMs;
   let now = before;

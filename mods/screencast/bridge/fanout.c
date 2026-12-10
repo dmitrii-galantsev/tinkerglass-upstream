@@ -135,62 +135,73 @@ static void *source_thread(void *unused) {
     (void)unused;
     for (;;) {
         pthread_mutex_lock(&g_mu);
-        int stop = g_src_stop || !g_src_open;
+        while (!g_src_open) {
+            struct timespec wts;
+            clock_gettime(CLOCK_REALTIME, &wts);
+            wts.tv_nsec += 500 * 1000000L;
+            if (wts.tv_nsec >= 1000000000L) { wts.tv_nsec -= 1000000000L; wts.tv_sec++; }
+            pthread_cond_timedwait(&g_cv, &g_mu, &wts);
+        }
         uint32_t pixfmt = g_src_pixfmt;
         pthread_mutex_unlock(&g_mu);
-        if (stop) break;
-        if (pixfmt == SCREENCAST_PIXFMT_NV12) {
-            dframe_t fr;
-            int r = drone_next(&fr, 20);
-            if (r < 0) {
-                pthread_mutex_lock(&g_mu);
-                if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "drone: the media data service died"); source_close_locked(); }
-                pthread_mutex_unlock(&g_mu);
-                break;
+        while (1) {
+            pthread_mutex_lock(&g_mu);
+            int stop = !g_src_open;
+            pthread_mutex_unlock(&g_mu);
+            if (stop) break;
+            if (pixfmt == SCREENCAST_PIXFMT_NV12) {
+                dframe_t fr;
+                int r = drone_next(&fr, 20);
+                if (r < 0) {
+                    pthread_mutex_lock(&g_mu);
+                    if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "drone: the media data service died"); source_close_locked(); }
+                    pthread_mutex_unlock(&g_mu);
+                    break;
+                }
+                if (r == 0) continue;
+                cast_frame *f = xmalloc(sizeof *f + fr.n);
+                if (f) {
+                    atomic_store(&f->refs, 1);
+                    f->pts_us = fr.pts_us;
+                    f->seq = 0;
+                    f->key = 1;
+                    f->w = fr.w;
+                    f->h = fr.h;
+                    f->n = fr.n;
+                    memcpy(f->data, fr.data, fr.n);
+                }
+                free(fr.data);
+                cast_publish(f);
+            } else {
+                au_t au;
+                int r = liveview_next(&au, 20);
+                if (r < 0) {
+                    pthread_mutex_lock(&g_mu);
+                    if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "liveview: the media data service died"); source_close_locked(); }
+                    pthread_mutex_unlock(&g_mu);
+                    break;
+                }
+                if (r == 0) continue;
+                cast_frame *f = xmalloc(sizeof *f + au.n);
+                if (f) {
+                    atomic_store(&f->refs, 1);
+                    f->pts_us = au.pts_us;
+                    f->seq = 0;
+                    f->key = au.key;
+                    f->w = 0;
+                    f->h = 0;
+                    f->n = au.n;
+                    memcpy(f->data, au.data, au.n);
+                }
+                free(au.data);
+                cast_publish(f);
             }
-            if (r == 0) continue;
-            cast_frame *f = xmalloc(sizeof *f + fr.n);
-            if (f) {
-                atomic_store(&f->refs, 1);
-                f->pts_us = fr.pts_us;
-                f->seq = 0;
-                f->key = 1;
-                f->w = fr.w;
-                f->h = fr.h;
-                f->n = fr.n;
-                memcpy(f->data, fr.data, fr.n);
-            }
-            free(fr.data);
-            cast_publish(f);
-        } else {
-            au_t au;
-            int r = liveview_next(&au, 20);
-            if (r < 0) {
-                pthread_mutex_lock(&g_mu);
-                if (g_src_open) { snprintf(g_src_why, sizeof g_src_why, "liveview: the media data service died"); source_close_locked(); }
-                pthread_mutex_unlock(&g_mu);
-                break;
-            }
-            if (r == 0) continue;
-            cast_frame *f = xmalloc(sizeof *f + au.n);
-            if (f) {
-                atomic_store(&f->refs, 1);
-                f->pts_us = au.pts_us;
-                f->seq = 0;
-                f->key = au.key;
-                f->w = g_src_w;
-                f->h = g_src_h;
-                f->n = au.n;
-                memcpy(f->data, au.data, au.n);
-            }
-            free(au.data);
-            cast_publish(f);
         }
+        /* the source's queues and the DJI subscription go with it; the ring's frames stay for the
+         * viewers that still hold a reference */
+        if (pixfmt == SCREENCAST_PIXFMT_NV12) drone_close();
+        else liveview_close();
     }
-    /* the source's own queues and the DJI subscription go with it; the ring's frames stay for the
-     * viewers that still hold a reference */
-    if (g_src_pixfmt == SCREENCAST_PIXFMT_NV12) drone_close();
-    else liveview_close();
     return NULL;
 }
 

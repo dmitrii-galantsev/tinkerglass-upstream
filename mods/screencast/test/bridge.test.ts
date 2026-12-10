@@ -23,7 +23,7 @@ const DRONE = join(TMP, "drone");
 before(() => {
   const cc = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", resolve(HERE, "../bridge"),
     "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk")];
-  execFileSync("cc", [...cc, "-o", BIN, resolve(HERE, "bridge_test.c"), resolve(HERE, "../bridge/net.c"), resolve(HERE, "../bridge/net_ask.c")]);
+  execFileSync("cc", [...cc, "-o", BIN, resolve(HERE, "bridge_test.c"), resolve(HERE, "../bridge/fanout.c"), resolve(HERE, "../bridge/net.c"), resolve(HERE, "../bridge/net_ask.c")]);
   execFileSync("cc", [...cc, "-o", DRONE, resolve(HERE, "drone_test.c")]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -118,7 +118,7 @@ test("a serving bridge moves its listeners without dropping a viewer; a launch r
       await once(viewer, "data", { signal: AbortSignal.timeout(3000) });
       await g.until("Home: casting", () => g.status().includes("viewer="));
       assert.equal(pinned(), `pid=${bridge.pid}\ntone=green\nvalue=LAN\ndetail=1 watching\nshort=Casting\n` +
-        `pill=cast green 1\nviewer=${loop}\tH.264\n`);
+        `pill=cast green 1\nviewer=${loop}\tH.264 TCP\n`);
       g.save(next, discovery);
       await g.until("new UDP listener", () => g.logText().includes(`discovery on UDP ${discovery}`));
       const reply = once(probe, "message", { signal: AbortSignal.timeout(2000) });
@@ -274,7 +274,7 @@ test("--stop stops a bridge whose binary an install replaced", { timeout: 20000 
   }
 });
 
-test("a connection that never says HELO does not keep a viewer out; a second viewer is refused until the first leaves", { timeout: 20000 }, async () => {
+test("an idle connection holds no viewer; viewers share the cast; the fifth is refused with the cap", { timeout: 20000 }, async () => {
   const [port] = await freePorts(1);
   const g = goggles();
   g.save(port, null);
@@ -301,17 +301,38 @@ test("a connection that never says HELO does not keep a viewer out; a second vie
     const idle = connect(port, loop);
     socks.push(idle);
     await once(idle, "connect");
-    await g.until("the idle connection's session process", () => g.logText().includes("PC connected"));
+    await g.until("the idle connection's thread", () => g.logText().includes("PC connected"));
     const a = await watch(1);
     assert.equal(a.first, "frame");
-    assert.equal((await watch(2)).first, "another PC is already casting: one at a time");
-    a.c.destroy();
-    await g.until("the first viewer gone", () => g.logText().includes("session ended"));
-    let next = "";
-    for (let i = 0; i < 20 && next !== "frame"; i++) next = (await watch(3 + i)).first;
-    assert.equal(next, "frame", g.logText());
+    // a second viewer shares the one source subscription instead of being refused
+    const b = await watch(2);
+    assert.equal(b.first, "frame");
+    await g.until("two viewers", () => (g.status().match(/^viewer=/gm) ?? []).length === 2);
+    const rest: string[] = [];
+    for (let n = 3; n <= 5; n++) rest.push((await watch(n)).first);
+    assert.deepEqual(rest.slice(0, 2), ["frame", "frame"]);
+    assert.match(rest[2], /the network allows 4/);
   } finally {
     for (const c of socks) c.destroy();
+    bridge.kill();
+    await exited;
+  }
+});
+
+test("request files: usb starts the USB session, net says the network is already served", { timeout: 20000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const bridge = g.tap();
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    writeFileSync(join(g.dir, "req-test-1-1"), "usb\n");
+    await g.until("the usb request taken", () => g.logText().includes("cannot open the USB video interface"), 5000);
+    writeFileSync(join(g.dir, "req-test-1-2"), "net\n");
+    await g.until("the net request taken", () => g.logText().includes("net: this bridge already serves the network"), 5000);
+    assert.ok(!existsSync(join(g.dir, "req-test-1-1")), "a taken request is renamed away");
+  } finally {
     bridge.kill();
     await exited;
   }
@@ -415,33 +436,6 @@ test("a slow link check does not hold up accepting a viewer or answering discove
   } finally {
     writeFileSync(gate, "");
     bridge.kill();
-    await exited;
-  }
-});
-
-test("a session process that survives SIGKILL keeps the bridge, and the rest of the shutdown goes on", { timeout: 30000 }, async () => {
-  const [port] = await freePorts(1);
-  const g = goggles();
-  g.save(port, null);
-  const bridge = spawn(BIN, ["--serve"], { env: { ...g.env, TG_LAUNCHED_BY: "menu", TG_TEST_STUCK_KIDS: "1" }, stdio: "ignore" });
-  const exited = once(bridge, "exit");
-  let viewer: ReturnType<typeof connect> | undefined;
-  try {
-    await g.until("startup", () => existsSync(g.ready));
-    viewer = connect(port, loop);
-    await once(viewer, "connect");
-    await g.until("a session process", () => g.logText().includes("PC connected"));
-    bridge.kill();
-    await g.until("the bridge stopped serving", () => /session process\(es\) do not exit: staying/.test(g.logText()), 4000);
-    assert.equal(bridge.exitCode, null, "the bridge, which holds bridge.lock, stays for the session process");
-    const refused = connect(port, loop);
-    try { await assert.rejects(once(refused, "connect"), { code: "ECONNREFUSED" }); } finally { refused.destroy(); }
-    assert.match(g.logText(), /does not exit: killed/);
-    assert.equal((await exited)[0], 0, g.logText());
-    assert.match(g.logText(), /the last session process is gone/);
-  } finally {
-    viewer?.destroy();
-    if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill("SIGKILL");
     await exited;
   }
 });
