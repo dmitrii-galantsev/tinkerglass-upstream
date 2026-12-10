@@ -427,6 +427,7 @@ static const char *st_request(tg_ui *ui) {
         if (tgc_read(p, b, sizeof b) < 0) b[0] = 0;
         size_t k = strcspn(b, "\t\r\n");
         b[k] = 0;
+        if (strcmp(b, ui->st_token)) ui->st_fields_n = 0;   /* a new host: its live numbers are the app's to report */
         memcpy(ui->st_token, b, k + 1);
         ui->st_req = st;
     }
