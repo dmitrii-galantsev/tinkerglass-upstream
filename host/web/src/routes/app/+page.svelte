@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { app } from "#web/app.svelte.ts";
+  import CastNow from "#web/components/CastNow.svelte";
   import Connect from "#web/components/Connect.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
@@ -12,6 +14,9 @@
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
   // every iOS browser is Safari underneath (iPadOS also says "Macintosh", but has touch)
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+
+  // the "Watch the cast" card's first silent look, the LAN permission and its listeners (once)
+  onMount(() => { void app.startCastCard(); });
 
   // dev server only (stripped from builds): ?demo=<screen> shows a screen with made-up state
   if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo="))
@@ -65,7 +70,9 @@ pnpm install
         starts and stops the mods and sets their options (<code>tg config</code>); the app in the browser stays the nicer way to
         manage and set up mods. Details: <a href="https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/dev.md">docs/dev.md</a>.</p>
     </div>
+    <CastNow />
   {:else if app.screen === "start" || app.screen === "connecting"}
+    <CastNow />
     <Connect />
   {:else if app.screen === "working"}
     <Working />

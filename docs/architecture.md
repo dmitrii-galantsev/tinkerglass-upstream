@@ -681,6 +681,44 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    (the goggles' log, the PC Display bridge's, this computer's USB/ADB log, the report), More
    (pause, developer mode, uninstall, disconnect).
 
+#### Watch the cast, not connected
+
+The start screen, the overview and the no-WebUSB page carry a **Watch the cast** card
+([CastNow.svelte](../host/web/src/lib/components/CastNow.svelte),
+[presence.svelte.ts](../host/web/src/lib/presence.svelte.ts)), so a visitor can watch before (or
+without) connecting the app:
+
+- **USB**: the card looks at goggles the browser was already given (`getDevices()`, never
+  `requestDevice`), opens control 0, asks the status and reads `run/screencast/status`, and closes
+  the link again. No ADB is opened. It looks on load, on a WebUSB connect or disconnect, on tab
+  focus and every 15 s while the page is visible, never while the app is busy or connected (its
+  own status is used then), and never twice at once; Connect waits for a look in flight. Readings:
+  a bridge running whose pid and start time still match `/proc/<pid>/stat` ("Live now", Join), a
+  running session whose menu file lists the Screen Cast entry ("Cast ready", Watch), anything else
+  ("Goggles plugged in", Connect: DJI's USB mode, stopped mods, a link another tab holds).
+- **Wi-Fi**: `lan.ts` asks `http://192.168.4.1` and up to four remembered addresses together,
+  1.5 s each, every request with `targetAddressSpace: "local"`: the portal's `GET /api/services`
+  names the bridge's port, and where the portal is off (or lists no cast) the bridge is asked on
+  47802 directly; `GET /api/cast` gives the state (idle or live) and the viewer count. That needs
+  the browser's local-network permission (Chrome and Edge 142+, Firefox 153+): `granted` asks on
+  load, `prompt` only from the button's click, `denied` or a browser without it makes no request
+  at all and the card says so. Addresses are remembered from `run/network/network.state` while
+  connected, the link is up and its holder runs, private IPv4 only, newest first, at most four, so
+  a tampered value cannot point the page outside the LAN.
+- **Everywhere**: the goggles' address as a top-level link and a QR code (`Qr.svelte`, uqr), and a
+  field to type an address. Connected over USB, the card shows the viewer count, and "Show join
+  code" draws the hotspot's `WIFI:T:WPA;S:...;P:...;;` QR code behind a click, because it carries
+  the password.
+
+Watch or Join connects silently (the device is already permitted) and plays in place through
+[CastView.svelte](../mods/screencast/web/CastView.svelte), the panel's H.264 player: over USB
+through the control link and `cast.ts` (a launch without replace, and for a running bridge the
+`usb` request, so joining does not restart it), over the network through `httpcast.ts` with
+`targetAddressSpace: "local"` and WebCodecs (only an https page has a secure context). The same
+component is what the Screen Cast panel uses; the drone's raw NV12 stays in the panel. `?demo=castnow`,
+`castnow-live`, `castnow-plugged`, `castnow-lan`, `castnow-impossible` and `castnow-connected` show
+the card's states on the dev server.
+
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload
 writes `run/reload.req` (what the goggles' settings app does: a new UI without the stock UI in

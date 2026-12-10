@@ -10,7 +10,7 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { devPath, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
@@ -23,6 +23,8 @@ import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
+import { wifiJoinCode } from "./lan.ts";
+import { peek, presence, readCastRun, readNetworkAddress, type UsbCast } from "./presence.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
@@ -46,6 +48,8 @@ function storedNumber(key: string): number | null {
 /** The status is read again this often while connected, so a pulled cable, an adb server that
  *  went away or a session that died shows up without the user having to click something. */
 const HEALTH_MS = 5000;
+/** how often the "Watch the cast" card looks at permitted goggles on its own */
+const CAST_LOOK_MS = 15000;
 
 class App {
   screen = $state<Screen>("start");
@@ -94,6 +98,8 @@ class App {
 
   /** the status poll (see HEALTH_MS); runs while a connection is open */
   private healthTimer: ReturnType<typeof setInterval> | undefined;
+  /** the card's silent look while nothing uses the goggles (see CAST_LOOK_MS) */
+  private castTimer: ReturnType<typeof setInterval> | undefined;
   private healthFails = 0;
   /** restore() is picking the goggles up: findLink waits, no two hellos on one interface */
   private restoring = false;
@@ -102,8 +108,16 @@ class App {
     // WebUSB says when the cable goes: an ADB-only connection (or one whose transport died
     // silently) would otherwise look connected until the next click
     if (typeof navigator === "undefined" || !navigator.usb) return;
-    navigator.usb.addEventListener("disconnect", (e) => this.usbGone(e.device));
-    navigator.usb.addEventListener("connect", () => { if (this.lost && !this.busy) void this.restore(); });
+    navigator.usb.addEventListener("disconnect", (e) => { this.usbGone(e.device); void this.refreshCast(); });
+    navigator.usb.addEventListener("connect", () => {
+      if (this.lost && !this.busy) void this.restore();
+      void this.refreshCast();
+    });
+    // the card looks by itself while the page is visible and nothing else uses USB
+    this.castTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      void this.refreshCast();
+    }, CAST_LOOK_MS);
   }
 
   log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; };
@@ -326,6 +340,7 @@ class App {
   /** Connect: the control link when the goggles are in the tinkerglass mode and the mods run;
    *  else a granted ADB device, else enable ADB over DUML first. */
   connect = () => this.guard("Connecting", async () => {
+    await this.looking;
     this.disconnected = false;
     this.lost = false;
     this.screen = "connecting";
@@ -418,8 +433,90 @@ class App {
     this.screen = this.status?.installed ? "overview" : "install";
   }
 
+  /** The card's USB row while the app itself holds the goggles: its own status, no look. */
+  get castHere(): UsbCast | null {
+    if (!this.usb || !this.status?.session.running) return null;
+    if (!(this.status.mods ?? []).some((m) => m.id === "screencast")) return null;
+    return presence.viewers === null ? { kind: "ready", device: this.usb } : { kind: "live", device: this.usb, viewers: presence.viewers };
+  }
+
+  /** The card may look at the goggles itself only while the app neither holds nor uses them. */
+  get castLookAllowed(): boolean {
+    return !this.busy && !this.usb && !this.link && !this.dev && !connection.connected;
+  }
+
+  /** The card's first look, the LAN permission and its listeners; the app page calls this once. */
+  startCastCard = async () => {
+    await presence.readPermission().catch(() => {});
+    void this.refreshCast();
+    if (presence.permission === "granted") void presence.look();
+    if (typeof window === "undefined") return;
+    window.addEventListener("focus", () => void this.refreshCast(), { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      void this.refreshCast();
+      if (presence.permission === "granted") void presence.look();
+    });
+  };
+
+  /** One silent look at already-permitted goggles for the card (load, USB connect, focus, 15 s). */
+  refreshCast = async () => {
+    if (!this.castLookAllowed || this.looking) return;
+    this.looking = peek({ busy: this.busy, connected: !this.castLookAllowed }).catch(() => null);
+    const reading = await this.looking;
+    this.looking = null;
+    if (reading && this.castLookAllowed) presence.usb = reading;
+  };
+
+  /** the look in flight: a connect waits for it, so control 0 has one opener at a time */
+  private castAt = 0;
+  private looking: Promise<UsbCast | null> | null = null;
+
+  /** Watch or Join on the card: connect silently (the device is permitted) and play in place. */
+  watchCast = async (where: "usb" | "lan") => {
+    if (where === "lan") {
+      if (presence.lan.kind !== "found") return;
+      presence.watching = { via: "lan", base: presence.lan.base, address: presence.lan.address };
+      return;
+    }
+    const seen = presence.usb;
+    if (!this.usb && seen.kind === "none") return;
+    if (!this.link && !this.dev && !this.usb) await this.connect();
+    if (this.error) return;
+    const device = this.usb ?? (seen.kind !== "none" ? seen.device : undefined);
+    if (device) presence.watching = { via: "usb", device };
+  };
+
+  /** The goggles' LAN address (remembered while the Network link is up) and the cast's viewer count. */
+  private async noteCast() {
+    const g = this.g;
+    if (!g || Date.now() - this.castAt < 3000) return;
+    this.castAt = Date.now();
+    const read = async (path: string) => {
+      const data = await g.readFile(path).catch(() => null);
+      return data ? new TextDecoder().decode(data) : null;
+    };
+    try {
+      const address = await readNetworkAddress(read);
+      if (address) presence.remember(address);
+      const run = await readCastRun(read);
+      presence.viewers = run ? run.viewers : null;
+    } catch { /* the link is down, or the mods are not there */ }
+  }
+
+  /** Shows the Wi-Fi join code of the goggles' own hotspot: read on demand, the password is in it. */
+  showJoinCode = async () => {
+    try {
+      presence.joinCode = this.g ? wifiJoinCode(await this.g.getConfig("network")) : null;
+    } catch { presence.joinCode = null; }
+  };
+
   refresh = async () => {
-    if (this.link && this.g) { this.status = await this.g.status(); return; }
+    if (this.link && this.g) {
+      this.status = await this.g.status();
+      void this.noteCast();
+      return;
+    }
     const dev = this.dev;
     if (!dev) return;
     try { this.status = await new AdbGoggles(dev).status(); } catch (e) {
@@ -802,6 +899,9 @@ class App {
    *  every setting stay as they are. Other programs (adb, ./tg, eyepiece-pc) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
+    presence.viewers = null;
+    presence.joinCode = null;
+    if (presence.watching?.via === "usb") presence.watching = null;
     this.disconnected = true;
     clearInterval(this.healthTimer);
     this.healthTimer = undefined;

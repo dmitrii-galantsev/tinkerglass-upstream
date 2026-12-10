@@ -4,6 +4,7 @@
   // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
+  import CastNow from "./CastNow.svelte";
   import Developer from "./Developer.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Logs from "./Logs.svelte";
@@ -60,6 +61,7 @@
 </script>
 
 <div class="stack">
+  <CastNow />
   <div class="card status {phase}">
     <div class="row between">
       <div class="lead">

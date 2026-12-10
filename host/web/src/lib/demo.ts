@@ -5,6 +5,7 @@ import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
+import { presence } from "./presence.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 import { seam } from "#mods/screencast/web/cast.ts";
@@ -144,5 +145,44 @@ export async function demo(name: string) {
       break;
     }
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
+    case "castnow":
+      // ready on a permitted device, and the browser is asked for the local-network permission by a click
+      presence.usb = { kind: "ready", device: {} as USBDevice };
+      presence.permission = "prompt";
+      break;
+    case "castnow-live":
+      presence.usb = { kind: "live", device: {} as USBDevice, viewers: 2 };
+      presence.permission = "granted";
+      presence.remembered = ["192.168.68.70"];
+      break;
+    case "castnow-plugged":
+      presence.usb = { kind: "plugged", device: {} as USBDevice };
+      presence.permission = "denied";
+      break;
+    case "castnow-lan":
+      presence.usb = { kind: "none" };
+      presence.lan = { kind: "found", address: "192.168.4.1", base: "http://192.168.4.1:47802",
+        cast: { id: "screencast", title: "Screen Cast", port: 47802, path: "/" }, state: "live", viewers: 2, viewersMax: 4 };
+      presence.permission = "granted";
+      break;
+    case "castnow-impossible":
+      presence.usb = { kind: "none" };
+      presence.permission = "unsupported";
+      break;
+    case "castnow-code":
+    case "castnow-connected": {
+      // connected over USB with the Network hotspot up: the count of viewers and the join code behind a click
+      connect();
+      const s = status();
+      for (const id of ["screencast", "network"]) s.mods = [...(s.mods ?? []), { id, version: "0.5.0", kind: "mod" as const }];
+      app.status = s; app.screen = "overview";
+      app.g!.getConfig = async () => ({ mode: "ap", ap_ssid: "tinkerglass", ap_psk: "example-passphrase" });
+      app.usb = {} as USBDevice;
+      app.link = {} as unknown as typeof app.link;
+      presence.viewers = 2;
+      presence.permission = "prompt";
+      if (base === "castnow-code") presence.joinCode = "WIFI:T:WPA;S:tinkerglass;P:example-passphrase;;";
+      break;
+    }
   }
 }
