@@ -129,7 +129,7 @@ export function patchAvcCLevel(avcC: Uint8Array, level = LEVEL_1080P): Uint8Arra
 }
 
 /** The init segment with the avcC's and SPS's level patched; identical in length. */
-export function patchInitLevel(init: Uint8Array, level = LEVEL_1080P): Uint8Array {
+export function patchInitLevel(init: Uint8Array, level = LEVEL_1080P): Uint8Array<ArrayBuffer> {
   const b = findBox(init, "moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1", "avcC");
   if (!b) return init.slice();
   const out = init.slice();
@@ -156,7 +156,7 @@ export interface InitOptions {
 }
 
 /** ftyp and moov with one AVC track and no samples: the SourceBuffer takes this once, first. */
-export function initSegment(o: InitOptions): Uint8Array {
+export function initSegment(o: InitOptions): Uint8Array<ArrayBuffer> {
   const ts = o.timescale ?? TIMESCALE;
   const spsLen = o.sps.length, ppsLen = o.pps.length;
   const avcCBox = box("avcC", Uint8Array.of(
@@ -231,7 +231,7 @@ function trun(n: number, runs: Uint8Array[], offset: number): Uint8Array {
 }
 
 /** moof and mdat for one batch, appended after the previous segment. */
-export function mediaSegment(samples: Sample[], seq: number, o: SegmentOptions = {}): Uint8Array {
+export function mediaSegment(samples: Sample[], seq: number, o: SegmentOptions = {}): Uint8Array<ArrayBuffer> {
   if (!samples.length) return new Uint8Array(0);
   const ts = o.timescale ?? TIMESCALE;
   const epoch = o.epochUs ?? samples[0].ptsUs;
