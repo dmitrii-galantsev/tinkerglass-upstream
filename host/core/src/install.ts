@@ -8,7 +8,7 @@ import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./mod/manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
-import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
+import { isRunning, kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
 
@@ -41,6 +41,10 @@ export interface InstallOpts {
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
    *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
   usbSwitch?: { reconnect: () => Promise<Device>; release?: () => Promise<void>; reconnected?: (d: Device) => void };
+  /** RAM only: done when the mods run (the early report); tgd's health check still runs on the
+   *  goggles, and a restart ends the try either way. A real install always waits for the check:
+   *  settling, arming and the rollback depend on it. */
+  untilRunning?: boolean;
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
@@ -59,6 +63,8 @@ export interface SessionResult {
 
 export interface InstallResult {
   ok: boolean;
+  /** ok, but tgd's health check was not waited for (`untilRunning`) */
+  unchecked?: boolean;
   plan: Plan;
   status: TgdStatus | null;
   rolledBack: boolean;
@@ -75,12 +81,18 @@ async function upload(dev: Device, stage: string, plan: Plan, opts: InstallOpts)
   await shOk(dev, `umask 022; mkdir -p ${[...dirs].map(shq).join(" ")}`);
   let done = 0;
   const total = plan.files.reduce((s, f) => s + f.data.length, 0);
-  for (const f of plan.files) {
-    await dev.push(`${stage}/files/${f.path}`, f.data, Number.parseInt(f.entry.mode, 8));
-    done += f.data.length;
-    opts.progress?.(done, total);
+  const index = { path: `${stage}/${device.files.index}`, data: new TextEncoder().encode(plan.index), mode: 0o644 };
+  if (dev.pushMany) {
+    await dev.pushMany([...plan.files.map((f) => ({ path: `${stage}/files/${f.path}`, data: f.data, mode: Number.parseInt(f.entry.mode, 8) })), index]);
+    opts.progress?.(total, total);
+  } else {
+    for (const f of plan.files) {
+      await dev.push(`${stage}/files/${f.path}`, f.data, Number.parseInt(f.entry.mode, 8));
+      done += f.data.length;
+      opts.progress?.(done, total);
+    }
+    await dev.push(index.path, index.data, index.mode);
   }
-  await dev.push(`${stage}/${device.files.index}`, new TextEncoder().encode(plan.index), 0o644);
   await shOk(dev, `chmod 755 ${shq(`${stage}/files/${device.files.tgd}`)}`);
 }
 
@@ -165,6 +177,7 @@ export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnec
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
   const { log } = opts;
   const ram = opts.target === "ram";
+  if (opts.untilRunning && !ram) throw new Error("only a RAM try can skip the wait for the health check");
   opts.step?.("check");
   // boot start only where the contract knows a boot trigger; the rc itself is
   // installed either way and is inert until `tgd arm`
@@ -235,11 +248,15 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   }
 
   opts.step?.("health");
-  log(`waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
+  log(opts.untilRunning ? "waiting until the mods run…" : `waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
   const after = await waitHealthy(dev, {
     log, timeoutMs: opts.healthTimeoutMs, progress: opts.session, running: opts.running,
-    notUi: switched ? oldUi : undefined, dir: plan.dir,
+    notUi: switched ? oldUi : undefined, dir: plan.dir, untilRunning: opts.untilRunning,
   });
+  if (opts.untilRunning && !isHealthy(after) && isRunning(after)) {
+    log(`${plan.dir} is running; tgd's health check follows at ${device.limits.health_check_s} s (./tg status)`);
+    return { ok: true, unchecked: true, plan, status: after, rolledBack: false };
+  }
 
   opts.step?.("finish");
   if (isHealthy(after)) {
