@@ -51,3 +51,27 @@ export async function keepPlaying(d: SessionDeps): Promise<void> {
     }
   }
 }
+
+/** No picture this long after the stream opened ends the session... */
+export const FIRST_PICTURE_MS = 10_000;
+/** ...and neither does a picture that stopped moving for this long, so the chip never says live over a frozen frame. */
+export const FROZEN_MS = 6000;
+
+/** Fed the position of the shown picture on every check; says why the session should end, or null. */
+export class Watchdog {
+  private last: number | null = null;
+  private since: number;
+  private readonly now: () => number;
+
+  constructor(now: () => number) {
+    this.now = now;
+    this.since = now();
+  }
+
+  check(position: number | null): string | null {
+    const t = this.now();
+    if (position === null) return t - this.since >= FIRST_PICTURE_MS ? "no picture" : null;
+    if (position !== this.last) { this.last = position; this.since = t; return null; }
+    return t - this.since >= FROZEN_MS ? "the picture stopped" : null;
+  }
+}

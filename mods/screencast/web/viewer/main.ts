@@ -10,7 +10,7 @@ import { Fragments } from "./fragments.ts";
 import { avcC, codecOfAvcC, LEVEL_1080P, patchAvcCLevel, patchInitLevel } from "./fmp4.ts";
 import { ClockSync, latencyMs } from "./latency.ts";
 import { cardAdvice, MsePlayer, NO_MEDIA_SOURCE, sourceKind } from "./mse.ts";
-import { keepPlaying, type ChipState } from "./session.ts";
+import { keepPlaying, Watchdog, type ChipState } from "./session.ts";
 
 const FLUSH_MS = 100;
 const INFO_EVERY_MS = 2000;
@@ -31,9 +31,12 @@ class Sink {
   private readonly onPlaying: () => void;
   private readonly onFail: (why: string) => void;
   private readonly onError: (why: string) => void;
+  private readonly lower: boolean;
 
-  constructor(video: HTMLVideoElement, onPlaying: () => void, onFail: (why: string) => void, onError: (why: string) => void) {
+  /** `lower` starts at level 4.2 at once: this browser took 5.2 as a type and then failed on it. */
+  constructor(video: HTMLVideoElement, onPlaying: () => void, onFail: (why: string) => void, onError: (why: string) => void, lower = false) {
     this.onError = onError;
+    this.lower = lower;
     this.video = video;
     this.onPlaying = onPlaying;
     this.onFail = onFail;
@@ -56,6 +59,7 @@ class Sink {
       this.opening = true;
       const player = new MsePlayer(this.video, { playing: this.onPlaying, failed: (why) => this.onError(why) });
       try {
+        if (this.lower) throw new Error("lowered");
         await player.open(codecOfAvcC(c));
       } catch {
         try {
@@ -119,6 +123,9 @@ export function main(): void {
   const showCast = (c: CastInfo) => { viewers = c.viewers === 1 ? "1 viewer" : `${c.viewers} viewers`; redraw(); };
 
   let fatal = false;
+  /** a picture was shown on this page: errors after that are worth a reconnect, not the card */
+  let shownOnce = false;
+  let lowerLevel = false;
   let current: HttpCast | null = null;
   let visible = document.visibilityState !== "hidden";
   document.addEventListener("visibilitychange", () => {
@@ -131,12 +138,15 @@ export function main(): void {
     current = cast;
     let shownPts: () => number | null = () => null;
     let output: { close: () => void };
+    let shownNow = false;
     const fail = (why: string) => {
+      if (shownOnce) { void cast.stop(`playback error: ${why}`); return; }
       fatal = true;
+      video.hidden = canvas.hidden = true;
       showCard(card, "This browser cannot play this video.", why);
       void cast.stop("not playable here");
     };
-    const live = () => setChip("live", "live");
+    const live = () => { shownOnce = shownNow = true; setChip("live", "live"); };
     let flush: ReturnType<typeof setInterval> | null = null;
     if (webCodecs) {
       const p = new H264Player(canvas, fail, {
@@ -145,16 +155,25 @@ export function main(): void {
       cast.onFrame = (data, ptsUs) => { void p.push(data, ptsUs, accessUnit(data)); };
       output = p;
     } else {
-      const sink = new Sink(video, live, fail, (why) => void cast.stop(`playback error: ${why}`));
-      const frags = new Fragments((s) => sink.push(s), cast.info);
+      const appendFailed = (why: string) => {
+        // a browser may take level 5.2 as a type and fail on the data: the next session tries 4.2
+        if (!shownNow && !lowerLevel) lowerLevel = true;
+        else if (!shownNow) return fail(why);
+        void cast.stop(`playback error: ${why}`);
+      };
+      const sink = new Sink(video, live, fail, appendFailed, lowerLevel);
+      const frags = new Fragments((s) => sink.push(s), cast.info, (why) => void cast.stop(why));
       cast.onFrame = (data, ptsUs) => frags.push(data, ptsUs);
       flush = setInterval(() => frags.flush(), FLUSH_MS);
-      shownPts = () => frags.epochUs === null ? null : frags.epochUs + sink.currentTime * 1e6;
+      shownPts = () => !shownNow || frags.epochUs === null ? null : frags.epochUs + sink.currentTime * 1e6;
       output = sink;
     }
     cast.onStat = showStat;
 
+    const watchdog = new Watchdog(() => performance.now());
     const info = setInterval(() => {
+      const stuck = watchdog.check(shownPts());
+      if (stuck) void cast.stop(stuck);
       void castState().then(showCast, () => {});
       void pingDevice().then((p) => sync.add(p), () => {});
       const pts = shownPts();

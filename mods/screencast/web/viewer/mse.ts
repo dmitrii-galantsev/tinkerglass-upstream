@@ -7,8 +7,12 @@ export const SPEED_AHEAD_S = 0.35;
 /** Ahead by more than this: jump to the edge instead. */
 export const SEEK_AHEAD_S = 1;
 export const LIVE_SPEED = 1.1;
-/** Buffer kept behind the playhead; the rest is removed. */
+/** Buffer older than this behind the playhead is removed... */
 export const KEEP_BEHIND_S = 5;
+/** ...down to this much. A removal also takes every frame up to the next key frame after its end
+ *  (MSE's coded frame removal), and the goggles send one at least every second (README), so the
+ *  removal must end more than a GOP behind the playhead or it takes the frame being shown. */
+export const TRIM_TO_S = 3;
 /** Where a seek lands relative to the newest buffered byte. */
 export const TARGET_BEHIND_S = 0.15;
 /** Two seeks closer together than this are one; the buffer fills in between. */
@@ -40,7 +44,7 @@ export function edgeAction(s: EdgeState): EdgeAction {
     const target = s.bufferedEnd - TARGET_BEHIND_S;
     if (target > s.currentTime + 0.05) seekTo = target;
   } else if (ahead > SPEED_AHEAD_S) rate = LIVE_SPEED;
-  const trim = behind > KEEP_BEHIND_S ? { from: s.bufferedStart, to: s.currentTime - 1 } : null;
+  const trim = behind > KEEP_BEHIND_S ? { from: s.bufferedStart, to: s.currentTime - TRIM_TO_S } : null;
   return { rate, seekTo, trim };
 }
 
@@ -78,11 +82,36 @@ export class LiveEdge {
   }
 }
 
+type SourceGlobals = { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource };
+
 /** How this browser can play: ManagedMediaSource (iPhone), MediaSource, or nothing. */
-export function sourceKind(): "managed" | "media" | null {
-  const g = globalThis as unknown as { ManagedMediaSource?: typeof MediaSource; MediaSource?: typeof MediaSource };
+export function sourceKind(g: SourceGlobals = globalThis as SourceGlobals): "managed" | "media" | null {
   if (g.ManagedMediaSource) return "managed";
   return g.MediaSource ? "media" : null;
+}
+
+/** The class to construct; an iPhone has only ManagedMediaSource, no MediaSource at all. */
+export function sourceClass(g: SourceGlobals = globalThis as SourceGlobals): typeof MediaSource | null {
+  return g.ManagedMediaSource ?? g.MediaSource ?? null;
+}
+
+/** Whether this browser takes the codec, asked of the class that will play it. */
+export function canPlay(codec: string, g: SourceGlobals = globalThis as SourceGlobals): boolean {
+  return sourceClass(g)?.isTypeSupported(`video/mp4; codecs="${codec}"`) ?? false;
+}
+
+/** Fragments queued while the SourceBuffer is busy: past this the browser is not keeping up. */
+export const QUEUE_MAX_BYTES = 8 << 20;
+
+/** Everything queued as one append: a slow browser gets fewer, larger appends. */
+export function takeQueued(queue: Uint8Array<ArrayBuffer>[]): Uint8Array<ArrayBuffer> | null {
+  if (!queue.length) return null;
+  if (queue.length === 1) return queue.shift()!;
+  const out = new Uint8Array(queue.reduce((n, q) => n + q.length, 0));
+  let at = 0;
+  for (const q of queue) { out.set(q, at); at += q.length; }
+  queue.length = 0;
+  return out;
 }
 
 export const NO_MEDIA_SOURCE = "This browser cannot play the stream here.";
@@ -116,6 +145,9 @@ export class MsePlayer {
   private tick: ReturnType<typeof setInterval> | null = null;
   private held = false;
   private started = false;
+  private queued = 0;
+  /** ManagedMediaSource's hint; a live stream cannot wait, so it is only kept for the state */
+  streaming = true;
 
   constructor(video: HTMLVideoElement, events: PlayerEvents = {}) {
     this.video = video;
@@ -136,23 +168,32 @@ export class MsePlayer {
   get type(): string { return `video/mp4; codecs="${this.codec}"`; }
 
   async open(codec: string): Promise<void> {
-    const kind = sourceKind();
-    if (kind === null) throw new Error(NO_MEDIA_SOURCE);
-    if (!MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`)) throw new Error(`this browser cannot play ${codec}`);
+    const Source = sourceClass();
+    if (Source === null) throw new Error(NO_MEDIA_SOURCE);
+    if (!canPlay(codec)) throw new Error(`this browser cannot play ${codec}`);
     this.codec = codec;
-    this.source = kind === "managed"
-      ? new (globalThis as unknown as { ManagedMediaSource: typeof MediaSource }).ManagedMediaSource()
-      : new MediaSource();
-    this.url = URL.createObjectURL(this.source);
+    // ManagedMediaSource does not open on a video that may go to AirPlay
+    this.video.disableRemotePlayback = true;
+    const source = new Source();
+    this.source = source;
+    source.addEventListener("startstreaming", () => { this.streaming = true; });
+    source.addEventListener("endstreaming", () => { this.streaming = false; });
+    this.url = URL.createObjectURL(source);
     this.video.src = this.url;
-    await new Promise<void>((ok, fail) => {
-      const t = setTimeout(() => fail(new Error("the MediaSource did not open")), 4000);
-      this.source!.addEventListener("sourceopen", () => { clearTimeout(t); ok(); }, { once: true });
-    });
-    this.buffer = this.source.addSourceBuffer(this.type);
+    try {
+      await new Promise<void>((ok, fail) => {
+        const t = setTimeout(() => fail(new Error("the MediaSource did not open")), 4000);
+        source.addEventListener("sourceopen", () => { clearTimeout(t); ok(); }, { once: true });
+      });
+      this.buffer = source.addSourceBuffer(this.type);
+    } catch (e) {
+      this.close();
+      throw e;
+    }
     this.buffer.addEventListener("updateend", () => this.pump());
     this.buffer.addEventListener("error", () => this.events.failed?.("the browser refused the video"));
     this.video.addEventListener("playing", this.onPlaying);
+    this.video.addEventListener("error", this.onError);
     this.edge = new LiveEdge({
       currentTime: () => this.video.currentTime,
       buffered: () => this.buffered,
@@ -163,6 +204,10 @@ export class MsePlayer {
     this.tick = setInterval(() => this.hold(), EDGE_TICK_MS);
     void this.video.play().catch(() => {});
   }
+
+  private readonly onError = () => {
+    this.events.failed?.(this.video.error?.message || `video error ${this.video.error?.code ?? ""}`.trim());
+  };
 
   private readonly onPlaying = () => {
     if (this.started) return;
@@ -183,15 +228,24 @@ export class MsePlayer {
 
   /** The init segment first; then fragments in order. */
   push(segment: Uint8Array<ArrayBuffer>): void {
+    if (!this.buffer) return;
     this.queue.push(segment);
+    this.queued += segment.length;
+    if (this.queued > QUEUE_MAX_BYTES) {
+      this.queue = [];
+      this.queued = 0;
+      this.events.failed?.("the browser is not keeping up");
+      return;
+    }
     this.pump();
   }
 
   private pump(): void {
     const b = this.buffer;
     if (!b || b.updating) return;
-    if (!this.queue.length) return;
-    const next = this.queue.shift()!;
+    const next = takeQueued(this.queue);
+    if (!next) return;
+    this.queued = 0;
     try {
       b.appendBuffer(next);
     } catch (e) {
@@ -210,7 +264,9 @@ export class MsePlayer {
     this.tick = null;
     this.edge = null;
     this.video.removeEventListener("playing", this.onPlaying);
+    this.video.removeEventListener("error", this.onError);
     this.queue = [];
+    this.queued = 0;
     if (this.url) URL.revokeObjectURL(this.url);
     this.url = null;
     if (this.buffer && this.buffer.updating) this.buffer.abort();

@@ -18,9 +18,13 @@ export class Fragments {
   private readonly w: number;
   private readonly h: number;
   private readonly durUs: number;
+  private readonly changed: (why: string) => void;
 
-  constructor(emit: (segment: Uint8Array<ArrayBuffer>) => void, info: { w: number; h: number; fps: number }) {
+  /** `changed` is told when a key frame brings another SPS: the init segment no longer fits. */
+  constructor(emit: (segment: Uint8Array<ArrayBuffer>) => void, info: { w: number; h: number; fps: number },
+    changed: (why: string) => void = () => {}) {
     this.emit = emit;
+    this.changed = changed;
     this.w = info.w || 1920;
     this.h = info.h || 1080;
     this.durUs = info.fps > 0 ? 1e6 / info.fps : 1e6 / 30;
@@ -38,6 +42,7 @@ export class Fragments {
     const sample = conv.samples[0];
     if (!sample) return;
     if (conv.sps && conv.pps && !this.sps) { this.sps = conv.sps; this.pps = conv.pps; }
+    else if (this.init && conv.sps && !same(conv.sps, this.sps!)) { this.changed("the stream changed"); return; }
     if (!this.init) {
       if (!sample.key || !this.sps || !this.pps) return;
       this.init = initSegment({ sps: this.sps, pps: this.pps, w: this.w, h: this.h });
@@ -45,7 +50,14 @@ export class Fragments {
       this.emit(this.init);
     }
     const last = this.batch[this.batch.length - 1];
-    if (last) last.durUs = Math.max(1, ptsUs - last.ptsUs);
+    if (last && ptsUs <= last.ptsUs) {
+      // a stamp that went back would land in the past of the buffer and never play: the timeline
+      // goes on one frame after the last one instead
+      last.durUs = this.durUs;
+      this.emit(mediaSegment(this.batch, this.seq++, { epochUs: this.epoch }));
+      this.epoch = ptsUs - (last.ptsUs - this.epoch + this.durUs);
+      this.batch = [];
+    } else if (last) last.durUs = ptsUs - last.ptsUs;
     this.batch.push(sample);
     if (this.batch.length > BATCH_FRAMES) this.flush();
   }
@@ -72,3 +84,5 @@ export class Fragments {
     return this.init ? patchInitLevel(this.init, LEVEL_1080P) : null;
   }
 }
+
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);

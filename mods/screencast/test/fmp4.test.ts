@@ -3,7 +3,7 @@
 // result (skipped by name where there is no ffprobe).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -121,6 +121,7 @@ test("the samples carry lengths and no start code, and the mdat sizes match", ()
       while (p + 4 <= sample.length) {
         const n = new DataView(sample.buffer, sample.byteOffset).getUint32(p);
         const nal = sample.subarray(p + 4, p + 4 + n);
+        assert.ok(![7, 8, 9].includes(nal[0] & 31), `SPS, PPS and delimiters stay out of samples (type ${nal[0] & 31})`);
         for (let j = 0; j + 2 < nal.length; j++) assert.ok(!(nal[j] === 0 && nal[j + 1] === 0 && nal[j + 2] <= 1),
           "no Annex B start code inside a NAL unit");
         p += 4 + n;
@@ -149,6 +150,7 @@ test("ffprobe reads the remuxed stream with the right frame count", { skip: !hav
   writeFileSync(file, cat(init, ...segments));
   const r = spawnSync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0",
     "-show_entries", "stream=nb_read_frames,codec_name", "-of", "json", file], { encoding: "utf8" });
+  rmSync(dir, { recursive: true, force: true });
   assert.equal(r.status, 0, r.stderr);
   const stream = JSON.parse(r.stdout).streams[0];
   assert.equal(stream.codec_name, "h264");
@@ -170,4 +172,62 @@ test("a delta sample is flagged as depending on others, in the flags field", () 
   const traf = kids(one, moof).find((b) => b.type === "traf")!;
   const trun = kids(one, traf).find((b) => b.type === "trun")!;
   assert.equal(new DataView(one.buffer, one.byteOffset).getUint32(trun.data + 12 + 8), 0x01010000);
+});
+
+test("every fixed-layout box has its ISO BMFF size and its fields where the spec puts them", () => {
+  const dv = new DataView(init.buffer, init.byteOffset);
+  const at = (...path: string[]) => findBox(init, ...path)!;
+  // whole box sizes, header included, for version 0 boxes (14496-12 8.2.2, 8.3.2, 8.4.2, 8.4.3, 8.4.5.2, 8.7.2, 8.8.3; 14496-15 5.4.2)
+  const sizes: [string[], number][] = [
+    [["moov", "mvhd"], 108], [["moov", "trak", "tkhd"], 92], [["moov", "trak", "mdia", "mdhd"], 32],
+    [["moov", "trak", "mdia", "minf", "vmhd"], 20], [["moov", "trak", "mdia", "minf", "dinf", "dref"], 28],
+    [["moov", "mvex", "trex"], 32], [["moov", "trak", "mdia", "minf", "stbl", "stsz"], 20],
+  ];
+  for (const [path, size] of sizes) assert.equal(at(...path).size, size, path.join("/"));
+  assert.equal(dv.getUint32(at("moov", "mvhd").data + 12), 1000, "mvhd timescale");
+  assert.equal(dv.getUint32(at("moov", "mvhd").data + 96), 2, "mvhd next_track_ID is the last field");
+  assert.equal(dv.getUint32(at("moov", "trak", "tkhd").data + 12), 1, "tkhd track_ID");
+  assert.equal(dv.getUint32(at("moov", "trak", "mdia", "mdhd").data + 12), 90_000, "mdhd timescale");
+  assert.equal(String.fromCharCode(...init.subarray(at("moov", "trak", "mdia", "hdlr").data + 8, at("moov", "trak", "mdia", "hdlr").data + 12)), "vide");
+  const trex = at("moov", "mvex", "trex").data;
+  assert.deepEqual([dv.getUint32(trex + 4), dv.getUint32(trex + 8)], [1, 1], "trex track_ID and sample description index");
+  const avc1 = at("moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1");
+  assert.equal(dv.getUint16(avc1.data + 6), 1, "data_reference_index");
+  assert.deepEqual([dv.getUint16(avc1.data + 24), dv.getUint16(avc1.data + 26)], [1920, 1080], "avc1 width and height");
+  assert.equal(dv.getUint16(avc1.data + 74), 0x18, "avc1 depth");
+  assert.equal(dv.getInt16(avc1.data + 76), -1, "avc1 pre_defined -1 ends the 78-byte entry");
+  const c = avcC(init)!;
+  const end = 8 + ((c[6] << 8) | c[7]) + 3 + ((c[8 + ((c[6] << 8) | c[7]) + 1] << 8) | c[8 + ((c[6] << 8) | c[7]) + 2]);
+  assert.deepEqual([...c.subarray(end)], c[1] === 100 ? [0xfd, 0xf8, 0xf8, 0] : [], "High profile's avcC ends with 4:2:0, 8 bit, no SPS extension");
+
+  const s = segments[1];
+  const sv = new DataView(s.buffer, s.byteOffset);
+  const box = (...path: string[]) => findBox(s, ...path)!;
+  assert.equal(box("moof", "mfhd").size, 16);
+  assert.equal(sv.getUint32(box("moof", "mfhd").data + 4), 2, "mfhd sequence number");
+  const tfhd = box("moof", "traf", "tfhd");
+  assert.equal(tfhd.size, 20, "tfhd: track_ID and sample_description_index, nothing else");
+  assert.equal(sv.getUint32(tfhd.data) & 0xffffff, 0x020002, "default-base-is-moof, description index present");
+  assert.equal(box("moof", "traf", "tfdt").size, 20, "tfdt version 1 carries 64 bits");
+  const trun = box("moof", "traf", "trun");
+  const n = sv.getUint32(trun.data + 4);
+  assert.equal(trun.size, 8 + 4 + 8 + n * 16, "trun: count, data offset and four fields per sample");
+});
+
+const haveFfmpeg = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
+
+test("ffmpeg decodes the remuxed stream to the same pictures as the Annex B stream", { skip: !haveFfmpeg && "no ffmpeg on this machine" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-fmp4-md5-"));
+  const mp4 = join(dir, "out.mp4");
+  writeFileSync(mp4, cat(init, ...segments));
+  const md5s = (args: string[]) => {
+    const r = spawnSync("ffmpeg", ["-v", "error", ...args, "-f", "framemd5", "-"], { encoding: "utf8", maxBuffer: 1 << 24 });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split(",").pop()!.trim());
+  };
+  const fromMp4 = md5s(["-i", mp4]);
+  const fromAnnexB = md5s(["-f", "h264", "-i", new URL("./fixtures/clip.h264", import.meta.url).pathname]);
+  rmSync(dir, { recursive: true, force: true });
+  assert.equal(fromMp4.length, converted.samples.length);
+  assert.deepEqual(fromMp4, fromAnnexB);
 });

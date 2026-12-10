@@ -9,8 +9,8 @@ import { splitAnnexB } from "../web/h264.ts";
 import { avcC, parseBoxes } from "../web/viewer/fmp4.ts";
 import { Fragments } from "../web/viewer/fragments.ts";
 import { ClockSync, clockOffsetUs, latencyMs } from "../web/viewer/latency.ts";
-import { cardAdvice, CUSHION_S, cushionAction, edgeAction, KEEP_BEHIND_S, LIVE_SPEED, LiveEdge, SEEK_AHEAD_S } from "../web/viewer/mse.ts";
-import { keepPlaying, POLL_MS } from "../web/viewer/session.ts";
+import { canPlay, cardAdvice, CUSHION_S, cushionAction, edgeAction, KEEP_BEHIND_S, LIVE_SPEED, LiveEdge, SEEK_AHEAD_S, sourceClass, takeQueued, TRIM_TO_S } from "../web/viewer/mse.ts";
+import { FIRST_PICTURE_MS, FROZEN_MS, keepPlaying, POLL_MS, Watchdog } from "../web/viewer/session.ts";
 import { startViewerServer } from "./viewer_server.ts";
 
 /** A player whose clock, rate, seeks and trims the test drives. */
@@ -67,7 +67,9 @@ test("the playhead never seeks backwards", () => {
 test("buffer older than 5 s is trimmed and a fresh one is not", () => {
   const old = edgeAction({ currentTime: 10, bufferedStart: 10 - KEEP_BEHIND_S - 2, bufferedEnd: 10.1 });
   assert.ok(old.trim);
-  assert.equal(old.trim!.to, 9);
+  // the goggles send a key frame at least every second; MSE's removal runs on to the next one
+  assert.ok(old.trim!.to <= 10 - 1 - 1, `a removal up to ${old.trim!.to} could reach the frame on screen`);
+  assert.equal(old.trim!.to, 10 - TRIM_TO_S);
   assert.equal(edgeAction({ currentTime: 10, bufferedStart: 7, bufferedEnd: 10.1 }).trim, null);
 });
 
@@ -303,4 +305,92 @@ test("a playhead that caught up waits for a small cushion, then goes on", () => 
   assert.equal(cushionAction(0.08, false), null, "data ahead: keep playing");
   assert.equal(cushionAction(0.1, true), null, "held until the cushion is there");
   assert.equal(cushionAction(CUSHION_S, true), "play");
+});
+
+test("an iPhone, which has ManagedMediaSource and no MediaSource, is asked about the codec through the managed one", () => {
+  const asked: string[] = [];
+  const managed = { isTypeSupported: (t: string) => { asked.push(t); return true; } } as unknown as typeof MediaSource;
+  assert.equal(sourceClass({ ManagedMediaSource: managed }), managed);
+  assert.equal(canPlay("avc1.640034", { ManagedMediaSource: managed }), true);
+  assert.deepEqual(asked, ['video/mp4; codecs="avc1.640034"']);
+  assert.equal(canPlay("avc1.640034", {}), false, "no source at all");
+});
+
+test("fragments queued behind a busy SourceBuffer go in as one append", () => {
+  const q = [Uint8Array.of(1, 2), Uint8Array.of(3), Uint8Array.of(4, 5)];
+  assert.deepEqual([...takeQueued(q)!], [1, 2, 3, 4, 5]);
+  assert.equal(q.length, 0);
+  assert.equal(takeQueued(q), null);
+});
+
+test("a stamp that goes back continues the timeline instead of landing in the past", () => {
+  const units = accessUnits(new Uint8Array(readFileSync(new URL("./fixtures/clip.h264", import.meta.url))));
+  const out: Uint8Array[] = [];
+  const f = new Fragments((s) => out.push(s), { w: 640, h: 360, fps: 30 });
+  // 30 frames, then the bridge's clock starts over (a source restart), 30 more
+  units.forEach((u, i) => f.push(u, i < 30 ? 9_000_000 + i * 33_333 : 1_000_000 + (i - 30) * 33_333));
+  f.flush();
+  let end = 0;
+  let n = 0;
+  for (const seg of out.slice(1)) {
+    const t = trunSizes(seg);
+    assert.equal(t.tfdt, end, "each fragment starts where the last one ended");
+    end += t.dur;
+    n += t.n;
+  }
+  assert.equal(n, units.length - 1);
+  assert.ok(Math.abs(end - (units.length - 1) * 3000) < 10, `${end} ticks: one frame each, no jump`);
+});
+
+test("a key frame with another SPS ends the session instead of feeding the old init segment", () => {
+  const units = accessUnits(new Uint8Array(readFileSync(new URL("./fixtures/clip.h264", import.meta.url))));
+  const out: Uint8Array[] = [];
+  const why: string[] = [];
+  const f = new Fragments((s) => out.push(s), { w: 640, h: 360, fps: 30 }, (w) => why.push(w));
+  units.slice(0, 15).forEach((u, i) => f.push(u, i * 33_333));
+  const other = units[15].slice();
+  const sps = splitAnnexB(other).find((n) => n.type === 7)!;
+  other[sps.start + 3] ^= 1;
+  f.push(other, 15 * 33_333);
+  assert.deepEqual(why, ["the stream changed"]);
+  assert.equal(out.filter((s) => avcC(s)).length, 1, "no second init segment from the changed stream");
+});
+
+test("the watchdog ends a session with no picture or a frozen one, and lets a moving one run", () => {
+  let now = 0;
+  const w = new Watchdog(() => now);
+  now = FIRST_PICTURE_MS - 1;
+  assert.equal(w.check(null), null);
+  now = FIRST_PICTURE_MS;
+  assert.equal(w.check(null), "no picture");
+  const m = new Watchdog(() => now);
+  for (let i = 0; i < 20; i++) { now += 2000; assert.equal(m.check(i), null, "moving"); }
+  now += FROZEN_MS - 1;
+  assert.equal(m.check(19), null);
+  now += 1;
+  assert.equal(m.check(19), "the picture stopped");
+});
+
+test("no request carries a header of its own: from the https app that would be a preflight the bridge refuses", async () => {
+  const server = await startViewerServer();
+  try {
+    const seen: RequestInit[] = [];
+    const recording: typeof fetch = (input, init) => { seen.push(init ?? {}); return fetch(input, init); };
+    await castState(server.url, recording);
+    await pingDevice(server.url, recording);
+    const cast = await openHttpCast({ base: server.url, fetch: recording });
+    await cast.stop("test");
+    assert.equal(seen.length, 3);
+    for (const init of seen) assert.equal(init.headers, undefined);
+  } finally {
+    await server.close();
+  }
+});
+
+test("a stream refused before its INFO says why at once", async () => {
+  const began = Date.now();
+  await assert.rejects(openHttpCast({ fetch: async () => new Response("busy", { status: 503 }) }), /answered 503/);
+  const closed = (async () => new Response(new ReadableStream({ start: (c) => c.close() }))) as typeof fetch;
+  await assert.rejects(openHttpCast({ fetch: closed }), /ended before its INFO/);
+  assert.ok(Date.now() - began < 1000, "not after the 5 s INFO timeout");
 });

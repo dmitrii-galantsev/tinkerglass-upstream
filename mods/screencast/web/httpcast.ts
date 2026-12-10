@@ -60,8 +60,6 @@ export interface HttpCast {
 /** The bridge answers INFO within this long, or the stream is not there. */
 const INFO_MS = 5000;
 
-const DEFAULT_HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
-
 export async function castState(base = "", o: FetchOptions | typeof fetch = {}): Promise<CastInfo> {
   const { fetch: f = fetch, init } = fetchOptions(o);
   const r = await f(`${base}/api/cast`, { ...init, cache: "no-store" });
@@ -74,7 +72,9 @@ export async function pingDevice(base = "", o: FetchOptions | typeof fetch = {},
   const { fetch: f = fetch, init } = fetchOptions(o);
   const t = Math.round(now() * 1000);
   const sent = now();
-  const r = await f(`${base}/api/ping?t=${t}`, { ...init, cache: "no-store", headers: { ...init?.headers, ...DEFAULT_HEADERS } });
+  // no request headers of its own: from the https app any header outside the CORS safelist means an
+  // OPTIONS preflight, which the bridge answers 405
+  const r = await f(`${base}/api/ping?t=${t}`, { ...init, cache: "no-store" });
   if (!r.ok) throw new Error(`/api/ping answered ${r.status}`);
   const body = await r.json() as { t: number; device_us: number };
   return { t: body.t, deviceUs: body.device_us, rttMs: now() - sent };
@@ -102,6 +102,7 @@ export async function openHttpCast(o: HttpCastOptions = {}): Promise<HttpCast> {
   let gotInfo!: (info: Info) => void;
   const firstInfo = new Promise<Info>((ok) => { gotInfo = ok; });
   let info: Info | null = null;
+  let whyFailed = "";
 
   const self: HttpCast = {
     info: null as unknown as Info, ended, failed: () => failed,
@@ -138,7 +139,8 @@ export async function openHttpCast(o: HttpCastOptions = {}): Promise<HttpCast> {
             return fail(m.reason || "the goggles refused the stream"); }
         }
       }
-      if (running) void stop("the stream ended");
+      if (!info) fail("the stream ended before its INFO");
+      else if (running) void stop("the stream ended");
     } catch (e) {
       if (running) fail((e as Error).message);
     }
@@ -146,18 +148,21 @@ export async function openHttpCast(o: HttpCastOptions = {}): Promise<HttpCast> {
 
   function fail(why: string) {
     failed = true;
+    whyFailed ||= why;
     void stop(why);
     if (!info) gotInfo({ version: VERSION, w: 0, h: 0, fps: 0, pixfmt: 0 });
   }
 
   void drain();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const which = await Promise.race([
     firstInfo,
-    new Promise<"timeout">((ok) => setTimeout(() => ok("timeout"), INFO_MS)),
+    new Promise<"timeout">((ok) => { timer = setTimeout(() => ok("timeout"), INFO_MS); }),
   ]);
+  clearTimeout(timer);
   if (which === "timeout" || !info) {
     await stop("no answer from the bridge");
-    throw new Error("the Screen Cast bridge did not answer on /cast/stream");
+    throw new Error(whyFailed || "the Screen Cast bridge did not answer on /cast/stream");
   }
   if (reader.skipped) o.onLog?.(`skipped ${reader.skipped} bytes before the INFO`);
   self.info = info;
