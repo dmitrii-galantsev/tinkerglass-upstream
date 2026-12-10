@@ -297,11 +297,11 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   assert.match(text, /^when\tnetwork\tssid\tmode\tjoin$/m);
   const rows = (keys: string) => last(root(undefined, bundle(network)), keys).items.map((i) => (i.sel ? "*" : "") + i.label);
   assert.match(of(last(root(undefined, bundle(network)), RAIL), K.SUBMENU)[0].detail, /^Mode ap  ·  5 GHz hotspot on$/);
-  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "5 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel"],
+  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Welcome page"],
     "the channel row's edit stays, the 5 GHz one comes back");
   const r = root(undefined, bundle(network));
   run(r, `${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,UP,RIGHT,DOWN,RIGHT,BACK,BACK`);
