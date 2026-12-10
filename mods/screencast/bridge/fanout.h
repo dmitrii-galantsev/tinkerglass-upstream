@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/*
+ * Fan-out of the cast source to several viewers: one subscription, one shared ring of
+ * reference-counted frames, a cursor per viewer. See HANDOFF-20261209.md, "Screen Cast for many
+ * viewers", section 1.
+ *
+ * The source thread (fanout.c, this first pass; liveview.c/drone.c publish directly later) takes
+ * the frames of the one open source (liveview.c's queue or drone.c's queue) and publishes them
+ * here. Viewers join with a transport and a request; cast_next gives each of them the frames it has
+ * not seen yet. A viewer that falls behind the ring or viewer_lag_ms behind a newer key frame jumps
+ * to that key frame and counts the skipped ones as its own dropped; the others are not slowed.
+ */
+#ifndef TG_SCREENCAST_FANOUT_H
+#define TG_SCREENCAST_FANOUT_H
+
+#include <netinet/in.h>
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "bridge.h"
+
+typedef struct cast_frame {
+    atomic_int refs;
+    uint64_t pts_us;
+    uint32_t seq;               /* the source's count */
+    int key;                    /* H.264: starts with SPS/PPS. NV12: always 1 */
+    int w, h;                   /* NV12 */
+    size_t n;
+    uint8_t data[];
+} cast_frame;
+
+typedef struct cast_viewer cast_viewer;
+typedef struct { char kind[8]; char addr[INET_ADDRSTRLEN]; uint32_t pixfmt; } cast_peer;
+
+void cast_publish(cast_frame *f);                 /* source threads; takes the reference */
+/* kind "USB", "TCP", "HTTP". NULL with the reason: the cap, low memory, another source or shape running,
+ * or the source failed to open (the first viewer opens it). scale/fps 0: the default, or the running shape. */
+cast_viewer *cast_join(const char *kind, const char *addr, uint32_t pixfmt, int scale, int fps, char *why, size_t n);
+int  cast_next(cast_viewer *v, cast_frame **out, int ms);   /* 1 (release it), 0 none in ms, -1 ended (cast_why) */
+void cast_unref(cast_frame *f);
+void cast_restart(cast_viewer *v);                /* resume at the next key frame */
+void cast_counters(cast_viewer *v, lv_counters_t *c);
+void cast_info(const cast_viewer *v, int *w, int *h, int *fps);
+const char *cast_why(const cast_viewer *v);
+void cast_leave(cast_viewer *v);
+int  cast_peers(cast_peer *out, int max);         /* who watches now: status file and /api/cast */
+
+#endif
