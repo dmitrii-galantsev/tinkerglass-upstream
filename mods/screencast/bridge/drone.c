@@ -58,13 +58,20 @@ static void on_buffer(void *attr, void *buf, int flag, void *ctx) {
     uint32_t fmt = rd32(fb + FB_FORMAT), w = rd32(fb + FB_W), h = rd32(fb + FB_H), st = rd32(fb + FB_STRIDE),
              uvs = rd32(fb + FB_UV_STRIDE), uvo = rd32(fb + FB_UV_OFF), planes = rd32(fb + FB_PLANES);
     uint64_t mh = rd64(fb + FB_MEM_HANDLE);
+    const uint32_t s = (uint32_t)g_scale;
+    /* A consistent NV12 layout and a frame within our buffers. Whether the planes fit the mapping
+     * is not checked: duss_hal_mem_map gives no length, so the decoder's descriptor is trusted. */
+    int bad = fmt != FMT_NV12 || w < 2 * s || h < 2 * s || w > DIM_MAX || h > DIM_MAX || (w | h) & 1 || st < w ||
+              uvs < w || uvo < (uint64_t)st * h || (size_t)w * h * 3 / 2 > TG_LIVEVIEW_CLEAN_FRAME_MAX;
     pthread_mutex_lock(&g_mu);
     g_callbacks++;
-    int keep = g_open;
+    int keep = g_open && !bad;
+    if (g_open && bad) g_bad++;
     unsigned gen = g_gen;
     int describe = !g_described;
     g_described = 1;
     uint64_t t = now_us(), arrived = t;   /* the frame's stamp: copy times vary, slots do not */
+    uint64_t prev = g_next_us;
     /* The rate is an average: slots are one period apart, a frame takes the first open one, and a
      * late frame does not move the next slot (the ~50 fps source would otherwise give 25 of 30
      * fps). So two frames may come less than a period apart, but any N periods hold at most N+1. */
@@ -75,24 +82,15 @@ static void on_buffer(void *attr, void *buf, int flag, void *ctx) {
         /* the slot is taken here, not when the copy is queued: two callbacks at once get one */
         g_next_us = g_next_us + g_period_us > t ? g_next_us + g_period_us : t + g_period_us;
     }
+    uint64_t taken = g_next_us;
     pthread_mutex_unlock(&g_mu);
     if (describe)
         vlog("drone: first frame format %u, %ux%u, stride %u, uv stride %u, uv offset %u, %u planes", fmt, w, h, st, uvs, uvo, planes);
     if (!keep) return;
-    const uint32_t s = (uint32_t)g_scale;
-    /* A consistent NV12 layout and a frame within our buffers. Whether the planes fit the mapping
-     * is not checked: duss_hal_mem_map gives no length, so the decoder's descriptor is trusted. */
-    if (fmt != FMT_NV12 || w < 2 * s || h < 2 * s || w > DIM_MAX || h > DIM_MAX || (w | h) & 1 || st < w || uvs < w ||
-        uvo < (uint64_t)st * h || (size_t)w * h * 3 / 2 > TG_LIVEVIEW_CLEAN_FRAME_MAX) {
-        pthread_mutex_lock(&g_mu);
-        g_bad++;
-        pthread_mutex_unlock(&g_mu);
-        return;
-    }
-    uint8_t *va = NULL;
-    if (mdc.mem_map(mh, (void **)&va) != 0 || !va) return;
     const uint32_t ow = w / s & ~1u, oh = h / s & ~1u;
-    uint8_t *out = malloc((size_t)ow * oh * 3 / 2);
+    uint8_t *va = NULL, *out = NULL;
+    int mapped = mdc.mem_map(mh, (void **)&va) == 0 && va;
+    if (mapped) out = malloc((size_t)ow * oh * 3 / 2);
     if (out) {
         /* the frame memory is uncached: read each wanted row with one bulk copy, then pick from the copy */
         uint8_t row[DIM_MAX], *d = out;
@@ -107,9 +105,13 @@ static void on_buffer(void *attr, void *buf, int flag, void *ctx) {
             for (uint32_t x = 0; x < ow; x += 2) memcpy(d + x, row + (size_t)x * s, 2);
         }
     }
-    mdc.mem_unmap(mh);
-    if (!out) return;
+    if (mapped) mdc.mem_unmap(mh);
     pthread_mutex_lock(&g_mu);
+    if (!out) {
+        if (g_next_us == taken) g_next_us = prev;   /* no frame: its slot goes back, unless a later one took the next */
+        pthread_mutex_unlock(&g_mu);
+        return;
+    }
     if (!g_open || gen != g_gen) {
         pthread_mutex_unlock(&g_mu);
         free(out);
@@ -221,7 +223,9 @@ int drone_open(int scale, int fps, char *why, size_t n) {
     pthread_mutex_unlock(&g_mu);
     if (mdc.connect(0, on_status, NULL, &g_svc) != 0) {
         snprintf(why, n, "drone: cannot reach the media data service");
+        pthread_mutex_lock(&g_mu);
         g_open = 0;
+        pthread_mutex_unlock(&g_mu);
         return -1;
     }
     const struct { const char *name; int id; } chans[] = {

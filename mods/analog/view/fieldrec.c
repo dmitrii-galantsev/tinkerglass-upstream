@@ -29,7 +29,7 @@ static struct {
     pthread_cond_t more;
     pthread_t thread;
     int started, quit, armed, preroll, accept;
-    char request[TG_LIMIT_MAX_PATH], path[TG_LIMIT_MAX_PATH], own[TG_LIMIT_MAX_PATH], from_media[TG_LIMIT_MAX_PATH], channel[16];
+    char request[TG_LIMIT_MAX_PATH], dcim[TG_LIMIT_MAX_PATH], own[TG_LIMIT_MAX_PATH], channel[16];
     int mhz;
     uint8_t *slots;
     unsigned head, tail, base, seq, dropped, peak;
@@ -39,7 +39,7 @@ static struct {
 struct take {
     int dir, spare, fd, side, side_synced, lines, paired, own, convert, fat;
     uint64_t press, first_us;
-    char name[64], movie[24];
+    char name[64], movie[24], media[16];
     off_t size, at, flushed;
     uint64_t wall, mono, growth, synced;
 };
@@ -135,7 +135,7 @@ static int own_dir(void) {
     return d;
 }
 
-/* q.own as seen from q.path, for a sidecar beside DJI's clip that names a file in our folder */
+/* q.own as seen from DJI's folder, for a sidecar beside DJI's clip that names a file in our folder */
 static void relative(char *out, size_t n, const char *from, const char *to) {
     size_t common = 0;
     for (size_t i = 0; from[i] && from[i] == to[i]; i++)
@@ -148,16 +148,57 @@ static void relative(char *out, size_t n, const char *from, const char *to) {
 }
 
 static void marker(struct take *t) {
-    char marker[40], iso[32], text[256];
+    char marker[40], iso[32], text[256], from[TG_LIMIT_MAX_PATH + 16], to_own[TG_LIMIT_MAX_PATH];
+    snprintf(from, sizeof from, "%s/%s", q.dcim, t->media);
+    relative(to_own, sizeof to_own, from, q.own);
     snprintf(marker, sizeof marker, "%.*s.TG.TXT", (int)strcspn(t->movie, "."), t->movie);
     t->side = create(t->dir, marker);
     if (t->side < 0) { perror("fields: create marker"); return; }
     stamp(iso, sizeof iso, t->wall, "%Y-%m-%dT%H:%M:%SZ");
     int n = snprintf(text, sizeof text, "tg=1\nlink=analog\nchannel=%.15s\nfreq_mhz=%d\nstart=%s\nfields=%s%s\n%s",
-                     q.channel, q.mhz, iso, t->paired && t->spare >= 0 ? q.from_media : "", t->name, t->convert ? "convert=1\n" : "");
+                     q.channel, q.mhz, iso, t->paired && t->spare >= 0 ? to_own : "", t->name, t->convert ? "convert=1\n" : "");
     if (put(t->side, text, (size_t)n) < 0) perror("fields: write marker");
     if (t->lines && dprintf(t->side, "standard=%s\n", t->lines == 288 ? "PAL" : "NTSC") < 0) perror("fields: standard");
     t->side_synced = 0;
+}
+
+/* DJI fills the highest-numbered DCF folder (100MEDIA, then 101MEDIA once a folder is full) */
+static int media_folder(char name[16]) {
+    int scan = open(q.dcim, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan < 0) return -1;
+    DIR *d = fdopendir(scan);
+    if (!d) { close(scan); return -1; }
+    name[0] = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *s = e->d_name;
+        if (strlen(s) != 8 || strspn(s, "0123456789") != 3 || s[0] == '0' || strcasecmp(s + 3, "MEDIA")) continue;
+        if (name[0] && strncmp(s, name, 3) <= 0) continue;
+        struct stat v;
+        if (fstatat(dirfd(d), s, &v, AT_SYMLINK_NOFOLLOW) < 0 || !S_ISDIR(v.st_mode)) continue;
+        memcpy(name, s, 9);
+    }
+    closedir(d);
+    return 0;
+}
+
+/* The folder an unpaired take looks in; the DCIM folder itself until DJI makes its first */
+static int follow_media(struct take *t) {
+    char name[16];
+    if (media_folder(name) < 0) return t->dir >= 0 ? 0 : -1;
+    if (t->dir >= 0 && !strcmp(name, t->media)) return 0;
+    char path[TG_LIMIT_MAX_PATH + 16];
+    snprintf(path, sizeof path, "%s/%s", q.dcim, name);
+    const int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) return t->dir >= 0 ? 0 : -1;
+    if (t->dir >= 0) {
+        close(t->dir);
+        t->movie[0] = 0;
+        t->size = 0;
+    }
+    t->dir = dir;
+    memcpy(t->media, name, sizeof t->media);
+    return 0;
 }
 
 static int newest(int dir, char name[16], struct stat *st) {
@@ -279,7 +320,8 @@ static int fields_file(struct take *t) {
 }
 
 static int start(struct take *t, int stale) {
-    t->dir = t->own ? own_dir() : open(q.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (t->own) t->dir = own_dir();
+    else follow_media(t);
     if (!on_card(t->dir) || !enough_space(t->dir)) return -1;
     struct statfs fs;
     t->fat = fstatfs(t->dir, &fs) == 0 && fs.f_type == 0x4d44;
@@ -320,6 +362,7 @@ static const char *check_card(struct take *t) {
         return now - t->growth > growth_ms * 1000 ? "DJI clip stopped growing" : NULL;
     }
     char name[16];
+    follow_media(t);
     if (newest(t->dir, name, &st) && (strcmp(name, t->movie) ? ((uint64_t)st.st_mtime + 2) * 1000000 >= t->wall : st.st_size > t->size)) {
         strcpy(t->movie, name);
         t->size = st.st_size;
@@ -556,10 +599,9 @@ void fieldrec_arm(int mode) {
     pthread_mutex_unlock(&q.lock);
 }
 
-int fieldrec_open(const char *ctl, const char *dir, const char *own, const char *channel, int mhz) {
-    if (strlen(ctl) >= sizeof q.request || strlen(dir) >= sizeof q.path || strlen(own) >= sizeof q.own) return -1;
-    strcpy(q.request, ctl); strcpy(q.path, dir); strcpy(q.own, own);
-    relative(q.from_media, sizeof q.from_media, dir, own);
+int fieldrec_open(const char *ctl, const char *dcim, const char *own, const char *channel, int mhz) {
+    if (strlen(ctl) >= sizeof q.request || strlen(dcim) >= sizeof q.dcim || strlen(own) >= sizeof q.own) return -1;
+    strcpy(q.request, ctl); strcpy(q.dcim, dcim); strcpy(q.own, own);
     snprintf(q.channel, sizeof q.channel, "%s", channel);
     q.mhz = mhz; q.quit = 0;
     pthread_condattr_t a;

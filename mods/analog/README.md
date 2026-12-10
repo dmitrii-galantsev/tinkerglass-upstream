@@ -47,7 +47,7 @@ In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
 | `recording` | H.264 full rate | What the next press of Record starts. `H.264 full rate` records the fields and turns them into an MP4 with a picture per field afterwards, `DJI 30 fps` DJI's clip of the screen, `Raw full rate` saves the fields for export. Only `DJI 30 fps` starts DJI's DVR. |
 | `record_fields` | on | In `DJI 30 fps` mode, also save raw fields beside DJI's movie. |
-| `keep_raw` | on | Keep an H.264 take's raw fields after its MP4 is made and checked. Off deletes them then. |
+| `keep_raw` | off | Keep an H.264 take's raw fields after its MP4 is made and checked. Off deletes them then. |
 | `search_on_open` | on | Opening the channel page searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. Off: only the very first entry searches. |
 
 Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
@@ -61,7 +61,7 @@ rate, without DJI's clip, and makes an MP4 of it after the take. In `DJI 30 fps`
 reach the panel, beside DJI's clip. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
 Budget about **830 MB/minute** on the SD card for the fields alone.
 
-In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
+In the folder DJI is filling (`DCIM/100MEDIA`, then `101MEDIA` and on once DJI starts a new one), look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
 text files to the PC. The text file also marks the original MOV as analog for RotorCut. A slow card may drop
 fields; if there is too little space, only the fields recording stops. Neither condition stops DJI's recorder.
 The analog `service.log` ends each take with the fields written and dropped and the most the RAM queue held (of 32,
@@ -93,8 +93,8 @@ for NTSC or 640×576 for PAL (lines interpolated, as `tg analog-export` scales b
 missing field lengthens the picture before it, at the same times `tg analog-export` gives. A film icon by DJI's
 battery shows the percent: blue while converting, amber while a recording waits, red when a take could not be
 converted; Home says the same. Any press of Record stops the conversion within a picture and the next one goes on
-from where it stopped. The MP4 is checked on the card before it gets its name; `keep_raw` (on for now) decides
-whether the fields stay after that. The text file then has `video=`, `converted=` with the pictures and holes. Each run
+from where it stopped. The MP4 is checked on the card before it gets its name; only then are the fields deleted,
+unless `keep_raw` is on, and a take whose MP4 does not check out keeps them. The text file then has `video=`, `converted=` with the pictures and holes. Each run
 that starts encoding a take adds `convert_try=` with the field it starts at, a stop adds `convert_stopped=`, a
 failure `convert_failed=`; three tries that ended in neither a stop nor a result (a failure, a crash, a hang) and
 the take is left as raw fields, which Home keeps showing. A try that was cut after it had published part of the MP4
@@ -106,10 +106,12 @@ shows more is safe. `service.log` gets a line per take with its
 time and speed.
 
 On the goggles a 36 s take took 60 s to convert with the picture on, 89 s with a Screen Cast and a viewer as well
-(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps.
+(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps. One MP4 held 2156 pictures for its 2156
+fields and decoded with `ffmpeg -xerror` without an error, so `keep_raw` is off by default; turn it on to keep the
+fields of every take.
 
-Budget about 830 MB a minute on the card until a take is converted, about 75 MB a minute after (with `keep_raw`
-off). The card must write 13.8 MB/s for raw: V30/U3 is fine, a U1 card may drop fields. On FAT32 (most cards up to
+Budget about 830 MB a minute on the card until a take is converted, about 75 MB a minute after (`keep_raw`
+off, the default). The card must write 13.8 MB/s for raw: V30/U3 is fine, a U1 card may drop fields. On FAT32 (most cards up to
 32 GB) a file stops at 4 GiB, so a take longer than about 5 min goes on under the next number; that text file says
 `continues=TAKE-nnnn` and each part becomes its own MP4. exFAT cards have no such limit.
 

@@ -18,6 +18,7 @@
 #define MAX_MODS 32
 #define MAX_FIELDS 32
 #define MAX_OPTS 12
+#define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
 #define TXT 64
 #define LOG_LINES 64
 #define TAIL_BYTES 32768
@@ -28,8 +29,9 @@ static int split(char *s, char sep, char **out, int max);
 
 typedef struct {
     const char *key, *label, *def, *unit, *opt[MAX_OPTS];
+    const char *when_key[MAX_WHEN], *when_values[MAX_WHEN];   /* values: a|b|… */
     char value[TGC_CFG_VALUE], orig[TGC_CFG_VALUE];
-    int kind, nopt, min, max, step, live;
+    int kind, nopt, min, max, step, live, nwhen;
 } field_t;
 
 typedef struct {
@@ -293,6 +295,38 @@ static void add_field(modset_t *m, char **t, int n) {
     m->f[m->nf++] = f;
 }
 
+static field_t *find_field(modset_t *m, const char *key) {
+    for (int i = 0; i < m->nf; i++) if (!strcmp(m->f[i].key, key)) return &m->f[i];
+    return NULL;
+}
+
+static int holds(const char *value, const char *values) {
+    size_t n = strlen(value);
+    for (const char *p = values;; ) {
+        const char *bar = strchr(p, '|');
+        size_t len = bar ? (size_t)(bar - p) : strlen(p);
+        if (len == n && !strncmp(p, value, n)) return 1;
+        if (!bar) return 0;
+        p = bar + 1;
+    }
+}
+
+/* against the values as edited on the page: a change shows or hides the rows that depend on it at once */
+static int shown(modset_t *m, const field_t *f) {
+    for (int i = 0; i < f->nwhen; i++) {
+        const field_t *r = find_field(m, f->when_key[i]);
+        if (r && !holds(r->value, f->when_values[i])) return 0;
+    }
+    return 1;
+}
+
+/* the page's row of field i (the rows are the shown fields, then the bar) */
+static int field_row(modset_t *m, int i) {
+    int row = 0;
+    for (int k = 0; k < i; k++) row += shown(m, &m->f[k]);
+    return row;
+}
+
 static int load_schema(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_SETTINGS);
@@ -323,7 +357,11 @@ static int load_schema(void) {
             m->open_id = t[2];
             m->open_label = t[3];
         } else if (!strcmp(t[0], "live") && m && n >= 3) {
-            for (int i = 0; i < m->nf; i++) if (!strcmp(m->f[i].key, t[2])) m->f[i].live = 1;
+            field_t *f = find_field(m, t[2]);
+            if (f) f->live = 1;
+        } else if (!strcmp(t[0], "when") && m && n >= 5) {
+            field_t *f = find_field(m, t[2]);
+            if (f && f->nwhen < MAX_WHEN) { f->when_key[f->nwhen] = t[3]; f->when_values[f->nwhen++] = t[4]; }
         } else if (n >= 5 && (m || g_nmods < MAX_MODS)) {
             modset_t *dst = m ? m : &g_mods[g_nmods];
             add_field(dst, t, n);
@@ -429,10 +467,12 @@ static const char *change_preview(const modset_t *m) {
     return NULL;
 }
 
-static const char *mod_preview(const modset_t *m) {
-    const field_t *f = m->f;
-    if (m->nf == 1) return strf("%s %s", f[0].label, field_value(&f[0]));
-    return strf("%s %s  ·  %s %s", f[0].label, field_value(&f[0]), f[1].label, field_value(&f[1]));
+static const char *mod_preview(modset_t *m) {
+    const field_t *f[2];
+    int n = 0;
+    for (int i = 0; i < m->nf && n < 2; i++) if (shown(m, &m->f[i])) f[n++] = &m->f[i];
+    if (n < 2) return n ? strf("%s %s", f[0]->label, field_value(f[0])) : NULL;
+    return strf("%s %s  ·  %s %s", f[0]->label, field_value(f[0]), f[1]->label, field_value(f[1]));
 }
 
 static const char *home_value(const home_t *h) {
@@ -537,12 +577,13 @@ static app_t *page_app(const modset_t *m) {
     return NULL;
 }
 
-static void build_page(frame_t *f, const modset_t *m) {
+static void build_page(frame_t *f, modset_t *m) {
     int staged = 0;
     if (page_app(m)) add(f, (tg_ui_item){ .label = m->open_label, .kind = TG_ITEM_SUBMENU });
     for (int i = 0; i < m->nf; i++) {
         const field_t *fd = &m->f[i];
         staged |= !fd->live;
+        if (!shown(m, fd)) continue;
         add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind,
                              .tag = strcmp(fd->value, fd->orig) ? "edited" : fd->live ? "live" : NULL,
                              .value = fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
@@ -916,17 +957,20 @@ static int apply_page(console_t *c, modset_t *m) {
     return 0;
 }
 
-static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int idx, int key) {
-    if (idx < 0 || idx >= m->nf) return 0;
-    field_t *fd = &m->f[idx];
+static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int row, int key) {
+    int i, r = 0;
+    for (i = 0; i < m->nf; i++) if (shown(m, &m->f[i]) && r++ == row) break;
+    if (i == m->nf) return 0;
+    field_t *fd = &m->f[i];
     if (key == TG_UI_OK && fd->kind == TG_ITEM_PICKER) {
         int cur = 0;
-        for (int i = 0; i < fd->nopt; i++) if (!strcmp(fd->opt[i], fd->value)) cur = i;
+        for (int k = 0; k < fd->nopt; k++) if (!strcmp(fd->opt[k], fd->value)) cur = k;
         int to = tg_ui_dropdown(ui, fd->label, fd->opt, fd->nopt, cur);
         if (to < 0) return to == -2;
         snprintf(fd->value, sizeof fd->value, "%s", fd->opt[to]);
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
     if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
+    c->field += field_row(m, i) - row;   /* rows above it may have come or gone */
     return 0;
 }
 
@@ -934,7 +978,7 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
     modset_t *m = &g_mods[c->page];
     app_t *open = page_app(m);
     const int first = open != NULL;
-    if (key == TG_UI_BACK || (key == TG_UI_OK && c->field == m->nf + first)) {
+    if (key == TG_UI_BACK || (key == TG_UI_OK && c->field == field_row(m, m->nf) + first)) {
         if (apply_page(c, m) < 0) return 0;
         if (key == TG_UI_BACK) c->page = -1;
         return 0;

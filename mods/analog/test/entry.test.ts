@@ -36,3 +36,8 @@ test("a film pill needs the core.display that draws it and leaves pills out", as
   assert.ok(analog.requires?.["core.display"] && !satisfies("1.0.0", analog.requires["core.display"]), "an older core.display would do");
   assert.ok(satisfies(display.version, analog.requires["core.display"]), "this tree's core.display is too old");
 });
+
+test("keep_raw is off by default: a take's fields go once its MP4 checks out", () => {
+  const mod = JSON.parse(readFileSync(join(DIR, "../mod.json"), "utf8"));
+  assert.equal(mod.config.keep_raw.default, false);
+});

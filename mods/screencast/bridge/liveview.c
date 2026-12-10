@@ -132,7 +132,9 @@ int liveview_open(char *why, size_t n) {
     pthread_mutex_unlock(&g_mu);
     if (mdc.connect(0, on_status, NULL, &g_svc) != 0) {
         snprintf(why, n, "liveview: cannot reach the media data service");
+        pthread_mutex_lock(&g_mu);
         g_open = 0;
+        pthread_mutex_unlock(&g_mu);
         return -1;
     }
     chan_attr_t ca;
