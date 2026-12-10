@@ -86,6 +86,32 @@ cc -O2 -ffp-contract=off -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I 
 TG_ROOT=/tmp/fhroot TG_UI_FONTS=device/lib/ui/font TG_UI_DUMP=/tmp/f-%03d.ppm /tmp/foxhunt --sim 20
 ```
 
+## Profiling
+
+`FH_PROF=1` (or `2`, with the moving fix) writes `prof` lines to `run/foxhunt/foxhunt.log` every 2 s: frame p50, p95
+and max, the present's parts, and count/mean/max µs per element. For where the cycles go, build with `-g` and without
+`llvm-strip` (same flags as `mod.json`), run it from `/data/local/tmp` with `FH_PROF=2`, then on the goggles (root,
+the kernel exposes the A55's PMU):
+
+```sh
+simpleperf stat -p <pid> --per-thread --duration 10 -e cpu-cycles,instructions,stalled-cycles-frontend,stalled-cycles-backend,raw-l1d-cache,raw-l1d-cache-refill,raw-l2d-cache-refill
+simpleperf record -p <pid> -g --duration 10 -o /mnt/media_rw/sdcard0/tinkerglass/<dir>/perf.data   # never on /data
+```
+
+Pull `perf.data`, put the unstripped binary at its device path under a `symfs` directory and run the NDK's
+`simpleperf/bin/linux/x86_64/simpleperf report -i perf.data --symfs symfs --sort tid,symbol`. Low IPC with many L1 and
+L2 refills means a memory-bound loop: change what it reads and writes. A compute-bound loop goes to llvm-mca: wrap it
+in `__asm volatile("# LLVM-MCA-BEGIN name")` and `__asm volatile("# LLVM-MCA-END")` behind a macro that is empty
+unless `FH_MCA` is defined, compile it to assembly with the NDK's
+`aarch64-linux-android29-clang -O2 -ffp-contract=off -mcpu=cortex-a55 -DFH_MCA -S` (and the include paths), and run
+`llvm-mca -mtriple=aarch64 -mcpu=cortex-a55 -bottleneck-analysis -timeline` on the `.s`. mca models no cache misses:
+confirm every change with `FH_PROF` on the goggles.
+
+Measured 2026-12-09 at 60 fps with `FH_PROF=2`: the main thread runs at IPC 0.46 with 58 % of its cycles stalled in the
+back end and 4.4 % of L1 accesses refilling; the map thread at IPC 0.59. Cycle shares: `fh_map_draw` 32 % (map
+thread), `conv_rect` 13 %, `fh_arrow_draw` 12 %, `fh_blend_row_a8` 7 %, `stroke` 5 %, `halo_half` 4 %, `memcpy` 4 %,
+`memcmp` 3 % (main thread).
+
 ## Not verified on hardware
 
 Nothing of the app has run on the goggles. Open: whether the app's SELinux domain may read `/blackbox`; the radio log's
