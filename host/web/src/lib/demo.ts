@@ -169,6 +169,7 @@ export async function demo(name: string) {
       presence.usb = { kind: "none" };
       presence.permission = "unsupported";
       break;
+    case "castnow-code":
     case "castnow-connected": {
       // connected over USB with the Network hotspot up: the count of viewers and the join code behind a click
       connect();
@@ -180,6 +181,7 @@ export async function demo(name: string) {
       app.link = {} as unknown as typeof app.link;
       presence.viewers = 2;
       presence.permission = "prompt";
+      if (base === "castnow-code") presence.joinCode = "WIFI:T:WPA;S:tinkerglass;P:example-passphrase;;";
       break;
     }
   }

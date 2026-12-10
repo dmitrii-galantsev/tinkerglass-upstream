@@ -67,23 +67,20 @@
       </div>
     {/if}
 
-    <div class="row between tight small">
-      <span class="line muted"><Icon name="goggles" size={16} /> On the goggles' Wi-Fi? Open
-        <a href="http://{DEFAULT_ADDRESS}">http://{DEFAULT_ADDRESS}</a>{#if presence.remembered[0]}
-          or <a href="http://{presence.remembered[0]}">http://{presence.remembered[0]}</a>{/if}</span>
-      <details class="qrbox">
-        <summary>QR code</summary>
-        <div class="qrwrap">
-          <Qr text={`http://${address}`} label={`QR code for http://${address}`} />
-          <span class="small mono">{address}</span>
-        </div>
-      </details>
-    </div>
-    <form class="row small" onsubmit={(e) => { e.preventDefault(); void add(); }}>
-      <input class="addr" bind:value={typed} placeholder="Goggles' address, 192.168.x.x" aria-label="The goggles' address" inputmode="decimal" />
+    <p class="small muted links"><Icon name="goggles" size={16} /> On the goggles' Wi-Fi? Open
+      <a href="http://{DEFAULT_ADDRESS}">http://{DEFAULT_ADDRESS}</a>{#if presence.remembered[0]}{" "}or{" "}<a href="http://{presence.remembered[0]}">http://{presence.remembered[0]}</a>{/if}</p>
+    <details class="qrbox small">
+      <summary>QR code</summary>
+      <div class="qrwrap">
+        <Qr text={`http://${address}`} label={`QR code for http://${address}`} />
+        <span class="small mono">{address}</span>
+      </div>
+    </details>
+    <form class="addrform" onsubmit={(e) => { e.preventDefault(); void add(); }}>
+      <input type="text" class="addr" bind:value={typed} placeholder="Address, 192.168.x.x" aria-label="The goggles' address" inputmode="decimal" />
       <button type="submit" disabled={!typed.trim()}>Add</button>
-      {#if refused}<span class="bad">Not a local address</span>{/if}
     </form>
+    {#if refused}<p class="small bad">Not a local address</p>{/if}
     {#if connectedHere}
       {#if presence.joinCode}
         <div class="qrwrap">
@@ -98,13 +95,17 @@
 </div>
 
 <style>
-  .castnow { max-width: 620px; margin-inline: auto; width: 100%; padding: 20px 24px; gap: 12px; }
+  .castnow { max-width: 620px; margin-inline: auto; width: 100%; box-sizing: border-box; gap: 12px; }
+  .castnow > :global(*) { min-width: 0; }
   .head { display: flex; gap: 14px; align-items: center; }
   .badge { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .tight { gap: 4px; }
   .line { display: inline-flex; gap: 7px; align-items: center; }
   .qrbox summary { cursor: pointer; color: var(--muted); }
   .qrwrap { display: grid; gap: 4px; justify-items: center; padding-top: 6px; }
-  .addr { flex: 1 1 160px; min-width: 0; }
+  .addr { flex: 1 1 0; min-width: 0; width: 100%; }
+  .addrform { display: flex; gap: 10px; }
+  .links { margin: 0; line-height: 1.7; overflow-wrap: anywhere; }
+  .links :global(svg) { vertical-align: -3px; margin-right: 3px; }
   .bad { color: var(--bad); }
 </style>
