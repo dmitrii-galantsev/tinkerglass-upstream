@@ -199,7 +199,8 @@ function checkCast(text: string): Record<string, unknown> {
   const j = JSON.parse(text) as Record<string, unknown>;
   assert.deepEqual(Object.keys(j), ["app", "version", "wire", "state", "source", "w", "h", "fps", "viewers", "viewers_max", "usb", "stream", "raw"]);
   assert.equal(j.app, "screencast");
-  assert.equal(j.version, "0.5.0");
+  assert.equal(j.version, (JSON.parse(readFileSync(join(ROOT, "mods/screencast/mod.json"), "utf8")) as { version: string }).version,
+    "http.h's TG_HTTP_APP_VERSION follows mod.json");
   assert.equal(j.stream, "/cast/stream");
   assert.equal(j.raw, "/cast/live.h264");
   for (const k of NUMERIC) assert.ok(Number.isInteger(j[k]) && (j[k] as number) >= 0, k);
