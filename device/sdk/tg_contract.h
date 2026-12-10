@@ -75,6 +75,8 @@
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
+#define TG_FILE_UI_STATE "ui.state"
+#define TG_FILE_UI_STATE_REQ "ui.state.req"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -114,6 +116,7 @@
 
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512
+#define TG_LIMIT_UI_STATE_REQ_S 120
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }
 #define TG_LIMIT_HEALTH_CHECK_S 35

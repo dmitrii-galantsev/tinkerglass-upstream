@@ -607,7 +607,8 @@ scaled; at 100 % it is the untouched stock path. Warnings keep the stock volume.
 `tg dev snap` (screenshot of the GUI plane, scale 1/2/4) and `tg dev key` (evdev taps from the
 contract's key map) use the same host-core calls as the app's Remote panel (Developer mode):
 the screenshot with the joystick and BACK laid over it. An agent loop is
-`tg dev push` → `tg dev key … --snap=ui.png` → read the picture → repeat. The screenshot follows the
+`tg dev push` → `tg ui go …`/`set`/`expect` (the state `tg_ui` writes, docs/dev.md "Driving the UI")
+→ `--snap=ui.png` only to judge the look; `tg dev key … --snap` for DJI's own UI. The screenshot follows the
 buffer the UI pushed last (its frame descriptor's memory object holds the mapped address);
 the video plane is not captured.
 
