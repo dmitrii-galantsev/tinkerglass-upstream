@@ -6,6 +6,7 @@
   import { isCore, isExperimental, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV } from "#web/site.ts";
+  import { IS_STACK, modIcon, tagline } from "#web/stack.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const mods = $derived(
@@ -30,7 +31,7 @@
   const hidden = $derived(picked.filter((m) => !mods.some((x) => x.manifest.id === m.manifest.id)).length);
   const reinstall = $derived(!!app.status?.installed);
   const blocked = $derived(!!app.busy);
-  const icon = (m: Manifest): IconName => m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
+  const icon = (m: Manifest): IconName => IS_STACK ? modIcon(m) : m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
 
   function toggle(id: string, on: boolean) {
     chosen = on ? [...new Set([...chosen, id])] : chosen.filter((x) => x !== id);
@@ -75,7 +76,7 @@
     </div>
     <p class="muted">
       {#if app.tryDefault}
-        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
+        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} A restart ends the trial. Settings, logs and recordings can remain.
       {:else if reinstall}
         The goggles' menu restarts once with the new choice. Your settings stay.
       {:else}
@@ -97,7 +98,7 @@
               <span class="name"><strong>{x.name}</strong>
                 {#if x.default}<span class="pill accent">Recommended</span>{/if}
                 {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
-              <span class="muted small">{x.summary}</span>
+              <span class="muted small">{IS_STACK ? tagline(x) : x.summary}</span>
               {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
               {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, device.platform, app.fw.version))}
                 <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}.</span>

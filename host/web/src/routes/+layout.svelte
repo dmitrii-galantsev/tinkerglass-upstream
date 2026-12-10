@@ -9,7 +9,8 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, SOURCE_URL, VERSION } from "#web/site.ts";
+  import { IS_STACK, STACK_SHA } from "#web/stack.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -33,7 +34,24 @@
 </svelte:head>
 
 <div class="banners">
-  {#if SOURCE === "preview"}
+  {#if SOURCE === "preview" && IS_STACK}
+    <div class="preview" role="alert">
+      <div class="wrap pv-stack">
+        <Icon name="alert" size={18} />
+        <strong title="Open pull requests merged onto main, not a release. Unreviewed, and only partly validated on hardware: use it at your own risk. Try runs it until the goggles restart.">Stack build, unreviewed</strong>
+        {#if STACK_SHA && SOURCE_URL}
+          <span data-testid="stack-commit">
+            <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener" title="The stack commit this page was built from"><code>{STACK_SHA.slice(0, 7)}</code></a>
+            <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener" title="Latest stack release and its contents">release</a>
+          </span>
+        {/if}
+        <label class="switch pv-dev" data-testid="dev-switch" title="On: the alpha mods (Network, Screen Cast, Analog FPV) are listed, and the app gets a terminal and the remote screen">
+          <input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} />
+          <span>Developer</span>
+        </label>
+      </div>
+    </div>
+  {:else if SOURCE === "preview"}
     <div class="preview" role="alert">
       <div class="wrap">
         <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
@@ -131,6 +149,11 @@
   .preview span { display: block; padding-bottom: 4px; }
   /* always shown (the banner does not collapse), lined up with the text next to the icon */
   .preview .pv-body { padding-left: 26px; }
+  .preview .pv-stack { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding-block: 2px; }
+  .preview .pv-stack :global(svg) { color: var(--warn); flex: none; }
+  .preview .pv-stack span, .preview .pv-stack label span { display: inline; padding: 0; }
+  .preview .pv-stack code { font-size: 0.95em; }
+  .preview .pv-dev { gap: 10px; min-height: 0; margin-left: auto; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
   .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
