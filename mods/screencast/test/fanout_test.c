@@ -202,6 +202,7 @@ static void test_slow(void) {
     }
     /* a stops reading; b and c keep up and lose no frame: their seq runs without a gap */
     unsigned long drop_b0 = b->dropped, drop_c0 = c->dropped;
+    uint32_t a_cursor0 = a->cursor;
     uint32_t last_b = b->cursor, last_c = c->cursor;
     for (int i = 0; i < 150; i++) {
         cast_frame *f = NULL;
@@ -219,7 +220,8 @@ static void test_slow(void) {
     /* a resumes at a key frame, with what it missed counted on it alone */
     cast_frame *f = NULL;
     assert(cast_next(a, &f, 2000) == 1 && f->key);
-    assert(a->dropped > 0 && f->seq > last_b - 70);
+    assert(f->seq > last_b - 70);
+    assert(a->dropped == f->seq - a_cursor0 - 1);      /* every frame it skipped, counted on it */
     cast_unref(f);
     assert(b->dropped == drop_b0 && c->dropped == drop_c0);
     leave_all(all, 3);
