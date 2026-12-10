@@ -2,12 +2,13 @@
 // (a simulated session through the recorder, fhlog, a replay with the HUD drawn, a scripted run with keys).
 // Run: pnpm test (or tsx --test mods/foxhunt/test/foxhunt.test.ts)
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tmpDir } from "../../../host/leftovers.ts";
+import { killAll, tmpDir } from "../../../host/leftovers.ts";
 import { linuxC } from "../../../host/testing.ts";
+import { buildHostHub } from "../../../device/runtime/tgd/test/hostbuild.ts";
 
 const { after, before, test } = linuxC;
 
@@ -25,6 +26,7 @@ const bin = (name: string) => join(BIN, name);
 
 type Run = { status: number | null; out: string };
 const runs = new Map<string, Promise<Run>>();
+const procs: ChildProcess[] = [];
 
 function start(name: string, args: string[], env: Record<string, string> = {}): void {
   runs.set(name, new Promise((res) => {
@@ -65,6 +67,9 @@ before(() => {
   const engine = readdirSync(join(MOD, "engine")).filter((f) => f.endsWith(".c")).map((f) => `engine/${f}`);
   C("foxhunt", [...UI_FLAGS, "-pthread", "-lm"],
     ...m("app/foxhunt.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c", ...engine, ...hud), ...UI_SRC);
+  C("fh_s2w_feed", ["-I", DIR], ...m("test/fh_s2w_feed.c"));
+  buildHostHub(REPO, bin("tinkerglass_hub"));
+  for (const f of engine) execFileSync("cc", [...CC, "-c", "-o", bin(`${f.replace("/", "_")}.o`), join(MOD, f)]);
 
   start("fh_math_test", []);
   start("fh_eval", ["6", "20", "check"], { LAYOUT: "1", OMP_NUM_THREADS: "4" });
@@ -77,7 +82,10 @@ before(() => {
   start("fh_hud_test", [], { TG_UI_FONTS: FONTS });
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
 });
-after(() => rmSync(BIN, { recursive: true, force: true }));
+after(async () => {
+  await killAll(procs);
+  rmSync(BIN, { recursive: true, force: true });
+});
 
 test("conventions, harmonics, ring and range", () => passes("fh_math_test"));
 test("calibration learns the patterns and the estimator finds the transmitter (simulated)", () => passes("fh_eval"));
@@ -89,6 +97,18 @@ test("calibration file and settings text", () => passes("fh_calfile_test"));
 test("engine replay reproduces BLK and EST and finds the transmitter", () => passes("fh_replay_test"));
 test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
+
+// libm rounds exp, log, pow and the trigonometry differently on the goggles (Android 9) and on a PC, so a replay there
+// would not match the live session bit for bit: the engine uses core/fh_dmath.h instead.
+test("the engine calls no libm function that rounds differently between platforms", () => {
+  const banned = /^(a?sin|a?cos|a?tan|atan2|sincos|exp|exp2|exp10|expm1|log|log2|log10|log1p|pow|[sc]osh|tanh|cbrt|hypot)f?$/;
+  const objs = readdirSync(BIN).filter((f) => f.startsWith("engine_") && f.endsWith(".o"));
+  assert.ok(objs.length >= 4, `${objs}`);
+  for (const o of objs) {
+    const used = execFileSync("nm", ["-u", bin(o)], { encoding: "utf8" }).split("\n").map((l) => l.trim().split(/\s+/).pop() ?? "");
+    assert.deepEqual(used.filter((n) => banned.test(n.replace(/@.*/, ""))), [], o);
+  }
+});
 
 function ppm(path: string): { w: number; h: number; px: Buffer } {
   const b = readFileSync(path);
@@ -152,4 +172,52 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.deepEqual(marks.map((l) => l.split(",")[2]), ["0", "1"], "a user mark, then the sync wiggle's start");
   assert.equal(spawnSync(bin("fhlog"), ["check", live[0]], { encoding: "utf8" }).status, 0);
   assert.ok(!existsSync(join(root, "data/tinkerglass/run/foxhunt/status")), "the status file is removed on exit");
+});
+
+test("a live run with the hub, a growing radio log and commands mid-session replays exactly", { timeout: 90_000 }, async () => {
+  const root = join(BIN, "live");
+  const run = join(root, "data/tinkerglass/run");
+  for (const d of ["mnt/media_rw/sdcard0", "data/tinkerglass/log", "data/tinkerglass/run/hub", "blackbox/flight0007/sdrs"])
+    mkdirSync(join(root, d), { recursive: true });
+  const env = { ...process.env, TG_ROOT: root, TG_RUN_ROOT: run, TG_UI_FONTS: FONTS, TG_UI_KEYS: "-" };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const hub = spawn(bin("tinkerglass_hub"), [], { env, stdio: "ignore" });
+  procs.push(hub);
+  const log = join(root, "blackbox/flight0007/sdrs/S2Whole-7-1.log");
+  writeFileSync(log, "");
+  const feed = spawn(bin("fh_s2w_feed"), [log, "30"], { env, stdio: "ignore" });
+  procs.push(feed);
+  for (let i = 0; i < 80 && !existsSync(join(run, "hub/hub.sock")); i++) await sleep(25);
+
+  const app = spawn(bin("foxhunt"), [], { env, stdio: ["pipe", "pipe", "pipe"] });
+  procs.push(app);
+  let out = "";
+  app.stdout.on("data", (d) => { out += d; });
+  app.stderr.on("data", (d) => { out += d; });
+  const done = new Promise<number | null>((res) => app.on("close", res));
+  // mark, re-zero, expert overlay on and off, Target changed in the panel, Learn antennas started and cancelled,
+  // the sync wiggle, the lag check, a mark, leave
+  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK", "OK", "OK",
+    "+1500", "BACK", "OK", "DOWN", "OK", "+1000", "OK", "DOWN", "DOWN", "OK", "+1000", "UP", "+1000", "BACK"];
+  await sleep(2500);
+  for (const k of script) {
+    if (k.startsWith("+")) await sleep(Number(k.slice(1)));
+    else { app.stdin.write(`${k}\n`); await sleep(300); }
+  }
+  assert.equal(await done, 0, out);
+  feed.kill("SIGTERM");
+  hub.kill("SIGTERM");
+
+  const base = join(root, "mnt/media_rw/sdcard0/tinkerglass/foxhunt");
+  const ses = join(base, readdirSync(base)[0]);
+  const info = spawnSync(bin("fhlog"), ["info", ses], { encoding: "utf8" }).stdout;
+  const count = (t: string) => Number(new RegExp(`^${t} +(\\d+)`, "m").exec(info)?.[1] ?? 0);
+  assert.ok(count("IMU") > 0 && count("LVL") > 0 && count("CHAN") > 0, info);
+  const cmds = spawnSync(bin("fhlog"), ["csv", "KEY", ses], { encoding: "utf8" }).stdout.trim().split("\n").slice(1)
+    .map((l) => Number(l.split(",")[1])).filter((k) => k >= 128).map((k) => k - 128);
+  assert.ok(new Set(cmds).size >= 6, `engine commands in the session: ${cmds}`);
+  const rep = spawnSync(bin("foxhunt"), ["--replay", ses, "--fps", "0", "--out", join(BIN, "live-replay")], { env, encoding: "utf8" });
+  const r = /replay: (\d+) blocks, (-?\d+) mismatches \((\d+) BLK/.exec(rep.stdout);
+  assert.ok(r && Number(r[3]) > 100, `${rep.stdout}${rep.stderr}`);
+  assert.equal(Number(r[2]), 0, rep.stdout);
 });

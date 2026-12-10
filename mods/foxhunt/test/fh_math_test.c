@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <string.h>
 #include "../core/fh_cal.h"
 #include "../core/fh_pat.h"
 #include "../core/fh_range.h"
@@ -54,6 +55,27 @@ int main(void) {
     const fh_range a = fh_range_of(&c, -70, 0), b = fh_range_of(&c, -71, 0);
     CHECK(fabs(b.d_m / a.d_m - 1.122) < 0.01, "1 dB is %.3f of range", b.d_m / a.d_m);
     CHECK(!fh_range_of(&c, -70, 0).honest || fh_range_of(&c, -70, 0).factor <= 3, "an interval over 3 is never shown as a number");
+    /* fh_m_*: close to libm, and the same bits everywhere: this hash came out on x86_64 (gcc) and aarch64 (NDK clang, under
+     * qemu) alike, and changes when the build fuses multiply-adds */
+    double worst_ulp[7] = { 0 };
+    uint64_t h = 1469598103934665603ull;
+    uint32_t seed = 1;
+    for (int k = 0; k < 200000; k++) {
+        double u[2];
+        for (int j = 0; j < 2; j++) { seed = seed * 1664525u + 1013904223u; u[j] = seed / 4294967296.0; }
+        const double x = -40 + 80 * u[0], y = -1 + 2 * u[1];
+        const double got[7] = { fh_m_exp(x / 2), fh_m_log(ldexp(u[1] + 1.01, (int)x)), fh_m_sin(x), fh_m_cos(x), fh_m_atan2(y, u[0] - 0.5),
+                                fh_m_acos(y), fh_m_log10(u[0] + 1e-6) };
+        const double want[7] = { exp(x / 2), log(ldexp(u[1] + 1.01, (int)x)), sin(x), cos(x), atan2(y, u[0] - 0.5), acos(y), log10(u[0] + 1e-6) };
+        for (int f = 0; f < 7; f++) {
+            if (fabs(want[f]) > 1e-3) worst_ulp[f] = fmax(worst_ulp[f], fabs(got[f] - want[f]) / (nextafter(fabs(want[f]), INFINITY) - fabs(want[f])));
+            uint64_t b;
+            memcpy(&b, &got[f], sizeof b);
+            for (int i = 0; i < 8; i++) { h ^= (b >> (8 * i)) & 0xff; h *= 1099511628211ull; }
+        }
+    }
+    for (int f = 0; f < 7; f++) CHECK(worst_ulp[f] <= 8, "fh_m_* function %d is %.1f ulp from libm", f, worst_ulp[f]);
+    CHECK(h == 0x5caee3ac7da5ccecull, "fh_m_* hash %016llx", (unsigned long long)h);
     puts(fails ? "fox hunt math: FAILED" : "fox hunt math: ok");
     return fails != 0;
 }
