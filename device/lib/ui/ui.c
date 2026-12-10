@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #ifndef TG_HOST
 #include <linux/input.h>
@@ -98,6 +99,167 @@ static void answer_screencap(tg_ui *ui) {
     tgc_join(out, sizeof out, TG_PATH_RUN, TG_FILE_SCREENCAP);
     tgc_write_atomic(out, o, (size_t)w * h * 4, 0644);
     free(o);
+}
+
+/* ---- UI state for host tools (tg ui): line-based, rewritten only when it changes ---- */
+
+#define ST_CAP 65536
+#define ST_FIELD 240
+
+static void st_add(char *buf, size_t *n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void st_add(char *buf, size_t *n, const char *fmt, ...) {
+    if (!buf || *n >= ST_CAP - 1) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(buf + *n, ST_CAP - *n, fmt, ap);
+    va_end(ap);
+    if (k > 0) *n = *n + (size_t)k < ST_CAP - 1 ? *n + (size_t)k : ST_CAP - 1;
+}
+
+/* one field: tabs and line breaks become spaces, cut on a character boundary */
+static const char *st_field(char out[ST_FIELD + 1], const char *s) {
+    size_t i = 0;
+    for (; s && s[i] && i < ST_FIELD; i++) out[i] = s[i] == '\t' || s[i] == '\n' || s[i] == '\r' ? ' ' : s[i];
+    if (s && s[i]) while (i && ((unsigned char)s[i] & 0xc0) == 0x80) i--;
+    out[i] = 0;
+    return out;
+}
+
+static int st_ready(tg_ui *ui) {
+    if (ui->st_out) return 1;
+    ui->st_view = malloc(ST_CAP);
+    ui->st_modal = malloc(ST_CAP);
+    ui->st_last = malloc(ST_CAP);
+    ui->st_out = malloc(ST_CAP);
+    if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out) {
+        free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
+        ui->st_view = ui->st_modal = ui->st_last = ui->st_out = NULL;
+        return 0;
+    }
+    ui->st_view_n = ui->st_modal_n = ui->st_last_n = 0;
+    return 1;
+}
+
+static const char *const ITEM_KIND[] = { "submenu", "toggle", "choice", "slider", "action", "header", "picker",
+                                         "hero", "live", "row", "alert", "note", "filter", "bar", "log" };
+
+void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
+    if (!st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1], d[ST_FIELD + 1];
+    char *o = ui->st_view;
+    size_t *n = &ui->st_view_n;
+    *n = 0;
+    ui->st_modal_n = 0;
+    st_add(o, n, "view\tpane\nfocus\t%s\npage\t%d\ntab\t%d\n", s->focus ? "content" : "rail", s->dim_rail ? 1 : 0, s->tab);
+    for (int i = 0; i < s->ntabs; i++)
+        st_add(o, n, "rail\t%d\t%s\t%s\n", i, st_field(a, s->tabs[i].label), st_field(b, s->tabs[i].value));
+    st_add(o, n, "title\t%s\nnote\t%s\t%d\nstatus\t%s\nhint\t%s\nsel\t%d\n", st_field(a, s->head.title),
+           st_field(b, s->head.note), s->head.note_failed, st_field(c, s->head.status), st_field(d, s->hint), s->sel);
+    for (int i = 0; i < s->n; i++) {
+        const tg_ui_item *it = &s->items[i];
+        int k = it->kind >= 0 && it->kind < (int)(sizeof ITEM_KIND / sizeof ITEM_KIND[0]) ? it->kind : 0;
+        char flags[4] = "", *f = flags;
+        if (tg_ui_move(it, 1, 0, 0) == 0) *f++ = 's';
+        if (it->danger) *f++ = 'd';
+        *f = 0;
+        st_add(o, n, "item\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i, ITEM_KIND[k], flags, st_field(a, it->label),
+               st_field(b, it->value), st_field(c, it->detail), st_field(d, it->tag));
+    }
+}
+
+void ui_state_message(tg_ui *ui, const char *title, const char *text) {
+    if (!st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_view_n = ui->st_modal_n = 0;
+    st_add(ui->st_view, &ui->st_view_n, "view\tmessage\ntitle\t%s\ntext\t%s\n", st_field(a, title), st_field(b, text));
+}
+
+void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel) {
+    if (!st_ready(ui)) return;
+    char a[ST_FIELD + 1];
+    ui->st_modal_n = 0;
+    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdropdown\nmtitle\t%s\nmsel\t%d\nmcurrent\t%d\n", st_field(a, title), sel, current);
+    for (int i = 0; i < n; i++) st_add(ui->st_modal, &ui->st_modal_n, "option\t%d\t%s\n", i, st_field(a, options[i]));
+}
+
+void ui_state_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus) {
+    if (!st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_modal_n = 0;
+    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdialog\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmdanger\t%d\n",
+           st_field(a, title), st_field(b, text), focus, danger);
+    st_add(ui->st_modal, &ui->st_modal_n, "option\t0\t%s\noption\t1\t%s\n", st_field(a, ok), st_field(b, alt ? alt : "Cancel"));
+}
+
+void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, int lines) {
+    if (!st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_modal_n = 0;
+    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdetail\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmlines\t%d\n",
+           st_field(a, title), st_field(b, text), first, lines);
+}
+
+void ui_state_modal_end(tg_ui *ui) { ui->st_modal_n = 0; }
+
+/* The host's token while its request is fresh, else "": without a host nothing is written. */
+static const char *st_request(tg_ui *ui) {
+    char p[TGC_PATH_MAX];
+    struct stat st;
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE_REQ);
+    if (stat(p, &st) != 0 || labs((long)(time(NULL) - st.st_mtime)) > TG_LIMIT_UI_STATE_REQ_S) {
+        ui->st_token[0] = ui->st_written[0] = 0;
+        ui->st_last_n = 0;                       /* the next request gets the state even if nothing changed */
+        memset(&ui->st_req, 0, sizeof ui->st_req);
+        return ui->st_token;
+    }
+    if (st.st_ino != ui->st_req.st_ino || st.st_size != ui->st_req.st_size ||
+        st.st_mtim.tv_sec != ui->st_req.st_mtim.tv_sec || st.st_mtim.tv_nsec != ui->st_req.st_mtim.tv_nsec) {
+        char b[sizeof ui->st_token];
+        if (tgc_read(p, b, sizeof b) < 0) b[0] = 0;
+        size_t k = strcspn(b, "\t\r\n");
+        b[k] = 0;
+        memcpy(ui->st_token, b, k + 1);
+        ui->st_req = st;
+    }
+    return ui->st_token;
+}
+
+static void st_write(tg_ui *ui, int shown) {
+    if (!ui->st_live) return;
+    const char *token = st_request(ui);
+    if (!*token || !st_ready(ui)) return;
+    size_t n = 0;
+    st_add(ui->st_out, &n, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", token, (int)getpid(), ui->app,
+           shown, ui->st_keys, ui->st_dropped);
+    if (shown) {
+        memcpy(ui->st_out + n, ui->st_view, ui->st_view_n);
+        n += ui->st_view_n;
+        if (n + ui->st_modal_n < ST_CAP) { memcpy(ui->st_out + n, ui->st_modal, ui->st_modal_n); n += ui->st_modal_n; }
+    }
+    if (n == ui->st_last_n && !memcmp(ui->st_out, ui->st_last, n)) return;
+    memcpy(ui->st_last, ui->st_out, n);
+    ui->st_last_n = n;
+    char head[64], p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
+    int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE);
+    snprintf(tmp, sizeof tmp, "%s.%d", p, (int)getpid());
+    /* no fsync: what is on screen now, worthless after a power cut */
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    int ok = write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
+    fchmod(fd, 0644);
+    close(fd);
+    if (!ok || rename(tmp, p) < 0) unlink(tmp);
+    else snprintf(ui->st_written, sizeof ui->st_written, "%s", token);
+}
+
+void ui_state_flush(tg_ui *ui) { st_write(ui, 1); }
+
+/* while waiting for a key: a new request gets the state at once, not at the next key */
+void ui_state_poll(tg_ui *ui) {
+    if (!ui->st_live) return;
+    const char *token = st_request(ui);
+    if (*token && strcmp(token, ui->st_written)) st_write(ui, 1);
 }
 
 /* ---- popup mode: frames for core.display ---------------------------------- */
@@ -293,6 +455,7 @@ static void screen_close(tg_ui *ui) {
 }
 
 int tg_ui_present(tg_ui *ui) {
+    ui_state_flush(ui);
     if (ui->popup) return popup_present(ui);
     if (!ui->disp) return -1;
     to_nv12(ui->px, ui->nv12);
@@ -395,11 +558,12 @@ static void keys_close(tg_ui *ui) {
     for (int i = 0; i < 2; i++) if (ui->key_fd[i] >= 0) { close(ui->key_fd[i]); ui->key_fd[i] = -1; }
 }
 
-int tg_ui_key(tg_ui *ui, int timeout_ms) {
+static int key_next(tg_ui *ui, int timeout_ms) {
     int64_t end = timeout_ms < 0 ? -1 : tgc_mono_ms() + timeout_ms;
     const char *devs[2] = { TG_KEY_BACK_DEV, TG_KEY_UP_DEV };
     while (!g_stop) {
         answer_screencap(ui);
+        ui_state_poll(ui);
         int64_t now = tgc_mono_ms();
         if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return TG_UI_EXIT; }
         if (end >= 0 && now >= end) return TG_UI_NONE;
@@ -414,7 +578,11 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
             struct input_event ev;
             while (read(ui->key_fd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
                 if (ev.type != EV_KEY) continue;
-                if (tgc_mono_ms() - ui->opened_ms < 400) continue;   /* the press that opened us */
+                if (tgc_mono_ms() - ui->opened_ms < 400) {   /* the press that opened us */
+                    ui->st_dropped++;
+                    ui_state_flush(ui);
+                    continue;
+                }
                 for (size_t k = 0; k < sizeof KEYMAP / sizeof KEYMAP[0]; k++) {
                     if (strcmp(KEYMAP[k].dev, devs[i]) || KEYMAP[k].code != ev.code) continue;
                     if (KEYMAP[k].key == TG_UI_BACK) {
@@ -441,6 +609,7 @@ static int keys_open(tg_ui *ui) { (void)ui; return 0; }
 static void keys_close(tg_ui *ui) { (void)ui; }
 
 int tg_ui_present(tg_ui *ui) {
+    ui_state_flush(ui);
     if (ui->popup) popup_present(ui);
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
@@ -460,11 +629,30 @@ int tg_ui_present(tg_ui *ui) {
 
 /* TIMEOUT in $TG_UI_KEYS is a wait that ran out: TG_UI_NONE when the app waits with a timeout,
  * skipped when it waits forever (such a wait never runs out). */
-int tg_ui_key(tg_ui *ui, int timeout_ms) {
+static int key_next(tg_ui *ui, int timeout_ms) {
     static const char *names[] = { "", "UP", "DOWN", "LEFT", "RIGHT", "OK", "BACK", "EXIT" };
     static char *keys, *pos;
     answer_screencap(ui);
     if (!keys) { const char *k = getenv("TG_UI_KEYS"); keys = strdup(k ? k : ""); pos = keys; }
+    if (!strcmp(keys, "-")) {   /* one key per line on stdin, as they come (host tests of tg ui) */
+        static char line[32];
+        static size_t len;
+        int64_t end = timeout_ms < 0 ? -1 : tgc_mono_ms() + timeout_ms;
+        while (!g_stop) {
+            ui_state_poll(ui);
+            int wait = end < 0 ? 100 : (int)(end - tgc_mono_ms());
+            if (end >= 0 && wait <= 0) return TG_UI_NONE;
+            struct pollfd pf = { 0, POLLIN, 0 };
+            if (poll(&pf, 1, wait > 100 ? 100 : wait) <= 0) continue;
+            char ch;
+            if (read(0, &ch, 1) != 1) return TG_UI_EXIT;
+            if (ch != '\n') { if (len < sizeof line - 1) line[len++] = ch; continue; }
+            line[len] = 0;
+            len = 0;
+            for (int i = 1; i < 8; i++) if (!strcmp(line, names[i])) return i;
+        }
+        return TG_UI_EXIT;
+    }
     while (!g_stop && pos && *pos) {
         char *tok = pos;
         pos = strchr(pos, ',');
@@ -475,6 +663,14 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     return TG_UI_EXIT;
 }
 #endif
+
+/* keys counts the keys handed to the app; written when it next waits, it says the last one was handled */
+int tg_ui_key(tg_ui *ui, int timeout_ms) {
+    ui_state_flush(ui);
+    int k = key_next(ui, timeout_ms);
+    if (k != TG_UI_NONE) ui->st_keys++;
+    return k;
+}
 
 /* ---- open / close -------------------------------------------------------- */
 
@@ -508,7 +704,12 @@ static tg_ui *open_common(const char *app, int popup) {
             int ok = 0;
             for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
 #endif
-            if (ok && keys_open(ui) == 0) { ui_log(ui, 'I', "popup in front"); return ui; }
+            if (ok && keys_open(ui) == 0) {
+                ui_log(ui, 'I', "popup in front");
+                ui->st_live = 1;
+                ui_state_flush(ui);
+                return ui;
+            }
             keys_close(ui);
             ui_log(ui, 'W', "core.display did not show the popup: full screen instead");
         }
@@ -525,6 +726,8 @@ static tg_ui *open_common(const char *app, int popup) {
     tg_ui_present(ui);
     if (lease_take(ui) < 0 || keys_open(ui) < 0) goto fail;
     ui_log(ui, 'I', "in front");
+    ui->st_live = 1;
+    ui_state_flush(ui);
     return ui;
 fail:
     tg_ui_close(ui);
@@ -536,6 +739,7 @@ tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1); }
 
 void tg_ui_close(tg_ui *ui) {
     if (!ui) return;
+    st_write(ui, 0);
     keys_close(ui);
     popup_close(ui);
     lease_give(ui);              /* the GUI comes back on top first */
@@ -544,5 +748,6 @@ void tg_ui_close(tg_ui *ui) {
     ui_fonts_free(ui);
     free(ui->px);
     free(ui->nv12);
+    free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
     free(ui);
 }

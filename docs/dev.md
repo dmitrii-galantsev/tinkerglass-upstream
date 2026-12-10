@@ -82,6 +82,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
+| `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Settings/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 
@@ -221,7 +222,61 @@ install, start, boot start `on`/`off`, uninstall, rollback, `--undo` and the USB
 the kill switch (`never`, a state file) is still tried. The control link needs no switch. Only
 the boot path itself (trigger, init, charger boots, timing) still needs a power-cycle.
 
+### Driving the UI
+
+Our console (and any app on `tg_ui`) says what it shows while a host asks: `tg ui` writes a token
+to `run/ui.state.req` (contract `files.ui_state_req`) and touches it on every call, `tg_ui` then
+rewrites `run/ui.state` (`files.ui_state`) whenever the screen changes, and `tg ui` reads that
+instead of a screenshot. At the end of each command `tg ui` removes both. Without a request
+younger than `limits.ui_state_req_s` (a host that crashed) nothing is written (safety.md I7).
 With a session running (`./tg dev push`):
+
+```sh
+./tg ui open                              # the console, as a menu tap opens it
+./tg ui go "Settings/Button sounds"       # the Settings tab, then OK on that row
+./tg ui set Volume 30                     # toggles, choices, sliders, lists; checked afterwards
+./tg ui expect 'path="Settings/Button sounds" row:Volume=30'
+./tg ui back                              # leaves the page (applying staged edits, as Back does)
+./tg ui state [--json]                    # what is shown: path, rows and values, the selection
+./tg ui close
+./tg ui run steps.txt                     # one of these commands per line (# comments); stops at
+                                          # the first failure and prints each step with its time
+```
+
+- **Every key is acknowledged.** The state carries `keys`, the number of keys the app took; it
+  is written when the app next waits for a key or draws, so a key that changes nothing on screen
+  is acknowledged too. `tg ui` presses a key, waits on the goggles (20 ms polls in the same
+  shell, no host round trip) until that count moves, and only then sends the next. No sleeps,
+  no screenshots; `--snap=file.png` on any command adds one. A key the app dropped (the 400 ms
+  after it opened) is pressed again.
+- **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
+  `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
+- **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,
+  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
+  `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
+  `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
+  matches `1`). A failure prints what is on screen.
+- **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
+  DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
+  app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
+  and Right are refused on a row the app marks dangerous (`danger`: the System actions) and OK
+  on a dangerous dialog's confirm button, unless `--allow=<label>`. `tg ui` drives only our
+  apps; DJI's menus stay `tg dev key` work.
+- **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
+  key count back after the reconnect, so no key is pressed twice.
+
+The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
+request's token: a host trusts only its own), `pid`, `app`,
+`open`, `keys`, `dropped`); for a pane `view pane`, `focus`, `page` (a page over the rail),
+`tab`, `rail <i> <label> <value>`, `title`, `note <text> <failed>`, `status`, `hint`, `sel`
+and `item <i> <kind> <flags> <label> <value> <detail> <tag>` (flags: `s` selectable, `d`
+dangerous); for a message `view message`, `title`, `text`; an open dropdown, dialog or detail
+adds `modal <kind>`, `mtitle`, `mtext`, `msel`, `mcurrent`, `mdanger`, `mlines` and
+`option <i> <label>`. Tabs and line breaks in text become spaces; a field is cut at 240 bytes.
+It is not synced to flash: it describes the screen, nothing survives a power cut. Writes happen
+only on a change while requested, at most one per key or frame drawn.
+
+Raw keys, for DJI's own UI or a screen `tg ui` cannot read:
 
 ```sh
 ./tg dev key OK --snap=ui.png          # open the menu, screenshot (960x540 by default with --snap)
