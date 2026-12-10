@@ -182,12 +182,13 @@ always uses USB. Browsers use the HTTP stream ("Phones in the browser" below).
   link's address (else `421`), accepts only `GET` (`405`), answers `404` for other paths, and
   drops a head over `http_head_bytes` (2048) or slower than `http_head_ms` (2 s). CORS is echoed
   only for `https://` origins and `http://localhost` / `http://127.0.0.1`. While the listener is
-  bound the bridge writes `run/screencast/portal` for the captive portal and removes it on exit.
+  bound the bridge writes `run/screencast/portal` (the port it really is bound to) for the captive
+  portal and removes it when the listener closes. Home's waiting line is `http://<address> or tg
+  screencast --discover`, with `:<http_port>` unless the Network mod reports `portal=`.
 
-Changing `port`, `discovery` or `discovery_port` while serving updates the listeners without
-restarting the session or interrupting a connected viewer. `http_port` is read when the bridge
-starts serving the network; a change takes effect when the bridge restarts (a rebind is not
-implemented yet). The panel saves a port only when it is
+Changing `port`, `discovery`, `discovery_port` or `http_port` while serving updates the listeners without
+restarting the session or interrupting a connected viewer; `run/screencast/portal` follows the HTTP port.
+The panel saves a port only when it is
 one (1 to 65535); an empty value is the default, and any other value set with `tg config` that is not a
 port is logged and the default is used. A stopped bridge stays stopped. If a requested port cannot bind, the old listener stays
 active and the bridge logs the reason; choose a free port instead.
@@ -239,6 +240,9 @@ refuses the stream's level 5.2 gets it as 4.2.
   work) and prints one JSON line; `--soak` samples the buffer, JS heap and listeners every 10 s, `--drop`
   cuts the stream after that many frames to exercise the reconnect. `TG_VIEWER_CHROMIUM=<chromium>` makes
   `test/viewer-browser.test.ts` run the same.
+- **Against the C server**: `test/http_driver.c` is the real bridge over fake sources whose liveview
+  publishes `test/fixtures/clip.h264`; `test/http.test.ts` drives its HTTP side (every endpoint, the head
+  limits, CORS, `Host`, the cap, the portal file), also under `TG_TEST_SANITIZE=thread|address`.
 - Host tests: `test/fmp4.test.ts` (boxes against ISO BMFF; with ffmpeg, the pictures decoded from the
   remuxed file equal those of the Annex B clip), `test/mse.test.ts` (live edge, reconnect, watchdog,
   timeline, requests).

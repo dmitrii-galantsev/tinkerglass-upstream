@@ -391,9 +391,15 @@ test("200 garbage connections leave the listener serving: slots are returned", a
     const one = async (i: number) => {
       const s = connect(g.http, loop);
       s.on("error", () => {});
+      s.resume();
       await Promise.race([once(s, "connect"), pause(2000)]);
-      if (i % 4 !== 0) s.write(junk[i % junk.length]);
-      if (i % 4 === 1) await pause(5);
+      if (i % 4 === 0) return void s.destroy();
+      s.write(junk[i % junk.length]);
+      // these are answered or closed by the bridge at once: wait for it, so a slot that is not given back shows
+      if ([2, 3, 4, 6].includes(i % junk.length)) {
+        const t0 = Date.now();
+        while (!s.destroyed && Date.now() - t0 < 3000) await pause(5);
+      }
       s.destroy();
     };
     for (let i = 0; i < 200; i += 20) await Promise.all(Array.from({ length: 20 }, (_, k) => one(i + k)));
@@ -411,8 +417,8 @@ test("200 garbage connections leave the listener serving: slots are returned", a
     assert.ok(closedEarly >= 20, `connections over the slots are dropped at once: ${closedEarly}`);
     for (const s of idle) s.destroy();
     await pause(400);
-    const a = await get(g, "/api/ping?t=2");
-    assert.equal(a.status, 200, "after the garbage, the slots are back");
+    const six = await Promise.all(Array.from({ length: 6 }, () => get(g, "/api/ping?t=2")));
+    assert.deepEqual(six.map((a) => a.status), [200, 200, 200, 200, 200, 200], "after the garbage, the slots are back");
     assert.equal(g.log().includes("connection thread(s) still running"), false);
   });
 });
