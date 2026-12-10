@@ -300,7 +300,8 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
             taken = 1;
             analog_settings_t set;
             settings_read(SERVICE_SETTINGS, &set);
-            const int wide = want.what == W_VIEW && set.wide;   /* a search is always 10 MHz (radio.h) */
+            /* a search is always 10 MHz (radio.h) */
+            const int wide = (want.what == W_VIEW && set.wide) || (want.what == W_HOLD && want.bw == 20);
             if (stock || unfit || fails >= 2 || !radio_hooked() || (spent && !wide)) {
                 say(spent && !wide ? "loading the radio again for 10 MHz" : "loading the radio");
                 if ((unfit = radio_load(hook, stop) < 0)) {

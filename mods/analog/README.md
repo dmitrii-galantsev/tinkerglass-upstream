@@ -215,7 +215,8 @@ out of the way (Fox Hunt's client: [mods/foxhunt/radio/fh_hold.c](../foxhunt/rad
 2. Open `hold.lock` (create it if missing) and take `flock(LOCK_EX)`; retry for a moment, the service only looks.
 3. Append one whole line to `analog.cmd` under `files.lock`, as [files_lock.h](files_lock.h) `cmd_append` does:
    `hold freq <5470..5969> bw <10|20> holder <mod id>` (the id `[a-z0-9._-]`, 31 at most). The preload's worker starts
-   the service if none runs. Another `hold` line retunes (about a second; no reload).
+   the service if none runs. Another `hold` line retunes (about a second; no reload), except
+   from 20 to 10 MHz: after a 20 MHz stream the radio is loaded again first (as for a 10 MHz picture or a search).
 4. Touch `hold.lock` (`futimens`) at least every `analog_hold_touch_s`; untouched for `analog_hold_stale_s` (10 s)
    counts as a hung holder.
 5. Read `analog.status`: `starting` while the radio loads (about 10 s from O4), then `state=holding` with your `holder`,

@@ -440,9 +440,27 @@ static void hold_over_a_picture(void) {
     file("analog.cmd", "hold freq 5695 bw 20 holder foxhunt\n");
     CHECK(until("analog.status", "state=holding") && has("analog.status", "bw=20"));
     hold_let_go();
-    CHECK(until("analog.status", "name=R5") && g_loads == 1 && g_stocks == 0 && has("analog.conf", "mode=1"));
+    CHECK(until("analog.status", "name=R5") && g_loads == 2 && g_stocks == 0 && has("analog.conf", "mode=1"));    /* 10 MHz after 20 */
     end();
     CHECK(g_stocks == 1);
+}
+/* Fox Hunt's Width row: a held radio from 20 to 10 MHz is loaded again, from 10 to 20 and at 20 it is not */
+static void a_hold_narrowed_gets_a_fresh_radio(void) {
+    g_conf = O4;
+    CHECK(hold_take());
+    start(H10, "good");
+    CHECK(until("analog.status", "freq=5695 bw=10") && g_loads == 1);
+    file("analog.cmd", "hold freq 5695 bw 20 holder foxhunt\n");
+    CHECK(until("analog.status", "freq=5695 bw=20") && g_loads == 1);
+    file("analog.cmd", "hold freq 5740 bw 20 holder foxhunt\n");
+    CHECK(until("analog.status", "freq=5740 bw=20") && g_loads == 1);
+    file("analog.cmd", "hold freq 5740 bw 10 holder foxhunt\n");
+    CHECK(until("analog.status", "freq=5740 bw=10") && g_loads == 2);
+    file("analog.cmd", "hold freq 5695 bw 10 holder foxhunt\n");
+    CHECK(until("analog.status", "freq=5695 bw=10") && g_loads == 2);
+    hold_let_go();
+    CHECK(ended() && g_rc == 0 && g_stocks == 1);
+    g_conf = O4;
 }
 static void killed_holder(void) {
     int ready[2];
@@ -572,7 +590,7 @@ int main(int argc, char **argv) {
     stop_always_restores(); radio_that_does_not_load(); after_a_killed_service(); only_one(); list_gets_the_plane();
     hold_commands(); hold_from_o4(); no_lease_no_load(); hold_over_a_picture(); killed_holder(); hung_holder(); hold_while_armed();
     hold_failures(); a_picture_waits_for_the_lease(); a_lease_wins_over_a_pending_picture(); no_search_while_held();
-    an_aircraft_chosen_ends_the_lease();
+    an_aircraft_chosen_ends_the_lease(); a_hold_narrowed_gets_a_fresh_radio();
     narrow_after_wide_gets_a_fresh_radio(); search_without_samples_gets_a_fresh_radio();
     char c[100];
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
