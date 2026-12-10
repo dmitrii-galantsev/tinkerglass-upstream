@@ -7,6 +7,7 @@ export * from "./tgd.ts";
 export * from "./install.ts";
 export * from "./legacy.ts";
 export * from "./mod/manifest.ts";
+export * from "./mod-attestation.ts";
 export * from "./plan.ts";
 export * from "./report.ts";
 export * from "./selinux.ts";

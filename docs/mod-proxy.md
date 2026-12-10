@@ -1,0 +1,333 @@
+# Mod proxy
+
+Machine-readable API: [OpenAPI 3.1 JSON](../contract/mod-proxy.openapi.json). Set the server URL to include any deployment prefix.
+
+A pull-through cache and CORS proxy for github.com mod releases with a catalog: release identity, SHA-256, `mod.json`,
+download counts, stars and attestation bundles. No client uses it yet: neither the web app nor the CLI fetches mods or
+the catalog through it.
+
+It is not an authority: no per-user auth, no signature verification. Whoever runs it can substitute releases, so a
+client must validate archives itself (`readModRelease`, the same code as install). Attestations are checked for
+structure and subject digest only; the proxy does not verify their signatures.
+
+It fetches releases only from GitHub repositories with the `tinkerglass-mod` topic and serves only complete, valid mod
+releases. Before each upstream release lookup (including blob recovery), it checks the repository's topics; missing topics
+give HTTP 422 with instructions to add the topic in GitHub's About settings, without fetching or caching release assets.
+Already cached archives remain available offline. The topic is an opt-in label, not authentication or publisher verification.
+
+## Running
+
+```sh
+./tg mod proxy [--proxy-port=8787] [--host=127.0.0.1] [--proxy-dir=<dir>] [--proxy-config=<file>]
+node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--config=<file>] [--prefix=<path>]
+```
+
+- `./tg web --local-proxy` runs one with the dev server (same `--proxy-*` options); plain `./tg web` starts none and
+  passes the public proxy's URL, `public_url` in [`contract/mod-proxy.json`](../contract/mod-proxy.json), as
+  `VITE_TG_MOD_PROXY` (nothing in the app reads it yet).
+- Prints `mod proxy at <url>/repos`. SIGINT/SIGTERM cancel outstanding upstream requests, close open
+  connections (a stalled download does not delay exit), drain the refresh and exit 0.
+- Default dir: `$XDG_CACHE_HOME/tinkerglass/mods` (unset or relative: `~/.cache/tinkerglass/mods`).
+- Binds loopback by default. The proxy has no client authentication. Anyone who can reach it can announce arbitrary
+  repository paths, trigger metadata lookups and fetches for topic-tagged repositories using configured GitHub tokens,
+  and list or download cached private releases those tokens can read. Startup logs a warning when GitHub tokens are
+  configured. Keep a token-enabled proxy on a trusted network; do not expose it publicly if private releases must remain private.
+- `--prefix` serves under a path; everything else is a 404 JSON.
+- In code: `serveProxy()` (`host/proxy/src/server.ts`) over HTTP, or `createProxy()` and `handle(Request)` for tests. `fetch`,
+  clock, env and log are injectable.
+
+## HTTP API
+
+Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, DELETE, OPTIONS`; allowed request headers `accept`,
+`content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
+x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
+`cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
+seconds. Health, errors, announcements, uploads and preflight responses use `cache-control: no-store`; errors are
+`{ "error": msg }`.
+
+`<forge>` is the host. `<path>` is owner plus repository. The literal segment `-` ends it, so any repository name is
+unambiguous. Routes remain host-keyed so other adapters can be added later; only `github.com` is supported now.
+`<tag>` is a stable SemVer tag (optional `v`, at most 64 characters). `latest` is not accepted.
+Announcements require a tag in the release path; the former `POST /repos/<forge>/<path>[?tag=<tag>]` is removed.
+
+| Route | Result |
+|---|---|
+| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL |
+| `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
+| `DELETE /repos/<forge>/<path>` | delete repository and its releases (needs `cache:delete`) |
+| `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>` | delete release and descendants (needs `cache:delete`) |
+| `GET /repos/<forge>/<path>/-/stars` | `{ stars: number \| null }`; cached GitHub stars |
+| `GET /repos/<forge>/<path>/-/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across releases and variants |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases` | `{ releases: Release[] }` |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods` | `{ mods: { [mod-id]: Variant[] } }` |
+| `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across variants |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>` | delete mod and variants from release (needs `cache:delete`) |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>` | delete variant (needs `cache:delete`) |
+| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/yank` | set or update variant yank (needs `yanks:write`) |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/yank` | clear variant yank (needs `yanks:write`) |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
+| `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
+| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs admin JWT) |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | delete all bundles and lookup status for the digest (needs `cache:delete`) |
+| `GET /health` | `{ "status": "ok" }` |
+
+The three listing routes read the cache only, including yanked variants. An unknown repository, tag or mod ID returns 404; HEAD has the same status and
+headers as GET, without a body.
+
+Stars and download counts are also cache-only. Stars are null until a valid GitHub count is recorded.
+Mod downloads sum all variants for that repository and mod ID, including yanked variants, across all cached releases or
+for one tag. Unknown repositories, tags and mods return 404.
+
+Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the
+tag), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`,
+`cache-control: public, max-age=0, s-maxage=300, must-revalidate` and, except on 304, `content-length`.
+Every origin GET 200 counts as a download. Counts exclude CDN cache hits, GitHub downloads and downloads through other
+proxies; they are not total client downloads.
+
+| Status | Cause |
+|---|---|
+| 400 | bad path, tag or body; nested owner; `/` inside a decoded segment |
+| 401 | upload, deletion or yank change without a valid token or required scope |
+| 404 | unsupported host; unknown repository, release, mod or digest; admin operations disabled |
+| 405 | method not allowed |
+| 410 | yanked |
+| 413 | archive, upload or attestation bundle over the limit |
+| 422 | repository missing the `tinkerglass-mod` topic; not a valid mod release; invalid bundle |
+| 429 | per-IP upstream request limit reached and nothing cached to serve instead; `Retry-After` gives seconds until retry |
+| 502 | release changed upstream; GitHub returned a different tag; GitHub unreachable and nothing cached |
+
+### Data
+
+- **Repo:** repository `url`, `releases[]` (newest first).
+- **Release:** `tag`, `releaseId`, `mods` (an object mapping manifest mod IDs to arrays of variants).
+- **Variant:** `assetId`, `sha256`, `size`, `manifest` (the archive's `mod.json`), `yanked?`.
+  Variants are sorted by digest. Downloads and attestations are available from their separate routes.
+- **Attestation set:** `{ sha256, bundles: [...], github: { checkedAt, error? } | null }`; `github` is null until a GitHub
+  lookup ran.
+
+For example, one entry in `releases` can contain:
+
+```json
+{
+  "tag": "v1.0.0",
+  "releaseId": 123,
+  "mods": {
+    "background": [
+      {
+        "assetId": 456,
+        "sha256": "<64 lowercase hex characters>",
+        "size": 1024,
+        "manifest": { "id": "background", "version": "1.0.0", "platforms": { "zv902": "1.0.1600" } }
+      }
+    ]
+  }
+}
+```
+
+The actual manifest is complete. A client chooses a compatible entry and requests its exact mod ID and digest;
+the proxy does not select variants or verify that the requesting device is compatible.
+
+## Releases
+
+- A release has 1–32 matching assets: `tinkerglass-mod.zip` or `tinkerglass-mod-*.zip`. Other assets are ignored.
+  Filenames identify candidates only; the manifest supplies the mod ID, and the archive SHA-256 distinguishes variants.
+  Duplicate mod ID and digest pairs are rejected. Mod versions must all match the tag, optionally without `v`.
+- All matching archives are validated like an install before the release appears in the catalog.
+  One invalid archive rejects the whole release. Processing is sequential; an interrupted or failed admission can leave
+  unreferenced content-addressed blobs, which are not catalog entries.
+- Size: rejected if the GitHub-reported size exceeds `maxArchiveBytes`, enforced while streaming, and checked against the
+  reported size and digest when present. Cache hits obey the current limit. Upstream JSON is limited to 2 MiB.
+- Identity pin: per tag, the release ID and complete set of asset IDs, archive digests and sizes do not change. A mismatch is a 502. Without a
+  GitHub-reported digest the archive is downloaded again to compare; if that download fails transiently, the cached
+  archive is served.
+- Repository moves are rejected; select the new repository explicitly.
+- Prereleases and drafts are rejected.
+- Yanked variants answer 410 and stay listed, marked. Announcement still indexes the release.
+
+## Storage and caching
+
+- `<dir>/db.sqlite` (WAL): metadata. `<dir>/sha256/<digest>`: archives. `<dir>/bundles/<id>`: bundles (id is the SHA-256 of
+  the canonical JSON). Blobs are immutable, written as temp file plus rename.
+- Cached archives stream from disk with HTTP backpressure. Digest checks stream asynchronously and are reused while
+  device, inode, size, mtime and ctime stay unchanged. A missing or corrupt blob is logged and downloaded again, and must
+  match the recorded digest. New upstream archives are still buffered for release validation.
+- Each explicitly requested or announced tag is cached independently and remains in `releases[]`; the proxy does not
+  enumerate a repository's historical releases. If its mod ID or digest is absent, archive requests return 404.
+- Concurrent identical resolves (an archive request and an announcement of the same tag included), downloads and
+  lookups share one operation.
+- If the forge fails and the release is cached, the cache is served.
+
+### CDN
+
+Successful metadata GET/HEAD responses are eligible for shared caching for 60 seconds. Repository, release, mod and
+variant listings can change when releases are added or yanks change through the admin API; stars, downloads and attestations
+also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements, uploads and
+preflights remain `no-store`. Metadata responses have no ETags; expiration triggers a full origin response.
+
+Configure the CDN to cache GET/HEAD archive and metadata URLs and respect origin cache headers, including `s-maxage`
+and `no-store`; do not override error TTLs or cache POSTs. Configure Cloudflare cache eligibility for these routes if
+needed: its default extension-based rules do not identify extensionless archive or JSON URLs as cacheable. Keep the
+full URL, including the query string, in the cache key. Verify actual cache hits and revalidation on the deployed CDN.
+Browsers must revalidate metadata immediately; shared caches may reuse metadata for 60 seconds. Archives may be reused
+for 300 seconds, then must revalidate.
+The same cache headers and ETag apply to 200, HEAD and 304 responses.
+
+Yanking a variant at the origin does not invalidate fresh CDN copies. Purge all cached URL variants for the archive
+when yanking or replacing the cache database; without a purge, a compliant shared cache can serve it until its 300-second
+freshness expires. Check CDN rules for longer TTLs or stale serving, which can extend that window. The proxy has no
+CDN purge integration. A public CDN exposes every cached archive it can reach, including private releases fetched with
+configured GitHub tokens.
+
+## GitHub
+
+The API is `https://api.github.com`. Authentication uses `Authorization: Bearer`.
+
+- HTTPS only, no URL credentials, at most 5 manual redirects, 60 s deadline per request including the body.
+- Fetches and redirects are limited to GitHub/API origins and GitHub release-asset origins.
+- Tokens go only to GitHub site and API origins; redirect targets are fetched without auth.
+- Tokens come from `TG_PROXY_TOKEN_GITHUB_COM` or `GITHUB_TOKEN`, in that order. They are never logged or returned.
+
+## Configuration
+
+A JSON object read once at startup. Unknown keys are rejected; all keys are optional. Yank state is stored in the cache
+database per variant and changed through the admin API; `yanked` is not a configuration key.
+
+| Key | Default |
+|---|---|
+| `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
+| `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
+| `adminPublicKey` | unset disables uploads, cache deletes and yank changes (404); Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` also works |
+| `requestsPerMinute` | 5; positive integer, per client IP |
+| `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
+
+### Admin tokens
+
+Attestation uploads, cache deletions and yank changes require admin authorization. Generate an Ed25519 key pair; keep
+the private key on the operator's machine and configure only the public key on the proxy:
+
+```sh
+umask 077
+openssl genpkey -algorithm Ed25519 -out admin-private.pem
+openssl pkey -in admin-private.pem -pubout -out admin-public.pem
+```
+
+Set `adminPublicKey` to the public PEM in the proxy config, or set `TG_PROXY_ADMIN_PUBLIC_KEY` to its PEM contents.
+Create a JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire after one hour by default.
+`--expires-in=<seconds>` can shorten the lifetime (1–3600 seconds). Tokens use issuer and audience
+`tinkerglass-mod-proxy`; default scope is `attestations:write`. Use `--scope=cache:delete` for deletion-only tokens,
+or `--scope=yanks:write` for yank changes. Comma-separate multiple scopes, for example
+`--scope=attestations:write,cache:delete,yanks:write`. Cache and attestation DELETE routes use the shared
+`cache:delete` scope. Yank routes use `yanks:write` for both POST and DELETE; POST sets or updates a reason
+(optional JSON body `{ "reason": "..." }`, defaults to
+`yanked`) and DELETE clears it. Missing variants or yanks return 404; successful updates return 200 or 204.
+Parent cache deletions cascade; digest blobs, bundles and lookup status remain while any cached variant references
+the digest. Deleting attestations clears every bundle and lookup status for that digest, shared across variants.
+Treat the printed token as a secret. Never copy the private key to the proxy. Remove legacy `uploadToken` and
+`TG_PROXY_UPLOAD_TOKEN` settings; the old config key is rejected and the old environment variable now fails proxy startup.
+
+The CLI can run every admin operation directly using either a private key or an existing JWT:
+Set `SHA256` to the lowercase 64-character artifact digest before running commands that need it.
+
+```sh
+# Set SHA256 to the lowercase 64-character artifact digest.
+./tg mod proxy yank add --key=admin-private.pem --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256" --reason="superseded"
+./tg mod proxy yank remove --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+./tg mod proxy attestation add --key=admin-private.pem --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256" --bundle=bundle.json
+./tg mod proxy attestation remove --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+./tg mod proxy drop repo --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example --repo=owner/repo
+./tg mod proxy drop release --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3
+./tg mod proxy drop mod --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example
+./tg mod proxy drop variant --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+```
+
+`--url` is the proxy base URL, including any deployment prefix. Key-based commands create an in-memory JWT with only
+the operation's required scope and a 60-second lifetime. Attestation removal clears all bundles and lookup status for
+the digest; cache drops cascade to descendants.
+
+### Migrating old yanks
+
+The archive API and catalog are breaking changes. Existing cache databases migrate automatically, preserving
+download counts and blobs. Back up the cache before upgrading; old proxy versions cannot use the migrated database.
+The `yanked` config key is rejected at startup and existing rules are not imported. Recreate each desired yank
+manually after its variant is cached. Use the repository catalog (`releases[].tag` and
+`releases[].mods[modId][].sha256`) to identify variants. Create a token with `yanks:write`, then POST to the variant's
+`/yank` route with the reason. Old broad rules must be resolved to their intended variants manually. Database v3
+adds a nullable yank reason to each cached variant; database v4 preserves the full upstream asset pin when cached
+variants are deleted; database v5 makes failed archive cleanup retryable; database v6 invalidates in-flight attestation
+lookups across proxy processes.
+
+### Rate limiting and Cloudflare Tunnel
+
+The HTTP server permits five upstream-triggering requests per client IP per 60-second window.
+Announcements always count; archive requests count when they need an upstream release lookup or blob recovery.
+A request counts once even if it needs both. Failed upstream requests also count. Cache-only reads, catalog and attestation
+reads, health checks and CORS preflights do not count. Background star refresh is independent of visitor requests.
+Excess requests receive HTTP 429 with an actionable error and `Retry-After`; they make no upstream request. An archive
+request for a cached tag remains available unless blob recovery needs an upstream request.
+Counters are per process, reset on restart, expire automatically, and track at most 10,000 IPs. At capacity, new IPs
+receive 429 rather than evicting active counters.
+
+By default the socket peer identifies the client; forwarded headers are ignored. For a `cloudflared` tunnel connecting
+to the proxy on the same host, use:
+
+```json
+{
+  "requestsPerMinute": 5,
+  "trustedProxies": ["127.0.0.1", "::1"]
+}
+```
+
+Only peers listed in `trustedProxies` may supply `CF-Connecting-IP`; malformed values are rejected.
+`X-Forwarded-For` is never trusted. Keep the proxy bound to loopback and have the tunnel forward to it.
+If the tunnel runs on another host or container, list its actual socket peer IP instead; do not trust arbitrary clients.
+In-process `handle(Request, remoteAddress)` callers must supply the actual peer IP to enable this limit.
+This is not authentication, a disk quota, or a global GitHub API quota.
+
+## Refresh
+
+Every `refreshSeconds`, the proxy updates stars for cached repositories in the background. Failures are logged and
+retried next cycle, retaining the last value. Each release lookup also saves the star count from the repository object
+it fetches for the topic check, so a new mod has stars right away. The proxy does not search for repositories; announce them explicitly.
+
+## Attestations
+
+- Bundles belong to an artifact digest and are shared by every variant with it. Duplicates (canonical hash) are stored once.
+- Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
+  digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
+- Automatic GitHub lookups only add bundles; empty results, errors and 404 never remove existing bundles. Admin
+  `DELETE` explicitly clears all bundles and lookup status for a digest.
+- The attestation route requires the exact cached repository, tag, mod ID and digest;
+  reads and uploads do not contact the forge. Reads include yanked variants.
+- `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
+  Without `after`, the endpoint returns the whole set.
+- **GitHub fetch** runs on first cache of a digest and on announce. The first uncached archive request can trigger this
+  lookup and waits for it; cache-hit archive requests and listings do not. It reads inline bundles and expiring
+  `bundle_url`s (downloaded immediately, without a token), with at most 1 MiB of bundles per lookup.
+  URL-only bundles must be HTTPS `.json.sn` files on
+  `tmaproduction.blob.core.windows.net`; they use raw Snappy block encoding. Compressed and expanded data are each limited
+  to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
+  `github.checkedAt` (and `error`) is recorded, and a failure never blocks serving the archive.
+- **Upload:** `POST .../attestations` with `Authorization: Bearer <JWT>`. The token must have scope
+  `attestations:write`. The addressed variant must be cached (404), and at least one cached variant sharing its digest
+  must not be yanked (410). The body is one bundle or an array, at most 1 MiB (413). All-or-nothing: any invalid
+  bundle gives 422. Idempotent. Returns the attestation set.
+
+## Security
+
+- Non-mod content is rejected before caching; storage is content-addressed with a digest recheck on read.
+- Blob names are hex digests only; path segments are validated.
+- Logs go to stderr, one line per event, without secrets.
+
+## Tests
+
+`host/proxy/test/` (proxy, GitHub adapter, Snappy) and `host/cli/test/mod-proxy.test.ts` (`tg mod proxy`, `tg web`'s
+proxy options, the dev server plugin); run with `pnpm test`.

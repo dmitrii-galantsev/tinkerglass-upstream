@@ -91,6 +91,12 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+A repository release can provide multiple mod archives to the proxy as `tinkerglass-mod.zip` or
+`tinkerglass-mod-*.zip` assets. Their manifest IDs identify mods; their SHA-256 digests distinguish
+variants of the same mod. Every manifest version must match the repository tag. Clients must select
+and validate a compatible variant; the proxy does not select by platform or firmware. Publishing
+and client integration for these multi-archive releases are not provided here.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
@@ -106,6 +112,12 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+The [mod proxy](mod-proxy.md) (`./tg mod proxy`) caches releases of GitHub mod repositories; no client
+uses it yet. Its GitHub tokens are configured on the proxy server. The proxy has no client authentication: anyone who
+can reach it can announce arbitrary repository paths, trigger metadata lookups and fetches for topic-tagged
+repositories using configured tokens, and list or download any cached private releases those tokens can read. Keep a
+token-enabled proxy on a trusted network; do not expose it publicly if private releases must remain private. See
+[proxy configuration](mod-proxy.md#configuration).
 
 ## mod.json
 

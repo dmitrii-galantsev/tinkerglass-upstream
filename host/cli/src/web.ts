@@ -4,13 +4,17 @@
 // --pr=<n> serves the site CI built for a pull request, unchanged, on a
 // localhost port of its own (WebUSB grants and the stored ADB key are per
 // origin, so a PR never shares them with your own dev server).
+// The app talks to the public mod proxy unless --local-proxy starts one with
+// the dev server (host/cli/src/proxy-dev.ts).
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, sep } from "node:path";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { build, findNdk } from "./build.ts";
-import { ROOT, register } from "./registry.ts";
+import { proxyOptions } from "./proxy-options.ts";
+import { ROOT, register, type Args } from "./registry.ts";
 
 const WEB = join(ROOT, "host/web");
 
@@ -66,10 +70,29 @@ function serveStatic(dir: string, port: number): Promise<number> {
   });
 }
 
+/** Point the app at the public mod proxy (or VITE_TG_MOD_PROXY), or with --local-proxy at one the dev server starts. */
+export function setProxyEnv(a: Args, env: NodeJS.ProcessEnv) {
+  const given = ["proxy-port", "proxy-dir", "proxy-config"].find((k) => a.flags.has(k));
+  if (!a.flags.has("local-proxy")) {
+    if (given) throw new Error(`--${given} needs --local-proxy`);
+    delete env.TG_MOD_PROXY_LOCAL;
+    env.VITE_TG_MOD_PROXY ||= proxyContract.public_url;
+    return;
+  }
+  if (a.flags.has("build") || a.flags.has("pr")) throw new Error("--local-proxy runs with the dev server, not with --build or --pr");
+  const o = proxyOptions(a);
+  env.TG_MOD_PROXY_LOCAL = "1";
+  env.TG_MOD_PROXY_PORT = String(o.port);
+  if (o.dir) env.TG_MOD_PROXY_DIR = o.dir;
+  if (o.configFile) env.TG_MOD_PROXY_CONFIG = o.configFile;
+}
+
 register("web", {
-  summary: "start the web app with this tree's mods (--build: static site; --pr=<n>: a pull request's CI site, local)",
-  usage: "tg web [--bundle=zip] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]]",
+  summary: "start the web app with this tree's mods (--build: static site; --pr=<n>: a pull request's CI site, local); the app uses the public mod proxy, or with --local-proxy one the dev server runs",
+  usage: "tg web [--bundle=zip] [--build] [--base=/path] [--experimental] [--pr=<n> [--repo=owner/name]] [--local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]]",
   run: async (a, out) => {
+    const env = { ...process.env };
+    setProxyEnv(a, env);
     const pr = typeof a.flags.get("pr") === "string" ? String(a.flags.get("pr")) : "";
     if (pr) {
       if (!/^\d+$/.test(pr)) throw new Error("usage: tg web --pr=<number>");
@@ -96,7 +119,6 @@ register("web", {
     mkdirSync(join(WEB, "static/bundle"), { recursive: true });
     copyFileSync(zip, join(WEB, "static/bundle/tinkerglass.zip"));
 
-    const env = { ...process.env };
     if (typeof a.flags.get("base") === "string") env.TG_BASE = String(a.flags.get("base"));
     if (typeof a.flags.get("source-pr") === "string") { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = String(a.flags.get("source-pr")); }
     // vite's own entry through this Node (node_modules/.bin/vite is a shell script, vite.cmd on Windows)

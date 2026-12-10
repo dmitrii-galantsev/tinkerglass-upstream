@@ -24,3 +24,5 @@ host/web/.svelte-kit/
 # python
 __pycache__/
 *.pyc
+/result
+rootfs/

@@ -6,10 +6,12 @@ import { build } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
 import "./mcp.ts";
+import "./mod-proxy.ts";
+import "./mod-proxy-admin.ts";
 import "./ui.ts";
 import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
-import { alias, commands, DEV, register, ROOT, type Args, type Out } from "./registry.ts";
+import { alias, commands, DEV, MOD, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
 export function parseArgs(argv: string[]): Args {
@@ -27,6 +29,14 @@ export function parseArgs(argv: string[]): Args {
   }
   let cmd = pos.shift() ?? "help";
   if (cmd === "dev") cmd = pos.length ? `${DEV}${pos.shift()}` : "help";
+  if (cmd === "mod") {
+    cmd = pos.length ? `${MOD}${pos.shift()}` : "help";
+    if (cmd === `${MOD}proxy` && ["token", "yank", "attestation", "drop"].includes(pos[0] ?? "")) {
+      const group = pos.shift()!;
+      cmd += ` ${group}`;
+      if (group !== "token" && pos.length) cmd += ` ${pos.shift()}`;
+    }
+  }
   return { cmd, pos, flags, json: flags.has("json") };
 }
 

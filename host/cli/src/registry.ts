@@ -30,6 +30,7 @@ export function register(name: string, c: Command) {
 
 /** Commands for developing tinkerglass itself are `tg dev <name>`, registered as "dev <name>". */
 export const DEV = "dev ";
+export const MOD = "mod ";
 
 /** Keep an old top-level name working, unlisted, for a command that moved under `tg dev`. */
 export function alias(old: string, name: string) {
