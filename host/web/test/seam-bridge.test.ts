@@ -52,7 +52,7 @@ before(() => {
   const cc = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", join(SCREENCAST, "bridge"),
     "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk")];
   execFileSync("cc", [...cc, "-o", BIN, join(SCREENCAST, "test/bridge_test.c"), join(SCREENCAST, "bridge/fanout.c"),
-    join(SCREENCAST, "bridge/net.c"), join(SCREENCAST, "bridge/net_ask.c")]);
+    join(SCREENCAST, "bridge/net.c"), join(SCREENCAST, "bridge/net_ask.c"), join(SCREENCAST, "bridge/http.c")]);
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
