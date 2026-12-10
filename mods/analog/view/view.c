@@ -34,6 +34,7 @@
 #include "offset.h"
 #include "gain.h"
 #include "hold.h"
+#include "iqrec.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
@@ -523,12 +524,12 @@ static void level_report(void) {
 
 /* A recorded stream (header + samples per frame) at its own pace, over and over */
 static int replay(FILE *fp, radio_frame_t *r) {
-    if (fread(&r->u.h, sizeof r->u.h, 1, fp) != 1) {
+    int got = iqrec_read(fp, r->u.bytes, sizeof r->u.bytes);
+    if (!got) {
         rewind(fp);
-        if (fread(&r->u.h, sizeof r->u.h, 1, fp) != 1) return -1;
+        got = iqrec_read(fp, r->u.bytes, sizeof r->u.bytes);
     }
-    if (r->u.h.magic != IQP_MAGIC || r->u.h.n + sizeof r->u.h > sizeof r->u.bytes ||
-        fread(r->u.bytes + sizeof r->u.h, 1, r->u.h.n, fp) != r->u.h.n) return -1;
+    if (got != 1) return -1;
     static uint64_t start, samples;
     if (!start) start = now_us();
     samples += r->u.h.n + r->u.h.lost;
@@ -537,6 +538,8 @@ static int replay(FILE *fp, radio_frame_t *r) {
     r->t_us = now_us();
     return 0;
 }
+
+static int g_iq;                        /* -o: every frame to a file */
 
 static void *cleaner(void *arg) {
     (void)arg;
@@ -550,6 +553,7 @@ static void *cleaner(void *arg) {
             if (g_file || st.failed) end = 2;
             continue;
         }
+        if (g_iq) iqrec_put(&r->u.h);
         pthread_mutex_lock(&C.mu);
         g_lost += r->u.h.lost;
         if (r->u.h.n) {
@@ -723,7 +727,7 @@ int main(int argc, char **argv) {
     int fixed_flags = 0;
     analog_settings_t set;
     settings_read(TG_PATH_CONFIG "/" SETTINGS_FILE, &set);
-    const char *file = NULL;
+    const char *file = NULL, *iq = NULL;
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
@@ -732,7 +736,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "stock")) return radio_stock(1) < 0;
     if (argc >= 2 && !strcmp(argv[1], "hold")) return hold_main(argc, argv, &g_exit);
     if (argc >= 3 && !strcmp(argv[1], "scan")) return scan(argv[2], argc > 3 && !strcmp(argv[3], "common"), &g_exit) < 0;
-    for (int c; (c = getopt(argc, argv, "f:t:r:F:g:a:s:n:w")) != -1;) {
+    for (int c; (c = getopt(argc, argv, "f:t:r:F:g:a:s:n:wo:")) != -1;) {
         if (c == 'f') mhz = atoi(optarg);
         else if (c == 't') secs = atoi(optarg);
         else if (c == 'r') file = optarg;
@@ -742,10 +746,11 @@ int main(int argc, char **argv) {
         else if (c == 's') g_status = optarg;
         else if (c == 'n') g_name = optarg;
         else if (c == 'w') g_chase = 0;         /* whole fields only */
+        else if (c == 'o') iq = optarg;
         else mhz = 0, optind = argc;
     }
     if (!mhz == !file) {
-        fprintf(stderr, "usage: %s -f MHz [-a antenna: 1, 2, 4, 8; 15 = the best] | -r recording   [-t seconds] [-g gain] [-F stream flags]\n"
+        fprintf(stderr, "usage: %s -f MHz [-a antenna: 1, 2, 4, 8; 15 = the best] | -r recording   [-t seconds] [-g gain] [-F stream flags] [-o frames file, - for stdout]\n"
                         "       %s load <hook> | stock        restart the radio with the hook or without\n"
                         "       %s scan <results> [common]\n"
                         "       %s hold -f MHz -b 10|20 -m <holder> -s <status>   the radio held for another mod (hold.c)\n"
@@ -756,6 +761,8 @@ int main(int argc, char **argv) {
     int rc = 1, scaling = 0, cleaning = 0, pacing = 0;
     pthread_t th, cl, pa;
     if (file && !(g_file = fopen(file, "rb"))) { perror(file); return 1; }
+    if (iq && iqrec_open(iq, IQREC_RING) < 0) { perror(iq); return 1; }
+    g_iq = iq != NULL;
     if (!file && radio_open() < 0) return 1;
     if (!file && g_auto && g_status) gain_read(mhz);
     if (!file) radio_gain(g_gain);
@@ -836,6 +843,12 @@ out:
         pthread_join(pa, NULL);
     }
     later_stop();
+    if (g_iq) {
+        iqrec_stats_t q;
+        iqrec_close(&q);
+        fprintf(stderr, "iq: %llu frames, %llu bytes, dropped %llu frames (%llu bytes)%s\n", (unsigned long long)q.frames, (unsigned long long)q.bytes,
+                (unsigned long long)q.dropped, (unsigned long long)q.dropped_bytes, q.failed ? ", the file could not be written" : "");
+    }
     if (cleaning && !file && g_auto && g_status) gain_keep(mhz);
     screen_close();
     radio_close();
