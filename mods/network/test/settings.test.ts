@@ -72,7 +72,7 @@ test("the join band does not restrict the hotspot and leaving country empty is v
 test("stored values read as the program reads them", () => {
   assert.deepEqual(fromConfig({}), DEFAULTS);
   assert.deepEqual(fromConfig({ mode: "join", ssid: "home", psk: "", channel: "20", channel_5g: "44", band: "5low", country: "JP" }),
-    { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: true, channel: 13, channel_5g: "44", band: "5low", country: "JP" });
+    { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: true, channel: 13, channel_5g: "44", band: "5low", country: "JP", portal: true });
   assert.equal(fromConfig({ mode: "mesh" }).mode, "ap");
   assert.equal(fromConfig({ mode: "off" }).mode, "ap", "off was a mode until 0.3.0");
   assert.equal(fromConfig({ band: "auto" }).band, "both", "auto was the name of both");
@@ -86,6 +86,16 @@ test("stored values read as the program reads them", () => {
   // an empty join name is fine while join is not the mode; the program refuses to join without one
   assert.deepEqual(problems({ ...DEFAULTS, ssid: "" }), {});
   assert.deepEqual(problems({ ...DEFAULTS, mode: "join", ssid: "" }), { ssid: "is needed to join a network" });
+});
+
+test("the welcome page setting is on or off and reads as the program reads it", () => {
+  assert.equal(DEFAULTS.portal, true);
+  for (const ok of ["0", "1", "false", "true", "off", "on"]) assert.equal(invalid("portal", ok), null, ok);
+  assert.match(invalid("portal", "maybe")!, /must be on or off/);
+  assert.equal(fromConfig({}).portal, true);
+  for (const v of ["0", "false", "off"]) assert.equal(fromConfig({ portal: v }).portal, false, v);
+  for (const v of ["1", "true", "on"]) assert.equal(fromConfig({ portal: v }).portal, true, v);
+  assert.deepEqual(toConfig({ portal: false }), { portal: "0" });
 });
 
 test("the password state", () => {

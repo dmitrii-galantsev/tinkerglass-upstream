@@ -16,7 +16,7 @@
 #include "net_internal.h"
 #include "tg_contract.h"
 
-static const char *const DAEMONS[] = { "hostapd", "dnsmasq", "wpa_supplicant" };
+static const char *const DAEMONS[] = { "hostapd", "dnsmasq", "wpa_supplicant", "network_portal" };
 #define NDAEMONS (sizeof DAEMONS / sizeof *DAEMONS)
 
 static const volatile sig_atomic_t *g_stop;
@@ -524,6 +524,28 @@ static void pidfile_remove(const char *comm) {
     char p[NET_PATH_MAX];
     daemon_pidfile(p, sizeof p, comm);
     unlink(p);
+}
+
+int daemon_stop(const char *comm, int ms) {
+    unsigned long long start;
+    pid_t pid = pidfile_pid(comm, &start);
+    if (!alive(pid, start, comm)) {
+        pidfile_remove(comm);
+        return 0;
+    }
+    if (wifi_dry_run()) {
+        dry_log("kill %s %d", comm, (int)pid);
+        pidfile_remove(comm);
+        return 1;
+    }
+    kill(pid, SIGTERM);
+    for (long long end = sys_ms() + ms; alive(pid, start, comm) && sys_ms() < end;) usleep(20000);
+    if (alive(pid, start, comm)) {
+        kill(pid, SIGKILL);
+        usleep(100000);
+    }
+    if (!alive(pid, start, comm)) pidfile_remove(comm);
+    return 1;
 }
 
 /* Our daemons, by pidfile: SIGTERM, SIGKILL after ms. A pidfile whose process is not the daemon it recorded

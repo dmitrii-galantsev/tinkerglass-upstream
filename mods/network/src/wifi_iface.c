@@ -113,6 +113,14 @@ int iface_bring(char *out, size_t n, char *err, size_t en) {
 }
 
 int iface_addr(const char *ifname, char *out, size_t n) {
+    if (wifi_dry_run()) {
+        /* a test's address for the interface: dry/addr.<ifname> */
+        char p[NET_PATH_MAX];
+        sys_path(p, sizeof p, "/dry/addr.%s", ifname);
+        if (sys_read(p, out, n) <= 0) return -1;
+        out[strcspn(out, "\r\n")] = 0;
+        return 0;
+    }
     int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (s < 0) return -1;
     struct ifreq ifr;

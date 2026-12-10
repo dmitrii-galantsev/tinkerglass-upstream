@@ -6,7 +6,9 @@ Mods ask this one for a link instead of running radio code themselves.
 - **ap** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
   `tinkerglass`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
-  dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
+  dnsmasq. No gateway is handed out, so a PC keeps its own internet route. With the welcome page on
+  (default) the lease also names the goggles as DNS: `network_portal` answers only the system
+  connectivity-check names and refuses everything else at once, so other resolvers still work.
 - **join**: the goggles join the Wi-Fi network `ssid` (2.4 or 5 GHz, kept to `band`) with `psk`
   (empty: open) and take an address by DHCP (busybox udhcpc, no default route is added).
 - **DJI's Wi-Fi comes first**: `dji_network` owns the radio while the goggles' own Wi-Fi is on.
@@ -34,6 +36,7 @@ Mods ask this one for a link instead of running radio code themselves.
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
 | `band` | `both` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
+| `portal` | on | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
 mode uses, takes the link down and runs `up` again; a link that is down
@@ -51,6 +54,7 @@ tg network                                        # show (the password only with
 tg network --mode=ap --ap_psk='a long passphrase' --hotspot_5g=off --channel=11
 tg network --mode=ap --channel_5g=36 --country=DE
 tg network --mode=join --ssid=home --psk='example-passphrase'   # --psk= for an open network
+tg network --portal=off                           # no welcome page, nothing on ports 53 or 80
 tg dev open network                               # the switch: starts the link, or stops it when it is up
 ```
 
@@ -159,6 +163,57 @@ answer (`signal_error: "the link is down"`, exit 0), not a failure. A hotspot wh
 status` gives no `freq` reports the channel of the `hostapd.conf` it was started with, not the
 settings (the holder brings it up again with those within a second).
 
+### Captive portal (`portal=on`, the default)
+
+`mods/network/bin/network_portal` is started as the fourth recorded daemon, on the link's address
+only: `up` starts it before dnsmasq (hotspot) or after the lease (join), and `down` stops it with the
+other daemons. It binds its sockets, forks into the background and the starter's command returns
+(the exit status is the answer: 1 when a socket it needs cannot be bound, with the reason on stderr).
+It writes no file (the network program writes `network_portal.conf` in the run directory: `address=`,
+`mode=`, `port=`, `dns=` the UDP port or 0, `run=` the run root the registrations are read from) and
+logs to stderr.
+
+The link never depends on it. A portal that cannot start leaves the link up, `portal=` in the state
+file empty and, in hotspot mode, option 6 of the lease empty as it is with the portal off (no lease
+names a DNS server that is not there). The holder looks at it every poll: a portal that died is
+removed from `portal=` at once and started again, at most every 5 s (a lease handed out before that
+has no DNS option until it is renewed); in join mode a portal started for an address the network has
+since renewed is stopped and started again for the current one.
+
+| Request on port 80 | Answer |
+|---|---|
+| `Host` is `captive.apple.com` (or the agent is `CaptiveNetworkSupport`) and that client called `/release` | `200` with Apple's `Success` page |
+| any other `Host` that is not the link's address | `302` to `http://<address>/` — never `204`, so a phone keeps mobile data |
+| `GET /`, one registered app | `302` to `http://<address>:<port><path>` |
+| `GET /`, none | the "Nothing is on yet" page, reloading every 3 s |
+| `GET /`, several | a list of links |
+| `GET /api/services` | `{"name":"tinkerglass","address":…,"mode":"ap"&#124;"join","services":[{"id":…,"title":…,"port":…,"path":…}]}` |
+| `GET /release` | the client's address is marked released (32 in RAM, gone with the link), `204` |
+| anything else, or not a `GET` | `404` / `405` |
+
+In hotspot mode it also answers UDP 53 for `wifi.portal_names` (contract): `A` with the link's
+address and TTL 0, an empty answer for `AAAA`, `REFUSED` at once for every other name, at most
+`network.portal_dns_per_s` answers a second. A packet that is truncated, oversized, a response, has
+more than one question, a name with a dot or a NUL inside a label, or a compression pointer that
+does not point back into the question is dropped without a reply.
+
+Limits and rules (section 5 of the plan): 8 connections, one request head of at most 2048 bytes and
+2 s in total (a client that drips bytes is closed too, with no answer); header names are read
+case-blind and only up to the blank line; a second `Host` or a malformed head is `400`; the
+`Location` of a redirect is always the link's own address, never the client's `Host`; a `Host` that
+is not the link's address (a slash, an at sign, another suffix) is a foreign host. CORS is the cast
+bridge's rule and is on every answer to a parsed request: `https://` origins and `http://localhost`
+or `http://127.0.0.1` (any port) are echoed with `Vary: Origin`, nothing else is. `/release`
+keeps 32 addresses; a 33rd pushes out the oldest, so a client that releases late still gets in.
+Registrations are regular files only (no link, no FIFO), at most eight, listed by mod id, with a
+title of printable ASCII and a path of `[A-Za-z0-9/_.~%?=-]`.
+
+**Registering an app** (no mod is known by name): a mod that serves HTTP on the link writes
+`run/<mod>/portal` (`files.portal_entry` in the contract), `key=value` lines beginning with
+`pid=` and `start=` as its status file does, then `title=`, `port=`, `path=` (a leading `/`).
+The portal reads the run root on each request and ignores a file whose writer is gone or whose
+values are out of range. Screen Cast writes it in 0.4.0.
+
 ### State file `$TG_RUN_ROOT/network/network.state`
 
 `key=value` lines, mode 0644, replaced atomically:
@@ -175,6 +230,7 @@ ssid=home
 since=1764937000         unix seconds
 band=5low                the band setting the link came up with
 country=                 hostapd country on a 5 GHz hotspot, empty otherwise
+portal=80                the captive portal's port while it runs; empty with portal off or a portal that is gone
 starter_pid=1233         the process that reserved this attempt, retained when the holder takes over
 starter_start=8812300    its /proc start time, paired with starter_pid
 ```
@@ -194,7 +250,8 @@ The mod's row and card on the goggles' Home, its line in the LIVE footer and its
 file changes and by the holder each poll, only when its text changes. It names the state's `pid` and
 `start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
-and `signal`'s dBm as bars; amber below `network.weak_dbm`), starting or stopping (amber). While
+and `signal`'s dBm as bars; amber below `network.weak_dbm`; the tag reads `public pw` while the
+default hotspot password is in use), starting or stopping (amber). While
 the link is down there is no file and Home shows Off. A press that brings nothing up (a refused setting, DJI's
 Wi-Fi on) leaves a red file without `pid` that says why, until the next state change replaces it. The Apps switch is on while the state file's
 holder lives.
@@ -264,5 +321,12 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 command order, refusals, board ini, stale daemons, down, the command runner (exit status, timeout,
 stop), udhcpc's script and the lease renewal, band (scan lists, the out-of-band verdict, the
 hotspot toggle and country, roaming out), `signal`, and the CLI contract (state file, holder,
-`changed`, exit codes, toggle, `status --json`). `test/settings.test.ts`: the checks the app and
-`tg network` share. Screen Cast's `test/net_ask.test.ts` runs its side against this program.
+`changed`, exit codes, toggle, `status --json`), the portal's start order, `portal=` and the off
+case byte for byte, a portal that dies or a joined address that changes under the holder, the
+default password's single source. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
+the portal program built for the host (under the address and undefined-behaviour sanitizers when the
+compiler has them), its policy table row by row, DNS on loopback sockets and a seeded in-process fuzz
+of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its
+bound, the sockets bound to the link's address only, no file written, and the real program's
+detach and failed binds. Screen Cast's `test/net_ask.test.ts` runs its side against
+this program.

@@ -103,6 +103,11 @@
 
   <p class="small muted">The mode picks the link; the More → Tinkerglass → Apps → Network switch on the goggles turns it on and off.</p>
 
+  <label class="small field"><span>Welcome page</span>
+    <input id="network-portal" type="checkbox" checked={n.portal} disabled={locked} onchange={(e) => save("portal", e.currentTarget.checked)} />
+    <span class="muted">A phone that joins gets a sign-in page that opens what the goggles serve (port 80; in hotspot mode also DNS for the system's connectivity check). Off: nothing on ports 53 or 80.</span>
+  </label>
+
   {#if n.mode === "ap" && psk === "default"}
     <div class="note warn small" role="alert">
       <Icon name="alert" size={18} />

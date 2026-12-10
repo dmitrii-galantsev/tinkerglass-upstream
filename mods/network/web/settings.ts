@@ -13,7 +13,7 @@ export const BANDS: readonly Band[] = ["both", "5low", "5", "24"];
 export const bandOf = (v: string): Band | undefined => (v === "auto" ? "both" : BANDS.includes(v as Band) ? (v as Band) : undefined);
 
 /** The settings, named as their config keys. */
-export const FIELDS = ["mode", "ssid", "psk", "ap_ssid", "ap_psk", "hotspot_5g", "channel", "channel_5g", "band", "country"] as const;
+export const FIELDS = ["mode", "ssid", "psk", "ap_ssid", "ap_psk", "hotspot_5g", "channel", "channel_5g", "band", "country", "portal"] as const;
 export type Field = (typeof FIELDS)[number];
 
 export interface Network {
@@ -27,6 +27,7 @@ export interface Network {
   channel_5g: string;
   band: Band;
   country: string;
+  portal: boolean;
 }
 
 const c = manifest.config;
@@ -34,7 +35,7 @@ export const CHANNELS_5G: readonly string[] = c.channel_5g.options;
 export const DEFAULTS: Network = {
   hotspot_5g: c.hotspot_5g.default,
   mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default,
-  channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default,
+  channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default, portal: c.portal.default,
 };
 /** The goggles' address on their own hotspot. */
 export const AP_ADDRESS = device.wifi.ap_address;
@@ -99,6 +100,8 @@ export function invalid(field: Field, value: string): string | null {
       return bandOf(value) ? null : `must be ${BANDS.join(", ")}`;
     case "country":
       return value === "" || countries.has(value) ? null : "must be a two-letter country code in capitals (US, DE, JP …), or empty";
+    case "portal":
+      return ["0", "1", "false", "true", "off", "on"].includes(value) ? null : "must be on or off";
   }
 }
 
@@ -116,6 +119,7 @@ export function fromConfig(cfg: Record<string, string>): Network {
     channel_5g: CHANNELS_5G.includes(cfg.channel_5g ?? "") ? cfg.channel_5g! : DEFAULTS.channel_5g,
     band: bandOf(cfg.band ?? "") ?? DEFAULTS.band,
     country: cfg.country || FALLBACK_COUNTRY,
+    portal: cfg.portal === undefined ? DEFAULTS.portal : !["false", "off", "0"].includes(cfg.portal),
   };
 }
 

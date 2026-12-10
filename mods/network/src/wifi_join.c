@@ -257,5 +257,8 @@ int join_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n) {
                             c->ssid, band_name(c->band));
     }
     snprintf(a->ip, sizeof a->ip, "%s", ip);
+    /* after the lease: port 80 answers on the joined network's address; no DNS part in join mode */
+    char perr[160];
+    if (portal_start(c, a, perr, sizeof perr)) dprintf(2, "network: portal: %s\n", perr);
     return 0;
 }

@@ -29,6 +29,9 @@ test("tg network turns flags into checked settings", () => {
   assert.deepEqual(networkChanges(flags({ band: "auto" })), { band: "both" });
   assert.throws(() => networkChanges(flags({ mode: "off" })), /--mode must be ap or join/);
   assert.throws(() => networkChanges(flags({ country: "de" })), /--country must be a two-letter country code/);
+  assert.deepEqual(networkChanges(flags({ portal: "off" })), { portal: false });
+  assert.deepEqual(networkChanges(flags({ portal: "on" })), { portal: true });
+  assert.throws(() => networkChanges(flags({ portal: "maybe" })), /--portal must be on or off/);
   assert.throws(() => networkChanges(flags({ password: "secret123" })), /unknown flag --password/);
   assert.throws(() => networkChanges(flags({ port: "47800" })), /unknown flag --port/);
 });
