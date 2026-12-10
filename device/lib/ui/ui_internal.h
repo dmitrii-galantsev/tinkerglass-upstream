@@ -76,6 +76,7 @@ struct tg_ui {
     size_t st_view_n, st_modal_n, st_last_n;
     size_t st_app_n, st_fields_n, st_struct_n, st_last_struct_n;
     int st_app_on;
+    char st_screen[64];                 /* the screen last reported: its live fields belong to it */
     int64_t st_req_ms, st_field_ms;
     unsigned st_seq, st_keys, st_dropped;
     int st_live;

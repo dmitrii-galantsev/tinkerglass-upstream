@@ -199,12 +199,12 @@ typedef struct {
 
 typedef struct { const char *key, *value; } tg_ui_report_field;
 
-/* Report the screen; the next present or key wait writes it at once. Live fields start over. */
+/* Report the screen once a frame; the next present or key wait writes it if it changed. */
 void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r);
-/* Report live values (`state`, `level_db`, ...) as key=value pairs: written at most four times a
- * second, and only while a host asks. A once-a-frame caller costs nothing without one. */
+/* The screen's live values (`state`, `level_db`, ...) as key=value pairs, reported right after it
+ * (another screen drops them): the next present or key wait writes them, at most four times a second. */
 void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n);
-/* 1 while a host asks for the state (its request is fresh). Costs a stat at most every 250 ms. */
+/* 1 while a host asks for the state (its request is fresh); without one, a stat at most every 250 ms. */
 int tg_ui_report_wanted(tg_ui *ui);
 
 #endif

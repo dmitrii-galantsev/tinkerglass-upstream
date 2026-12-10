@@ -369,10 +369,13 @@ static int st_selectable(int kind) {
 }
 
 void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r) {
-    if (!st_ready(ui)) return;
+    if (!tg_ui_report_wanted(ui) || !st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1];
+    const char *name = r->screen ? r->screen : "";
+    if (!ui->st_app_on || strncmp(name, ui->st_screen, sizeof ui->st_screen - 1)) ui->st_fields_n = 0;
+    snprintf(ui->st_screen, sizeof ui->st_screen, "%s", name);
     ui->st_app_on = 1;
-    ui->st_modal_n = ui->st_fields_n = 0;         /* a new screen starts its live fields afresh */
+    ui->st_modal_n = 0;
     ui->st_app_n = 0;
     st_add(ui->st_app, &ui->st_app_n, "view\tapp\nscreen\t%s\ntitle\t%s\nnote\t%s\t%d\nsel\t%d\n",
            st_field(a, r->screen), st_field(b, r->title), st_field(c, r->note), r->note_failed, r->sel);
@@ -393,13 +396,11 @@ void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r) {
 }
 
 void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n) {
-    if (!ui->st_live || !ui->st_app_on || !ui->st_app) return;
-    if (!tg_ui_report_wanted(ui)) return;         /* no host: nothing formatted, nothing written */
+    if (!ui->st_app_on || !ui->st_app || !tg_ui_report_wanted(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
     ui->st_fields_n = 0;
     for (int i = 0; i < n; i++)
         st_add(ui->st_fields, &ui->st_fields_n, "field\t%s\t%s\n", st_field(a, f[i].key), st_field(b, f[i].value));
-    ui_state_flush(ui);                           /* at once, or at the next 250 ms boundary */
 }
 
 int tg_ui_report_wanted(tg_ui *ui) {
@@ -419,6 +420,8 @@ static const char *st_request(tg_ui *ui) {
     if (stat(p, &st) != 0 || labs((long)(time(NULL) - st.st_mtime)) > TG_LIMIT_UI_STATE_REQ_S) {
         ui->st_token[0] = ui->st_written[0] = 0;
         ui->st_last_n = ui->st_last_struct_n = 0;   /* the next request gets the state even if nothing changed */
+        ui->st_app_n = ui->st_fields_n = 0;         /* an app's report is stale by then: it reports again first */
+        ui->st_screen[0] = 0;
         memset(&ui->st_req, 0, sizeof ui->st_req);
         return ui->st_token;
     }
@@ -428,7 +431,6 @@ static const char *st_request(tg_ui *ui) {
         if (tgc_read(p, b, sizeof b) < 0) b[0] = 0;
         size_t k = strcspn(b, "\t\r\n");
         b[k] = 0;
-        if (strcmp(b, ui->st_token)) ui->st_fields_n = 0;   /* a new host: its live numbers are the app's to report */
         memcpy(ui->st_token, b, k + 1);
         ui->st_req = st;
     }
@@ -443,7 +445,7 @@ static void st_build(tg_ui *ui, int shown) {
            (int)getpid(), ui->app, shown, ui->st_keys, ui->st_dropped);
     if (!shown) return;
     const size_t bn = ui->st_app_on ? ui->st_app_n : ui->st_view_n;
-    const size_t mn = ui->st_app_on ? 0 : ui->st_modal_n;
+    const size_t mn = ui->st_modal_n;
     if (ui->st_struct_n + bn + mn >= ST_CAP) return;
     memcpy(ui->st_struct + ui->st_struct_n, ui->st_app_on ? ui->st_app : ui->st_view, bn);
     ui->st_struct_n += bn;
@@ -457,6 +459,7 @@ static void st_write(tg_ui *ui, int shown) {
     if (!ui->st_live) return;
     const char *token = st_request(ui);
     if (!*token || !st_ready(ui)) return;
+    if (shown && ui->st_app_on && !ui->st_app_n) return;   /* not reported since the request came: nothing true to say */
     st_build(ui, shown);
     const size_t fn = shown && ui->st_app_on ? ui->st_fields_n : 0;
     if (ui->st_struct_n + fn >= ST_CAP) return;

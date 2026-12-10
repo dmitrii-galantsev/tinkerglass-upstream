@@ -199,9 +199,10 @@ requires the same nanopb generator as `./tg dev proto`.
   `tg_ui_item_kind`, a choice's `options`, a slider's `min`/`max`, `danger`), and
   `tg_ui_report_fields(ui, fields, n)` for live `key=value` readings (level, bearing). Labels and
   values are what the screen shows, so the host's `set <row> <value>` and `<row>=<value>`
-  predicates work on them. Formatted once per screen change, the live fields at most four times
-  a second; while no host asks (`tg_ui_report_wanted(ui)`) nothing is formatted or written, so a
-  60 fps app pays nothing. A key acknowledgement and a screen change are written at once. The
+  predicates work on them. Report both once a frame, the fields right after the screen (another
+  screen drops them); a change is written at the next present or key wait, the live fields alone
+  at most four times a second. While no host asks (`tg_ui_report_wanted(ui)`, check it before
+  building your strings) nothing is formatted or written, so a 60 fps app pays nothing. The
   format is `docs/dev.md` "Driving the UI"; Fox Hunt (`mods/foxhunt/app/fh_report.c`) is the
   example, and its README has the host commands.
 - Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
