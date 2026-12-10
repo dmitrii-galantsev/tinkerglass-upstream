@@ -1,8 +1,10 @@
 # Fox Hunt (`foxhunt`)
 
-Status: **alpha, host-tested only.** The app builds for the goggles (`./tg dev build --only=foxhunt --experimental`)
-and runs end to end on the host (simulated sessions, replays, scripted keys, the radio lease against Analog FPV's real
-service with a pretended radio), but it has not run on the goggles yet: see "Not verified on hardware" below.
+Status: **alpha.** The app builds for the goggles (`./tg dev build --only=foxhunt --experimental`) and runs end to end
+on the host (simulated sessions, replays, scripted keys, the radio lease against Analog FPV's real service with a
+pretended radio). Its first use outdoors (2026-12-10) held the radio, hunted by level and recorded sessions; Learn
+antennas failed there and was reworked from those sessions on the host ("What the field says"). The reworked Learn
+antennas has not run on the goggles; see also "Not verified on hardware" below.
 
 Find where a transmitter is from the goggles' four receive antennas and the head tracker: tune the radio to a visible
 frequency, do not decode, read the four per-antenna power meters, and turn them with the head attitude into a direction, a
@@ -20,13 +22,38 @@ them while it runs, except `profile`, `log` and `log_raw`, which apply from the 
 | Up | mark (flashes "M 7") | row up | |
 | Down | re-zero yaw, clear the ring and the peak hold | row down | |
 | Left / Right | expert overlay off / on | change the row's value | |
-| OK | open the panel | run the row | first: confirm the aim at the beacon; then: end early |
-| Back | leave (the radio goes back) | close | cancel, nothing saved |
+| Left / Right (Learn antennas, before the start) | | | Quick / Full |
+| OK | open the panel | run the row | start facing the drone; while turning: end early; on the result: hunt, or try again after a failure |
+| Back | leave (the radio goes back) | close | cancel, nothing saved; on the result: close it |
 | Back held | leave | leave | leave |
 
-Panel rows: Channel (PICK with the radio kept), Width (10 or 20 MHz, retunes at once), Learn antennas, Sync wiggle, Lag check, Arrow, Minimap, Target, Logging, Close. Learn antennas uses a
-transmitter you can see as the beacon: aim at it, OK, then four slow body turns; a usable fit is saved to
-`data/foxhunt/cal-<profile>.txt` and the next start shows the 3D arrow.
+Panel rows: Channel (PICK with the radio kept), Width (10 or 20 MHz, retunes at once), Learn antennas (`None`, or the
+saved one: `Quick, Rough`, `Full, Good`), Lag check, Arrow, Minimap, Target, Logging, Close.
+
+## Learn antennas
+
+The drone on the held channel is the beacon. The screen lists the steps, says in one line what to do now and in the
+next what follows, and shows the drone's level, a ring of the directions already heard and the share done.
+
+| Step | Screen | What the engine does |
+|---|---|---|
+| 1 | `Drone on, 5 to 20 m away`; without a signal `Turn the drone on`, and OK does nothing | strongest antenna 10 dB over the noise, or no start |
+| 2 | `Face the drone, press OK` (Left / Right: Quick or Full) | where the head points at OK is the drone's direction |
+| 3 | `Turn slowly in place`, `Keep turning: 60%. It ends by itself`; Full then asks for a turn looking down a little and one looking up | looks every 40 ms into 15 degree cells; none while there is no signal (`Turn the drone on`, `Too far: go closer`), above 60 deg/s (`Too fast: slow down`) or, in Quick, with the head more than 25 degrees off the pitch it started at (`Keep your head level`). Within about 3 m by level: `Too close: step back`, a warning |
+| end | by itself at 90 % of the cells (Quick: 24 around, about 20 to 40 s; Full: those and 14 of each band above and below, three turns), on OK, or after 90 s (Full 240 s) | the fit and its scores |
+| result | `Done: Rough` (a Quick), `Done: Usable` or `Done: Good` (a Full), or two words for why not and what to do: `Turn more`, `Too fast`, `No signal`, `Too far`, `Too close`, `Wrong way`, `Unsteady`. It stays until OK or Back (60 s at most) | a pattern is saved to `data/foxhunt/cal-<profile>.txt` and used at once, unless the saved one is better: a Quick never replaces a better Full, and a draw goes to the Full (`The saved Full is better and stays`) |
+
+Scores (`engine/fh_calfile.h`, `core/fh_cal.h`): the run is split into interleaved halves of 0.5 s; each half's fit
+points the other half's levels over the drone's cone, and the median error of that over 8 s windows is `xerr` (shown as
+Repeat). Saved needs xerr 30 degrees or less, the two fits within 3 dB (split), a pattern spread of 1.5 dB (discr), the
+level facing the drone 1 dB over the level facing away (fb) and the cells (Quick 80 %, Full 60 %). A Quick is Rough
+whatever it scores; a Full is Usable at xerr 20 and split 2, Good at xerr 10, split 1.2 and 85 % of the cells. The
+scatter of one look around the fit (resid) is shown and stored but gates nothing: outdoors it was 4 to 5 dB on runs
+whose halves agreed to 5 to 10 degrees. Limits and what the field runs gave: "What the field says" below.
+
+The pattern is a function of the drone's direction in the head's frame (azimuth and elevation, from the full attitude:
+pitch and roll are in it, here and in the estimator). It knows nothing of where the user stands: walking during the run
+smears it, and the hunt shows bearings from the user, not a position.
 
 What it does while open (`app/foxhunt.c`): a tail thread reads DJI's `/blackbox/<flight>/sdrs/S2Whole-*.log` read-only
 every 20 ms; a hub thread takes the head attitude from `core.hub` (reconnects every second when it is gone); an engine
@@ -64,8 +91,10 @@ drive it without a screenshot (`docs/dev.md`, "Driving the UI"). `tg ui open fox
 
 Screens: `pick`, `take`, `note`, `hunt`, `panel`, `cal`. Rows are named as drawn (`Last`, `Search`, `R2 5695`, `Type`,
 `Width`; the panel's `Channel` through `Close`). The hunt has no rows: its fields are `state`, `channel`, `bw`,
-`level_db`, `ant` (the four antennas), `conf`, `az`, `el`, `range`, `dist_m`, `cal`, `radio` (the lease's state), `fps`
-and `marks`. Predicates compare numbers (`field:level_db<-40`, `field:el>=-90`).
+`level_db`, `ant` (the four antennas), `conf`, `az`, `el`, `range`, `dist_m`, `cal` (`None`, `Quick, Rough`, ...), `radio`
+(the lease's state), `fps` and `marks`. Learn antennas (`cal`) has the rows `Mode`, `Now` (the line that says what to do),
+`Progress`, `Verdict` and after the run `Next` and the scores, and the fields `cal` (`Ready`, `Turning`, `Rough`, `Usable`,
+`Good`, `Failed`), `cal_mode`, `cal_step`, `cal_progress`, `cal_hint`, `cal_why`, `cal_kept` and `level_db`. Predicates compare numbers (`field:level_db<-40`, `field:el>=-90`).
 
 A script starts a hunt from cold (stop at the first failure, each step timed):
 
@@ -135,7 +164,9 @@ Every run records to `<SD card>/tinkerglass/foxhunt/<YYYYMMDD-HHMMSS-xxxx>/` (wi
 while `log_raw` is on), `meta.txt` (key=value, rewritten every 10 s and at the end). Old sessions are pruned to
 `log_cap_gb`; a session holding a file named `keep` is never pruned. The record layouts are in `log/fh_rec.h`, their
 meaning in the data review. Two conventions of the app: a KEY record with bit 0x80 set is an engine command (`FH_CMD_*`)
-applied at that point of the inputs, the others are tg_ui keys with the UI mode before and after (0 hunt, 1 panel,
+applied at that point of the inputs (`FH_CMD_CAL_START` opens Learn antennas in Quick, `CAL_FULL` in Full, `CAL_AIM` starts
+the turn, `CAL_END` ends it early, `CAL_CLOSE` puts the result away; `WIGGLE` is from older builds and does nothing), the
+others are tg_ui keys with the UI mode before and after (0 hunt, 1 panel,
 2 Learn antennas; 16 + the flow's screen for PICK, TAKE and the note: 16 PICK, 17 TAKE, 18 note, 19 hunt, 20 leave); STAT `est_us_d10` is in tenths of a µs, HUD times are in units of 10 µs.
 
 ```sh
@@ -150,14 +181,17 @@ replayed session under DIR and prints `replay: N blocks, M mismatches`: the BLK 
 recorded ones bit for bit, also between the goggles and a PC: the engine is built with `-ffp-contract=off` and calls
 the `fh_m_*` functions of `core/fh_dmath.h`, never libm's exp, log, pow, sin, cos or atan (the goggles' Android 9 libm
 rounds them differently from glibc). Sessions recorded by builds before that rule replay exactly only with that build on
-the goggles. A session recorded while the disk was full (log level 3 drops CHAN and KEY) does not replay
+the goggles. A session recorded by a build with other calibration rules replays its BLK records exactly and its EST
+records up to the first Learn antennas whose outcome differs (the field sessions of 2026-12-10: 0 BLK differ). A session
+recorded while the disk was full (log level 3 drops CHAN and KEY) does not replay
 exactly. The host build also has `foxhunt --sim <hunt seconds> [seed]`: a simulated session (2 s still, Learn
-antennas, then the hunt with a mark every 5 s) written through the recorder.
+antennas in Full, then the hunt with a mark every 5 s) written through the recorder.
 
 ## Building and testing
 
 `pnpm test` (or `npx tsx --test mods/foxhunt/test/foxhunt.test.ts`, about 30 s) builds and runs every C test in
-`test/` and the app end to end: `--sim 20`, `fhlog check`, `--replay` with `TG_UI_CHECK_RECTS=1` and checks on a
+`test/` and the app end to end (`fh_field_test` runs Learn antennas on the owner's field sessions when
+`~/git/ai/foxhunt-research/hw/sessions/field-20261210` or `FH_FIELD_DIR` has them, and is skipped elsewhere): `--sim 20`, `fhlog check`, `--replay` with `TG_UI_CHECK_RECTS=1` and checks on a
 dumped frame, a `--hunt` run with scripted keys, and the radio lease against Analog FPV's real service
 (`test/fh_analog_stub.c`): search, pick, width, a new pick from the panel and leave; opening over the picture; another
 holder and Analog FPV missing; a radio that fails to load. `TG_ASAN=1` builds them under ASan and UBSan. A host build of
@@ -213,6 +247,24 @@ The radio lease from the app: the time from OK to `holding` and back to O4, whet
 follows a hold (else the chip says "No channel"), the overlay to full screen switch over a picture (a flash of DJI's UI
 between the two is expected), and whether Fox Hunt's SELinux domain may write `analog.cmd` and lock `hold.lock`.
 
+## What the field says (2026-12-10, not yet repeated)
+
+First use outdoors: the owner's 25 mW VTX on 5695 MHz, the drone on the ground about 2 to 4 m away (levels -32 to -42 dBm
+facing it), three Learn antennas runs of 41 to 55 s, all failed by the first rules. From the sessions, on the host:
+
+| What | Result |
+|---|---|
+| One look against the fit | 5.0 to 5.2 dB rms, and 3.6 to 4.4 dB on the levels relative to the mean of the four (the simulator: 1.6 to 2.4) |
+| The same head direction (within 1 degree) seen again 5 s or more later | 3.4 to 5.2 dB apart per look; within 1 s and 0.3 degrees: 1.1 dB. The scatter is fading that changes with a few centimetres of head position (the owner may also have walked), not noise of the meter and not a pattern too fine for the fit |
+| Shifting the levels against the attitude | the residual is flat (within 0.1 dB) from -300 to +50 ms: no lag large enough to matter, and none that this data can measure. Sync wiggle's -1000 ms was its search limit, and its correlation of level with yaw has no fixed sign: removed |
+| Old rules | residual 5.1 against a limit of 4, coverage 40 to 56 % against 60 (two of the three bands needed looking up and down, which nothing asked for): failed |
+| New rules, the same inputs | run 1: a Quick, Rough, 18 s after OK; run 2: Rough after 40 s; run 3 (the head stood for 15 s, then spun at 80 deg/s): `Turn more` |
+| What a Quick's pattern is worth, with the estimator | on later levels of its own run: 15 degrees median error. On another run: 16 degrees (run 1's on run 2), but 105 (run 2's, learned looking 45 degrees down, on run 1) and 86 (on run 3, made about 2 m from the drone). So: Rough, and Full for more |
+| Levels with their antennas shuffled every 0.3 s | xerr 80, discr 0.8: failed |
+
+Not measured: a Full on hardware (its limits rest on the simulator and on the field values of xerr and split), a
+calibration at the 5 to 20 m the screen now asks for, and how far a pattern carries to another place.
+
 ## What the simulator says
 
 Twenty-four simulated goggles, 30 s hunts, 25 mW transmitter, median angular error in degrees at 15 s (p90 in brackets), layout 1
@@ -227,7 +279,7 @@ and head shadow are unknown, so read these as which mechanisms matter, not as a 
 | flying, head sweeps | 18 (36) | 81 (158) | 6.1 (22) |
 | walking, natural looking around | 13.5 (22) | 50 (148) | 9.6 (27) |
 
-- Calibration is not optional for the arrow: with a wrong prior the arrow is confidently wrong. `Learn antennas` (48 s, beacon, four turns) gets the
+- Calibration is not optional for the arrow: with a wrong prior the arrow is confidently wrong. `Learn antennas` (a Full: three to four turns) gets the
   patterns to about 1.6 dB rms. A search for the aim error or the tracker drift made it worse and is not in the fit.
 - The day-one finder (total power by head yaw, no calibration) gives 10 to 17 degrees for a static or walking transmitter if the head sweeps and
   the composite pattern is directional; it fails with a still head or when the four patterns add up flat.
@@ -241,7 +293,7 @@ Reproduce: `LAYOUT=1 ./fh_eval 24 30` after `cc -O2 -fopenmp -o fh_eval test/fh_
 | Path | What |
 |---|---|
 | `core/fh_math.h` | vectors and rotations in the head tracker's frames (x forward, y right, z down, yaw right, pitch up, roll right ear down) |
-| `core/fh_sh.h`, `fh_pat.h`, `fh_cal.h` | real spherical harmonics, the baked pattern table, and the calibration fit |
+| `core/fh_sh.h`, `fh_pat.h`, `fh_cal.h` | real spherical harmonics, the baked pattern table, and the calibration fit with its hold-out score |
 | `core/fh_est.h` | grid filter over 1024 world directions with a level per hypothesis and a bank of three scatter ratios |
 | `core/fh_ring.h`, `fh_range.h` | the day-one yaw ring, and distance bands with an honest interval |
 | `sim/fh_sim.h` | the simulated world: antennas, head shadow, fading, gain steps, clipping, tracker drift |
@@ -296,7 +348,7 @@ The research behind these (static analysis of a firmware dump, so kept out of th
 3. Phase between pairs. 4. Several or moving targets, GPS bearings.
 
 First hour on hardware (the owner decides): readability of the radio log from the app, then a hunt with analog parked,
-Learn antennas with a beacon, meter linearity, noise floors, tracker drift.
+Learn antennas with a beacon (first tried 2026-12-10: "What the field says"), meter linearity, noise floors, tracker drift.
 
 ## The overlay
 
