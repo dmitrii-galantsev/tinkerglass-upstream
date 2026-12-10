@@ -132,7 +132,7 @@ static void est_setup(fh_engine *e) {
 
 static void range_setup(fh_engine *e) {
     e->rc = fh_range_default();
-    if (e->cfg.tx_power_mw > 0) { e->rc.ptx_dbm = 10 * log10(e->cfg.tx_power_mw) + 2; e->rc.sigma_ptx_db = 2; }
+    if (e->cfg.tx_power_mw > 0) { e->rc.ptx_dbm = 10 * fh_m_log10(e->cfg.tx_power_mw) + 2; e->rc.sigma_ptx_db = 2; }
     e->rc.n = e->cfg.environment == FH_ENV_INDOOR ? 3.3 : e->cfg.environment == FH_ENV_TREES ? 2.7 : 2.0;
 }
 
@@ -196,8 +196,8 @@ static void check_freq(fh_engine *e) {
 }
 
 static double z_of(const fh_engine *e, double dbm) {
-    const double nl = pow(10, e->cfg.noise_dbm / 10.0), pl = pow(10, dbm / 10);
-    return pl > 2 * nl ? 10 * log10(pl - nl) : e->cfg.noise_dbm;
+    const double nl = fh_m_exp10(e->cfg.noise_dbm / 10.0), pl = fh_m_exp10(dbm / 10);
+    return pl > 2 * nl ? 10 * fh_m_log10(pl - nl) : e->cfg.noise_dbm;
 }
 
 static int save_cal(fh_engine *e, const fh_calfile *cf) {
@@ -265,13 +265,13 @@ static void cal_block(fh_engine *e, const fh_fblock *b) {
     if (e->cr.nb++ % 4 == 0) {
         double tr = 0;
         for (int k = 0; k < 9; k++) tr += e->cr.R_prev.m[k] * R->m[k];
-        const double eta = fh_clamp(acos(fh_clamp((tr - 1) / 2, -1, 1)) / (15 * FH_PI / 180) + b->eta_t, 0, 1);
+        const double eta = fh_clamp(fh_m_acos(fh_clamp((tr - 1) / 2, -1, 1)) / (15 * FH_PI / 180) + b->eta_t, 0, 1);
         double z[FH_ANT];
         int ok = 1;
-        const double nl = pow(10, e->cfg.noise_dbm / 10.0);
+        const double nl = fh_m_exp10(e->cfg.noise_dbm / 10.0);
         for (int i = 0; i < FH_ANT; i++) {
-            const double pl = pow(10, b->mean_db[i] / 10.0);
-            if (pl < 4 * nl) ok = 0; else z[i] = 10 * log10(pl - nl);
+            const double pl = fh_m_exp10(b->mean_db[i] / 10.0);
+            if (pl < 4 * nl) ok = 0; else z[i] = 10 * fh_m_log10(pl - nl);
         }
         if (ok) {
             fh_cal_add(&e->cal, R, (b->t_us - e->cr.t0) * 1e-6, eta, z, e->cr.turn);
@@ -347,7 +347,7 @@ static void update_fix(fh_engine *e) {
         e->heat_az[b] += post[n];
         const double dt = fh_dot(e->est.U[n], e->fix.dir);
         if (dt > best_dot) { best_dot = dt; nbest = n; }
-        if (acos(fh_clamp(dt, -1, 1)) > far) { alt = fh_add(alt, fh_scale(e->est.U[n], post[n])); alt_w += post[n]; }
+        if (fh_m_acos(fh_clamp(dt, -1, 1)) > far) { alt = fh_add(alt, fh_scale(e->est.U[n], post[n])); alt_w += post[n]; }
     }
     for (int b = 0; b < FH_RING_N; b++) if (e->heat_az[b] > mx) mx = e->heat_az[b];
     for (int b = 0; b < FH_RING_N; b++) e->heat_az[b] = mx > 0 ? e->heat_az[b] / mx : 0;
@@ -357,7 +357,7 @@ static void update_fix(fh_engine *e) {
     const fh_v3 v = fh_unrot(&e->R, e->est.U[nbest]);
     const double rho = e->est.rho[e->fix.best];
     for (int i = 0; i < FH_ANT; i++) {
-        const double pred = 10 * log10(fh_pat_lookup(e->pat.gl[i], v) + rho * e->pat.gbar[i]);
+        const double pred = 10 * fh_m_log10(fh_pat_lookup(e->pat.gl[i], v) + rho * e->pat.gbar[i]);
         e->innov[i] = (float)(e->z[i] - pred - f->mu[nbest]);
         if (e->fix.conf > 60) e->innov_avg[i] += (float)(EST_EVERY * 0.01 / SUSPECT_S) * (e->innov[i] - e->innov_avg[i]);
         e->suspect[i] = fabsf(e->innov_avg[i]) > SUSPECT_DB;
@@ -414,7 +414,7 @@ static void emit_post(fh_engine *e) {
         if (f->mu[n] > r.mu_max) r.mu_max = f->mu[n];
     }
     for (int n = 0; n < FH_N; n++) {
-        const double v = post[n] > 0 ? 255 + 10 * log10(post[n] / mx) * 255 / 40 : 0;
+        const double v = post[n] > 0 ? 255 + 10 * fh_m_log10(post[n] / mx) * 255 / 40 : 0;
         r.post[n] = (uint8_t)fh_clamp(lround(v), 0, 255);
     }
     put(e, FH_REC_POST, &r, sizeof r);
@@ -483,17 +483,17 @@ void fh_engine_block(fh_engine *e, const fh_fblock *b) {
         for (int i = 0; i < 4; i++) {
             e->ant_db[i] = b->mean_db[i];
             e->z[i] = (float)z_of(e, b->mean_db[i]);
-            lin += pow(10, b->mean_db[i] / 10.0);
+            lin += fh_m_exp10(b->mean_db[i] / 10.0);
             if (b->mean_db[i] > mxdb) mxdb = b->mean_db[i];
         }
-        e->level_db = (float)(10 * log10(lin));
+        e->level_db = (float)(10 * fh_m_log10(lin));
         e->lvl_us = b->t_us;
         if (mxdb > e->cfg.noise_dbm + SIGNAL_DB) e->sig_us = b->t_us;
         const uint64_t hold = (uint64_t)e->cfg.peak_hold_s * 1000000;
         if (!hold || e->level_db >= e->peak_db) { e->peak_db = e->level_db; e->peak_us = b->t_us; }
         else if (b->t_us > e->peak_us + hold) e->peak_db = fmaxf(e->level_db, e->peak_db - (float)(2 * dt));
         e->hist[e->hist_n++ % 200] = e->level_db;
-        const double lz = e->have_fix ? e->fix.level_z : 10 * log10(lin / 4);
+        const double lz = e->have_fix ? e->fix.level_z : 10 * fh_m_log10(lin / 4);
         const fh_range rg = fh_range_of(&e->rc, lz, 0);
         e->dist_m = (float)rg.d_m; e->dist_f = (float)rg.factor; e->band = (uint8_t)rg.band;
         if (att) {

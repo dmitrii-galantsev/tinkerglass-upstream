@@ -8,7 +8,7 @@
 #define FH_SH_N ((FH_SH_L + 1) * (FH_SH_L + 1))
 
 static inline void fh_sh_eval(fh_v3 v, double y[FH_SH_N]) {
-    const double c = v.z, s = sqrt(fmax(0, 1 - c * c)), phi = atan2(v.y, v.x);
+    const double c = v.z, s = sqrt(fmax(0, 1 - c * c)), phi = fh_m_atan2(v.y, v.x);
     double p[FH_SH_L + 1][FH_SH_L + 1];
     p[0][0] = 1;
     for (int m = 1; m <= FH_SH_L; m++) p[m][m] = -(2 * m - 1) * s * p[m - 1][m - 1];
@@ -22,8 +22,8 @@ static inline void fh_sh_eval(fh_v3 v, double y[FH_SH_N]) {
             const double k0 = sqrt((2 * l + 1) / (4 * FH_PI) * f);
             if (m == 0) y[l * l + l] = k0 * p[l][0];
             else {
-                y[l * l + l + m] = sqrt(2.0) * k0 * cos(m * phi) * p[l][m];
-                y[l * l + l - m] = sqrt(2.0) * k0 * sin(m * phi) * p[l][m];
+                y[l * l + l + m] = sqrt(2.0) * k0 * fh_m_cos(m * phi) * p[l][m];
+                y[l * l + l - m] = sqrt(2.0) * k0 * fh_m_sin(m * phi) * p[l][m];
             }
         }
 }

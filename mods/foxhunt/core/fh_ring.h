@@ -18,7 +18,7 @@ typedef struct { double az_deg, quality, depth_db; int bins_seen; } fh_ring_fix;
 
 static inline void fh_ring_init(fh_ring *r) { memset(r, 0, sizeof *r); r->forget = 0.01f; }
 
-static inline double fh_yaw_of(const fh_r3 *R) { return atan2(R->m[3], R->m[0]); }
+static inline double fh_yaw_of(const fh_r3 *R) { return fh_m_atan2(R->m[3], R->m[0]); }
 
 /* total_db: the four antennas' power added, noise off, gain off */
 static inline void fh_ring_push(fh_ring *r, double total_db, const fh_r3 *R) {
@@ -38,15 +38,15 @@ static inline fh_ring_fix fh_ring_estimate(const fh_ring *r) {
     double sx = 0, sy = 0, res = 0;
     for (int b = 0; b < FH_RING_N; b++) if (r->seen[b]) {
         const double ang = (b + 0.5) * 2 * FH_PI / FH_RING_N, d = r->db[b] - mean;
-        sx += d * cos(ang); sy += d * sin(ang);
+        sx += d * fh_m_cos(ang); sy += d * fh_m_sin(ang);
     }
     const double amp = 2 * sqrt(sx * sx + sy * sy) / f.bins_seen;
     for (int b = 0; b < FH_RING_N; b++) if (r->seen[b]) {
         const double ang = (b + 0.5) * 2 * FH_PI / FH_RING_N, d = r->db[b] - mean;
-        const double fit = amp * cos(ang - atan2(sy, sx));
+        const double fit = amp * fh_m_cos(ang - fh_m_atan2(sy, sx));
         res += (d - fit) * (d - fit);
     }
-    f.az_deg = atan2(sy, sx) * 180 / FH_PI;
+    f.az_deg = fh_m_atan2(sy, sx) * 180 / FH_PI;
     f.depth_db = mx - mn;
     f.quality = amp / (sqrt(res / f.bins_seen) + 0.5) * fmin(1.0, f.bins_seen / (FH_RING_N * 0.75));
     return f;

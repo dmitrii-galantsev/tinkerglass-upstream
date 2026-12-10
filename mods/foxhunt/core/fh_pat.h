@@ -24,7 +24,7 @@ static inline void fh_pat_finish(fh_pattern *p) {
         double sum = 0; int n = 0;
         for (int ie = 0; ie < FH_PAT_EL; ie++)
             for (int ia = 0; ia < FH_PAT_AZ; ia++) {
-                p->gl[i][ie][ia] = (float)pow(10, p->g[i][ie][ia] / 10);
+                p->gl[i][ie][ia] = (float)fh_m_exp10(p->g[i][ie][ia] / 10);
                 if (abs(ie * 5 - 90) <= 30) { sum += p->gl[i][ie][ia]; n++; }
             }
         p->gbar[i] = (float)(sum / n);

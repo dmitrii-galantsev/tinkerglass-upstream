@@ -64,7 +64,7 @@ static inline void fh_est_init(fh_est *e, const fh_pattern *pat, const float noi
     e->sigma_min_db = FH_SIGMA_MIN_DB;
     for (int n = 0; n < FH_N; n++) {
         const double z = 1 - 2 * (n + 0.5) / FH_N, r = sqrt(1 - z * z), ph = n * 2.399963229728653;
-        e->U[n] = fh_v(r * cos(ph), r * sin(ph), z);
+        e->U[n] = fh_v(r * fh_m_cos(ph), r * fh_m_sin(ph), z);
     }
     fh_est_reset(e);
 }
@@ -75,7 +75,7 @@ static inline void fh_est_posterior(const fh_filter *f, float post[FH_N]) {
     float mx = f->ell[0];
     for (int n = 1; n < FH_N; n++) if (f->ell[n] > mx) mx = f->ell[n];
     double s = 0;
-    for (int n = 0; n < FH_N; n++) { post[n] = expf(f->ell[n] - mx); s += post[n]; }
+    for (int n = 0; n < FH_N; n++) { post[n] = (float)fh_m_exp(f->ell[n] - mx); s += post[n]; }
     for (int n = 0; n < FH_N; n++) post[n] = (float)(post[n] / s);
 }
 
@@ -86,12 +86,12 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
     int kind[FH_ANT];                       /* 0 measured, 1 clipped, 2 at the floor */
     double snr[FH_ANT];
     for (int i = 0; i < FH_ANT; i++) {
-        const double raw = b->m_db[i] - b->gain_db, nl = pow(10, e->noise_db[i] / 10), pl = pow(10, raw / 10);
-        snr[i] = 10 * log10(fmax(pl / nl - 1, 1e-3));
+        const double raw = b->m_db[i] - b->gain_db, nl = fh_m_exp10(e->noise_db[i] / 10), pl = fh_m_exp10(raw / 10);
+        snr[i] = 10 * fh_m_log10(fmax(pl / nl - 1, 1e-3));
         extra[i] = 0;
         if (b->clipped[i]) { kind[i] = 1; zc[i] = b->clip_z; z[i] = zc[i]; }
         else if (pl < 2 * nl) { kind[i] = 2; zc[i] = e->noise_db[i]; z[i] = zc[i]; }
-        else { kind[i] = 0; z[i] = 10 * log10(pl - nl); const double q = (pl - nl) / nl; extra[i] = (4.34 / q) * (4.34 / q); }
+        else { kind[i] = 0; z[i] = 10 * fh_m_log10(pl - nl); const double q = (pl - nl) / nl; extra[i] = (4.34 / q) * (4.34 / q); }
     }
     double s1 = -1e9, s2 = -1e9;
     for (int i = 0; i < FH_ANT; i++) { if (snr[i] > s1) { s2 = s1; s1 = snr[i]; } else if (snr[i] > s2) s2 = snr[i]; }
@@ -102,7 +102,7 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
         const double tr = e->R_prev.m[0] * R->m[0] + e->R_prev.m[1] * R->m[1] + e->R_prev.m[2] * R->m[2]
                         + e->R_prev.m[3] * R->m[3] + e->R_prev.m[4] * R->m[4] + e->R_prev.m[5] * R->m[5]
                         + e->R_prev.m[6] * R->m[6] + e->R_prev.m[7] * R->m[7] + e->R_prev.m[8] * R->m[8];
-        dtheta = acos(fh_clamp((tr - 1) / 2, -1, 1));
+        dtheta = fh_m_acos(fh_clamp((tr - 1) / 2, -1, 1));
     }
     const int fe = e->front && b->eta_t >= 0;
     const double tau_c = e->moving ? 0.05 : 3.0, eta = fh_clamp(dtheta / (15 * FH_PI / 180) + (fe ? b->eta_t : dt / tau_c), 0.02, 1);
@@ -122,18 +122,19 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
             double W = 0, Asum = 0, B = 0, lnw = 0;
             for (int i = 0; i < FH_ANT; i++) {
                 const double fl = rho * e->pat->gbar[i];
-                const double pred = 10 * log10(gl[i] + fl);
+                const double pred = 10 * fh_m_log10(gl[i] + fl);
                 const double K = gl[i] / fl;
-                double var = pow(fmax(e->sigma_min_db, 5.6 / sqrt(1 + K)), 2) + FH_PATTERN_VAR_DB2 + e->quant_var_db2 + extra[i];
+                const double sd = fmax(e->sigma_min_db, 5.6 / sqrt(1 + K));
+                double var = sd * sd + FH_PATTERN_VAR_DB2 + e->quant_var_db2 + extra[i];
                 double nu = z[i] - pred - mu;
                 if (kind[i] == 1) nu = fmax(0, zc[i] - pred - mu);
                 else if (kind[i] == 2) nu = fmin(0, zc[i] - pred - mu);
                 const double w = 1 / var, lim = 3 * sqrt(var);
                 nu = fh_clamp(nu, -lim, lim);
-                W += w; Asum += w * nu; B += w * nu * nu; lnw += log(w);
+                W += w; Asum += w * nu; B += w * nu * nu; lnw += fh_m_log(w);
             }
             (void)gdb;
-            inc[bk][n] = (float)(-0.5 * (B - Asum * Asum / (1 / p + W)) + 0.5 * lnw - 0.5 * log(1 + p * W));
+            inc[bk][n] = (float)(-0.5 * (B - Asum * Asum / (1 / p + W)) + 0.5 * lnw - 0.5 * fh_m_log(1 + p * W));
             A[bk][n] = (float)Asum; Wn[bk][n] = (float)W;
             chi[bk][n] = (float)(B - Asum * Asum / (1 / p + W));
         }
@@ -143,8 +144,8 @@ static inline void fh_est_push(fh_est *e, const fh_block *b, const fh_r3 *R) {
         fh_filter *f = &e->f[bk];
         double evs = 0, wbar = 0, mx = -1e30;
         for (int n = 0; n < FH_N; n++) if (inc[bk][n] > mx) mx = inc[bk][n];
-        for (int n = 0; n < FH_N; n++) { evs += post[bk][n] * exp(inc[bk][n] - mx); wbar += post[bk][n] * Wn[bk][n]; }
-        f->ev = (float)((1 - dt / 30) * f->ev + (log(evs) + mx) * (e->started ? 1 : 0));
+        for (int n = 0; n < FH_N; n++) { evs += post[bk][n] * fh_m_exp(inc[bk][n] - mx); wbar += post[bk][n] * Wn[bk][n]; }
+        f->ev = (float)((1 - dt / 30) * f->ev + (fh_m_log(evs) + mx) * (e->started ? 1 : 0));
         for (int n = 0; n < FH_N; n++) {
             f->ell[n] = (float)(keep * f->ell[n] + eta * inc[bk][n]);
             f->mu[n] += (float)(eta * A[bk][n] / (1 / f->p + eta * Wn[bk][n]));
@@ -176,7 +177,7 @@ static inline fh_fix fh_est_fix(const fh_est *e) {
     const double rbar = fmin(fh_norm(m), 0.999999);
     f.dir = fh_unit(m);
     f.az = fh_az(f.dir) * 180 / FH_PI; f.el = fh_el(f.dir) * 180 / FH_PI;
-    f.sigma_deg = sqrt(-2 * log(rbar)) * 180 / FH_PI;
+    f.sigma_deg = sqrt(-2 * fh_m_log(rbar)) * 180 / FH_PI;
     if (f.sigma_deg > 180) f.sigma_deg = 180;
     const double qsnr = fh_clamp((e->snr2_db - 3) / 7, 0, 1), qfit = fh_clamp(2 - e->chi2, 0, 1);
     f.conf = 100 * fh_clamp(1 - f.sigma_deg / 60, 0, 1) * qsnr * qfit;

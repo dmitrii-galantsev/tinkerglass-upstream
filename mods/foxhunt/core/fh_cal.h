@@ -45,7 +45,7 @@ typedef struct { double drift, daz, del; } fh_cal_par;
 static inline fh_v3 fh_cal_v(const fh_cal *c, const fh_cal_sample *s, fh_cal_par q) {
     const double a = q.drift * s->t;
     const fh_v3 u0 = fh_dir(fh_az(c->u0) + q.daz, fh_el(c->u0) + q.del);
-    const fh_v3 u = fh_v(cos(a) * u0.x - sin(a) * u0.y, sin(a) * u0.x + cos(a) * u0.y, u0.z);
+    const fh_v3 u = fh_v(fh_m_cos(a) * u0.x - fh_m_sin(a) * u0.y, fh_m_sin(a) * u0.x + fh_m_cos(a) * u0.y, u0.z);
     return fh_unrot(&s->R, u);
 }
 
@@ -170,7 +170,7 @@ static inline int fh_cal_solve(fh_cal *c, fh_pattern *out) {
     double sp = 0, spn = 0, dsc = 0, dscn = 0, cov = 0;
     for (int ie = 0; ie < FH_PAT_EL; ie++)
         for (int ia = 0; ia < FH_PAT_AZ - 1; ia++) {
-            const double cw = cos(ie * FH_PAT_STEP - FH_PI / 2);
+            const double cw = fh_m_cos(ie * FH_PAT_STEP - FH_PI / 2);
             double y[FH_SH_N], ge[FH_ANT], go[FH_ANT], me = 0, mo = 0, mg = 0;
             fh_sh_eval(fh_dir(ia * FH_PAT_STEP - FH_PI, ie * FH_PAT_STEP - FH_PI / 2), y);
             for (int i = 0; i < FH_ANT; i++) {
@@ -184,7 +184,7 @@ static inline int fh_cal_solve(fh_cal *c, fh_pattern *out) {
             cov += cw * out->mask[ie][ia];
         }
     double cn = 0;
-    for (int ie = 0; ie < FH_PAT_EL; ie++) cn += cos(ie * FH_PAT_STEP - FH_PI / 2) * (FH_PAT_AZ - 1);
+    for (int ie = 0; ie < FH_PAT_EL; ie++) cn += fh_m_cos(ie * FH_PAT_STEP - FH_PI / 2) * (FH_PAT_AZ - 1);
     c->split_db = (float)sqrt(sp / fmax(spn, 1e-9)); c->discr_db = (float)sqrt(dsc / dscn); c->cover_pct = (float)(100 * cov / cn);
     c->resid_front_db = (float)bestr;
     return 0;

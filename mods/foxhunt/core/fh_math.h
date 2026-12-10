@@ -6,6 +6,7 @@
 #define FH_MATH_H
 #include <math.h>
 #include <stdint.h>
+#include "fh_dmath.h"
 
 #define FH_PI 3.14159265358979323846
 
@@ -30,37 +31,22 @@ static inline fh_v3 fh_unrot(const fh_r3 *r, fh_v3 v) {       /* world to body *
                 r->m[2] * v.x + r->m[5] * v.y + r->m[8] * v.z);
 }
 static inline fh_r3 fh_ypr(double yaw, double pitch, double roll) {
-    const double cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch), cr = cos(roll), sr = sin(roll);
+    const double cy = fh_m_cos(yaw), sy = fh_m_sin(yaw), cp = fh_m_cos(pitch), sp = fh_m_sin(pitch), cr = fh_m_cos(roll), sr = fh_m_sin(roll);
     fh_r3 r = { { cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr,
                   sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr,
                   -sp,     cp * sr,                cp * cr } };
     return r;
 }
 static inline fh_v3 fh_dir(double az, double el) {           /* az right of forward, el up */
-    return fh_v(cos(el) * cos(az), cos(el) * sin(az), -sin(el));
+    return fh_v(fh_m_cos(el) * fh_m_cos(az), fh_m_cos(el) * fh_m_sin(az), -fh_m_sin(el));
 }
-static inline double fh_az(fh_v3 v) { return atan2(v.y, v.x); }
-static inline double fh_el(fh_v3 v) { return atan2(-v.z, sqrt(v.x * v.x + v.y * v.y)); }
+static inline double fh_az(fh_v3 v) { return fh_m_atan2(v.y, v.x); }
+static inline double fh_el(fh_v3 v) { return fh_m_atan2(-v.z, sqrt(v.x * v.x + v.y * v.y)); }
 static inline double fh_angle(fh_v3 a, fh_v3 b) {
     double c = fh_dot(fh_unit(a), fh_unit(b));
-    return acos(c > 1 ? 1 : c < -1 ? -1 : c);
+    return fh_m_acos(c > 1 ? 1 : c < -1 ? -1 : c);
 }
 
-/* dB to linear power and back with + - * / only (frexp and ldexp are exact): libm's powf and log10f round differently
- * on the goggles' Android 9 (FreeBSD msun) and on glibc, which made replays on a PC differ from the live session. */
-static inline float fh_db2lin(float db) {
-    const double y = db * (0.1 * 3.32192809488736234787), k = floor(y + 0.5), f = (y - k) * 0.69314718055994530942;
-    double t = 1, s = 1;
-    for (int n = 1; n <= 14; n++) { t *= f / n; s += t; }
-    return (float)ldexp(s, (int)k);
-}
-static inline float fh_lin2db(float lin) {
-    int e;
-    double m = frexp(lin, &e);
-    if (m < 0.70710678118654752440) { m *= 2; e--; }
-    const double s = (m - 1) / (m + 1), s2 = s * s;
-    double t = s, sum = 0;
-    for (int n = 1; n <= 25; n += 2) { sum += t / n; t *= s2; }
-    return (float)((2 * sum + e * 0.69314718055994530942) * 4.34294481903251827651);
-}
+static inline float fh_db2lin(float db) { return (float)fh_m_exp10(db / 10.0); }
+static inline float fh_lin2db(float lin) { return (float)(10 * fh_m_log10(lin)); }
 #endif

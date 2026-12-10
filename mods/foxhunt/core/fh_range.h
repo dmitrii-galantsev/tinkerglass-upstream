@@ -27,15 +27,15 @@ static inline fh_range fh_range_of(const fh_range_cfg *c, double level_z, double
     double x, var;
     const double nn = c->n;
     if (c->ref_d_m > 0) {
-        x = log10(c->ref_d_m) + (c->ref_level - level_z) / (10 * nn);
+        x = fh_m_log10(c->ref_d_m) + (c->ref_level - level_z) / (10 * nn);
         var = 2.0 * 2.0 + 3.0 * 3.0 + c->sigma_shadow_db * c->sigma_shadow_db;
     } else {
-        const double fspl1m = 20 * log10(4 * FH_PI / (0.2998 / c->f_ghz));
+        const double fspl1m = 20 * fh_m_log10(4 * FH_PI / (0.2998 / c->f_ghz));
         x = (c->ptx_dbm - fspl1m - level_z) / (10 * nn);
         var = c->sigma_ptx_db * c->sigma_ptx_db + c->sigma_shadow_db * c->sigma_shadow_db + 3 * 3;
     }
     const double sx = sqrt(var) / (10 * nn);
-    r.d_m = pow(10, x); r.factor = pow(10, sx);
+    r.d_m = fh_m_exp10(x); r.factor = fh_m_exp10(sx);
     r.honest = r.factor <= 3;
     r.band = clipped_low_gain ? 0 : r.d_m < 30 ? 1 : r.d_m < 300 ? 2 : 3;
     return r;

@@ -54,7 +54,10 @@ adb pull /mnt/media_rw/sdcard0/tinkerglass/foxhunt/<session> .
 Replay: `foxhunt --replay <session> [--fps N] [--out DIR]` (host build or on the goggles) feeds the recorded inputs
 through the same path as the live app, draws the HUD at N frames per second of session time (30; 0 for none), writes the
 replayed session under DIR and prints `replay: N blocks, M mismatches`: the BLK and EST records must match the
-recorded ones bit for bit. A session recorded while the disk was full (log level 3 drops CHAN and KEY) does not replay
+recorded ones bit for bit, also between the goggles and a PC: the engine is built with `-ffp-contract=off` and calls
+the `fh_m_*` functions of `core/fh_dmath.h`, never libm's exp, log, pow, sin, cos or atan (the goggles' Android 9 libm
+rounds them differently from glibc). Sessions recorded by builds before that rule replay exactly only with that build on
+the goggles. A session recorded while the disk was full (log level 3 drops CHAN and KEY) does not replay
 exactly. The host build also has `foxhunt --sim <hunt seconds> [seed]`: a simulated session (2 s still, Learn
 antennas, then the hunt with a mark every 5 s) written through the recorder.
 
@@ -66,7 +69,7 @@ dumped frame, then a run with `TG_UI_KEYS=UP,OK,DOWN,OK,BACK`. `TG_ASAN=1` build
 build of the app by hand:
 
 ```sh
-cc -O2 -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I device/runtime/common -pthread -o /tmp/foxhunt \
+cc -O2 -ffp-contract=off -std=gnu11 -DTG_HOST -I device/lib/ui -I device/sdk -I device/runtime/common -pthread -o /tmp/foxhunt \
   mods/foxhunt/{app/foxhunt.c,radio/*.c,log/*.c,engine/*.c,hud/*.c} device/lib/ui/{ui,draw}.c device/runtime/common/tgc.c -lm
 TG_ROOT=/tmp/fhroot TG_UI_FONTS=device/lib/ui/font TG_UI_DUMP=/tmp/f-%03d.ppm /tmp/foxhunt --sim 20
 ```
