@@ -128,6 +128,7 @@ export function menuText(mods: BundleMod[]): string {
  *   bool  <id> <key> <default 1|0> <label>
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
+ *   open  <id> <menu entry id> <label>   after the fields: a first row on the Settings page that starts that app
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
  *   when  <id> <key> <other key> <value|value…>   after its field, one per key it names: shown only
  *                           while that setting holds one of the values (bool as 1|0)
@@ -163,6 +164,8 @@ export function settingsText(mods: BundleMod[]): string {
       for (const [ref, want] of Object.entries(f.when ?? {}))
         lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
     }
+    const at = (m.manifest.menu ?? []).findIndex((e) => e.in_settings !== undefined);
+    if (fields.length && at >= 0) lines.push(["open", id, `${id}.${at}`, clean(m.manifest.menu![at].in_settings!)].join("\t"));
   }
   return lines.join("\n") + "\n";
 }

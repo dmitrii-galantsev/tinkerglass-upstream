@@ -14,6 +14,7 @@ export interface MenuEntry {
   priority?: number;
   kind?: "app" | "toggle" | "action" | "hidden";
   state?: string;
+  in_settings?: string;   // a row with this label on the mod's Settings page that starts the app (kind app)
 }
 
 export interface ConfigField {
@@ -47,6 +48,14 @@ export interface BuildUnit {
   cflags?: string[];
   include?: string[];     // -I directories relative to the mod directory
   use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
+}
+
+/** Code for another processor of the goggles (the radio's Cortex-M7): one C file, linked at fixed
+ * addresses into a raw image, installed as an asset. */
+export interface ImageUnit {
+  src: string;            // relative to the mod directory
+  ld: string;             // linker script
+  max: number;            // bytes
 }
 
 export interface BuildProto {
@@ -98,7 +107,7 @@ interface ManifestFields {
   links?: { source?: string; homepage?: string; issues?: string; companions?: { label: string; url: string }[] };
   default?: boolean;
   capabilities?: string[];
-  build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; protos?: BuildProto[] };
+  build?: { preload?: BuildUnit; bins?: Record<string, BuildUnit>; images?: Record<string, ImageUnit>; protos?: BuildProto[] };
   assets?: string[];      // globs relative to the mod directory
   menu?: MenuEntry[];
   config?: Record<string, ConfigField>;
@@ -168,7 +177,9 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   for (const e of x.menu ?? []) {
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
     if ((e.kind === "toggle") !== (e.state !== undefined)) fail(`menu entry ${e.label}: a toggle needs state, and only a toggle has one`);
+    if (e.in_settings !== undefined && e.kind !== undefined && e.kind !== "app") fail(`menu entry ${e.label}: in_settings starts an app`);
   }
+  if ((x.menu ?? []).filter((e) => e.in_settings !== undefined).length > 1) fail("only one menu entry can have in_settings");
   for (const [k, f] of Object.entries(x.config ?? {})) {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
     const text = /^[^\t\r\n|\0]{1,60}$/;

@@ -635,9 +635,9 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int maxw = rx - vw - 24 - lx;
     int tagw = it->tag ? tg_ui_text_width(ui, TG_FONT_SMALL, it->tag) + 34 : 0;
     int lw = text_fit(ui, focused ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
-                      it->danger ? C_DANGER : C_TEXT);
+                      it->danger ? C_DANGER : it->dim ? C_MUTED : C_TEXT);
     if (it->tag) chip(ui, lx + lw + 14, ty + (lh - 34) / 2, tagw - 12, it->tag, C_MUTED, C_PANE_CHIP);
-    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, C_MUTED);
+    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, it->dim ? C_OFF : C_MUTED);
 }
 
 static void draw_bar(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
