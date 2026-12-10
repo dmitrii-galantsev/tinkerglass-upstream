@@ -100,6 +100,11 @@
     "foxhunt_sdr_dir": "sdrs",
     "foxhunt_sdr_prefix": "S2Whole-",
     "foxhunt_sessions": "tinkerglass/foxhunt",
+    "foxhunt_phase": "tinkerglass/foxhunt/phase",
+    "foxhunt_phase_live": "phase.live",
+    "foxhunt_antennas": "antennas.txt",
+    "analog_list_lock": "list.lock",
+    "$foxhunt_phase": "Fox Hunt's Phase log: one directory per log under foxhunt_phase on the card (cov.bin, run.log, STATUS, marks.txt); cov4's live file foxhunt_phase_live in Fox Hunt's run dir; foxhunt_antennas in Fox Hunt's data dir names the places on the goggles where an antenna may be and the chain found there (mods/foxhunt/README.md, Phase log); analog_list_lock is the lock that pauses Analog FPV's picture (mods/analog/view/service.h).",
     "analog_cmd": "analog.cmd",
     "analog_status": "analog.status",
     "analog_files_lock": "files.lock",
@@ -205,7 +210,10 @@
     "analog_convert_fast_off": 0,
     "analog_hold_stale_s": 10,
     "analog_hold_touch_s": 1,
-    "foxhunt_take_s": 45
+    "foxhunt_take_s": 45,
+    "foxhunt_phase_max_s": 600,
+    "foxhunt_phase_min_free_mb": 300,
+    "foxhunt_phase_handover_s": 20
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {

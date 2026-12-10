@@ -4,6 +4,7 @@
  * drains blocks after each one, so a replay that feeds the records in file order cuts the same blocks. */
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -13,8 +14,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include "tg_contract.h"
@@ -33,6 +36,7 @@
 #include "../hud/fh_panel.h"
 #include "../hud/fh_screens.h"
 #include "fh_flow.h"
+#include "fh_plog.h"
 #include "fh_report.h"
 #ifdef TG_HOST
 #include "../sim/fh_sim.h"
@@ -53,7 +57,7 @@ void fh_log_wait_idle(fh_log *l);
 #define CQ_N 32
 #define LOG_MAX (256 << 10)
 
-enum { MODE_HUNT, MODE_PANEL, MODE_CAL };
+enum { MODE_HUNT, MODE_PANEL, MODE_CAL, MODE_PLOG };
 enum { HUB_OK, HUB_NONE, HUB_UNAVAILABLE, HUB_FAILED };
 enum { CPU_TAIL, CPU_HUB, CPU_ENGINE, CPU_MAIN };
 
@@ -368,6 +372,8 @@ typedef struct {
     atomic_uint_fast64_t hub_last_us, file_off;
     atomic_uint s2w_skipped, file_id;
     atomic_uint cpu[4];
+    atomic_int paused;                      /* a Phase log has the radio: no radio log, no engine */
+    atomic_uint imu_n;                      /* hub samples taken, for the Phase log's rate */
 
     pthread_mutex_t mu;                     /* guards in, q_now */
     fh_hud_in in;
@@ -388,6 +394,14 @@ static void *tail_main(void *arg) {
     int last = -100;
     uint32_t fid = 0;
     while (!atomic_load(&a->stop) && t) {
+        if (atomic_load(&a->paused)) {
+            fh_tail_close(t);
+            while (atomic_load(&a->paused) && !atomic_load(&a->stop)) sleep_us(50000);
+            t = fh_tail_open(a->blackbox);
+            fh_s2w_init(&p);
+            last = -100;
+            continue;
+        }
         const uint64_t next = mono_us() + POLL_MS * 1000;
         for (int k = 0; k < 16; k++) {
             int sw = 0;
@@ -478,6 +492,7 @@ static void *hub_main(void *arg) {
                 const tg_hub_imu *s = &msg.u.imu;
                 const imumsg m = { msg.hdr.seq, s->mcu_t_us, s->t_us, mono_us(), { s->w, s->x, s->y, s->z } };
                 q_push(&a->iq, &m);
+                atomic_fetch_add(&a->imu_n, 1);
                 pthread_mutex_lock(&a->mu);
                 memcpy(a->q_now, m.q, sizeof a->q_now);
                 pthread_mutex_unlock(&a->mu);
@@ -512,6 +527,10 @@ static void engine_drain(app_t *a) {
     static readmsg r;
     imumsg im;
     cmdmsg c;
+    if (atomic_load(&a->paused)) {         /* nothing reaches the engine or the session while a Phase log runs */
+        while (q_pop(&a->rq, &r)) {}
+        while (q_pop(&a->iq, &im)) {}
+    }
     for (;;) {
         uint64_t tr, ti;
         const int hr = q_peek_t(&a->rq, offsetof(readmsg, t1), &tr), hi = q_peek_t(&a->iq, offsetof(imumsg, recv_us), &ti);
@@ -653,7 +672,10 @@ static void status_write(app_t *a, const fh_flow *f, const fh_hud_in *in, char *
     tg_status_store(a->status_path, text);
 }
 
+static int g_plog_on;
+
 static int mode_of(const fh_hud *h, const fh_hud_in *in, uint64_t cal_pending) {
+    if (g_plog_on) return MODE_PLOG;
     if (cal_pending || in->cal.active || in->cal.shown || in->state == FH_ST_CAL) return MODE_CAL;
     return h->panel.open ? MODE_PANEL : MODE_HUNT;
 }
@@ -707,6 +729,209 @@ static int analog_installed(void) {
     tgc_path(p, sizeof p, abs);
     if (tgc_read(p, text, sizeof text) < 0) return 1;      /* no index to ask (host): the radio service answers */
     return strstr(text, "\nmod analog ") != NULL;
+}
+
+/* ---- the Phase log's ways into the world (app/fh_plog.h) ------------------------------------------------------- */
+
+typedef struct {
+    app_t *a;
+    fh_flow *f;
+    char analog[TGC_PATH_MAX], sd[TGC_PATH_MAX], live[TGC_PATH_MAX], mods[TGC_PATH_MAX];
+    pid_t starter;
+} plog_ctx;
+
+static int pl_read(void *c, const char *path, char *buf, int n) {
+    (void)c;
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const ssize_t k = read(fd, buf, (size_t)n);
+    close(fd);
+    return (int)k;
+}
+
+static int pl_list_locked(void *c) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, ((plog_ctx *)c)->analog, TG_FILE_ANALOG_LIST_LOCK);
+    const int fd = open(p, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    const int busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
+    close(fd);
+    return busy;
+}
+
+static int pl_permissive(void *c) {
+    (void)c;
+    char p[TGC_PATH_MAX], b[8] = "";
+    tgc_path(p, sizeof p, "/sys/fs/selinux/enforce");
+    if (tgc_read(p, b, sizeof b) <= 0) return -1;
+    return b[0] == '0' ? 1 : b[0] == '1' ? 0 : -1;
+}
+
+static long pl_free_mb(void *c) {
+    const plog_ctx *x = c;
+    struct statvfs v;
+    if (!tgc_is_dir(x->sd) || statvfs(x->sd, &v) < 0) return 0;
+    return (long)((uint64_t)v.f_bavail * v.f_frsize >> 20);
+}
+
+static void pl_tool(const plog_ctx *x, const char *rel, char *out, size_t n) { snprintf(out, n, "%s/%s", x->mods, rel); }
+
+static const char *const PL_TOOLS[] = { "foxhunt/bin/cov4", "foxhunt/bin/plog_hold", "foxhunt/assets/radio4_hook.bin",
+                                        "foxhunt/assets/run-cov4.sh", "analog/bin/analog_view", "analog/assets/radio_hook.bin" };
+
+static int pl_tools(void *c) {
+    char p[TGC_PATH_MAX + 64];
+    for (unsigned i = 0; i < sizeof PL_TOOLS / sizeof *PL_TOOLS; i++) {
+        pl_tool(c, PL_TOOLS[i], p, sizeof p);
+        if (access(p, R_OK) != 0) return 0;
+    }
+    return 1;
+}
+
+/* run-cov4.sh, which detaches at once: cov4 is not our child, so leaving Fox Hunt does not stop it, and the runner loads
+ * our hook back whatever happens to us */
+static int pl_start(void *c, const char *dir, int mhz, int secs) {
+    plog_ctx *x = c;
+    char t[6][TGC_PATH_MAX + 64], mhz_s[16], secs_s[16], hand[16], log[TGC_PATH_MAX + 16];
+    for (int i = 0; i < 6; i++) pl_tool(x, PL_TOOLS[i], t[i], sizeof t[i]);
+    snprintf(mhz_s, sizeof mhz_s, "%d", mhz);
+    snprintf(secs_s, sizeof secs_s, "%d", secs);
+    snprintf(hand, sizeof hand, "%d", TG_LIMIT_FOXHUNT_PHASE_HANDOVER_S);
+    snprintf(log, sizeof log, "%s/start.log", dir);
+    char status[TGC_PATH_MAX];
+    tgc_join(status, sizeof status, x->analog, TG_FILE_ANALOG_STATUS);
+    const char *sum = FH_PLOG_CAPSUM;
+#ifdef TG_HOST
+    if (getenv("FH_PLOG_CAPSUM")) sum = getenv("FH_PLOG_CAPSUM");
+#endif
+    const pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        const int fd = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        const int nul = open("/dev/null", O_RDONLY);
+        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
+        if (nul >= 0) dup2(nul, 0);
+        for (int i = 3; i < 1024; i++) close(i);        /* never the lease's lock or the screen */
+        unsetenv("LD_PRELOAD");
+        setenv("COV4_BIN", t[0], 1); setenv("COV4_HOLD", t[1], 1); setenv("COV4_CAPHOOK", t[2], 1);
+        setenv("COV4_VIEW", t[4], 1); setenv("COV4_HOOK", t[5], 1); setenv("COV4_STATUS", status, 1);
+        setenv("COV4_CAPSUM", sum, 1);
+        execlp("sh", "sh", t[3], mhz_s, secs_s, dir, "--handover", hand, "--", "--no-keys", "--live", x->live, (char *)NULL);
+        _exit(127);
+    }
+    x->starter = pid;
+    return 0;
+}
+
+static int pl_started(void *c, int *code) {
+    plog_ctx *x = c;
+    int st;
+    if (x->starter <= 0) return 0;
+    const pid_t r = waitpid(x->starter, &st, WNOHANG);
+    if (r != x->starter) return 0;
+    x->starter = 0;
+    *code = WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+    if (*code) say('W', "phase log: the runner refused (%d)", *code);
+    return 1;
+}
+
+static void pl_lend(void *c) { fh_flow_lend(((plog_ctx *)c)->f); }
+static void pl_retake(void *c) { fh_flow_retake(((plog_ctx *)c)->f, mono_us() / 1000); }
+static int pl_ours(void *c) { return fh_flow_ours(((plog_ctx *)c)->f); }
+
+static int pl_is_cov4(void *c, int pid) {
+    (void)c;
+    if (pid <= 1) return 0;
+    char p[64], b[32] = "";
+    snprintf(p, sizeof p, "/proc/%d/comm", pid);
+    const int n = pl_read(NULL, p, b, sizeof b - 1);
+    return n > 0 && !strncmp(b, "cov4\n", 5);
+}
+
+static int pl_stop(void *c, int pid) { return pl_is_cov4(c, pid) && kill(pid, SIGTERM) == 0 ? 0 : -1; }
+
+static int pl_mkdir(void *c, const char *path) {
+    (void)c;
+    char parent[TGC_PATH_MAX];
+    snprintf(parent, sizeof parent, "%s", path);
+    char *sl = strrchr(parent, '/');
+    if (sl) { *sl = 0; tgc_mkdirs(parent, 0755); }
+    return mkdir(path, 0755) == 0 ? 0 : -1;
+}
+
+static int pl_append(void *c, const char *path, const char *line) {
+    (void)c;
+    const int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    const ssize_t n = (ssize_t)strlen(line), w = write(fd, line, (size_t)n);
+    close(fd);
+    return w == n ? 0 : -1;
+}
+
+static int pl_write(void *c, const char *path, const char *text) {
+    (void)c;
+    char tmp[TGC_PATH_MAX + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    const ssize_t n = (ssize_t)strlen(text), w = write(fd, text, (size_t)n);
+    close(fd);
+    if (w != n || rename(tmp, path) < 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+static void pl_pause(void *c, int on) { atomic_store(&((plog_ctx *)c)->a->paused, on); }
+
+static void pl_say(void *c, const char *line) {
+    say('I', "%s", line);
+    put_txt(((plog_ctx *)c)->a->log, "%s", line);
+}
+
+static void plog_setup(plog_ctx *x, fh_plog *p, app_t *a, fh_flow *f) {
+    x->a = a;
+    x->f = f;
+    tgc_path(x->analog, sizeof x->analog, TG_PATH_ANALOG_DIR);
+    tgc_path(x->sd, sizeof x->sd, TG_PATH_SD_ROOT);
+    tgc_join(x->live, sizeof x->live, a->run_dir, TG_FILE_FOXHUNT_PHASE_LIVE);
+    char cur[TGC_PATH_MAX];
+    tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
+    tgc_join(x->mods, sizeof x->mods, cur, "mods");
+    const fh_plog_io io = { x, pl_read, pl_list_locked, pl_permissive, pl_free_mb, pl_tools, pl_start, pl_started, pl_lend,
+                            pl_retake, pl_ours, pl_is_cov4, pl_stop, pl_mkdir, pl_append, pl_write, pl_pause, pl_say };
+    char base[TGC_PATH_MAX];
+    tgc_join(base, sizeof base, x->sd, TG_FILE_FOXHUNT_PHASE);
+    fh_plog_init(p, &io, base, a->run_dir, TG_LIMIT_FOXHUNT_PHASE_MAX_S);
+}
+
+/* What the screen shows: the log's numbers, or outside a run the radio log's levels in dBm; the head as it is */
+static fh_ant_spot g_spots[FH_SPOTS];
+static int g_nspots;
+
+static void spots_load(const app_t *a) {
+    char p[TGC_PATH_MAX];
+    static char text[4096];
+    tgc_join(p, sizeof p, a->data_dir, TG_FILE_FOXHUNT_ANTENNAS);
+    if (tgc_read(p, text, sizeof text) < 0) text[0] = 0;
+    g_nspots = fh_plog_spots(text, g_spots, FH_SPOTS);
+}
+
+static void plog_view(const fh_plog *p, const fh_hud_in *in, const float q[4], float zero, int imu_hz, long free_mb, fh_plog_view *v) {
+    fh_plog_view_of(p, v);
+    v->nspots = g_nspots;
+    memcpy(v->spot, g_spots, sizeof v->spot);
+    if (v->src_dbm) {
+        for (int i = 0; i < 4; i++) v->ant_db[i] = in->ant_db[i];
+        if (in->level_db <= -127 || in->src_state != FH_SRC_ST_OK) v->no_levels = 1;
+    }
+    const double w = q[0], x = q[1], y = q[2], z = q[3];
+    double yaw = atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * 180 / M_PI - zero;
+    yaw = fmod(yaw + 540, 360) - 180;
+    const double sp = 2 * (w * y - z * x);
+    v->yaw = (float)yaw;
+    v->pitch = (float)(asin(sp < -1 ? -1 : sp > 1 ? 1 : sp) * 180 / M_PI);
+    v->roll = (float)(atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y)) * 180 / M_PI);
+    v->imu_hz = imu_hz;
+    v->free_gb = free_mb / 1024.0f;
 }
 
 /* Once the hold has stopped Analog FPV's picture the plane is free: the overlay gives way to the full screen */
@@ -773,7 +998,7 @@ static int flow_round(app_t *a, fh_flow *f, tg_ui **ui, fh_hud *hud, fh_cfg *hcf
         fh_pick_draw(&f->pick, &cv, *ui, icon_buf);
         if (tg_ui_present(*ui) == 0) *drawn = k ? k : 1;
     }
-    fh_report(*ui, f, hud, in, hcfg, ui_fps(a));
+    fh_report(*ui, f, hud, in, hcfg, ui_fps(a), NULL, NULL);
     const int key = tg_ui_key(*ui, 100);
     if (key != TG_UI_NONE) {
         const int before = f->screen;
@@ -846,7 +1071,7 @@ static void prof_demo(fh_hud_in *in, const float q[4], double t) {
 
 static void prof_flush(prof_t *p, fh_hud *hud, fh_log *log) {
     static const char *const EL[FH_PROF_N] = { "chan", "state", "notes", "stage", "msg", "dist", "level", "map", "bars",
-                                               "lvltxt", "ladder", "expert", "panel", "cal", "text", "arrow", "mapdraw", "diff" };
+                                               "lvltxt", "ladder", "expert", "panel", "cal", "plog", "text", "arrow", "mapdraw", "diff" };
     if (!p->on || !p->n) return;
     uint32_t f[PROF_MAX], g[PROF_MAX];
     memcpy(f, p->frame_us, sizeof f[0] * p->n);
@@ -923,7 +1148,16 @@ static int run_live(void) {
     fh_flow *fl = g_hunt_only ? NULL : &flow;
     char analog_dir[TGC_PATH_MAX];
     tgc_path(analog_dir, sizeof analog_dir, TG_PATH_ANALOG_DIR);
-    const int over = fl && fh_flow_begin(fl, analog_dir, a.cfg.freq_mhz, a.cfg.width, analog_installed(), mono_us() / 1000);
+    static fh_plog plog;
+    static plog_ctx px;
+    plog_setup(&px, &plog, &a, &flow);
+    int pl_mhz = 0, pl_bw = 0;
+    const int attach = fl && fh_plog_running(&plog, mono_us() / 1000, &pl_mhz, &pl_bw);
+    if (attach) {
+        say('I', "a phase log runs (%d MHz): its screen opens", pl_mhz);
+        fh_flow_begin_lent(fl, analog_dir, pl_mhz, pl_bw, mono_us() / 1000);
+    }
+    const int over = fl && !attach && fh_flow_begin(fl, analog_dir, a.cfg.freq_mhz, a.cfg.width, analog_installed(), mono_us() / 1000);
     tg_ui *ui = g_overlay || over ? NULL : tg_ui_open("foxhunt");
     if (!ui) { ui = tg_ui_open_overlay("foxhunt"); g_ui_overlay = 1; }     /* analog's picture holds the video plane */
     if (!ui) {
@@ -954,7 +1188,18 @@ static int run_live(void) {
     char last_status[640] = "";
     static fh_hud_in in;
     static prof_t prof;
+    static fh_plog_view pv;
+    float pl_zero = 0;
+    int imu_hz = 0;
+    unsigned imu_prev = 0;
+    long pl_free = 0;
+    uint64_t t_imu = t0, t_free = t0;
     prof.on = getenv("FH_PROF") ? atoi(getenv("FH_PROF")) : 0;
+    if (attach) {
+        g_plog_on = 1;
+        spots_load(&a);
+        fh_plog_open(&plog, t0 / 1000, 0, 1);
+    }
     while (!quit && started[2]) {
         uint64_t now = mono_us();
         float q[4];
@@ -964,9 +1209,25 @@ static int run_live(void) {
         pthread_mutex_unlock(&a.mu);
         if (prof.on == 2 && !in.cal.active) prof_demo(&in, q, (now - t0) / 1e6);
         if (cal_pending && (in.cal.active || now > cal_pending + 1000000)) cal_pending = 0;
-        if (fl && fl->screen == FH_FLOW_HUNT) { if (!atomic_load(&a.held_us)) atomic_store(&a.held_us, now); }
+        if (fl && fl->screen == FH_FLOW_HUNT && !fh_plog_busy(&plog)) { if (!atomic_load(&a.held_us)) atomic_store(&a.held_us, now); }
         else atomic_store(&a.held_us, 0);
+        if (fl && fh_plog_busy(&plog) && fl->screen != FH_FLOW_HUNT) { fh_plog_abort(&plog, now / 1000); g_plog_on = 0; }
         if (fl && flow_round(&a, fl, &ui, &hud, &hcfg, &in, last_status, &flow_drawn, &next_frame, &quit)) continue;
+        const int hunting = fl && fl->screen == FH_FLOW_HUNT && fh_flow_ours(fl), over_pic = fl && fl->over_picture;
+        if (now >= t_imu + 1000000) {
+            const unsigned n = atomic_load(&a.imu_n);
+            imu_hz = (int)lround((n - imu_prev) * 1e6 / (double)(now - t_imu));
+            imu_prev = n;
+            t_imu = now;
+        }
+        if (g_plog_on) {
+            if (now >= t_free) { pl_free = pl_free_mb(&px); t_free = now + 2000000; }
+            fh_plog_tick(&plog, now / 1000, hunting, over_pic, fl ? fl->hunt_mhz : 0, fl ? fl->hunt_bw : 0);
+            fh_plog_levels(&plog, now / 1000, in.ant_db, in.level_db > -127 && in.src_state == FH_SRC_ST_OK);
+            plog_view(&plog, &in, q, pl_zero, atomic_load(&a.hub) == HUB_OK ? imu_hz : 0, pl_free, &pv);
+            hud.plog = &pv;
+        } else hud.plog = NULL;
+        fh_plog_panel_text(&plog, hud.panel.plog, sizeof hud.panel.plog);
         mode = mode_of(&hud, &in, cal_pending);
         /* the overlay is shown by core.display, which takes a new frame at most every 20 ms */
         const uint64_t frame_us = 1000000 / (g_ui_overlay || a.cfg.fps < 60 ? 30 : 60);
@@ -1001,7 +1262,7 @@ static int run_live(void) {
                 t_hud = now + 2000000;
             }
         }
-        fh_report(ui, fl, &hud, &in, &hcfg, ui_fps(&a));
+        fh_report(ui, fl, &hud, &in, &hcfg, ui_fps(&a), g_plog_on ? &plog : NULL, &pv);
         if (now >= t_cfg) {
             fh_cfg c;
             if (cfg_load(&cw, &c, 0)) {
@@ -1024,6 +1285,22 @@ static int run_live(void) {
         if (mode == MODE_HUNT && (k == TG_UI_UP || k == TG_UI_DOWN) && tg_ui_key_repeat(ui)) continue;
         const int before = mode;
         switch (mode) {
+        case MODE_PLOG: {
+            if (k == TG_UI_EXIT) {
+                if (fh_plog_busy(&plog)) say('I', "leaving with a phase log running: it ends by itself, and the runner loads our hook back");
+                quit = 1;
+                break;
+            }
+            const int was = plog.state;
+            if (fh_plog_key(&plog, k, now / 1000, fl ? fl->hunt_mhz : 0, fl ? fl->hunt_bw : 0)) {
+                g_plog_on = 0;
+                hud.plog = NULL;
+            } else if (plog.state == FH_PLOG_STARTING && was != FH_PLOG_STARTING) {
+                fh_hud_rezero(&hud, q);
+                pl_zero = hud.zero_yaw_deg;
+            }
+            break;
+        }
         case MODE_CAL: {
             /* ready: OK starts where the head points, Left and Right pick Quick or Full; turning: OK ends early;
              * the result: OK hunts, or tries again after a failure */
@@ -1047,6 +1324,12 @@ static int run_live(void) {
                 if (row == FH_ROW_LEARN) {
                     send_cmd(&a, FH_CMD_CAL_START, NULL);
                     cal_pending = mono_us();
+                } else if (row == FH_ROW_PLOG) {
+                    g_plog_on = 1;
+                    spots_load(&a);
+                    fh_plog_open(&plog, mono_us() / 1000, hunting, over_pic);
+                    fh_hud_rezero(&hud, q);
+                    pl_zero = hud.zero_yaw_deg;
                 } else if (row == FH_ROW_CHANNEL) {
                     if (fl) fh_flow_repick(fl);
                 } else send_cmd(&a, FH_CMD_LAGCHECK, NULL);

@@ -7,7 +7,7 @@
 #include "../engine/fh_cfg.h"
 #include "../engine/fh_engine.h"
 
-enum { FH_ROW_CHANNEL, FH_ROW_WIDTH, FH_ROW_LEARN, FH_ROW_LAG, FH_ROW_ARROW, FH_ROW_MINIMAP, FH_ROW_TARGET, FH_ROW_LOGGING,
+enum { FH_ROW_CHANNEL, FH_ROW_WIDTH, FH_ROW_LEARN, FH_ROW_PLOG, FH_ROW_LAG, FH_ROW_ARROW, FH_ROW_MINIMAP, FH_ROW_TARGET, FH_ROW_LOGGING,
        FH_ROW_CLOSE, FH_PANEL_ROWS };
 /* what a key did */
 enum { FH_PANEL_NONE, FH_PANEL_CLOSED, FH_PANEL_RUN, FH_PANEL_CHANGED, FH_PANEL_EXIT };
@@ -17,10 +17,10 @@ enum { FH_PANEL_NONE, FH_PANEL_CLOSED, FH_PANEL_RUN, FH_PANEL_CHANGED, FH_PANEL_
 #define FH_PANEL_BW 800
 #define FH_PANEL_BH 780
 
-typedef struct { int open, sel; } fh_panel;
+typedef struct { int open, sel; char plog[24]; } fh_panel;      /* plog: the Phase log row's value ("Off", "REC 02:13") */
 
 void fh_panel_open(fh_panel *p);
-/* A tg_ui key while open. FH_PANEL_RUN: *row is the row to run (Channel, Learn, Lag) and the panel has closed;
+/* A tg_ui key while open. FH_PANEL_RUN: *row is the row to run (Channel, Learn, Phase log, Lag) and the panel has closed;
  * FH_PANEL_CHANGED: cfg was changed (Width, Arrow, Minimap, Target, Logging) and *row says which; FH_PANEL_CLOSED: Back or
  * the Close row; FH_PANEL_EXIT: the EXIT key. Anything else is FH_PANEL_NONE. */
 int fh_panel_key(fh_panel *p, fh_cfg *cfg, int key, int *row);

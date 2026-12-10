@@ -22,6 +22,8 @@
 #define MAP_MIN_S 0.2
 #define BARS_MIN_S 0.1
 #define CAL_MIN_S (1.0 / 15)
+#define PLOG_MIN_S 0.1
+#define PLOG_HEAD_MIN_S 0.05
 #define MARK_FLASH_S 1.0
 #define ARROW_RING_MIN_Q 0.05f
 
@@ -132,11 +134,11 @@ static void end(fh_hud *h, uint32_t key, double t) {
 
 static void clear_all(fh_hud *h) {
     fh_fill_rect(&h->cv, 0, 0, TG_UI_W, TG_UI_H, BG);
-    for (int i = 0; i < FH_EL_COUNT; i++) { h->el[i].valid = 0; h->el[i].nrect = h->el[i].ntext = 0; }
+    for (int i = 0; i < FH_EL_ALL; i++) { h->el[i].valid = 0; h->el[i].nrect = h->el[i].ntext = 0; }
 }
 
 static void invalidate_hunt(fh_hud *h) {
-    for (int i = 0; i < FH_EL_COUNT; i++) if (i != FH_EL_PANEL && i != FH_EL_CAL) h->el[i].valid = 0;
+    for (int i = 0; i < FH_EL_COUNT; i++) if (i != FH_EL_PANEL && i != FH_EL_CAL && i != FH_EL_PLOG) h->el[i].valid = 0;
 }
 
 /* align: 0 left, 1 right, 2 centre; cy is the vertical centre of the line; reg: 0 when a plate box already covers it */
@@ -1100,6 +1102,27 @@ static void el_cal(fh_hud *h, const fh_hud_in *in, double t) {
     end(h, k, t);
 }
 
+/* The Phase log: each part in its own box, redrawn when what it shows changes, the head views at 20 Hz and the rest at
+ * 10 Hz at most */
+static void el_plog(fh_hud *h, double t) {
+    for (int part = 0; part < FH_PL_PARTS; part++) {
+        const int e = FH_EL_COUNT + part;
+        const uint32_t k = fh_screens_plog_key(h->plog, part, t);
+        const double min = part >= FH_PL_YAW && part <= FH_PL_ROLL ? PLOG_HEAD_MIN_S : part == FH_PL_KEYS || part == FH_PL_TITLE || part == FH_PL_MAP ? 0 : PLOG_MIN_S;
+        if (!due(h, e, k, t, min)) continue;
+        const uint64_t t0 = mono_us();
+        begin(h, e);
+        tg_ui_box b;
+        fh_screens_plog_box(part, &b);
+        reg(h, b.x, b.y, b.w, b.h);
+        fh_cv_clip(&h->cv, b.x, b.y, b.w, b.h);
+        fh_screens_plog(&h->cv, h->ui, h->plog, part, t);
+        fh_cv_unclip(&h->cv);
+        end(h, k, t);
+        prof_add(h, FH_EL_PLOG, (uint32_t)(mono_us() - t0));
+    }
+}
+
 /* Keeps only the tiles whose pixels differ from what was last presented: a redraw that gives the same pixels pushes
  * nothing. After fh_hud_invalidate, and on the first frame, everything is pushed. Tiles of the moving arrow are pushed
  * without comparing (they change every frame); their shadow is brought up to date when they are next compared. */
@@ -1195,10 +1218,12 @@ void fh_hud_frame(fh_hud *h, const fh_hud_in *in, const float q_now[4], double t
     h->throttled = 0;
 
     const int cal = in->state == FH_ST_CAL || in->cal.active || in->cal.shown;
-    if (cal != h->screen) { h->screen = cal; clear_all(h); }
+    const int scr = h->plog ? 2 : cal;
+    if (scr != h->screen) { h->screen = scr; clear_all(h); }
 #define TIMED(e, call) do { const uint64_t t_ = mono_us(); const uint32_t k_ = h->el[e].key, v_ = (uint32_t)h->el[e].valid; \
         call; if (h->el[e].key != k_ || (uint32_t)h->el[e].valid != v_) prof_add(h, e, (uint32_t)(mono_us() - t_)); } while (0)
-    if (cal) TIMED(FH_EL_CAL, el_cal(h, in, t_s));
+    if (h->plog) el_plog(h, t_s);
+    else if (cal) TIMED(FH_EL_CAL, el_cal(h, in, t_s));
     else if (h->panel.open) {
         TIMED(FH_EL_PANEL, el_panel(h, in, t_s));
         h->panel_was_open = 1;

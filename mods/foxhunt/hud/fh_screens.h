@@ -5,6 +5,7 @@
 #include "tg_ui.h"
 #include "fh_raster.h"
 #include "../engine/fh_engine.h"
+#include "../app/fh_plog.h"
 
 #define FH_CAL_CX 960
 #define FH_CAL_CY 520
@@ -31,5 +32,19 @@ float fh_cal_el_to_r(float el_deg);
 const char *fh_state_word(const fh_hud_in *in);
 /* What the user can do about a radio log that is full ("Restart goggles") or stopped; NULL otherwise. */
 const char *fh_src_fix(const fh_hud_in *in);
+
+/* Phase log (app/fh_plog.h), in parts that redraw on their own: each stays inside its box (fh_screens_plog_box), and
+ * fh_screens_plog_key hashes what it shows, so the caller redraws a part only when that changes. */
+enum { FH_PL_TITLE, FH_PL_CHIP, FH_PL_FACTS, FH_PL_MAP, FH_PL_ROW, FH_PL_DIALS, FH_PL_YAW, FH_PL_PITCH, FH_PL_ROLL, FH_PL_KEYS,
+       FH_PL_PARTS };
+void fh_screens_plog(fh_canvas *c, tg_ui *ui, const fh_plog_view *v, int part, double t_s);
+void fh_screens_plog_box(int part, tg_ui_box *b);
+uint32_t fh_screens_plog_key(const fh_plog_view *v, int part, double t_s);
+/* the big line (the state) and the line under it (what to do) */
+void fh_screens_plog_lines(const fh_plog_view *v, char *now, int nn, char *hint, int nh);
+
+/* Layout tests: every text drawn from now on, with its box (out NULL: off) */
+typedef struct { tg_ui_box box; int font; char s[128]; } fh_screens_text;
+void fh_screens_text_log(fh_screens_text *out, int max, int *n);
 
 #endif

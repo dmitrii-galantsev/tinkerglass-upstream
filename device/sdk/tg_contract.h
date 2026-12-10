@@ -101,6 +101,10 @@
 #define TG_FILE_FOXHUNT_SDR_DIR "sdrs"
 #define TG_FILE_FOXHUNT_SDR_PREFIX "S2Whole-"
 #define TG_FILE_FOXHUNT_SESSIONS "tinkerglass/foxhunt"
+#define TG_FILE_FOXHUNT_PHASE "tinkerglass/foxhunt/phase"
+#define TG_FILE_FOXHUNT_PHASE_LIVE "phase.live"
+#define TG_FILE_FOXHUNT_ANTENNAS "antennas.txt"
+#define TG_FILE_ANALOG_LIST_LOCK "list.lock"
 #define TG_FILE_ANALOG_CMD "analog.cmd"
 #define TG_FILE_ANALOG_STATUS "analog.status"
 #define TG_FILE_ANALOG_FILES_LOCK "files.lock"
@@ -203,6 +207,9 @@
 #define TG_LIMIT_ANALOG_HOLD_STALE_S 10
 #define TG_LIMIT_ANALOG_HOLD_TOUCH_S 1
 #define TG_LIMIT_FOXHUNT_TAKE_S 45
+#define TG_LIMIT_FOXHUNT_PHASE_MAX_S 600
+#define TG_LIMIT_FOXHUNT_PHASE_MIN_FREE_MB 300
+#define TG_LIMIT_FOXHUNT_PHASE_HANDOVER_S 20
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158

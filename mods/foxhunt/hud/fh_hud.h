@@ -14,6 +14,7 @@
 #include "fh_panel.h"
 #include "../engine/fh_cfg.h"
 #include "../engine/fh_engine.h"
+#include "../app/fh_plog.h"
 
 #define FH_SAFE_X0 160
 #define FH_SAFE_Y0 90
@@ -31,7 +32,9 @@
 
 /* the elements; their pixel boxes never overlap, the stage (arrow, horizon, reticle, hints) is one */
 enum { FH_EL_CHAN, FH_EL_STATE, FH_EL_NOTES, FH_EL_STAGE, FH_EL_MSG, FH_EL_DIST, FH_EL_LEVEL, FH_EL_MAP, FH_EL_BARS,
-       FH_EL_LVLTXT, FH_EL_LADDER, FH_EL_EXPERT, FH_EL_PANEL, FH_EL_CAL, FH_EL_COUNT };
+       FH_EL_LVLTXT, FH_EL_LADDER, FH_EL_EXPERT, FH_EL_PANEL, FH_EL_CAL, FH_EL_PLOG, FH_EL_COUNT };
+/* the Phase log's parts (fh_screens.h FH_PL_*) follow the hunt's elements in fh_hud.el */
+#define FH_EL_ALL (FH_EL_COUNT + 10)
 
 #define FH_EL_RECTS 16
 #define FH_EL_TEXTS 12
@@ -74,7 +77,8 @@ typedef struct {
     fh_dirty frame;
     fh_dirty arrow_prev;                    /* the tiles the arrow wrote last time */
     fh_dirty force, stale;                  /* tiles pushed without comparing them; tiles whose shadow is behind */
-    fh_hud_el el[FH_EL_COUNT];
+    fh_hud_el el[FH_EL_ALL];
+    const fh_plog_view *plog;               /* the Phase log is up: what it shows (NULL: the hunt or Learn antennas) */
     fh_arrow arrow;
     fh_map map;
     fh_panel panel;

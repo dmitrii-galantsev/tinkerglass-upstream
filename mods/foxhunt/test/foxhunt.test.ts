@@ -72,9 +72,10 @@ before(() => {
   const hud = readdirSync(join(MOD, "hud")).filter((f) => f.endsWith(".c")).map((f) => `hud/${f}`);
   const engine = readdirSync(join(MOD, "engine")).filter((f) => f.endsWith(".c")).map((f) => `engine/${f}`);
   C("foxhunt", [...UI_FLAGS, "-pthread", "-lm"],
-    ...m("app/foxhunt.c", "app/fh_flow.c", "app/fh_report.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
+    ...m("app/foxhunt.c", "app/fh_flow.c", "app/fh_plog.c", "app/fh_report.c", "radio/fh_hold.c", "radio/fh_s2w.c", "radio/fh_tail.c", "log/fh_log.c", "log/fh_logread.c",
       ...engine, ...hud), ...UI_SRC);
   C("fh_pick_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_pick_test.c", ...hud), ...UI_SRC);
+  C("fh_plog_test", [...UI_FLAGS, "-pthread", "-lm"], ...m("test/fh_plog_test.c", "app/fh_plog.c", "engine/fh_cfg.c", ...hud), ...UI_SRC);
   C("fh_analog_stub", ["-D_GNU_SOURCE", "-I", join(REPO, "device/sdk")], join(DIR, "fh_analog_stub.c"));
   C("fh_s2w_feed", ["-I", DIR], ...m("test/fh_s2w_feed.c"));
   buildHostHub(REPO, bin("tinkerglass_hub"));
@@ -93,6 +94,7 @@ before(() => {
   start("fh_arrow_test", [], { TG_UI_FONTS: FONTS });
   start("fh_pick_test", [], { TG_UI_FONTS: FONTS });
   start("fh_blend_test", []);
+  start("fh_plog_test", [], { TG_UI_FONTS: FONTS });
 });
 after(async () => {
   await killAll(procs);
@@ -112,6 +114,7 @@ test("Learn antennas on the field sessions of 2026-12-10: a Quick saves, bad run
 test("HUD: raster, dirty boxes and flat elements", () => passes("fh_hud_test"));
 test("HUD: arrow, minimap and calibration screen", () => passes("fh_arrow_test"));
 test("PICK: scan results, rows, keys and the digit editor", () => passes("fh_pick_test"));
+test("Phase log: the flow against a pretended runner, Find, the screen, its words, the head's signs and its cost", () => passes("fh_plog_test"));
 
 // libm rounds exp, log, pow and the trigonometry differently on the goggles (Android 9) and on a PC, so a replay there
 // would not match the live session bit for bit: the engine uses core/fh_dmath.h instead.
@@ -184,7 +187,7 @@ test("the app: a simulated session, fhlog, replay with the HUD, keys", () => {
   assert.ok(drawn(700, 150, 1220, 510) > 20000, "the arrow is drawn during the hunt");
   assert.ok(drawn(660, 900, 1260, 924) > 2000, "the level bar is drawn");
 
-  const keys = run(["--hunt"], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,DOWN,DOWN,OK,BACK" });
+  const keys = run(["--hunt"], { TG_UI_KEYS: "UP,UP*,UP*,OK,DOWN,DOWN,DOWN,DOWN,OK,BACK" });
   assert.equal(keys.status, 0, `the keys run failed:\n${keys.stdout}${keys.stderr}`);
   const base = dirname(ses);
   const live = readdirSync(base).map((d) => join(base, d)).filter((d) => d !== ses);
@@ -220,8 +223,8 @@ test("a live run with the hub, a growing radio log and commands mid-session repl
   const done = new Promise<number | null>((res) => app.on("close", res));
   // mark, re-zero, expert overlay on and off, Target changed in the panel, Learn antennas opened, switched to Full and
   // left, the lag check, a mark, leave
-  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK",
-    "OK", "DOWN", "DOWN", "OK", "+1000", "RIGHT", "+500", "BACK", "OK", "DOWN", "DOWN", "DOWN", "OK", "+1000", "UP", "+1000", "BACK"];
+  const script = ["UP", "DOWN", "RIGHT", "LEFT", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "RIGHT", "BACK",
+    "OK", "DOWN", "DOWN", "OK", "+1000", "RIGHT", "+500", "BACK", "OK", "DOWN", "DOWN", "DOWN", "DOWN", "OK", "+1000", "UP", "+1000", "BACK"];
   await sleep(2500);
   for (const k of script) {
     if (k.startsWith("+")) await sleep(Number(k.slice(1)));

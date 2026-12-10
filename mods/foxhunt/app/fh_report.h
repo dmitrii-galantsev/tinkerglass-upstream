@@ -9,9 +9,12 @@
 #include "../engine/fh_engine.h"
 #include "../hud/fh_hud.h"
 #include "fh_flow.h"
+#include "fh_plog.h"
 
 /* Reports the screen that is up (from `f`, `h` and `in`: PICK, TAKE, the note, the panel, Learn antennas, the
- * hunt), once a frame; it does nothing while no host asks. `fps` is what the app draws at. */
-void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps);
+ * hunt; the Phase log when `pl` is given, with what it shows in `pv`), once a frame; it does nothing while no host
+ * asks. `fps` is what the app draws at. */
+void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps, const fh_plog *pl,
+               const fh_plog_view *pv);
 
 #endif

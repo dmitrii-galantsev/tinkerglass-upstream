@@ -64,6 +64,9 @@ void fh_screens_cal(fh_canvas *c, tg_ui *ui, const fh_hud_in *in, double t_s) {
     g_ncal++;
     fh_fill_disc(c, FH_CAL_CX, FH_CAL_CY, 300, 0xff102a44u);
 }
+void fh_screens_plog(fh_canvas *c, tg_ui *ui, const fh_plog_view *v, int part, double t_s) { (void)c; (void)ui; (void)v; (void)part; (void)t_s; }
+void fh_screens_plog_box(int part, tg_ui_box *b) { (void)part; *b = (tg_ui_box){ 160, 90, 10, 10 }; }
+uint32_t fh_screens_plog_key(const fh_plog_view *v, int part, double t_s) { (void)v; (void)part; (void)t_s; return 0; }
 
 /* ---- helpers ------------------------------------------------------------------------------------------------- */
 
@@ -666,8 +669,8 @@ static void test_panel_cal(void) {
     CHECK(g_h->panel.sel == FH_ROW_CHANNEL, "the panel opens on Channel");
     CHECK(fh_hud_panel_key(g_h, TG_UI_DOWN, &row) == FH_PANEL_NONE && g_h->panel.sel == FH_ROW_WIDTH, "down moves to Width");
     CHECK(fh_hud_panel_key(g_h, TG_UI_RIGHT, &row) == FH_PANEL_CHANGED && row == FH_ROW_WIDTH && g_h->cfg.width == 20, "right on Width: 20");
-    for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
-    CHECK(g_h->panel.sel == FH_ROW_ARROW, "three more down: Arrow");
+    for (int i = 0; i < 4; i++) fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
+    CHECK(g_h->panel.sel == FH_ROW_ARROW, "four more down: Arrow");
     CHECK(fh_hud_panel_key(g_h, TG_UI_RIGHT, &row) == FH_PANEL_CHANGED && row == FH_ROW_ARROW && g_h->cfg.arrow == FH_ARROW_FLAT, "right on Arrow: Flat");
     fh_hud_panel_key(g_h, TG_UI_DOWN, &row);
     CHECK(fh_hud_panel_key(g_h, TG_UI_LEFT, &row) == FH_PANEL_CHANGED && g_h->cfg.minimap == FH_MAP_OFF, "left on Minimap: Off");
@@ -678,7 +681,7 @@ static void test_panel_cal(void) {
     int total = 0;
     for (int i = 0; i < g_out.nboxes; i++) total += g_out.boxes[i].w * g_out.boxes[i].h;
     CHECK(g_out.nboxes < 0 || total <= 896 * 832, "the panel redraw stays inside the card (%d px)", total);
-    for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
+    for (int i = 0; i < 4; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
     CHECK(g_h->panel.sel == FH_ROW_LEARN, "up to Learn antennas");
     for (int i = 0; i < 3; i++) fh_hud_panel_key(g_h, TG_UI_UP, &row);
     CHECK(g_h->panel.sel == FH_ROW_CLOSE, "up wraps to Close");
@@ -687,6 +690,9 @@ static void test_panel_cal(void) {
     fh_panel_open(&g_h->panel);
     g_h->panel.sel = FH_ROW_LEARN;
     CHECK(fh_hud_panel_key(g_h, TG_UI_OK, &row) == FH_PANEL_RUN && row == FH_ROW_LEARN && !g_h->panel.open, "OK on Learn runs it and closes the panel");
+    fh_panel_open(&g_h->panel);
+    g_h->panel.sel = FH_ROW_PLOG;
+    CHECK(fh_hud_panel_key(g_h, TG_UI_OK, &row) == FH_PANEL_RUN && row == FH_ROW_PLOG && !g_h->panel.open, "OK on Phase log opens it and closes the panel");
     fh_panel_open(&g_h->panel);
     g_h->panel.sel = FH_ROW_LOGGING;
     CHECK(fh_hud_panel_key(g_h, TG_UI_OK, &row) == FH_PANEL_CHANGED && g_h->cfg.log == 0, "OK on Logging toggles it");

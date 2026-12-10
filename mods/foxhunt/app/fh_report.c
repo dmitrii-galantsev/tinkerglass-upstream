@@ -12,12 +12,12 @@
 #include "../hud/fh_screens.h"
 
 #define RMAX 12
-#define FMAX 16
+#define FMAX 32
 
 static tg_ui_report_row rows[RMAX];
 static char lab[RMAX][40], val[RMAX][48];
 static tg_ui_report_field fields[FMAX];
-static char fk[FMAX][16], fv[FMAX][40];
+static char fk[FMAX][16], fv[FMAX][96];
 
 static const char *const OPT_WIDTH[] = { "10 MHz", "20 MHz" };
 static const char *const OPT_ARROW[] = { "3D", "Flat", "Off" };
@@ -131,7 +131,65 @@ static void pick_rows(tg_ui_report *r, const fh_pick *p) {
     }
 }
 
-void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps) {
+/* The Phase log: its buttons as rows (none while Starting, Saving or Blocked), its numbers as plog.* fields */
+static void plog_report(tg_ui_report *r, int *nf, const fh_plog *p, const fh_plog_view *v) {
+    static const char *const KEYS[][2] = { [FH_PLOG_READY] = { "Start", "Find" }, [FH_PLOG_REC] = { "Mark", "Stop" },
+                                           [FH_PLOG_SAVED] = { "New log", "Done" }, [FH_PLOG_FAILED] = { "Retry", "Done" } };
+    char now[96], hint[160];
+    fh_screens_plog_lines(v, now, sizeof now, hint, sizeof hint);
+    r->screen = "phase";
+    r->title = "Phase log";
+    r->note = now;
+    r->note_failed = v->state == FH_PLOG_FAILED;
+    if (v->find) {
+        row(r, "Again", TG_ITEM_ACTION);
+        row(r, "Done", TG_ITEM_ACTION);
+        r->sel = v->sel;
+    } else if (v->state == FH_PLOG_BLOCKED) {
+        row(r, "Find", TG_ITEM_ACTION);
+        r->sel = 0;
+    } else if (v->state == FH_PLOG_READY || v->state == FH_PLOG_REC || v->state == FH_PLOG_SAVED || v->state == FH_PLOG_FAILED) {
+        for (int i = 0; i < 2 && KEYS[v->state][i]; i++) row(r, KEYS[v->state][i], TG_ITEM_ACTION);
+        r->sel = v->sel;
+    }
+    const int rec = v->state == FH_PLOG_REC && !v->no_levels, lv = !v->no_levels;
+    field(nf, "plog.state", "%s", fh_plog_state_key(v->state));
+    field(nf, "plog.why", "%s", fh_plog_why_key(v->why));
+    field(nf, "plog.step", "%d", v->step);
+    field(nf, "plog.t_s", "%d", v->t_s);
+    field(nf, "plog.seg", "%d", v->seg);
+    field(nf, "plog.restarts", "%d", v->restarts);
+    field(nf, "plog.pauses", "%d", v->pauses);
+    field(nf, "plog.flips", "%d", v->flips);
+    field(nf, "plog.lost", "%ld", v->lost);
+    field(nf, "plog.gain", "%d", v->gain);
+    field(nf, "plog.marks", "%d", v->marks);
+    field(nf, "plog.dir", "%s", p->dir[0] ? p->dir : "--");
+    field(nf, "plog.imu_hz", "%d", v->imu_hz);
+    if (lv) field(nf, "plog.level", "%d %d %d %d", (int)lroundf(v->ant_db[0]), (int)lroundf(v->ant_db[1]), (int)lroundf(v->ant_db[2]),
+                  (int)lroundf(v->ant_db[3]));
+    else field(nf, "plog.level", "-- -- -- --");
+    field(nf, "plog.unit", "%s", v->src_dbm ? "dBm" : "dB");
+    if (rec) {
+        field(nf, "plog.phase", "%d %d %d", (int)lroundf(v->ph[0]), (int)lroundf(v->ph[1]), (int)lroundf(v->ph[2]));
+        field(nf, "plog.coh", "%d %d %d", (int)lroundf(v->co[0] * 100), (int)lroundf(v->co[1] * 100), (int)lroundf(v->co[2] * 100));
+    } else {
+        field(nf, "plog.phase", "-- -- --");
+        field(nf, "plog.coh", "-- -- --");
+    }
+    static const char *const FIND[] = { "off", "wait", "watch", "nolevels" };
+    field(nf, "plog.find", "%s", FIND[v->find & 3]);
+    if (v->find == FH_FIND_WATCH) {
+        field(nf, "plog.drop", "%d %d %d %d", (int)lroundf(v->drop[0]), (int)lroundf(v->drop[1]), (int)lroundf(v->drop[2]), (int)lroundf(v->drop[3]));
+        field(nf, "plog.find_chain", "%d", v->find_chain);
+    }
+    field(nf, "plog.yaw", "%d", (int)lroundf(v->yaw));
+    field(nf, "plog.pitch", "%d", (int)lroundf(v->pitch));
+    field(nf, "plog.roll", "%d", (int)lroundf(v->roll));
+}
+
+void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, const fh_cfg *c, int fps, const fh_plog *pl,
+               const fh_plog_view *pv) {
     if (!tg_ui_report_wanted(ui)) return;
     tg_ui_report rep;
     memset(&rep, 0, sizeof rep);
@@ -150,7 +208,8 @@ void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, cons
     const int fs = f ? f->screen : FH_FLOW_HUNT;
     const int hunt_mhz = f ? f->hunt_mhz : 0, hunt_bw = f ? f->hunt_bw : 0;
 
-    if (fs == FH_FLOW_NOTE) {
+    if (pl && pv && fs == FH_FLOW_HUNT) plog_report(&rep, &nf, pl, pv);
+    else if (fs == FH_FLOW_NOTE) {
         rep.screen = "note";
         rep.title = f->pick.note;
         rep.note_failed = f->pick.tone == FH_TONE_RED;
@@ -191,6 +250,7 @@ void fh_report(tg_ui *ui, fh_flow *f, const fh_hud *h, const fh_hud_in *in, cons
         char cal[32];
         fh_panel_cal_text(in, cal, sizeof cal);
         value(row(&rep, "Learn antennas", TG_ITEM_ACTION), "%s", cal);
+        value(row(&rep, "Phase log", TG_ITEM_ACTION), "%s", h->panel.plog[0] ? h->panel.plog : "Off");
         if (in->lag_ms == INT_MIN) value(row(&rep, "Lag check", TG_ITEM_ACTION), "Not run");
         else value(row(&rep, "Lag check", TG_ITEM_ACTION), "%d ms", in->lag_ms);
         choices(value(row(&rep, "Arrow", TG_ITEM_CHOICE), "%s", OPT_ARROW[c->arrow < 0 || c->arrow > 2 ? 0 : c->arrow]), OPT_ARROW, 3);

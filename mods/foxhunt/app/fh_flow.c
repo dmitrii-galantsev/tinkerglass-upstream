@@ -170,6 +170,12 @@ int fh_flow_tick(fh_flow *f, uint64_t now) {
     case FH_FLOW_HUNT:
     case FH_FLOW_PICK:
         if (f->screen == FH_FLOW_PICK && !f->pick.leased) break;
+        if (f->lent == 1) break;
+        if (f->lent == 2) {
+            if (r.ours && r.state == FH_RADIO_HOLDING) f->lent = 0;
+            else if (now - f->lent_t0 > (uint64_t)f->take_ms) { f->lent = 0; let_go(f, "Radio failed", FH_TONE_RED); ev |= FH_FLOW_EV_LOST; }
+            break;
+        }
         if (r.ours && r.state == FH_RADIO_HOLDING) {
             f->hunt_mhz = r.freq_mhz;
             f->hunt_bw = r.bw_mhz;
@@ -262,6 +268,49 @@ int fh_flow_width(fh_flow *f, int bw) {
     pthread_mutex_unlock(&f->mu);
     if (rc != FH_HOLD_OK) note(f, "Radio failed", FH_TONE_RED);
     return FH_FLOW_EV_WIDTH;
+}
+
+void fh_flow_lend(fh_flow *f) {
+    pthread_mutex_lock(&f->mu);
+    fh_hold_release(&f->hold);
+    f->lent = 1;
+    pthread_mutex_unlock(&f->mu);
+}
+
+void fh_flow_retake(fh_flow *f, uint64_t now) {
+    pthread_mutex_lock(&f->mu);
+    const int rc = ask(f, f->hunt_mhz ? f->hunt_mhz : f->want_mhz, f->hunt_bw ? f->hunt_bw : f->want_bw);
+    pthread_mutex_unlock(&f->mu);
+    f->lent = 2;
+    f->lent_t0 = now;
+    if (rc != FH_HOLD_OK) f->lent_t0 = 0;       /* fails at the next tick */
+}
+
+int fh_flow_ours(fh_flow *f) {
+    if (f->lent || f->screen != FH_FLOW_HUNT) return 0;
+    pthread_mutex_lock(&f->mu);
+    const int ours = f->radio.ours && f->radio.state == FH_RADIO_HOLDING;
+    pthread_mutex_unlock(&f->mu);
+    return ours;
+}
+
+void fh_flow_begin_lent(fh_flow *f, const char *dir, int mhz, int width, uint64_t now) {
+    memset(f, 0, sizeof *f);
+    pthread_mutex_init(&f->mu, NULL);
+    fh_hold_init(&f->hold, dir, "foxhunt");
+    fh_pick_init(&f->pick, mhz, width);
+    snprintf(f->scan_path, sizeof f->scan_path, "%s/%s", f->hold.dir, TG_FILE_ANALOG_SCAN_RESULTS);
+    f->analog = 1;
+    f->take_ms = TG_LIMIT_FOXHUNT_TAKE_S * 1000;
+    look(f);
+    f->over_picture = 1;
+    f->screen = FH_FLOW_HUNT;
+    f->pick.leased = 1;
+    f->want_mhz = f->hunt_mhz = mhz;
+    f->want_bw = f->hunt_bw = width;
+    f->lent = 1;
+    f->lent_t0 = now;
+    f->th_on = pthread_create(&f->th, NULL, lease_main, f) == 0;
 }
 
 void fh_flow_end(fh_flow *f) {

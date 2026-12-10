@@ -31,6 +31,8 @@ typedef struct {
     int hunt_mhz, hunt_bw;          /* the hold as the status says */
     uint64_t sent_stamp, take_t0, search_t0, starting_t0, scan_stamp;
     int search_ours;                /* our search left the radio hooked; nothing has taken it since */
+    int lent;                       /* the Phase log has the radio: 1 lent, 2 being taken back */
+    uint64_t lent_t0;
     int take_ms;
     char scan_path[300];
 } fh_flow;
@@ -43,6 +45,13 @@ int  fh_flow_tick(fh_flow *f, uint64_t now_ms);                  /* events */
 int  fh_flow_key(fh_flow *f, int key, uint64_t now_ms);          /* a key on PICK, TAKE or NOTE; events */
 void fh_flow_repick(fh_flow *f);                                 /* the panel's Channel: PICK with the radio kept */
 int  fh_flow_width(fh_flow *f, int bw);                          /* the panel's Width; events */
+/* The Phase log (app/fh_plog.h): the lease closed with the hunt kept (its channel and width stay), then taken again
+ * with its hold line; fh_flow_ours says when the hold is ours again. Taking it back fails like a take (PICK, Radio
+ * failed) after foxhunt_take_s. fh_flow_begin_lent starts the app on a log that runs: the hunt, lent. */
+void fh_flow_lend(fh_flow *f);
+void fh_flow_retake(fh_flow *f, uint64_t now_ms);
+int  fh_flow_ours(fh_flow *f);
+void fh_flow_begin_lent(fh_flow *f, const char *dir, int mhz, int width, uint64_t now_ms);
 /* Lets the radio go (a search of ours that nothing took is sent back to O4) and stops the thread. */
 void fh_flow_end(fh_flow *f);
 #endif
