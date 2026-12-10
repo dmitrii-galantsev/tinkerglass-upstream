@@ -24,6 +24,7 @@ import { build, discoverMods, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
+import { writeViewer } from "./genviewer.ts";
 import { screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
@@ -489,6 +490,18 @@ register(`${DEV}key`, {
     const shot = await screenshot(dev, { scale: Number(flagStr(a, "scale") ?? 2) });
     writeFileSync(snap, png(shot.w, shot.h, shot.rgba));
     out(`pressed ${keys.join(" ")}; ${snap}`, { ok: true, keys, file: snap, w: shot.w, h: shot.h });
+    return 0;
+  },
+});
+
+register(`${DEV}viewer`, {
+  summary: "bundle the phone Screen Cast page into mods/screencast/assets/viewer.html (esbuild; host only)",
+  usage: "tg dev viewer",
+  run: async (a, out) => {
+    const r = await writeViewer();
+    const words = `${r.changed ? "wrote" : "unchanged"} mods/screencast/assets/viewer.html: ${r.bytes} bytes (limit ${r.limit})`;
+    if (r.bytes > r.limit) throw new Error(`${words}: over the limit`);
+    out(words, { ok: true, changed: r.changed, bytes: r.bytes, limit: r.limit });
     return 0;
   },
 });
