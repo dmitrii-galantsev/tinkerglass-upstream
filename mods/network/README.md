@@ -176,8 +176,10 @@ logs to stderr.
 The link never depends on it. A portal that cannot start leaves the link up, `portal=` in the state
 file empty and, in hotspot mode, option 6 of the lease empty as it is with the portal off (no lease
 names a DNS server that is not there). The holder looks at it every poll: a portal that died is
-removed from `portal=` at once and started again, at most every 5 s (a lease handed out before that
-has no DNS option until it is renewed); in join mode a portal started for an address the network has
+removed from `portal=` at once and started again, at most every 5 s. dnsmasq's option 6 is fixed when
+the link comes up: a portal that could not start then gives that link no DNS option even after it is
+started again later (until the link is brought up again), and one that dies later leaves leases naming a
+DNS server that does not answer until it is back; in join mode a portal started for an address the network has
 since renewed is stopped and started again for the current one.
 
 | Request on port 80 | Answer |
