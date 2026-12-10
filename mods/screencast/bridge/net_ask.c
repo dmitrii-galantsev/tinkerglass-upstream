@@ -174,6 +174,7 @@ int net_current(const volatile sig_atomic_t *stop, net_link_t *link) {
     conf_value(out, "address", link->ip, sizeof link->ip);
     conf_value(out, "link", link->link, sizeof link->link);
     conf_value(out, "mode", link->mode, sizeof link->mode);
+    conf_value(out, "portal", link->portal, sizeof link->portal);
     char pid[16] = "", start[32] = "";
     if (conf_value(out, "pid", pid, sizeof pid) && conf_value(out, "start", start, sizeof start))
         snprintf(link->holder, sizeof link->holder, "%s:%s", pid, start);
