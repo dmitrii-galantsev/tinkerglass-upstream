@@ -15,8 +15,7 @@
   "requires": { "network": ">=0.3.0 <0.5.0" },
   "default": false,
   "maturity": "alpha",
-  "capabilities": ["subscribes to DJI's liveview and wireless-decoder media data channels while a PC watches (H.264 and drone sources)", "the USB video interface (one program at a time)", "reads the Network mod's link status and address", "a TCP port on the Network link's address with no password, and a UDP discovery port that answers only on that link",
-    "a read-only HTTP page and stream on the Network link's address, on the same network"],
+  "capabilities": ["subscribes to DJI's liveview and wireless-decoder media data channels while a PC watches, once for all viewers (H.264 and drone sources, one at a time)", "the USB video interface (one program at a time)", "reads and removes request files named req-* in its own run directory (run/screencast), written by the panel and tg screencast", "reads the Network mod's link status and address", "a TCP port on the Network link's address with no password, up to four network viewers beside one USB viewer, and a UDP discovery port that answers only on that link", "a read-only HTTP page and stream on the Network link's address, on the same network"],
   "build": {
     "bins": {
       "screencast_bridge": {

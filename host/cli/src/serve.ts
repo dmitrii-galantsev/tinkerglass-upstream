@@ -33,19 +33,41 @@ async function writeRequest(dev: Device, line: string, timeoutMs = 5000): Promis
   }
 }
 
-/** Start the bridge serving the network link (no USB fallback), replacing a running one. Resolves with the
- *  line that says where it listens; throws with the bridge's reason when it does not. */
-export async function serveNetwork(dev: Device, log: (s: string) => void, timeoutMs = SERVE_MS): Promise<string> {
+const LISTENING = /\blistening on (\S+) TCP (\d+)$/m;
+const where = (up: RegExpExecArray) => `serving the network on ${up[1]}:${up[2]} (tg screencast --discover, or --host=${up[1]})`;
+
+/** Ask the bridge that is running to serve the network too (a `net` request): its viewers stay. Resolves with where it
+ *  listens, from the lines it logged after the request, or from the log's last listening line when it already served. */
+async function askRunningBridge(dev: Device, log: (s: string) => void, timeoutMs: number): Promise<string> {
+  log("asking the running bridge to serve the network");
   const before = await readLog(dev);
-  if (await bridgeRunning(dev)) {
-    log("asking the running bridge to serve the network");
-    await writeRequest(dev, "net");
-    const now = await readLog(dev);
-    const up = /\blistening on (\S+) TCP (\d+)$/m.exec(now.text);
-    if (up) return `serving the network on ${up[1]}:${up[2]} (tg screencast --discover, or --host=${up[1]})`;
-  } else {
-    await launchApp(dev, "screencast", ["--network"]);
+  await writeRequest(dev, "net");
+  const end = Date.now() + timeoutMs;
+  let now = before;
+  while (Date.now() < end) {
+    now = await readLog(dev);
+    const fresh = now.id === before.id ? now.text.slice(before.text.length) : now.text;
+    const up = LISTENING.exec(fresh);
+    if (up) return where(up);
+    if (/\bnet: this bridge already serves the network$/m.test(fresh)) {
+      const all = [...now.text.matchAll(/\blistening on (\S+) TCP (\d+)$/gm)].pop();
+      if (all) return where(all as unknown as RegExpExecArray);
+    }
+    const bad = /\bnet: (.*)$/m.exec(fresh);
+    if (bad) throw new Error(bad[1]);
+    await sleep(POLL_MS);
   }
+  const tail = now.text.trim().split("\n").slice(-3).join(" | ");
+  throw new Error(`the running bridge did not start listening within ${Math.round(timeoutMs / 1000)} s${tail ? `: ${tail}` : ""}`);
+}
+
+/** Start the bridge serving the network link (no USB fallback). A bridge that is running is asked to serve it as well and
+ *  keeps its viewers; otherwise one is launched. Resolves with the line that says where it listens; throws with the
+ *  bridge's reason when it does not. */
+export async function serveNetwork(dev: Device, log: (s: string) => void, timeoutMs = SERVE_MS): Promise<string> {
+  if (await bridgeRunning(dev)) return await askRunningBridge(dev, log, timeoutMs);
+  const before = await readLog(dev);
+  await launchApp(dev, "screencast", ["--network"]);
   log("asked the goggles to serve the network");
   const end = Date.now() + timeoutMs;
   let now = before;
@@ -57,8 +79,8 @@ export async function serveNetwork(dev: Device, log: (s: string) => void, timeou
     const bad = /\bnot serving: (.*)$/m.exec(same ? now.text.slice(before.text.length) : now.text);
     if (bad) throw new Error(bad[1]);
     if (same) continue;
-    const up = /\blistening on (\S+) TCP (\d+)$/m.exec(now.text);
-    if (up) return `serving the network on ${up[1]}:${up[2]} (tg screencast --discover, or --host=${up[1]})`;
+    const up = LISTENING.exec(now.text);
+    if (up) return where(up);
     if (/\bmode usb\b/.test(now.text)) throw new Error("the bridge chose USB: this build's bridge does not know --network (push the screencast mod)");
   }
   const tail = now.text.trim().split("\n").slice(-3).join(" | ");

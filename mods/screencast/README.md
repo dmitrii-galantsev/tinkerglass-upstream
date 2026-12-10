@@ -120,10 +120,18 @@ gets a thread from `client_slots` (8) and reads the frames from a shared ring of
 frames (`bridge/fanout.c`). `viewers_max` network viewers (4) watch at once, and a USB PC is one
 more. A slow viewer jumps to the next key frame alone, counted in its own `dropped`; the source
 stays open `linger_ms` (2 s) after the last viewer leaves, so a reconnecting page does not
-resubscribe, and a new viewer starts at the next key frame. A bridge serving the network takes a
-`usb` request file (`run/screencast/req-<writer>-<pid>-<n>`, one line `usb` or `net`) and serves a
-USB PC beside the network viewers, giving the interface back when it leaves; `bridge.lock` then
-says `usb+net`. The `status` file lists every viewer (`viewer=<address>\t<format> <USB|TCP|web>`)
+resubscribe, and a new viewer starts at the next key frame. Every bridge, also one that serves only
+USB, watches its run directory for request files (`run/screencast/req-<writer>-<pid>-<n>`, one line
+`usb` or `net`, taken by renaming it away; one older than a minute is ignored). `usb` takes the
+video interface (never from PC Display: the log names the holder), waits `first_client_s` for a
+HELO, serves that PC as one more viewer without ending the others, and gives the interface back
+when it leaves; `net` starts serving the network link (the log says why when it is not up). A
+bridge with no network ends with its USB PC; one that serves the network stays. `bridge.lock` says
+`usb`, `net` or `usb+net`. A stop, or the link going, gives every viewer a `DONE` within `stop_ms`
+(2 s), after which no thread or descriptor of the bridge is left. Listeners for other transports
+(the HTTP viewer page) come from `bridge_listen` (`bridge/bridge.h`): bound on the link's address
+by the same loop, moved on a config change, closed with the link, their connections served from the
+same `client_slots`. The `status` file lists every viewer (`viewer=<address>\t<format> <USB|TCP|web>`)
 and its `value` is `USB`, `LAN` or `USB + LAN`. One source at a time: a drone (NV12) viewer is
 refused while the liveview runs and the other way round. NV12 viewers share one shape (the first
 fixes scale and fps, `nv12_viewers_max` 2). A new viewer is refused below `mem_floor_mb` (32 MB)
@@ -143,10 +151,14 @@ you to switch off. When the Network mod no longer holds that link (taken down, r
 given up to DJI's own Wi-Fi, which may keep the address), the bridge closes its listeners and
 ends the session. After 30 minutes without a casting PC or a discovery request on the link the
 bridge exits. A tap in the menu serves the network; a launch request (`tg screencast` without
-`--host` or `--discover`, the panel, `tg dev open`) starts the bridge for USB, replacing a running
-one, unless it carries an argument: `--network` serves the network link and fails, without falling
-back to USB, when the link is not up; `--stop` only stops a running bridge. `tg screencast --serve`
-and `--stop` send those requests over ADB, so a cast can be started and ended from a script:
+`--host` or `--discover`, the panel, `tg dev open`) starts the bridge for USB, unless it carries an
+argument: `--network` serves the network link and fails, without falling back to USB, when the link
+is not up; `--stop` only stops a running bridge. The panel and `tg screencast` launch without
+replacing: when a bridge already runs they write a `usb` request file for it instead, and `tg
+screencast --serve` writes `net` to a running bridge (its USB viewer stays). A launch that does
+replace (an older host) still takes over a running bridge, as before, and ends its viewers.
+`tg screencast --serve` and `--stop` send those requests over ADB, so a cast can be started and
+ended from a script:
 
 ```sh
 tg network --mode=ap --ap_psk='a long passphrase'  # or --mode=join --ssid=home --psk='…'

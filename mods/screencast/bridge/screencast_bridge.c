@@ -47,7 +47,6 @@
 
 #include "bridge.h"
 #include "fanout.h"
-#include "http.h"
 #include "net.h"
 #include "net_ask.h"
 #include "tg_contract.h"
@@ -65,14 +64,18 @@ _Static_assert(NET_EXIT_MS + TG_LIMIT_SCREENCAST_TAKEOVER_S * 1000 <= TG_LIMIT_L
 static FILE *g_log;
 static char g_log_path[256];
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
-static volatile sig_atomic_t g_exit;
+static atomic_int g_exit;              /* stop: set by the signal handler and by the main loop, read by every thread */
+static volatile sig_atomic_t g_sig;    /* the signal itself, for net_current's wait */
 static int g_lock = -1;
-static int g_live_used;                /* DJI's client library ran in this process */
-static int g_net_serving;              /* this bridge serves the network link */
-static int g_usb_running;              /* the USB video interface is held by our thread */
-static int g_helo_s = FIRST_CLIENT_S;
-static char g_link_ip[INET_ADDRSTRLEN];/* the address the listeners are bound to */
-static int g_net_port;                 /* the bound TCP port, for the waiting line */
+static pthread_mutex_t g_lock_mu = PTHREAD_MUTEX_INITIALIZER;   /* the lock file's content */
+static atomic_int g_live_used;         /* DJI's client library ran in this process */
+static atomic_int g_net_serving;       /* this bridge serves the network link */
+static atomic_int g_usb_running;       /* the USB video interface is held by our thread */
+static atomic_int g_usb_rc;            /* how that thread's last session ended: 0 or 1 */
+static atomic_int g_usb_handback;      /* that thread's PC has left and the interface is being given back */
+static atomic_int g_usb_again;         /* a usb request came during the hand-back: serve the next PC at once */
+static char g_link_ip[INET_ADDRSTRLEN];/* the address the listeners are bound to (g_status_mu) */
+static int g_net_port;                 /* the bound TCP port, for the waiting line (g_status_mu) */
 
 uint64_t now_us(void) {
     struct timespec ts;
@@ -81,8 +84,8 @@ uint64_t now_us(void) {
 }
 
 const char *tmp_path(const char *name) {
-    static char p[4][256];
-    static int i;
+    static __thread char p[4][256];
+    static __thread int i;
     const char *d = getenv("TG_RUN_DIR");
     char *out = p[i++ & 3];
     snprintf(out, sizeof p[0], "%s/%s", d && *d ? d : TG_PATH_RUN "/screencast", name);
@@ -161,6 +164,7 @@ void vlog(const char *fmt, ...) {
 /* ---- Home's row and card -------------------------------------------------------------------- */
 
 static char g_status[TG_HOME_STATUS_MAX];
+static int g_status_closed;             /* the bridge is leaving: no thread writes the file again */
 static pthread_mutex_t g_status_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void status_put(int tone, const char *value, const char *detail, const char *shortv, int viewers, const char *peers) {
@@ -174,7 +178,7 @@ static void status_put(int tone, const char *value, const char *detail, const ch
     if (n < 0 || (size_t)n >= sizeof text - (size_t)self) return;
     n += self;
     pthread_mutex_lock(&g_status_mu);
-    if (!strcmp(text, g_status)) {
+    if (g_status_closed || !strcmp(text, g_status)) {
         pthread_mutex_unlock(&g_status_mu);
         return;
     }
@@ -185,6 +189,7 @@ static void status_put(int tone, const char *value, const char *detail, const ch
 
 static void status_remove(void) {
     pthread_mutex_lock(&g_status_mu);
+    g_status_closed = 1;
     if (g_status[0]) unlink(tmp_path(TG_HOME_STATUS));
     g_status[0] = 0;
     pthread_mutex_unlock(&g_status_mu);
@@ -214,14 +219,16 @@ static void status_update(void) {
         snprintf(detail, sizeof detail, "%d watching", n);
         status_put(TG_TONE_GREEN, usb && net ? "USB + LAN" : usb ? "USB" : "LAN", detail, "Casting", n, peers);
     } else if (g_net_serving) {
+        pthread_mutex_lock(&g_status_mu);
         snprintf(detail, sizeof detail, "Waiting for a viewer on %s:%d", g_link_ip, g_net_port);
+        pthread_mutex_unlock(&g_status_mu);
         status_put(TG_TONE_BLUE, "LAN", detail, "On", 0, "");
     } else {
         status_put(TG_TONE_BLUE, "USB", "Waiting for a PC", "On", 0, "");
     }
 }
 
-static void on_signal(int sig) { (void)sig; g_exit = 1; }
+static void on_signal(int sig) { (void)sig; g_sig = 1; g_exit = 1; }
 int stopping(void) { return g_exit; }
 
 /* ---- io and records ------------------------------------------------------------------------- */
@@ -242,12 +249,14 @@ int io_write(io_t *io, const void *data, size_t n) {
     return 0;
 }
 
-static void put32(uint8_t *p, uint32_t v) { v = htonl(v); memcpy(p, &v, 4); }
+void wire_put32(uint8_t *p, uint32_t v) { v = htonl(v); memcpy(p, &v, 4); }
+void wire_put64(uint8_t *p, uint64_t v) { wire_put32(p, (uint32_t)(v >> 32)); wire_put32(p + 4, (uint32_t)v); }
+#define put32 wire_put32
+#define put64 wire_put64
 static uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return ntohl(v); }
-static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)(v >> 32)); put32(p + 4, (uint32_t)v); }
 
 /* one record: tag, a fixed head, then data; a partial record is never followed by another */
-static int send_record(io_t *io, const char tag[4], const uint8_t *head, size_t head_n, const uint8_t *data, size_t data_n) {
+int io_record(io_t *io, const char tag[4], const uint8_t *head, size_t head_n, const uint8_t *data, size_t data_n) {
     if (io->broken) return -1;
     uint8_t pre[8];
     put32(pre, (uint32_t)(4 + head_n + data_n));
@@ -261,19 +270,13 @@ static int send_record(io_t *io, const char tag[4], const uint8_t *head, size_t 
 
 /* ---- a connection --------------------------------------------------------------------------- */
 
-typedef struct {
-    uint64_t due, in0, drop0;
-    uint32_t sent, bytes, minb, maxb, keys;
-    uint64_t lag;
-    uint32_t wmax;
-} acc_t;
-
 typedef struct conn {
     io_t io;
     uint8_t rx[4096];
     size_t rx_n;
     char peer[INET_ADDRSTRLEN];
     const char *kind;           /* "USB", "TCP", "HTTP" */
+    int helo_s;                 /* a PC says HELO within this, else the connection closes and no viewer was ever placed */
     cast_viewer *cv;
     uint32_t nonce, pixfmt;
     int w, h, fps;
@@ -281,19 +284,19 @@ typedef struct conn {
     int quit;                   /* QUIT or a refused second HELO */
     int done_sent;
     uint32_t seq;
-    acc_t acc;
+    stat_acc_t acc;
 } conn_t;
 
 static atomic_int g_conn_count;
 
-static void acc_reset(acc_t *a, uint64_t t, uint64_t in, uint64_t dropped) {
+void stat_reset(stat_acc_t *a, const lv_counters_t *src) {
     memset(a, 0, sizeof *a);
-    a->due = t + 1000000u;
-    a->in0 = in;
-    a->drop0 = dropped;
+    a->due = src->t + 1000000u;
+    a->in0 = src->callbacks;
+    a->drop0 = src->dropped;
 }
 
-static void acc_frame(acc_t *a, size_t n, int key, uint64_t lag, uint64_t write_us) {
+void stat_frame(stat_acc_t *a, size_t n, int key, uint64_t lag, uint64_t write_us) {
     a->minb = a->sent && a->minb < n ? a->minb : (uint32_t)n;
     if (n > a->maxb) a->maxb = (uint32_t)n;
     a->sent++;
@@ -303,43 +306,46 @@ static void acc_frame(acc_t *a, size_t n, int key, uint64_t lag, uint64_t write_
     if (write_us > a->wmax) a->wmax = (uint32_t)write_us;
 }
 
-static int stat_send(conn_t *c, const lv_counters_t *src) {
+int io_stat(io_t *io, stat_acc_t *a, const lv_counters_t *src) {
     uint64_t t = src->t, in = src->callbacks, dropped = src->dropped;
     uint32_t queue = src->queue;
-    if (t < c->acc.due) return 0;
+    if (t < a->due) return 0;
     uint8_t b[SCREENCAST_STAT_BODY];
-    uint32_t ms = (uint32_t)((t - (c->acc.due - 1000000u)) / 1000u);
+    uint32_t ms = (uint32_t)((t - (a->due - 1000000u)) / 1000u);
     put64(b, t);
     put32(b + 8, ms);
-    put32(b + 12, (uint32_t)(in - c->acc.in0));
-    put32(b + 16, c->acc.sent);
-    put32(b + 20, (uint32_t)(dropped - c->acc.drop0));
+    put32(b + 12, (uint32_t)(in - a->in0));
+    put32(b + 16, a->sent);
+    put32(b + 20, (uint32_t)(dropped - a->drop0));
     put32(b + 24, queue);
-    put32(b + 28, c->acc.bytes);
-    put32(b + 32, c->acc.minb);
-    put32(b + 36, c->acc.maxb);
-    put32(b + 40, c->acc.keys);
-    put32(b + 44, c->acc.sent ? (uint32_t)(c->acc.lag / c->acc.sent) : 0);
-    put32(b + 48, c->acc.wmax);
-    int r = send_record(&c->io, "STAT", b, sizeof b, NULL, 0);
-    acc_reset(&c->acc, t, in, dropped);
+    put32(b + 28, a->bytes);
+    put32(b + 32, a->minb);
+    put32(b + 36, a->maxb);
+    put32(b + 40, a->keys);
+    put32(b + 44, a->sent ? (uint32_t)(a->lag / a->sent) : 0);
+    put32(b + 48, a->wmax);
+    int r = io_record(io, "STAT", b, sizeof b, NULL, 0);
+    stat_reset(a, src);
     return r;
 }
 
-static int send_info(conn_t *c, uint32_t nonce) {
+int io_info(io_t *io, uint32_t nonce, int w, int h, int fps, uint32_t pixfmt) {
     uint8_t info[SCREENCAST_INFO_BODY];
     put32(info, SCREENCAST_VERSION);
     put32(info + 4, nonce);
-    put32(info + 8, (uint32_t)c->w);
-    put32(info + 12, (uint32_t)c->h);
-    put32(info + 16, (uint32_t)c->fps);
-    put32(info + 20, c->pixfmt);
-    return send_record(&c->io, "INFO", info, sizeof info, NULL, 0);
+    put32(info + 8, (uint32_t)w);
+    put32(info + 12, (uint32_t)h);
+    put32(info + 16, (uint32_t)fps);
+    put32(info + 20, pixfmt);
+    return io_record(io, "INFO", info, sizeof info, NULL, 0);
 }
 
-static void send_done(conn_t *c, const char *why) {
-    send_record(&c->io, "DONE", (const uint8_t *)why, strlen(why), NULL, 0);
+void io_done(io_t *io, const char *why) {
+    io_record(io, "DONE", (const uint8_t *)why, strlen(why), NULL, 0);
 }
+
+static int send_info(conn_t *c, uint32_t nonce) { return io_info(&c->io, nonce, c->w, c->h, c->fps, c->pixfmt); }
+static void send_done(conn_t *c, const char *why) { io_done(&c->io, why); }
 
 /* bytes from the PC, buffered: 1 added, 0 nothing within ms, -1 the stream ended */
 static int rx_more(conn_t *c, int ms) {
@@ -382,7 +388,8 @@ static int await_hello(conn_t *c, uint8_t body[SCREENCAST_HELO_BODY], uint64_t d
         }
         uint64_t t = now_us();
         if (t >= deadline) return -1;
-        if (rx_more(c, (int)((deadline - t) / 1000) + 1) < 0) return -1;
+        uint64_t left = (deadline - t) / 1000 + 1;
+        if (rx_more(c, (int)(left < 100 ? left : 100)) < 0) return -1;     /* a stop is looked at every 100 ms */
     }
     return -1;
 }
@@ -438,7 +445,7 @@ static int handle_pc(conn_t *c) {
             uint8_t pong[16];
             memcpy(pong, body, 8);
             put64(pong + 8, now_us());
-            if (send_record(&c->io, "PONG", pong, sizeof pong, NULL, 0) < 0) {
+            if (io_record(&c->io, "PONG", pong, sizeof pong, NULL, 0) < 0) {
                 send_done(c, "the PC stopped reading");
                 c->done_sent = 1;
                 return 1;
@@ -475,8 +482,8 @@ static int handle_pc(conn_t *c) {
 static void session(conn_t *c) {
     uint8_t h[SCREENCAST_HELO_BODY];
     c->quit = 0;
-    if (await_hello(c, h, now_us() + (uint64_t)g_helo_s * 1000000ull) < 0) {
-        vlog(g_exit ? "stopped" : "no PC within %d s", g_helo_s);
+    if (await_hello(c, h, now_us() + (uint64_t)c->helo_s * 1000000ull) < 0) {
+        vlog(g_exit ? "stopped" : "no PC within %d s", c->helo_s);
         return;
     }
     uint32_t version = get32(h), nonce = get32(h + 4), pixfmt = get32(h + 8), scale = get32(h + 12), fps = get32(h + 16);
@@ -512,14 +519,14 @@ static void session(conn_t *c) {
         send_done(c, why);
         return;
     }
-    g_live_used = 1;
-    if (!strcmp(c->kind, "USB")) status_update();
+    atomic_store(&g_live_used, 1);
+    status_update();
     if (c->pixfmt == SCREENCAST_PIXFMT_H264) vlog("casting the liveview stream, H.264 %dx%d", c->w, c->h);
     else vlog("casting the drone's picture, NV12 %dx%d at up to %d fps", c->w, c->h, c->fps);
 
     lv_counters_t cnt;
     cast_counters(c->cv, &cnt);
-    acc_reset(&c->acc, cnt.t, cnt.callbacks, cnt.dropped);
+    stat_reset(&c->acc, &cnt);
     unsigned long sent = 0, dropped = cnt.dropped;
     uint64_t bytes = 0, delay = 0, report = now_us() + 5000000u;
     uint32_t seq = 0;
@@ -527,7 +534,7 @@ static void session(conn_t *c) {
     while (!g_exit) {
         if (handle_pc(c)) break;
         cast_counters(c->cv, &cnt);
-        if (stat_send(c, &cnt) < 0) { end = "the PC stopped reading"; break; }
+        if (io_stat(&c->io, &c->acc, &cnt) < 0) { end = "the PC stopped reading"; break; }
         cast_frame *f = NULL;
         int r = cast_next(c->cv, &f, 20);
         if (r < 0) { end = cast_why(c->cv); break; }
@@ -536,8 +543,8 @@ static void session(conn_t *c) {
         put64(head, f->pts_us);
         put32(head + 8, seq++);
         uint64_t w0 = now_us();
-        int bad = send_record(&c->io, "FRAM", head, sizeof head, f->data, f->n) < 0;
-        acc_frame(&c->acc, f->n, f->key, now_us() - f->pts_us, now_us() - w0);
+        int bad = io_record(&c->io, "FRAM", head, sizeof head, f->data, f->n) < 0;
+        stat_frame(&c->acc, f->n, f->key, now_us() - f->pts_us, now_us() - w0);
         delay += now_us() - f->pts_us;
         bytes += f->n;
         sent++;
@@ -557,7 +564,7 @@ static void session(conn_t *c) {
         vlog("session ended: %s", end);
         cast_leave(c->cv);
         c->cv = NULL;
-        if (!strcmp(c->kind, "USB")) status_update();
+        status_update();
         return;
     }
     if (g_exit) end = "the bridge was stopped";
@@ -566,10 +573,11 @@ static void session(conn_t *c) {
     send_done(c, end);
     cast_leave(c->cv);
     c->cv = NULL;
-    if (!strcmp(c->kind, "USB")) status_update();
+    status_update();
 }
 
-/* A connection thread: it owns the fd and closes it. */
+/* ---- connection threads --------------------------------------------------------------------- */
+
 static void close_stream(int fd) {
     shutdown(fd, SHUT_WR);
     uint64_t end = now_us() + 500000u;
@@ -580,43 +588,88 @@ static void close_stream(int fd) {
     }
 }
 
-static void *conn_thread(void *arg) {
-    conn_t *c = arg;
-    session(c);
-    close_stream(c->io.fd);
-    close(c->io.fd);
-    free(c);
+/* A detached thread with SIGTERM and SIGINT blocked, so the main loop's wait is the one they interrupt. */
+static int thread_start(void *(*fn)(void *), void *arg) {
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    sigset_t blk, old;
+    sigemptyset(&blk);
+    sigaddset(&blk, SIGTERM);
+    sigaddset(&blk, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &blk, &old);
+    pthread_t t;
+    int rc = pthread_create(&t, &at, fn, arg);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    pthread_attr_destroy(&at);
+    return rc;
+}
+
+/* A TCP viewer: the cast protocol over the connection. */
+static void tcp_conn(int fd, const char *peer) {
+    conn_t c;
+    memset(&c, 0, sizeof c);
+    c.io.fd = fd;
+    c.kind = "TCP";
+    c.helo_s = TG_CAST_NET_HELLO_S;
+    snprintf(c.peer, sizeof c.peer, "%s", peer);
+    session(&c);
+    close_stream(fd);
+    close(fd);
+}
+
+typedef struct { int fd; char peer[INET_ADDRSTRLEN]; conn_fn fn; } task_t;
+
+static void *task_thread(void *arg) {
+    task_t t = *(task_t *)arg;
+    free(arg);
+    t.fn(t.fd, t.peer);
     atomic_fetch_sub(&g_conn_count, 1);
     status_update();
     return NULL;
 }
 
-static void spawn_conn(int fd, const char *kind, const char *peer) {
-    if (atomic_load(&g_conn_count) >= MAX_CONNS) {
+/* A thread from the pool of client_slots for fn(fd, peer), which closes fd. Over the cap the
+ * connection is closed unanswered. */
+static void spawn_conn(int fd, const char *peer, conn_fn fn) {
+    int n = atomic_load(&g_conn_count);
+    while (n < MAX_CONNS && !atomic_compare_exchange_weak(&g_conn_count, &n, n + 1)) {}
+    if (n >= MAX_CONNS) {
         vlog("too many connections: dropped one");
         close(fd);
         return;
     }
-    conn_t *c = calloc(1, sizeof *c);
-    if (!c) {
-        close(fd);
-        return;
+    task_t *t = calloc(1, sizeof *t);
+    if (t) {
+        t->fd = fd;
+        t->fn = fn;
+        snprintf(t->peer, sizeof t->peer, "%s", peer ? peer : "");
+        int rc = thread_start(task_thread, t);
+        if (rc == 0) return;
+        vlog("cannot start a connection thread: %s", strerror(rc));
+        free(t);
     }
-    c->io.fd = fd;
-    c->kind = kind;
-    snprintf(c->peer, sizeof c->peer, "%s", peer ? peer : "");
-    atomic_fetch_add(&g_conn_count, 1);
-    pthread_t t;
-    if (pthread_create(&t, NULL, conn_thread, c) != 0) {
-        vlog("cannot start a connection thread: %s", strerror(errno));
-        atomic_fetch_sub(&g_conn_count, 1);
-        close(fd);
-        free(c);
-        return;
-    }
-    pthread_detach(t);
+    atomic_fetch_sub(&g_conn_count, 1);
+    close(fd);
 }
 
+/* ---- the lock file and the ready marker ----------------------------------------------------- */
+
+/* bridge.lock says what this bridge serves: usb, net or usb+net */
+static void lock_mode_update(void) {
+    pthread_mutex_lock(&g_lock_mu);
+    int usb = atomic_load(&g_usb_running), net = atomic_load(&g_net_serving);
+    const char *m = usb && net ? "usb+net\n" : net ? "net\n" : "usb\n";
+    size_t n = strlen(m);
+    if (pwrite(g_lock, m, n, 0) != (ssize_t)n || ftruncate(g_lock, (off_t)n) < 0)
+        vlog("cannot write %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
+    pthread_mutex_unlock(&g_lock_mu);
+}
+
+/* the app-ready marker stands while this bridge serves anything: the network, the USB interface */
+static pthread_mutex_t g_ready_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_ready_users;
+static char g_ready[300];
 /* ---- the USB video interface ---------------------------------------------------------------- */
 
 static char g_ready[300];
@@ -651,8 +704,26 @@ static void pid_remove(const char *path) {
     if (path[0] && read_pid(path) == getpid()) unlink(path);
 }
 
-static int ready_write(void) { return pid_write(g_ready, sizeof g_ready, TG_FILE_APP_READY); }
-static void ready_remove(void) { pid_remove(g_ready); }
+static int ready_hold(void) {
+    pthread_mutex_lock(&g_ready_mu);
+    int rc = g_ready_users == 0 ? pid_write(g_ready, sizeof g_ready, TG_FILE_APP_READY) : 0;
+    if (rc == 0) g_ready_users++;
+    pthread_mutex_unlock(&g_ready_mu);
+    return rc;
+}
+
+static void ready_release(void) {
+    pthread_mutex_lock(&g_ready_mu);
+    if (g_ready_users > 0 && --g_ready_users == 0) pid_remove(g_ready);
+    pthread_mutex_unlock(&g_ready_mu);
+}
+
+static void ready_clear(void) {
+    pthread_mutex_lock(&g_ready_mu);
+    g_ready_users = 0;
+    pid_remove(g_ready);
+    pthread_mutex_unlock(&g_ready_mu);
+}
 
 /* The video interface for this bridge: an older Screen Cast bridge is asked to exit; anyone
  * else keeps it. The fd, or -1 (logged). */
@@ -777,11 +848,12 @@ static int take_over(void) {
     return bridge_owner() == pid ? -1 : 1;
 }
 
+/* The USB video interface as one more viewer. Returns 0 when its session ended, 1 when it never started. */
 static int usb_session(void) {
     int fd = take_interface();
     if (fd < 0) return 1;
-    g_live_used = 1;
-    if (ready_write() < 0) {
+    atomic_store(&g_live_used, 1);
+    if (ready_hold() < 0) {
         bulk_close();
         return 1;
     }
@@ -791,9 +863,11 @@ static int usb_session(void) {
     memset(&c, 0, sizeof c);
     c.io.fd = fd;
     c.kind = "USB";
+    c.helo_s = FIRST_CLIENT_S;
     snprintf(c.peer, sizeof c.peer, "USB");
     session(&c);
-    ready_remove();
+    atomic_store(&g_usb_handback, 1);
+    ready_release();
     bulk_drain(g_exit ? CLOSE_MS : SEND_STALL_MS);
     bulk_close();
     return 0;
@@ -801,51 +875,61 @@ static int usb_session(void) {
 
 static void *usb_thread(void *unused) {
     (void)unused;
-    usb_session();
-    pthread_mutex_lock(&g_status_mu);
-    g_usb_running = 0;
-    pthread_mutex_unlock(&g_status_mu);
-    if (g_net_serving && !g_exit) {
-        if (pwrite(g_lock, "net\n", 4, 0) != 4) vlog("cannot write %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
-        status_update();
-    }
+    int rc;
+    do {
+        atomic_store(&g_usb_handback, 0);
+        atomic_store(&g_usb_again, 0);
+        rc = usb_session();
+    } while (rc == 0 && !g_exit && atomic_load(&g_usb_again));
+    atomic_store(&g_usb_rc, rc);
+    atomic_store(&g_usb_running, 0);
+    if (!g_exit) lock_mode_update();
+    status_update();
     return NULL;
 }
 
+/* 0: serving it now (this call or an earlier one); -1: the thread did not start */
 static int usb_start(void) {
-    pthread_mutex_lock(&g_status_mu);
-    if (g_usb_running) {
-        pthread_mutex_unlock(&g_status_mu);
+    int idle = 0;
+    if (!atomic_compare_exchange_strong(&g_usb_running, &idle, 1)) {
+        if (atomic_load(&g_usb_handback)) {
+            vlog("usb: the interface is being given back: the next PC gets it");
+            atomic_store(&g_usb_again, 1);
+        } else {
+            vlog("usb: this bridge already serves the USB video interface");
+        }
         return 0;
     }
-    g_usb_running = 1;
-    pthread_mutex_unlock(&g_status_mu);
-    pthread_t t;
-    if (pthread_create(&t, NULL, usb_thread, NULL) != 0) {
-        vlog("cannot start the USB session thread: %s", strerror(errno));
-        pthread_mutex_lock(&g_status_mu);
-        g_usb_running = 0;
-        pthread_mutex_unlock(&g_status_mu);
+    lock_mode_update();
+    int rc = thread_start(usb_thread, NULL);
+    if (rc != 0) {
+        vlog("cannot start the USB session thread: %s", strerror(rc));
+        atomic_store(&g_usb_rc, 1);
+        atomic_store(&g_usb_running, 0);
+        lock_mode_update();
         return -1;
-    }
-    pthread_detach(t);
-    if (g_net_serving) {
-        if (pwrite(g_lock, "usb+net\n", 8, 0) != 8) vlog("cannot write %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
     }
     return 0;
 }
 
 /* ---- request files -------------------------------------------------------------------------- */
 
+#define REQ_MAX_AGE_S 60        /* a request nobody was waiting for any more is not acted on */
+
+static const char *run_dir(void) {
+    const char *d = getenv("TG_RUN_DIR");
+    return d && *d ? d : TG_PATH_RUN "/screencast";
+}
+
 /* `run/screencast/req-<writer>-<pid>-<n>`, one line: usb or net. Read, then renamed away: a writer
  * never sees half a request and a request is taken once. */
 static void handle_request(const char *name, int *asked_usb, int *asked_net) {
     char path[400], line[32] = "";
-    snprintf(path, sizeof path, "%s/%s", getenv("TG_RUN_DIR") && *getenv("TG_RUN_DIR") ?
-             getenv("TG_RUN_DIR") : TG_PATH_RUN "/screencast", name);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    snprintf(path, sizeof path, "%s/%s", run_dir(), name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return;
-    ssize_t n = read(fd, line, sizeof line - 1);
+    struct stat st;
+    ssize_t n = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, line, sizeof line - 1) : -1;
     close(fd);
     if (n <= 0) return;   /* the writer has not written it yet: leave it for the next pass */
     line[n] = 0;
@@ -855,14 +939,14 @@ static void handle_request(const char *name, int *asked_usb, int *asked_net) {
     snprintf(gone, sizeof gone, "%s.taken", path);
     if (rename(path, gone) < 0) unlink(path);
     else unlink(gone);
-    if (!strcmp(line, "usb")) *asked_usb = 1;
+    if (time(NULL) - st.st_mtime > REQ_MAX_AGE_S) vlog("ignored a request file older than %d s: %s", REQ_MAX_AGE_S, line);
+    else if (!strcmp(line, "usb")) *asked_usb = 1;
     else if (!strcmp(line, "net")) *asked_net = 1;
     else vlog("ignored a request file: %s", line);
 }
 
 static void take_requests(int *asked_usb, int *asked_net) {
-    const char *dir = getenv("TG_RUN_DIR") && *getenv("TG_RUN_DIR") ? getenv("TG_RUN_DIR") : TG_PATH_RUN "/screencast";
-    DIR *d = opendir(dir);
+    DIR *d = opendir(run_dir());
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d)))
@@ -871,21 +955,20 @@ static void take_requests(int *asked_usb, int *asked_net) {
     closedir(d);
 }
 
-/* ---- the network ---------------------------------------------------------------------------- */
-
 static int g_inotify = -1;
 
 static int watch_run_dir(void) {
-    const char *dir = getenv("TG_RUN_DIR") && *getenv("TG_RUN_DIR") ? getenv("TG_RUN_DIR") : TG_PATH_RUN "/screencast";
     g_inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (g_inotify < 0) return -1;
-    if (inotify_add_watch(g_inotify, dir, IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
+    if (inotify_add_watch(g_inotify, run_dir(), IN_CREATE | IN_MOVED_TO | IN_CLOSE_WRITE) < 0) {
         close(g_inotify);
         g_inotify = -1;
         return -1;
     }
     return 0;
 }
+
+/* ---- the network ---------------------------------------------------------------------------- */
 
 typedef struct {
     int port;
@@ -904,22 +987,26 @@ static int port_or(const char *key, const char *s, int def, char *bad, size_t n)
     return def;
 }
 
-static void cast_config(cast_cfg_t *c) {
-    static char reported[100];
-    *c = (cast_cfg_t){ TG_CAST_NET_PORT, 1, TG_CAST_NET_DISCOVERY_PORT };
-    char path[300], text[CONFIG_MAX], v[32], bad[100] = "";
+/* $TG_CONFIG_FILE (the mod's screencast.conf): its text, or "" */
+static void conf_text(char *text, size_t n) {
+    char path[300];
     const char *env = getenv("TG_CONFIG_FILE");
     snprintf(path, sizeof path, "%s", env && *env ? env : TG_PATH_CONFIG "/screencast.conf");
     int fd = open(path, O_RDONLY | O_CLOEXEC);
-    ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof text - 1);
+    ssize_t r = fd < 0 ? -1 : read(fd, text, n - 1);
     if (fd >= 0) close(fd);
-    if (n > 0) {
-        text[n] = 0;
-        if (conf_value(text, "port", v, sizeof v)) c->port = port_or("port", v, c->port, bad, sizeof bad);
-        if (conf_value(text, "discovery", v, sizeof v)) c->discovery = strcmp(v, "0") != 0;
-        if (conf_value(text, "discovery_port", v, sizeof v))
-            c->discovery_port = port_or("discovery_port", v, c->discovery_port, bad, sizeof bad);
-    }
+    text[r > 0 ? r : 0] = 0;
+}
+
+static void cast_config(cast_cfg_t *c) {
+    static char reported[100];
+    *c = (cast_cfg_t){ TG_CAST_NET_PORT, 1, TG_CAST_NET_DISCOVERY_PORT };
+    char text[CONFIG_MAX], v[32], bad[100] = "";
+    conf_text(text, sizeof text);
+    if (conf_value(text, "port", v, sizeof v)) c->port = port_or("port", v, c->port, bad, sizeof bad);
+    if (conf_value(text, "discovery", v, sizeof v)) c->discovery = strcmp(v, "0") != 0;
+    if (conf_value(text, "discovery_port", v, sizeof v))
+        c->discovery_port = port_or("discovery_port", v, c->discovery_port, bad, sizeof bad);
     if (strcmp(bad, reported) && bad[0]) vlog("not a port from 1 to 65535: %s (the default is used)", bad);
     snprintf(reported, sizeof reported, "%s", bad);
 }
@@ -961,168 +1048,280 @@ static void listeners_apply(listeners_t *l, const char *ip, const cast_cfg_t *cf
     }
 }
 
-static int probe_answer(net_link_t *link, listeners_t *l, cast_cfg_t *cfg, net_probe_t *probe) {
-    int held = probe->pid ? net_probe_step(probe, link) : -1;
+/* ---- bridge_listen: more listeners on the link, kept by the main loop ----------------------- */
+
+#define MAX_EXTRA 4
+typedef struct {
+    char key[32];
+    int default_port, fd, port;
+    conn_fn fn;
+    void (*changed)(int port);
+    char why[200];
+} extra_t;
+static extra_t g_extra[MAX_EXTRA];
+static int g_nextra;
+static pthread_mutex_t g_extra_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void bridge_listen(const char *conf_key, int default_port, conn_fn fn) {
+    pthread_mutex_lock(&g_extra_mu);
+    if (g_nextra == MAX_EXTRA) {
+        pthread_mutex_unlock(&g_extra_mu);
+        vlog("bridge_listen: no room for %s", conf_key);
+        return;
+    }
+    extra_t *e = &g_extra[g_nextra];
+    memset(e, 0, sizeof *e);
+    snprintf(e->key, sizeof e->key, "%s", conf_key);
+    e->default_port = default_port;
+    e->fd = -1;
+    e->fn = fn;
+    g_nextra++;
+    pthread_mutex_unlock(&g_extra_mu);
+}
+
+int bridge_listen_port(const char *conf_key) {
+    int port = 0;
+    pthread_mutex_lock(&g_extra_mu);
+    for (int i = 0; i < g_nextra; i++)
+        if (!strcmp(g_extra[i].key, conf_key) && g_extra[i].fd >= 0) port = g_extra[i].port;
+    pthread_mutex_unlock(&g_extra_mu);
+    return port;
+}
+
+void bridge_listen_watch(const char *conf_key, void (*changed)(int port)) {
+    pthread_mutex_lock(&g_extra_mu);
+    for (int i = 0; i < g_nextra; i++)
+        if (!strcmp(g_extra[i].key, conf_key)) g_extra[i].changed = changed;
+    pthread_mutex_unlock(&g_extra_mu);
+}
+
+/* bound on the link's address, moved to a changed port, the same pass as the cast's own listener */
+static void extras_apply(const char *ip) {
+    char text[CONFIG_MAX], v[32];
+    conf_text(text, sizeof text);
+    struct { void (*fn)(int); int port; } told[MAX_EXTRA];
+    int ntold = 0;
+    pthread_mutex_lock(&g_extra_mu);
+    for (int i = 0; i < g_nextra; i++) {
+        extra_t *e = &g_extra[i];
+        char bad[100] = "", why[200];
+        int port = e->default_port;
+        if (conf_value(text, e->key, v, sizeof v)) port = port_or(e->key, v, port, bad, sizeof bad);
+        if (bad[0]) vlog("not a port from 1 to 65535: %s (the default is used)", bad);
+        if (e->fd >= 0 && port == e->port) continue;
+        int fd = net_listen(ip, port, why, sizeof why);
+        if (fd >= 0) {
+            if (e->fd >= 0) close(e->fd);
+            e->fd = fd;
+            e->port = port;
+            e->why[0] = 0;
+            vlog("listening on %s TCP %d", ip, port);
+            if (e->changed) told[ntold++] = (typeof(told[0])){ e->changed, port };
+        } else bind_failed(e->why, sizeof e->why, why);
+    }
+    pthread_mutex_unlock(&g_extra_mu);
+    for (int i = 0; i < ntold; i++) told[i].fn(told[i].port);
+}
+
+static void extras_close(void) {
+    void (*told[MAX_EXTRA])(int);
+    int ntold = 0;
+    pthread_mutex_lock(&g_extra_mu);
+    for (int i = 0; i < g_nextra; i++) {
+        if (g_extra[i].fd < 0) continue;
+        close(g_extra[i].fd);
+        g_extra[i].fd = -1;
+        if (g_extra[i].changed) told[ntold++] = g_extra[i].changed;
+    }
+    pthread_mutex_unlock(&g_extra_mu);
+    for (int i = 0; i < ntold; i++) told[i](0);
+}
+
+static void accept_peer(int ls, const char *kind, conn_fn fn) {
+    int fd = net_accept(ls);
+    if (fd < 0) {
+        if (errno != EAGAIN && errno != EINTR && errno != ECONNABORTED && errno != EPROTO) {
+            vlog("accept: %s", strerror(errno));
+            usleep(200000);
+        }
+        return;
+    }
+    struct sockaddr_in peer;
+    socklen_t plen = sizeof peer;
+    char addr[INET_ADDRSTRLEN] = "";
+    if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0 && peer.sin_family == AF_INET)
+        inet_ntop(AF_INET, &peer.sin_addr, addr, sizeof addr);
+    vlog("%s connected: a thread for %s", kind, addr);
+    spawn_conn(fd, addr, fn);
+}
+
+/* ---- the main loop -------------------------------------------------------------------------- */
+
+typedef struct {
+    int on;
+    net_link_t link;
+    unsigned ifindex;
+    struct in_addr ip;
+    listeners_t l;
+    cast_cfg_t cfg;
+    net_probe_t probe;
+} net_t;
+
+/* Bind the cast's listeners on the link. 0, or -1 with the reason logged. */
+static int net_up(net_t *n, const net_link_t *link) {
+    vlog("%s %s, interface %s, address %s", link->link, link->mode, link->ifname, link->ip);
+    cast_config(&n->cfg);
+    n->link = *link;
+    n->ifindex = if_nametoindex(link->ifname);
+    n->l = (listeners_t){ .tcp = -1, .udp = -1 };
+    if (!n->ifindex) { vlog("the network's interface is gone"); return -1; }
+    if (inet_pton(AF_INET, link->ip, &n->ip) != 1) { vlog("the network's address %s is not IPv4", link->ip); return -1; }
+    pthread_mutex_lock(&g_status_mu);
+    snprintf(g_link_ip, sizeof g_link_ip, "%s", link->ip);
+    pthread_mutex_unlock(&g_status_mu);
+    listeners_apply(&n->l, link->ip, &n->cfg);
+    extras_apply(link->ip);
+    if (n->l.tcp < 0) { extras_close(); return -1; }
+    pthread_mutex_lock(&g_status_mu);
+    g_net_port = n->l.port;
+    pthread_mutex_unlock(&g_status_mu);
+    if (ready_hold() < 0) { close(n->l.tcp); if (n->l.udp >= 0) close(n->l.udp); extras_close(); return -1; }
+    n->on = 1;
+    atomic_store(&g_net_serving, 1);
+    lock_mode_update();
+    return 0;
+}
+
+/* the listeners go with the link */
+static void net_down(net_t *n) {
+    if (n->l.udp >= 0) close(n->l.udp);
+    if (n->l.tcp >= 0) close(n->l.tcp);
+    n->l.udp = n->l.tcp = -1;
+    extras_close();
+    net_probe_kill(&n->probe);
+}
+
+static int probe_answer(net_t *n) {
+    int held = n->probe.pid ? net_probe_step(&n->probe, &n->link) : -1;
     if (held == 0) {
-        vlog("the network mod does not confirm the link this bridge got (holder %s): stopping", link->holder);
+        vlog("the network mod does not confirm the link this bridge got (holder %s): stopping", n->link.holder);
         return 1;
     }
     if (held == 1) {
-        cast_config(cfg);
-        listeners_apply(l, link->ip, cfg);
+        cast_config(&n->cfg);
+        listeners_apply(&n->l, n->link.ip, &n->cfg);
+        extras_apply(n->link.ip);
     }
     return 0;
 }
 
-/* ---- bridge_listen: one more listener on the link, for a package that codes against it (WP2) --- */
-
-typedef struct { int fd; conn_fn fn; } listen_arg_t;
-
-static void *listen_thread(void *p) {
-    listen_arg_t *a = p;
-    for (;;) {
-        struct pollfd pf = { a->fd, POLLIN, 0 };
-        if (poll(&pf, 1, 500) < 0 && errno != EINTR) break;
-        if (!(pf.revents & POLLIN)) continue;
-        int fd = net_accept(a->fd);
-        if (fd < 0) continue;
-        struct sockaddr_in peer;
-        socklen_t plen = sizeof peer;
-        char addr[INET_ADDRSTRLEN] = "";
-        if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0 && peer.sin_family == AF_INET)
-            inet_ntop(AF_INET, &peer.sin_addr, addr, sizeof addr);
-        a->fn(fd, addr);
-    }
-    return NULL;
-}
-
-void bridge_listen(const char *conf_key, int default_port, conn_fn fn) {
-    int port = default_port;
-    char path[300], text[CONFIG_MAX], v[32], bad[100] = "";
-    const char *env = getenv("TG_CONFIG_FILE");
-    snprintf(path, sizeof path, "%s", env && *env ? env : TG_PATH_CONFIG "/screencast.conf");
-    int cfd = open(path, O_RDONLY | O_CLOEXEC);
-    ssize_t n = cfd < 0 ? -1 : read(cfd, text, sizeof text - 1);
-    if (cfd >= 0) close(cfd);
-    if (n > 0) {
-        text[n] = 0;
-        if (conf_value(text, conf_key, v, sizeof v)) port = port_or(conf_key, v, port, bad, sizeof bad);
-    }
-    char why[200];
-    int fd = net_listen(g_link_ip, port, why, sizeof why);
-    if (fd < 0) { vlog("%s", why); return; }
-    vlog("listening on %s TCP %d", g_link_ip, port);
-    static listen_arg_t arg;
-    arg.fd = fd;
-    arg.fn = fn;
-    static pthread_t t;
-    pthread_create(&t, NULL, listen_thread, &arg);
-    pthread_detach(t);
-}
-
-static int serve_net(net_link_t link) {
-    cast_cfg_t cfg;
-    vlog("%s %s, interface %s, address %s", link.link, link.mode, link.ifname, link.ip);
-    cast_config(&cfg);
-    unsigned ifindex = if_nametoindex(link.ifname);
-    struct in_addr ip;
-    snprintf(g_link_ip, sizeof g_link_ip, "%s", link.ip);
-    g_net_serving = 1;
-    listeners_t l = { .tcp = -1, .udp = -1 };
-    if (!g_exit && ifindex && inet_pton(AF_INET, link.ip, &ip) == 1) listeners_apply(&l, link.ip, &cfg);
-    if (l.tcp < 0) {
-        g_net_serving = 0;
-        if (!ifindex) vlog("the network's interface is gone");
-        return g_exit ? 0 : 1;
-    }
-    g_net_port = l.port;
-    char hwhy[200] = "";
-    if (http_serve(g_link_ip, hwhy, sizeof hwhy) < 0) vlog("HTTP: %s", hwhy);
-    ready_write();
+/* One loop for every transport: the cast's network listeners when asked for, request files, the
+ * link check. A bridge with no network leaves when its USB session ends. */
+static int run(const net_link_t *first_link, int usb_first) {
+    net_t n;
+    memset(&n, 0, sizeof n);
+    n.l.tcp = n.l.udp = -1;
     watch_run_dir();
-    int asked_usb = 0, asked_net = 0;
+    if (first_link && net_up(&n, first_link) < 0) return g_exit ? 0 : 1;
+    int asked_usb = usb_first, asked_net = 0;
     take_requests(&asked_usb, &asked_net);
-    if (asked_usb) usb_start();
-
-    /* SIGCHLD stays its default: the probe is reaped with waitpid (SIG_IGN would auto-reap it) */
-    net_probe_t probe = { 0 };
     uint64_t active = now_us(), check = 0;
     int rc = 0;
     while (!g_exit) {
         uint64_t now = now_us();
-        if (probe_answer(&link, &l, &cfg, &probe)) break;
-        if (now >= check && !probe.pid) {
-            if (!net_link_matches(l.tcp, link.ifname, ifindex, ip)) {
-                vlog("%s no longer has %s: restart Screen Cast on the new link", link.ifname, link.ip);
-                break;
+        if (asked_usb) { asked_usb = 0; usb_start(); active = now; }
+        if (asked_net) {
+            asked_net = 0;
+            net_link_t lk;
+            if (n.on) {
+                vlog("net: this bridge already serves the network");
+            } else if (!net_current(&g_sig, &lk)) {
+                if (!g_exit) vlog("net: the network mod has no link to give (switch Network on and wait for it to join)");
+            } else if (net_up(&n, &lk) < 0) {
+                vlog("net: not serving the network");
+            } else {
+                active = now;
+                check = 0;
             }
-            if (net_probe_start(&probe) < 0) {
-                vlog("cannot run the network program: stopping");
-                break;
+        }
+        if (n.on) {
+            if (probe_answer(&n)) break;
+            if (now >= check && !n.probe.pid) {
+                if (!net_link_matches(n.l.tcp, n.link.ifname, n.ifindex, n.ip)) {
+                    vlog("%s no longer has %s: restart Screen Cast on the new link", n.link.ifname, n.link.ip);
+                    break;
+                }
+                if (net_probe_start(&n.probe) < 0) {
+                    vlog("cannot run the network program: stopping");
+                    break;
+                }
+                check = now + TG_NETWORK_HOLD_POLL_MS * 1000ull;
             }
-            check = now + TG_NETWORK_HOLD_POLL_MS * 1000ull;
         }
         status_update();
-        if (atomic_load(&g_conn_count) > 0 || g_usb_running || asked_usb) active = now;
-        take_requests(&asked_usb, &asked_net);
-        if (asked_usb) { asked_usb = 0; usb_start(); active = now; }
-        if (asked_net) { asked_net = 0; vlog("net: this bridge already serves the network"); }
-        if (now - active >= TG_CAST_NET_IDLE_S * 1000000ull) {
+        if (atomic_load(&g_conn_count) > 0 || atomic_load(&g_usb_running)) active = now;
+        if (!n.on && !atomic_load(&g_usb_running)) {
+            /* a request that came as the session ended still gets its turn */
+            take_requests(&asked_usb, &asked_net);
+            if (!asked_usb && !asked_net) { rc = atomic_load(&g_usb_rc); break; }
+            continue;
+        }
+        if (n.on && now - active >= TG_CAST_NET_IDLE_S * 1000000ull) {
             vlog("no viewer for %d s: leaving", TG_CAST_NET_IDLE_S);
             break;
         }
-        struct pollfd pf[4] = { { l.tcp, POLLIN, 0 }, { l.udp, POLLIN, 0 },
-                                { probe.pid ? net_probe_fd(&probe) : -1, POLLIN, 0 }, { g_inotify, POLLIN, 0 } };
-        int wait_ms = probe.pid ? net_probe_wait_ms(&probe) : 1000;
+        struct pollfd pf[4 + MAX_EXTRA];
+        conn_fn extra_fn[MAX_EXTRA];
+        int nextra = 0;
+        pf[0] = (struct pollfd){ n.on ? n.l.tcp : -1, POLLIN, 0 };
+        pf[1] = (struct pollfd){ n.on ? n.l.udp : -1, POLLIN, 0 };
+        pf[2] = (struct pollfd){ n.on && n.probe.pid ? net_probe_fd(&n.probe) : -1, POLLIN, 0 };
+        pf[3] = (struct pollfd){ g_inotify, POLLIN, 0 };
+        if (n.on) {
+            pthread_mutex_lock(&g_extra_mu);
+            for (int i = 0; i < g_nextra; i++) {
+                extra_fn[nextra] = g_extra[i].fn;
+                pf[4 + nextra++] = (struct pollfd){ g_extra[i].fd, POLLIN, 0 };
+            }
+            pthread_mutex_unlock(&g_extra_mu);
+        }
+        int wait_ms = !n.on ? 200 : n.probe.pid ? net_probe_wait_ms(&n.probe) : 1000;
+        if (g_inotify < 0) take_requests(&asked_usb, &asked_net);
         struct timespec ts = { wait_ms / 1000, wait_ms % 1000 * 1000000L };
-        int r = ppoll(pf, 4, &ts, NULL);
+        int r = ppoll(pf, (nfds_t)(4 + nextra), &ts, NULL);
         if (r < 0 && errno != EINTR) { vlog("poll: %s", strerror(errno)); rc = 1; break; }
         if (r <= 0) continue;
-        if (probe_answer(&link, &l, &cfg, &probe)) break;
-        if (pf[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { vlog("the TCP listener failed"); rc = 1; break; }
-        if (pf[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-            vlog("discovery stopped: the UDP socket failed");
-            close(l.udp);
-            l.udp = -1;
-        } else if (pf[1].revents & POLLIN) {
-            if (net_discovery_handle(l.udp, l.port, ifindex, ip) > 0) active = now_us();
-        }
         if (pf[3].revents & POLLIN) {
             char ev[4096];
             while (read(g_inotify, ev, sizeof ev) > 0) {}
             take_requests(&asked_usb, &asked_net);
         }
-        if (pf[0].revents & POLLIN) {
-            int fd = net_accept(l.tcp);
-            if (fd >= 0) {
-                struct sockaddr_in peer;
-                socklen_t plen = sizeof peer;
-                char addr[INET_ADDRSTRLEN] = "";
-                if (getpeername(fd, (struct sockaddr *)&peer, &plen) == 0 && peer.sin_family == AF_INET)
-                    inet_ntop(AF_INET, &peer.sin_addr, addr, sizeof addr);
-                vlog("PC connected: a viewer thread for %s", addr);
-                spawn_conn(fd, "TCP", addr);
-            } else if (errno != EAGAIN && errno != EINTR && errno != ECONNABORTED && errno != EPROTO) {
-                vlog("accept: %s", strerror(errno));
-                usleep(200000);
-            }
+        if (!n.on) continue;
+        if (probe_answer(&n)) break;
+        if (pf[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { vlog("the TCP listener failed"); rc = 1; break; }
+        if (pf[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            vlog("discovery stopped: the UDP socket failed");
+            close(n.l.udp);
+            n.l.udp = -1;
+        } else if (pf[1].revents & POLLIN) {
+            if (net_discovery_handle(n.l.udp, n.l.port, n.ifindex, n.ip) > 0) active = now_us();
         }
+        if (pf[0].revents & POLLIN) accept_peer(n.l.tcp, "PC", tcp_conn);
+        for (int i = 0; i < nextra; i++)
+            if (pf[4 + i].revents & POLLIN) accept_peer(pf[4 + i].fd, "viewer", extra_fn[i]);
     }
     vlog("stopping");
     g_exit = 1;              /* every viewer thread gets its DONE within stop_ms */
-    ready_remove();
-    http_stop();
+    ready_clear();
     status_remove();
-    if (l.udp >= 0) close(l.udp);
-    close(l.tcp);
+    net_down(&n);
     if (g_inotify >= 0) close(g_inotify);
-    net_probe_kill(&probe);
-    /* the viewers get their DONE within stop_ms, then the threads are gone */
     uint64_t end = now_us() + TG_CAST_NET_STOP_MS * 1000ull;
-    while (atomic_load(&g_conn_count) > 0 && now_us() < end) usleep(20000);
+    while ((atomic_load(&g_conn_count) > 0 || atomic_load(&g_usb_running)) && now_us() < end) usleep(20000);
     if (atomic_load(&g_conn_count) > 0) vlog("%d connection thread(s) still running", atomic_load(&g_conn_count));
-    if (!net_probe_reap(&probe, 200)) vlog("the network check %d does not exit", (int)probe.pid);
-    /* DJI's library keeps binder threads that outlive disconnect and touch its statics */
+    if (atomic_load(&g_usb_running)) vlog("the USB session thread is still running");
+    cast_shutdown();
+    if (!net_probe_reap(&n.probe, 200)) vlog("the network check %d does not exit", (int)n.probe.pid);
     return rc;
 }
 
@@ -1204,7 +1403,7 @@ int main(int argc, char **argv) {
 
     net_link_t link;
     int net = 0;
-    if (tap || only_net) net = net_current(&g_exit, &link);
+    if (tap || only_net) net = net_current(&g_sig, &link);
     if (g_exit) return 0;
     if (only_net && !net) {
         vlog("not serving: the network mod has no link to give (switch Network on and wait for it to join)");
@@ -1219,12 +1418,7 @@ int main(int argc, char **argv) {
     }
     vlog("mode %s", net ? (tap ? "network" : "network (asked)") : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
     status_put(TG_TONE_AMBER, "Starting…", net ? "Opening the network listener" : "Opening the USB video interface", "Starting", 0, "");
-    int rc;
-    if (net) {
-        g_helo_s = TG_CAST_NET_HELLO_S;
-        rc = serve_net(link);
-    } else {
-        rc = usb_session();
-    }
+    int rc = run(net ? &link : NULL, !net);
     return finish(rc);
 }
+
