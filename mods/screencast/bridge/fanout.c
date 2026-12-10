@@ -446,7 +446,7 @@ int cast_next(cast_viewer *v, cast_frame **out, int ms) {
                     if (f->key && f->seq > g_keymin) { key = i; break; }
                 }
                 if (key >= 0) {
-                    v->dropped += (unsigned long)(key - first);
+                    if (v->sent) v->dropped += (unsigned long)(key - first);   /* a new viewer was owed nothing before its first key frame */
                     choose = key;
                 }
             } else if (first >= 0) {

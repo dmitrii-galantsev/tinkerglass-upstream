@@ -268,9 +268,12 @@ static void test_gap(void) {
     cast_viewer *v = join("TCP", SCREENCAST_PIXFMT_H264, 0, 0, why);
     assert(v);
     uint64_t t = now_us();
+    pub(0, t - 2000, 9);
+    pub(0, t - 1000, 9);
     pub(1, t, 0);
     cast_frame *f = NULL;
     assert(cast_next(v, &f, 1000) == 1 && f->data[0] == 0);
+    assert(v->dropped == 0);        /* a new viewer was owed nothing before its first key frame */
     cast_unref(f);
     pub(0, t + 1000, 1);
     assert(cast_next(v, &f, 1000) == 1 && f->data[0] == 1);

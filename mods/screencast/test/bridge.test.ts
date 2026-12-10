@@ -379,7 +379,7 @@ test("a viewer that stops reading ends after the stall time; the others lose no 
   const [port] = await freePorts(1);
   const g = goggles();
   g.save(port, null);
-  const bridge = g.tap({ TG_TEST_FRAME_BYTES: "100000", TG_TEST_PERIOD_US: "10000" });
+  const bridge = g.tap({ TG_TEST_FRAME_BYTES: "64000", TG_TEST_PERIOD_US: "12000" });
   const exited = once(bridge, "exit");
   const socks: Socket[] = [];
   try {
