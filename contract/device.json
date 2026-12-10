@@ -99,7 +99,12 @@
     "app_ready": "ready",
     "foxhunt_sdr_dir": "sdrs",
     "foxhunt_sdr_prefix": "S2Whole-",
-    "foxhunt_sessions": "tinkerglass/foxhunt"
+    "foxhunt_sessions": "tinkerglass/foxhunt",
+    "analog_cmd": "analog.cmd",
+    "analog_status": "analog.status",
+    "analog_files_lock": "files.lock",
+    "analog_flying": "flying",
+    "analog_hold_lock": "hold.lock"
   },
   "labels": {
     "exec": "u:object_r:dji_services_exec:s0",
@@ -195,7 +200,9 @@
     "analog_convert_retry_s": 60,
     "analog_convert_free_mb": 64,
     "analog_convert_silent_s": 15,
-    "analog_convert_fast_off": 0
+    "analog_convert_fast_off": 0,
+    "analog_hold_stale_s": 10,
+    "analog_hold_touch_s": 1
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {

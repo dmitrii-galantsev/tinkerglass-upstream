@@ -133,10 +133,11 @@ static service_act_t decide_service(const char *last, int ours, int flying, cons
     return c.mode && c.locked ? S_RESUME : S_START;   /* without a command it puts the radio back */
 }
 
-/* The service will want the screen: for a picture, or a search that ends in one. Not to put the radio back */
+/* The service will want the screen: for a picture, or a search that ends in one. Not to put the radio back, nor to
+ * hold it for another mod, which has the screen */
 static int wants_screen(service_act_t act, const char *last)
 {
-    return act == S_RESUME || (act == S_START && last[0] && strncmp(last, "set-mode digital", 16));
+    return act == S_RESUME || (act == S_START && last[0] && strncmp(last, "set-mode digital", 16) && strncmp(last, "hold ", 5));
 }
 
 static void last_line(const char *text, char *out, size_t n)
@@ -214,6 +215,11 @@ static int home_text(char *out, size_t n, long pid, const char *conf, const char
     } else if (!strncmp(status, "state=paused\n", 13)) {
         tone = BLUE; value = chan; shortv = name;
         snprintf(detail, sizeof detail, "Paused");
+    } else if (!strncmp(status, "state=holding\n", 14)) {
+        tone = BLUE; value = "Held"; shortv = "Held";
+        const char *by = kv_find(status, "holder");
+        snprintf(detail, sizeof detail, "%.*s  \xc2\xb7  %d  \xc2\xb7  %d", by ? (int)strcspn(by, "\n") : 0, by ? by : "",
+                 kv_int(status, "freq_mhz", 0), kv_int(status, "bw_mhz", 10));
     } else if (!strncmp(status, "state=viewing\n", 14)) {
         value = tuned; shortv = name;
         if (kv_int(status, "video", 1)) {
@@ -290,7 +296,7 @@ static const tg_host *H;
 static char g_dir[96], g_cmd[192], g_conf[192], g_status[192];
 static char g_enter[192], g_menu[192], g_launch[192], g_leave[192];
 static char g_flying[192];
-static char g_lock[192], g_radio[192], g_view[300], g_hook[300], g_out[300], g_home[300];
+static char g_lock[192], g_hold[192], g_radio[192], g_view[300], g_hook[300], g_out[300], g_home[300];
 
 /* One consumed press. Returns 0 on a clean decision, -1 when nothing should
  * happen (the files are consumed either way: a press is a press). */
@@ -366,14 +372,19 @@ static void leave_step(void)
         TG_LOG(H, TG_WARN, "the leave command could not be written");
 }
 
-static int service_runs(void)
+static int locked(const char *path)
 {
-    int fd = open(g_lock, O_RDWR | O_CLOEXEC);
+    int fd = open(path, O_RDWR | O_CLOEXEC);
     if (fd < 0) return 0;
     int held = flock(fd, LOCK_SH | LOCK_NB) != 0;
     close(fd);
     return held;
 }
+
+static int service_runs(void) { return locked(g_lock); }
+
+/* Another mod holds the radio (view/service.c): nothing of analog's own runs meanwhile, no take and no conversion */
+static int leased(void) { return locked(g_hold); }
 
 /* As the menu starts an app: not our child, its own session, and without our
  * preloads. Its messages go to a file that starts anew with it. */
@@ -413,11 +424,12 @@ static void refuse_start(const char *last, int ours)
     stock_ui_refuse_later("Close the camera view (double tap), then select Analog again");
 }
 
-/* Starts in a row without a picture or a search: something kills it at once, and the rest is left to a power cycle */
+/* Starts in a row without a picture, a search or a hold: something kills it at once, and the rest is left to a power cycle */
 #define STARTS_MAX 20
 static int works(const char *status)
 {
-    return !strncmp(status, "state=viewing\n", 14) || !strncmp(status, "state=searched\n", 15);
+    return !strncmp(status, "state=viewing\n", 14) || !strncmp(status, "state=searched\n", 15) ||
+           !strncmp(status, "state=holding\n", 14);
 }
 
 static void service_step(void)
@@ -488,6 +500,7 @@ static void stock_ui_step(void)
 {
     char status[512], msg[STOCK_UI_MESSAGE] = "";
     int on = service_runs(), connecting = !on;
+    const int held = leased();
     if (on) g_coming = 0;
     if (on && read_file(g_status, status, sizeof status) > 0) {
         no_signal(status, msg, sizeof msg);
@@ -495,7 +508,8 @@ static void stock_ui_step(void)
     }
     if (g_coming > 0) g_coming--;
     stock_ui_set(on || g_coming > 0, connecting, msg);
-    record_step(on);
+    record_lease(held);
+    record_step(on && !held);
 }
 
 /* ---- the converter: our H.264 takes become MP4s after the take ---------- */
@@ -687,7 +701,7 @@ static void convert_step(void)
     const long long now = conv_mono_ms();
     struct stat st;
     const int card = stat(TG_PATH_SD_ANALOG_DIR, &st) == 0 && S_ISDIR(st.st_mode);
-    const int quiet = record_quiet(), flying = stock_ui_flying(), blocked = !quiet || flying || !card;
+    const int quiet = record_quiet(), flying = stock_ui_flying(), held = leased(), blocked = !quiet || flying || !card || held;
     if (!quiet || (card && !CV.card)) CV.maybe = 1;
     if (!quiet) { CV.abnormal = 0; CV.full_free = 0; }        /* a new take: try again */
     CV.card = card;
@@ -696,7 +710,7 @@ static void convert_step(void)
     if (hold > CV.clear_since) CV.clear_since = hold;
     if (g_conv_fd >= 0) convert_read(now);
     const int running = g_conv_fd >= 0;
-    CV.view.why = !quiet ? "recording" : flying ? "O4 armed" : !card ? "no card" : NULL;
+    CV.view.why = !quiet ? "recording" : flying ? "O4 armed" : held ? "radio held" : !card ? "no card" : NULL;
     if (running && convert_silent(now)) {
         TG_LOG(H, TG_WARN, "converter: nothing heard for %d s, killed", TG_LIMIT_ANALOG_CONVERT_SILENT_S);
         CV.killed = KILLED_SILENT;
@@ -841,6 +855,7 @@ int analog_entry_start(const tg_host *host)
     snprintf(g_launch, sizeof g_launch, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
     snprintf(g_lock, sizeof g_lock, "%s/service.lock", g_dir);      /* view/service.h */
     snprintf(g_radio, sizeof g_radio, "%s/radio", g_dir);
+    snprintf(g_hold, sizeof g_hold, "%s/" TG_FILE_ANALOG_HOLD_LOCK, g_dir);
     snprintf(g_conv_lockfile, sizeof g_conv_lockfile, "%s/convert.lock", g_dir);
     entry_run_paths(H, g_dir);
     char files[200];

@@ -12,6 +12,7 @@ int record_quiet(void);                         /* any thread: DJI's recorder id
 int record_press(int trigger, int long_press);  /* any thread, while analog; 0: not ours */
 #define RECORD_BY_QUICK_BAR 1
 void record_step(int analog);                   /* entry worker: what runs when analog ends is stopped */
+void record_lease(int held);                    /* entry worker: another mod holds the radio, presses are not ours */
 
 int record_own_seconds(void);                   /* any thread: seconds since the press of our own take once it has
                                                    fields, -1 none */

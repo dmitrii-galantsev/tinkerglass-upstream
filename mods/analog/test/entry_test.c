@@ -118,6 +118,9 @@ static void press_test(void) {
     CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses full card");
     close(writer); record_step(1); record_step(1);
     CHECK(!record_runs() && access(test_request, F_OK) < 0, "refusal cancels request and REC");
+    setting = "H.264 full rate"; record_lease(1); record_step(0);
+    CHECK(record_press(BY_RC, 0) == 0 && access(test_request, F_OK) < 0 && !record_requested(), "the radio held by another mod: Record is not analog's");
+    record_lease(0);
     setting = "DJI 30 fps"; record_step(1);
     files_replace(test_request, "avc=2\n!", 7);
     writer = open(test_request, O_RDWR);
@@ -286,8 +289,11 @@ int main(void)
           "a picture, a search, a resume: DJI's camera view must be off first");
     CHECK(!test_wants_screen("set-mode digital\n", 1, "") && !test_wants_screen("", 1, "mode=0\nlocked=1\n"),
           "putting the radio back needs no screen");
+    CHECK(test_service("hold freq 5695 bw 10 holder foxhunt\n", 0, 0, "mode=0\n") == S_START && !test_wants_screen("hold freq 5695 bw 10 holder foxhunt\n", 0, "mode=0\n"),
+          "a hold starts the service and needs no screen: the mod holding it has the screen");
 
     CHECK(test_works("state=viewing\nlink=0\n") && test_works("state=searched\n"), "a picture or a search: earlier starts don't count");
+    CHECK(test_works("state=holding\nlink=0\nfreq_mhz=5695\n"), "a hold works too: a holder's starts don't use up the service's");
     CHECK(!test_works("state=starting\n") && !test_works("state=digital\n") && !test_works(""), "anything else does not prove that it works");
 
     /* ---- is an O4 aircraft flying ---- */
@@ -441,6 +447,9 @@ int main(void)
     CHECK(strstr(home, "detail=Recording 12 s  ·  No video\n"), "recording duration without hiding signal loss");
     test_home(home, sizeof home, tuned, "state=viewing\nvideo=1\nrecording_s=4\n", 1, 0, 0, 0);
     CHECK(strstr(home, "detail=Recording 4 s\n"), "Home counts a take");
+    test_home(home, sizeof home, tuned, "state=holding\nlink=0\nholder=foxhunt\nfreq_mhz=5695\nbw_mhz=20\ngain=-6\nsignal_db=-62\nant=2\n", 1, 0, 0, 0);
+    CHECK(strstr(home, "tone=blue\nvalue=Held\ndetail=foxhunt  \xc2\xb7  5695  \xc2\xb7  20\nshort=Held\npill=picture blue -\n"),
+          "held by another mod: who, its channel and width, not the remembered one");
     test_home(home, sizeof home, tuned, "state=digital\nlink=0\n", 1, 0, 0, 0);
     CHECK(strstr(home, "value=Stopping\xe2\x80\xa6\n"), "the service on its way out");
     test_home(home, sizeof home, tuned, "", 0, 0, 0, 1);

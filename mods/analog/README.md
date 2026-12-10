@@ -170,6 +170,9 @@ to the camera's field rate (NTSC 59.94 Hz, PAL 50 Hz) within a few millionths
 picture or a search as a child process; one that dies or hangs is started again, the second time with a freshly loaded
 radio. After four failures, and on every way out, the radio is restarted with the stock firmware.
 
+**The radio for another mod.** See "The radio lease" below: while another mod holds the radio, the service only owns
+it and puts it back; nothing of analog's own runs.
+
 **The stock UI.** The preload adds the ANALOG row (below), hides what belongs to O4, and routes the Record button to
 the selected recorder.
 
@@ -181,9 +184,9 @@ In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/
 
 | File | Who writes | What |
 |---|---|---|
-| `analog.cmd` | UI, channel list | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search all\|common` |
+| `analog.cmd` | UI, channel list, a holding mod | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search all\|common`, `hold freq 5695 bw 10\|20 holder <mod id>` (further words ignored) |
 | `analog.conf` | UI, channel list, service | `key=value`, atomic: `mode`, the remembered channel, `scan_bands` (1: a first search only of the common bands) |
-| `analog.status` | service, picture | `state`, `link`, `video`, `noise`, `sync`, `signal_db`, `channel`, `freq_mhz`, `standard`, `recording_s` (negative when not recording fields) |
+| `analog.status` | service, picture, hold | `state`, `link`, `video`, `noise`, `sync`, `signal_db`, `channel`, `freq_mhz`, `standard`, `recording_s` (negative when not recording fields); a hold: `state=holding`, `link`, `holder`, `freq_mhz`, `bw_mhz`, `gain`, `signal_db`, `ant`, and for a moment `refused=<command>` |
 | `scan-results.txt` | search | `band ch freq nf level est_dbm hit` |
 | `radio-clock` | picture | how far the radio's clock is off the goggles', in ppm |
 | `radio` | service | the boot in which the radio is ours; without a running service the UI starts one to clean up |
@@ -191,13 +194,48 @@ In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/
 | `service.lock`, `list.lock` | service; list, playback | one service; the picture pauses while the second one is held |
 | `flying` | the preload | there while an O4 aircraft is armed: the list and the service leave the radio alone |
 | `files.lock` | whoever changes `analog.cmd` or `analog.conf` | held for the change ([files_lock.h](files_lock.h)) |
+| `hold.lock` | a holding mod | the radio lease (below) |
 
 In the mod's run folder (`run/analog/`):
 
 | File | Who writes | What |
 |---|---|---|
-| `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](../../docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done or the list open (blue), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
+| `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](../../docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done, the list open or a hold (blue: `Held`, `foxhunt · 5695 · 10`), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
 | `service.log` | service and its children | what they print, emptied at 256 KiB; the console's Logs shows it as Analog |
+
+## The radio lease
+
+The interface for a mod that wants the goggles' radio on a channel while it runs, with analog's own picture and behaviour
+out of the way (Fox Hunt's client: [mods/foxhunt/radio/fh_hold.c](../foxhunt/radio/fh_hold.c)). All files are in
+`analog_dir`; their names are in [contract/device.json](../../contract/device.json) (`files.analog_*`, `limits.analog_hold_*`).
+
+1. Check `flying`: while it exists an O4 aircraft is armed and the service refuses (it checks again itself).
+2. Open `hold.lock` (create it if missing) and take `flock(LOCK_EX)`; retry for a moment, the service only looks.
+3. Append one whole line to `analog.cmd` under `files.lock`, as [files_lock.h](files_lock.h) `cmd_append` does:
+   `hold freq <5470..5969> bw <10|20> holder <mod id>` (the id `[a-z0-9._-]`, 31 at most). The preload's worker starts
+   the service if none runs. Another `hold` line retunes (about a second; no reload).
+4. Touch `hold.lock` (`futimens`) at least every `analog_hold_touch_s`; untouched for `analog_hold_stale_s` (10 s)
+   counts as a hung holder.
+5. Read `analog.status`: `starting` while the radio loads (about 10 s from O4), then `state=holding` with your `holder`,
+   `freq_mhz`, `bw_mhz`, `gain`, `signal_db`, `ant`. `failed` or `digital`: the radio is O4's again. Anything else, or
+   another holder: the lease ended.
+6. Close `hold.lock` to give the radio back. There is no release command: leaving, crashing and being killed are the
+   same way out, and a hang ends by step 4.
+
+What the service does meanwhile ([view/service.c](view/service.c)):
+
+- It runs `analog_view hold` ([view/hold.c](view/hold.c)): the picture's stream flags and gain logic, the samples
+  dropped; no screen, decoder, recorder or pacing thread. It needs no screen, so DJI's camera view is not touched.
+- Nothing of analog's own runs: a `set-mode analog` line, the picture's resume included, is kept for after the lease
+  (the last one wins); a `search` is refused and named in the status as `refused=<command>` until the hold's next status
+  (up to 3 s); Record presses go to DJI as with O4, and a conversion of analog takes is stopped and none starts. A hold line wins over a picture asked for
+  in the same round, whatever the order.
+- `set-mode digital` (an aircraft chosen in Select Aircraft) ends the lease: the radio goes back to O4.
+- When the lease ends, the radio goes back to what was before: the picture it replaced, or the one asked for meanwhile,
+  or O4 with the stock firmware. `analog.conf` is never written by a hold, so a reboot comes up as before it.
+- The guarantees of the picture apply: the armed-O4 gate, restarts (the second with a fresh radio), stock after four
+  failures and on every way out, a killed service cleaned up by the preload. Home shows a blue `Held` row with the
+  holder, channel and width.
 
 ## The ANALOG row
 

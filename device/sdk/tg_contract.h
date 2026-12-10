@@ -101,6 +101,11 @@
 #define TG_FILE_FOXHUNT_SDR_DIR "sdrs"
 #define TG_FILE_FOXHUNT_SDR_PREFIX "S2Whole-"
 #define TG_FILE_FOXHUNT_SESSIONS "tinkerglass/foxhunt"
+#define TG_FILE_ANALOG_CMD "analog.cmd"
+#define TG_FILE_ANALOG_STATUS "analog.status"
+#define TG_FILE_ANALOG_FILES_LOCK "files.lock"
+#define TG_FILE_ANALOG_FLYING "flying"
+#define TG_FILE_ANALOG_HOLD_LOCK "hold.lock"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
 #define TG_LABEL_LIB "u:object_r:vendor_file:s0"
@@ -193,6 +198,8 @@
 #define TG_LIMIT_ANALOG_CONVERT_FREE_MB 64
 #define TG_LIMIT_ANALOG_CONVERT_SILENT_S 15
 #define TG_LIMIT_ANALOG_CONVERT_FAST_OFF 0
+#define TG_LIMIT_ANALOG_HOLD_STALE_S 10
+#define TG_LIMIT_ANALOG_HOLD_TOUCH_S 1
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158
