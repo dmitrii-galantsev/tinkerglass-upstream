@@ -232,6 +232,46 @@ int main(void) {
         CHECK(after > 1100 && ok > after * 95 / 100, "a radio restart (tick 13000 to 525 after 3 s quiet): %d of %d blocks usable within 1.5 s", ok, after);
         CHECK(near == after, "blocks after the restart stay on the IMU times: worst %.2f ms", worst);
     }
+    {
+        /* the new log file's first read also flushes the old file's last ticks, which the radio wrote late: the restart
+         * must still continue the count by the quiet time, or the IMU samples of the quiet time map ahead of the levels
+         * and wait out 3 s each, holding every later block behind them */
+        static fh_front f;
+        fh_front_init(&f, 0);
+        const float q[4] = { 1, 0, 0, 0 };
+        fh_s2w_level v[512];
+        const int quiet_from = 10000, resume = 15000, lag = 300;
+        int sent = 0, newk = 0, nlate = 0, wrong = 0;
+        double last_late = 0, first_ok = 0;
+        for (int ms = 0; ms < 24000; ms += 10) {
+            fh_front_imu(&f, (uint32_t)(ms / 10), T0 + (uint64_t)ms * 1000 + 300, (uint32_t)ms * 1000, q);
+            if (ms % 20 == 0 && ms > 0) {
+                int n = 0;
+                if (ms < resume) {
+                    for (; sent <= ms - lag && sent < quiet_from - lag; sent++) { v[n].tick = (uint16_t)(3000 + sent); for (int i = 0; i < 4; i++) v[n].dbm[i] = -60; n++; }
+                } else {
+                    for (; sent < quiet_from; sent++) { v[n].tick = (uint16_t)(3000 + sent); for (int i = 0; i < 4; i++) v[n].dbm[i] = -60; n++; }
+                    if (n) fh_front_levels(&f, v, n, T0 + (uint64_t)ms * 1000 + 5000);
+                    n = 0;
+                    if (!newk) newk = 30;
+                    for (int k = 0; k < (ms == resume ? 50 : 20); k++, newk++) { v[n].tick = (uint16_t)newk; for (int i = 0; i < 4; i++) v[n].dbm[i] = -40; n++; }
+                }
+                fh_front_levels(&f, v, n, T0 + (uint64_t)ms * 1000 + 5000);
+            }
+            fh_fblock b;
+            while (fh_front_next(&f, &b)) {
+                if (ms < quiet_from) continue;
+                if (b.valid & FH_FB_LATE) { nlate++; last_late = ms; }
+                else if ((b.valid & FH_FB_LVL) && fabsf(b.mean_db[0] + 40) < 0.5f) {
+                    if (!first_ok) first_ok = ms;
+                    wrong += 10.0 * b.imu_seq < resume - 100;
+                }
+            }
+        }
+        CHECK(first_ok >= resume && first_ok < resume + 500 && last_late < resume + 500 && wrong == 0,
+              "radio restart after 5 s quiet, old file's tail flushed with it: first usable block at +%.0f ms, last late block at +%.0f ms (%d late), %d quiet-time blocks given new levels",
+              first_ok - resume, last_late - resume, nlate, wrong);
+    }
     puts(fails ? "fh_front: FAILED" : "fh_front: ok");
     return fails != 0;
 }

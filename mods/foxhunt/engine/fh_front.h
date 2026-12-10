@@ -64,7 +64,6 @@ typedef struct {
     uint64_t tick_newest;                   /* unwrapped */
     uint64_t grid_tick;                     /* centre of the next block without attitude */
     uint64_t st_level_tick;
-    uint64_t lvl_read_us;                   /* read time of the newest levels (a restart continues the count by the gap) */
 } fh_front;
 
 void fh_front_init(fh_front *f, int align_ms);
