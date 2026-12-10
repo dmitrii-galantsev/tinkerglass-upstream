@@ -39,6 +39,8 @@ const hook = registerHooks({
     return next(specifier, context);
   },
   load(moduleUrl, context, next) {
+    if (moduleUrl.startsWith("file:") && /\.c?js$/.test(moduleUrl) && (context.format ?? "commonjs") === "commonjs")
+      return { format: "commonjs", source: readFileSync(new URL(moduleUrl)), shortCircuit: true };
     if (moduleUrl !== presenceUrl.href) return next(moduleUrl, context);
     const plain = ts.transpileModule(readFileSync(presenceUrl, "utf8"), {
       compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
