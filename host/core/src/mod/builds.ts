@@ -50,6 +50,7 @@ export type GitHubTarget =
   | { kind: "repo"; source: ModSource }
   | { kind: "release"; source: ModSource; tag: string }
   | { kind: "pull"; source: ModSource; number: number }
+  | { kind: "run"; source: ModSource; run: number }
   | { kind: "ref"; source: ModSource; ref: string };
 
 export interface ProxyFeatures { builds: boolean; discover: boolean }
@@ -59,7 +60,7 @@ export interface Discovery {
   stale: boolean;
   pulls: {
     repository: string; number: number; title: string; author: string; url: string;
-    draft: boolean; updatedAt: string; kind: BuildKind;
+    draft: boolean; updatedAt: string; kind: BuildKind; commit?: string;
     /** list the entry came from (client-side extra sources); proxy entries leave it unset */
     source?: string; trusted?: boolean;
   }[];
@@ -75,7 +76,7 @@ const REF = /^(?!\/)(?!.*\/\/)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}(?<!\/)$/;
 const MOD_ID = /^[a-z][a-z0-9_]{1,31}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
-const TARGET_ERROR = "Expected a github.com repository, pull request, commit, branch or release URL.";
+const TARGET_ERROR = "Expected a github.com repository, pull request, Actions run, commit, branch or release URL.";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -131,6 +132,11 @@ export function parseGitHubTarget(input: string): GitHubTarget {
     const number = Number(rest[1]);
     if (!Number.isSafeInteger(number) || number > 0x7fffffff) throw new Error(TARGET_ERROR);
     return { kind: "pull", source, number };
+  }
+  if (rest[0] === "actions" && rest[1] === "runs" && /^[1-9]\d*$/.test(rest[2])) {
+    const run = Number(rest[2]);
+    if (!Number.isSafeInteger(run)) throw new Error(TARGET_ERROR);
+    return { kind: "run", source, run };
   }
   if (rest[0] === "commit" && rest.length >= 2) {
     if (!/^[0-9a-fA-F]{7,40}$/.test(rest[1])) throw new Error(TARGET_ERROR);

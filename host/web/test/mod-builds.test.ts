@@ -102,3 +102,24 @@ test("review warnings separate build mods from other untrusted sources", () => {
   assert.deepEqual(result, { experimental: [], untrusted: ["Beta"], builds: ["Alpha"] });
   assert.deepEqual(reviewWarnings(prepared, ["gamma"]).builds, []);
 });
+
+test("trials reject a substituted run and incompatible firmware before selection", async () => {
+  const { selectBuild } = await import("../src/lib/try-flow.ts");
+  const { device } = await import("#core/contract.ts");
+  const build = modBuild("alpha").build;
+  build.mod!.sdk = device.sdk;
+  assert.throws(() => selectBuild(build, undefined, [], "01.00.1600", device.sdk, undefined, 9), /not #9/);
+  assert.throws(() => selectBuild(build, undefined, [], "01.00.1900", device.sdk), /incompatible/);
+  assert.equal(selectBuild(build, undefined, [], "01.00.1600", device.sdk, "branch").ref, "branch");
+});
+
+test("build origins map PRs and branches to source and strip unsupported URLs", async () => {
+  const { buildOrigin } = await import("../src/lib/provenance.ts");
+  const { parseOrigins } = await import("#core/mod/origins.ts");
+  const selected = modBuild("alpha", { pull: { number: 5, title: "Update", state: "open", author: "pilot",
+    url: `${REPO}/pull/5`, draft: false, merged: false } });
+  const origin = buildOrigin(selected);
+  assert.deepEqual(origin, { kind: "build", repository: REPO, run: 1, pull: 5, title: "Update", commit: SHA });
+  assert.equal(buildOrigin(modBuild("alpha", { ref: "feature/example" })).ref, "feature/example");
+  assert.throws(() => parseOrigins(JSON.stringify({ schema: 1, platform: { ...origin, repository: "javascript:evil" }, mods: {} })));
+});

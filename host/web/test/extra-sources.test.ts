@@ -118,3 +118,53 @@ test("no configured extra sources leaves discovery untouched", async () => {
   assert.equal(result, untouched);
   assert.equal(result.notice, undefined);
 });
+
+test("source preferences round-trip, hide defaults, dedupe and tolerate unavailable storage", async () => {
+  const { sourceFromInput, loadPreferences, savePreferences, sourceList } = await import("../src/lib/github-feed.ts");
+  const added = sourceFromInput("https://github.com/Owner/New/pull/2?x=1", "mod");
+  assert.deepEqual(added, sourceFromInput("owner/new", "mod"));
+  for (const bad of ["owner", "bad/repo/other", "https://gitlab.com/test/test", "a/b:mod,c/d", "https://u@github.com/a/b", "a/.."])
+    assert.throws(() => sourceFromInput(bad, "mod"));
+  let data = "";
+  const store = { getItem: () => data, setItem: (_: string, value: string) => { data = value; } };
+  assert.ok(savePreferences({ added: [added, added, SOURCES[0]], hidden: [SOURCES[1].repository] }, store));
+  const list = sourceList(loadPreferences(store), SOURCES);
+  assert.deepEqual(list.map(x => x.repository), [SOURCES[0].repository, SOURCES[2].repository, "owner/new"]);
+  const blocked = { getItem() { throw Error(); }, setItem() { throw Error(); } };
+  assert.equal(savePreferences({ added: [], hidden: [] }, blocked), false);
+  assert.deepEqual(sourceList(loadPreferences(blocked), SOURCES), SOURCES);
+  data = '{"added":[{"repository":"a/b","kind":"mod","url":"https://wrong.invalid"}]}';
+  assert.ok(loadPreferences(store).added.every(s => s.url === "https://github.com/a/b"));
+});
+
+test("search includes PR number, title, author and repository; channels do not leak", async () => {
+  const { feedItems, runInfo } = await import("../src/lib/github-feed.ts");
+  const { filterFeed } = await import("../src/lib/try-flow.ts");
+  const rows = feedItems(base());
+  assert.equal(filterFeed(rows, "#1 Zuim ORG pull", "All").length, 1);
+  assert.equal(filterFeed(rows, "", "This site").length, 0);
+  assert.equal(filterFeed(rows, "sounds", "Pull requests").length, 0);
+  assert.equal(filterFeed(rows, "sounds", "Repositories").length, 1);
+  const run = { id: 4, head_sha: "a".repeat(40), status: "in_progress" };
+  assert.equal(runInfo(run).state, "Building");
+  assert.equal(runInfo({ ...run, status: "completed", conclusion: "failure" }).state, "Failed");
+  assert.equal(runInfo({ ...run, status: "completed", conclusion: "success" }).state, "CI passed");
+  assert.throws(() => runInfo({ ...run, head_sha: "oops" }));
+});
+
+test("only an unexpired matching artifact makes a successful run ready", async (t) => {
+  const { repoActivity } = await import("../src/lib/github-feed.ts");
+  const sha = "a".repeat(40);
+  let expired = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => Response.json(url.includes("/actions/artifacts")
+    ? { artifacts: [{ name: "mod", expired, workflow_run: { id: 55, head_sha: sha } }] }
+    : url.includes("/actions/runs") ? { workflow_runs: [{ id: 55, head_sha: sha, created_at: "2026-12-16", event: "push",
+      status: "completed", conclusion: "success", head_branch: "main", pull_requests: [{ number: 2 }] }] }
+    : [{ tag_name: "v1.0.0", published_at: "2026-12-15" }]));
+  const source = SOURCES[1];
+  const ready = await repoActivity(source, true);
+  assert.equal(ready.pulls.get(2)?.state, "Ready");
+  assert.equal(ready.items.find(i => i.type === "release")?.action, `${source.url}/releases/tag/v1.0.0`);
+  expired = true;
+  assert.equal((await repoActivity(source, true)).pulls.get(2)?.state, "No build");
+});
