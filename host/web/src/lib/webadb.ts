@@ -18,7 +18,7 @@ function manager() {
 }
 
 export function sameUsbDevice(a: USBDevice, b: USBDevice): boolean {
-  return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);
+  return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.productName === b.productName && a.serialNumber === b.serialNumber);
 }
 
 export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonWebUsbDevice | undefined> {

@@ -36,6 +36,7 @@ import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
 import { IS_STACK } from "./stack.ts";
 import { canPersistStack, stackChoices, stackMod, stackRetention } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
+import { rememberPair, pairHistory } from "./goggles-picker.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 import { buildSelectionKey, compatibleManifest, type SelectedBuild } from "./mod-catalog.ts";
 import { downloadBrowserBuild } from "./mod-builds.ts";
@@ -126,6 +127,19 @@ class App {
   private healthFails = 0;
   /** restore() is picking the goggles up: findLink waits, no two hellos on one interface */
   private restoring = false;
+  private target?: USBDevice;
+  private generation = 0;
+  pairName = $state("");
+
+  private async remember() {
+    const usb = this.usb;
+    if (!usb || !this.g) return;
+    const data = await this.g.readFile(dataPath(device.network.mod, device.network.id_file), 64).catch(() => null);
+    if (this.usb !== usb) return;
+    const id = data ? new TextDecoder().decode(data).trim() : "";
+    rememberPair(usb, id, this.status?.version ?? "");
+    this.pairName = pairHistory().find(p => p.product === usb.productName)?.name || usb.productName || "";
+  }
 
   constructor() {
     // WebUSB says when the cable goes: an ADB-only connection (or one whose transport died
@@ -184,7 +198,11 @@ class App {
     if (!on) this.allowUntrusted = false;
     store("tg.dev", on);
     if (!this.usb || !this.link && !this.dev) return;
-    if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => { this.dev = d; }, (e) => { this.error = String(e?.message ?? e); });
+    const generation = this.generation;
+    if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => {
+      if (generation !== this.generation || !this.devMode) void d.close();
+      else this.dev = d;
+    }, (e) => { this.error = String(e?.message ?? e); });
     else if (!on && this.dev && this.link) void this.releaseAdb();
   }
 
@@ -261,14 +279,17 @@ class App {
   /** A granted device in the tinkerglass USB mode (it has control 0). */
   private async tinkerglassDevice(): Promise<USBDevice | undefined> {
     const ds = typeof navigator !== "undefined" && navigator.usb ? await navigator.usb.getDevices() : [];
-    return ds.find((d) => d.configurations.some((c) => c.interfaces.some((i) => i.alternates.some((a) =>
+    const matches = ds.filter((d) => (!this.target || sameUsbDevice(d, this.target)) && d.configurations.some((c) => c.interfaces.some((i) => i.alternates.some((a) =>
       a.interfaceClass === USB_CLASS && a.interfaceSubclass === USB_SUBCLASS && a.interfaceProtocol === USB_PROTOCOL.control0))));
+    return matches.find(d => d === this.target) ?? (matches.length === 1 ? matches[0] : undefined);
   }
 
   /** Hello on control 0, then the status and settings events. Throws when nothing answers
    *  (the mods are not running). */
   private async openLink(d: USBDevice) {
+    const generation = this.generation;
     const link = await connectControl(d, 0, Role.WEB_APP, `tinkerglass web app ${SOURCE}`);
+    if (generation !== this.generation || this.disconnected) { await link.close(); throw new Error("Disconnected"); }
     this.discardOtherAdb(d);
     this.usb = d;
     this.link = link;
@@ -373,7 +394,9 @@ class App {
 
   /** Connect: the control link when the goggles are in the tinkerglass mode and the mods run;
    *  else a granted ADB device, else enable ADB over DUML first. */
-  connect = () => this.guard("Connecting", async () => {
+  connect = (chosen?: USBDevice) => this.guard("Connecting", async () => {
+    if (this.usb || this.screen !== "start") return;
+    this.target = chosen ?? await navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] });
     this.disconnected = false;
     this.lost = false;
     this.screen = "connecting";
@@ -382,9 +405,10 @@ class App {
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
-      if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false);
+      if (await grantedAdbDevice(this.target)) dev = await WebAdbDevice.connect(false, this.target);
       else {
         const r = await enableAdb(navigator.usb, {
+          pick: async () => this.target!,
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
           confirmFirmware: (fw) => fw.status === "supported" ? Promise.resolve(true) : this.askFirmware(fw, "connect"),
@@ -397,24 +421,28 @@ class App {
         // they re-enumerate within a few seconds; look twice a second
         for (let i = 0; i < 30 && !dev; i++) {
           await sleep(500);
-          try { if (await grantedAdbDevice()) dev = await WebAdbDevice.connect(false); } catch { /* settling */ }
+          try { if (await grantedAdbDevice(this.target)) dev = await WebAdbDevice.connect(false, this.target); } catch { /* settling */ }
         }
         if (!dev) { this.needClick = true; this.screen = "start"; this.log("click Connect again to choose the goggles in ADB mode"); return; }
       }
       this.dev = dev;
       await this.afterConnect();
     } catch (e) {
-      this.screen = "start";
+      await this.disconnect();
       throw e;
     }
   });
 
   /** Second click after enabling (some systems need a fresh permission). */
   pickDevice = () => this.guard("Connecting", async () => {
-    this.dev = await WebAdbDevice.connect(true);
+    const picked = await navigator.usb.requestDevice({ filters: [{ vendorId: device.usb.vid }] });
+    if (this.target?.productName && picked.productName !== this.target.productName)
+      throw new Error("Different product. Cancel and select the goggles again.");
+    this.target = picked;
+    this.dev = await WebAdbDevice.connect(false, picked);
     this.needClick = false;
     this.screen = "connecting";
-    try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
+    try { await this.afterConnect(); } catch (e) { await this.disconnect(); throw e; }
   });
 
   /** The link, if a granted device is in the tinkerglass mode and the mods answer. */
@@ -438,6 +466,7 @@ class App {
     this.startHealth();
     if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
     await this.loadBundle();
+    await this.remember();
     this.screen = this.status?.installed ? "overview" : "install";
     return true;
   }
@@ -466,6 +495,7 @@ class App {
     // independent reads, at once (one ADB connection carries several shells)
     const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);
     this.legacy = legacy;
+    await this.remember();
     this.screen = this.status?.installed ? "overview" : "install";
   }
 
@@ -516,23 +546,27 @@ class App {
     if (this.busy || this.disconnected || this.lost || this.restoring || !this.usb) return;
     // with neither a link nor ADB there is nothing to ask: findLink is re-opening the link
     if (!this.link && !this.dev) return;
+    const generation = this.generation;
     const ask = async () => {
-      if (this.link && this.g) this.putStatus(await this.g.status());
-      else if (this.dev) this.putStatus(await new AdbGoggles(this.dev).status());
+      const g = this.link && this.g ? this.g : this.dev && new AdbGoggles(this.dev);
+      if (!g) return;
+      const status = await g.status();
+      if (generation === this.generation) this.putStatus(status);
     };
     try { await ask(); this.healthFails = 0; return; } catch { /* counted below */ }
-    if (++this.healthFails < 2) return;
+    if (generation !== this.generation || ++this.healthFails < 2) return;
     // A link that stopped answering is a session that stopped (mods stopped, crashed or
     // disabled elsewhere), or a dead transport. Drop it and let restore() try the link again,
     // then ADB, which can read the status also when nothing runs: the overview then shows the
     // stopped session instead of the last sighting. It says lost only if neither answers.
     if (this.link) {
       await this.link.close().catch(() => {});
+      if (generation !== this.generation) return;
       this.link = null;
       this.g = null;
       this.healthFails = 0;
       await this.restore();
-      if (!this.link && !this.dev) this.markLost();
+      if (generation === this.generation && !this.link && !this.dev) this.markLost();
       return;
     }
     // an ADB transport often just needs a new connection (adbd restarted, the goggles
@@ -556,8 +590,7 @@ class App {
   /** WebUSB's disconnect: the goggles were unplugged (or their port reset). Not while an
    *  operation runs: a USB-mode switch and an install drop the transport by design. */
   private usbGone(d: USBDevice) {
-    const same = !!this.usb && (d === this.usb || (d.vendorId === this.usb.vendorId && d.productId === this.usb.productId
-      && (!d.serialNumber || !this.usb.serialNumber || d.serialNumber === this.usb.serialNumber)));
+    const same = !!this.usb && sameUsbDevice(d, this.usb);
     if (this.busy || !same) return;
     this.lost = true;
     this.healthFails = 0;
@@ -570,27 +603,40 @@ class App {
   private async restore(): Promise<void> {
     if (this.disconnected || this.restoring) return;
     this.restoring = true;
+    const generation = this.generation;
     try {
       const d = await this.tinkerglassDevice();
+      if (generation !== this.generation) return;
       if (d) {
         try {
           await this.openLink(d);
+          if (generation !== this.generation) return;
+          const status = await this.g!.status();
+          if (generation !== this.generation) return;
           connection.connected = true;
-          this.status = await this.g!.status();
+          this.status = status;
           this.lost = false;
           this.healthFails = 0;
           this.log("the control link is back");
           return;
         } catch { /* the mods are not running: ADB reads the status */
+          if (generation !== this.generation) return;
           await this.link?.close().catch(() => {});
+          if (generation !== this.generation) return;
           this.link = null;
           this.g = null;
         }
       }
-      if (!(await grantedAdbDevice().catch(() => undefined))) return;
-      this.adopt(await WebAdbDevice.connect(false));
+      if (generation !== this.generation) return;
+      const expected = this.target;
+      if (!(await grantedAdbDevice(expected).catch(() => undefined)) || generation !== this.generation) return;
+      const adb = await WebAdbDevice.connect(false, expected);
+      if (generation !== this.generation) { await adb.close(); return; }
+      this.adopt(adb);
       connection.connected = true;
-      this.status = await new AdbGoggles(this.dev!).status();
+      const status = await new AdbGoggles(adb).status();
+      if (generation !== this.generation) return;
+      this.status = status;
       this.lost = false;
       this.healthFails = 0;
       this.log("reconnected over ADB");
@@ -632,7 +678,7 @@ class App {
   async ensureGoggles(): Promise<void> {
     if (this.g || !this.usb || this.disconnected || this.lost) return;
     const d = await WebAdbDevice.connect(false, this.usb);
-    if (this.g) { await d.close().catch(() => {}); return; }
+    if (this.g || !this.usb || !sameUsbDevice(this.usb, d.usb) || this.disconnected) { await d.close().catch(() => {}); return; }
     this.adopt(d);
     this.marketplaceAdb = true;
     this.log("connected ADB for the marketplace (the control link is not up yet)");
@@ -1134,6 +1180,12 @@ class App {
    *  every setting stay as they are. Other programs (adb, ./tg, eyepiece-pc) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
+    this.generation++;
+    this.target = undefined;
+    this.pairName = "";
+    this.platformTrial = null;
+    this.legacy = null;
+    this.needClick = false;
     this.disconnected = true;
     clearInterval(this.healthTimer);
     this.healthTimer = undefined;
