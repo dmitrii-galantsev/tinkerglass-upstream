@@ -108,7 +108,7 @@ static inline void spec_update_slot(analog_spec_t *s, int i, int dbm)
     const int x10 = dbm * 10;
     if (!s->valid[i] || s->avg_x10[i] <= SPEC_DBM_NONE * 10) {
         s->avg_x10[i] = (int16_t)x10;
-        s->peak[i] = (int16_t)dbm;
+        if (s->peak[i] <= SPEC_DBM_NONE || dbm > s->peak[i]) s->peak[i] = (int16_t)dbm;
     } else {
         const int sum = (int)s->avg_x10[i] * 2 + x10;
         s->avg_x10[i] = (int16_t)((sum >= 0 ? sum + 1 : sum - 1) / 3);
@@ -116,6 +116,16 @@ static inline void spec_update_slot(analog_spec_t *s, int i, int dbm)
     }
     s->dbm[i] = (int16_t)dbm;
     s->valid[i] = 1;
+}
+
+/* Mark slot i unmeasured after a failed RF read so cleanest selection stops
+ * recommending a stale value, while preserving peak-hold history. */
+static inline void spec_invalidate_slot(analog_spec_t *s, int i)
+{
+    if (i < 0 || i >= s->count || i >= SPEC_MAX) return;
+    s->valid[i] = 0;
+    s->dbm[i] = SPEC_DBM_NONE;
+    s->avg_x10[i] = SPEC_DBM_NONE * 10;
 }
 
 static inline int spec_slot_avg_x10(const analog_spec_t *s, int i)
@@ -197,12 +207,14 @@ static inline int spec_strongest_cluster(const analog_spec_t *s)
     const int noise_x10 = vals[nv / 4];
     if (peak_x10 < noise_x10 + SPEC_CLUSTER_MIN_OVER_NOISE * 10) return -1;
 
-    /* Prefer a verified video hit in the strongest cluster if one is present. */
+    /* Prefer a verified video hit in the strongest cluster if one is present
+     * (even if that slot's own RF read missed on this sweep). */
     int best_hit = -1;
     for (int i = 0; i < n; i++) {
-        if (!s->valid[i] || !s->hit[i]) continue;
+        if (!s->hit[i]) continue;
         if (abs((int)s->freq[i] - (int)s->freq[p]) <= SPEC_NEIGHBOR_MHZ) {
-            if (best_hit < 0 || spec_slot_avg_x10(s, i) > spec_slot_avg_x10(s, best_hit))
+            if (best_hit < 0 ||
+                (s->valid[i] && (!s->valid[best_hit] || spec_slot_avg_x10(s, i) > spec_slot_avg_x10(s, best_hit))))
                 best_hit = i;
         }
     }
@@ -250,14 +262,27 @@ static inline int spec_find_slot(const analog_spec_t *s, int band, int ch, int f
 
 /* ---- RAM-only abstract AF_UNIX SOCK_DGRAM IPC ---------------------------- */
 
+/* Derive authoritative socket scope from a file inside analog_dir (e.g. analog.status)
+ * so both `channels` and `analog_view` agree regardless of TG_RUN_ROOT / env stripping. */
+static inline void analog_spec_scope_from_file(const char *file_path, char *out, size_t n)
+{
+    if (!out || n == 0) return;
+    out[0] = '\0';
+    if (!file_path || !*file_path) return;
+    const char *slash = strrchr(file_path, '/');
+    if (!slash) return;
+    size_t len = (size_t)(slash - file_path);
+    if (len == 0) len = 1; /* root "/" */
+    if (len >= n) len = n - 1;
+    memcpy(out, file_path, len);
+    out[len] = '\0';
+}
+
 static inline socklen_t analog_spec_addr(struct sockaddr_un *a, const char *scope, uint64_t req_id)
 {
     memset(a, 0, sizeof *a);
     a->sun_family = AF_UNIX;
-    if (!scope || !*scope) {
-        const char *root = getenv("TG_RUN_ROOT");
-        scope = (root && *root) ? root : TG_PATH_RUN;
-    }
+    if (!scope || !*scope) scope = TG_PATH_ANALOG_DIR;
     size_t slen = strlen(scope);
     while (slen > 1 && scope[slen - 1] == '/') slen--;
     uint64_t h = 14695981039346656037ull;
@@ -321,6 +346,20 @@ static inline int analog_spec_rx_read(analog_spec_rx_t *r, analog_spec_t *out)
         if (n != (ssize_t)sizeof snap) continue;
         if (snap.magic != SPEC_MAGIC || snap.version != SPEC_VERSION) continue;
         if (snap.count < 0 || snap.count > SPEC_MAX) continue;
+        if (snap.common != 0 && snap.common != 1) continue;
+        if (snap.cursor < -1 || snap.cursor >= snap.count) continue;
+        int bad = 0;
+        for (int j = 0; j < snap.count; j++) {
+            const uint8_t b = snap.band[j], ch = snap.ch[j];
+            if (b >= ANALOG_BANDS || ch >= 8 ||
+                snap.freq[j] != ANALOG_MHZ[b][ch] ||
+                snap.freq[j] < ANALOG_SCAN_MIN || snap.freq[j] > ANALOG_SCAN_MAX ||
+                (j > 0 && snap.freq[j] <= snap.freq[j - 1])) {
+                bad = 1;
+                break;
+            }
+        }
+        if (bad) continue;
         *out = snap;
         got = 1;
     }

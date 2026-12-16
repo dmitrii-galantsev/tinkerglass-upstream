@@ -513,6 +513,10 @@ int main(void)
     CHECK(test_works("state=holding\nlink=0\nfreq_mhz=5695\n"), "a hold works too: a holder's starts don't use up the service's");
     CHECK(!test_works("state=starting\n") && !test_works("state=searching\n") && !test_works("state=digital\n") && !test_works(""),
           "anything else does not prove that it works");
+    CHECK(test_clean_exit_ack("state=digital\nlink=0\n", 1) && !test_clean_exit_ack("state=digital\nlink=0\n", 0),
+          "a fresh digital shutdown resets the start budget, an unchanged pre-start file does not");
+    CHECK(!test_clean_exit_ack("state=failed\nlink=0\n", 1) && !test_clean_exit_ack("state=starting\nlink=0\n", 1),
+          "failed or interrupted starts do not reset the start budget");
 
     /* ---- is an O4 aircraft flying ---- */
     int64_t until = 0;

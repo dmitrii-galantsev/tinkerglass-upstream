@@ -282,8 +282,10 @@ static void live_check_video(analog_spec_t *st, const double lin[SPEC_MAX], int 
 }
 
 int scan_live(const char *status_path, int common, uint64_t req_id, const volatile int *stop) {
+    char scope[300];
+    analog_spec_scope_from_file(status_path, scope, sizeof scope);
     analog_spec_tx_t tx;
-    if (analog_spec_tx_open(&tx, NULL, req_id) < 0) return -3;
+    if (analog_spec_tx_open(&tx, scope[0] ? scope : NULL, req_id) < 0) return -3;
     if (radio_open() < 0) {
         analog_spec_tx_close(&tx);
         return -1;
@@ -314,7 +316,13 @@ int scan_live(const char *status_path, int common, uint64_t req_id, const volati
                 if (lvl >= 0) {
                     measured++;
                 } else {
+                    prev_mhz = 0;
+                    spec_invalidate_slot(&st, i);
+                    lin[i] = 1.0;
                     if (tried >= 2 && !measured) { deaf = 1; break; }
+                    st.cursor = i;
+                    st.ts_ms = scan_mono_ms();
+                    if (analog_spec_tx_send(&tx, &st) < 0) { peer_gone = 1; break; }
                     continue;
                 }
                 nlvl = level_norm(lvl, gain);

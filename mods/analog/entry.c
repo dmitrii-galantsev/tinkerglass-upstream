@@ -504,12 +504,31 @@ static int works(const char *status)
            !strncmp(status, "state=holding\n", 14) || !strncmp(status, "state=live\n", 11);
 }
 
+static int status_changed(const char *path, const struct stat *before)
+{
+    struct stat now;
+    if (stat(path, &now) != 0) return 0;
+    return now.st_ino != before->st_ino || now.st_size != before->st_size ||
+           now.st_mtim.tv_sec != before->st_mtim.tv_sec || now.st_mtim.tv_nsec != before->st_mtim.tv_nsec;
+}
+
+static int clean_exit_ack(const char *status, int changed)
+{
+    return changed && (works(status) || !strncmp(status, "state=digital\n", 14));
+}
+
 static void service_step(void)
 {
     static char text[65536], status[512];
-    static int quiet, starts;
+    static int quiet, starts, have_st;
+    static struct stat started_st;
     char last[96], boot[64], mark[64];
     if (quiet > 0) { quiet--; return; }
+    if (starts && !service_runs() && have_st && status_changed(g_status, &started_st) &&
+        read_file(g_status, status, sizeof status) > 0 && clean_exit_ack(status, 1)) {
+        starts = 0;
+        have_st = 0;
+    }
     int cmd = read_file(g_cmd, text, sizeof text) > 0;
     int ours = read_file(g_radio, mark, sizeof mark) > 0 &&
                read_file("/proc/sys/kernel/random/boot_id", boot, sizeof boot) > 0 && !strcmp(mark, boot);
@@ -521,7 +540,10 @@ static void service_step(void)
     }
     if (!cmd && !ours) return;
     if (service_runs()) {
-        if (starts && read_file(g_status, status, sizeof status) > 0 && works(status)) starts = 0;
+        if (starts && read_file(g_status, status, sizeof status) > 0 && works(status)) {
+            starts = 0;
+            have_st = 0;
+        }
         return;
     }
     last_line(cmd ? text : "", last, sizeof last);
@@ -548,6 +570,8 @@ static void service_step(void)
         if (starts == STARTS_MAX + 1) TG_LOG(H, TG_ERROR, "the radio's service does not stay; no more starts");
         return;
     }
+    if (stat(g_status, &started_st) != 0) memset(&started_st, 0, sizeof started_st);
+    have_st = 1;
     TG_LOG(H, TG_INFO, "starting the radio's service");
     service_start();
     quiet = 8;             /* 2 s: until it holds its lock */
@@ -1086,6 +1110,7 @@ entry_act_t test_decide(const char *conf, int flying, long age) { return decide_
 service_act_t test_service(const char *cmds, int ours, int flying, const char *conf) { char l[96]; last_line(cmds, l, sizeof l); return decide_service(l, ours, flying); }
 int test_wants_screen(const char *cmds, int ours, const char *conf) { char l[96]; last_line(cmds, l, sizeof l); return wants_screen(decide_service(l, ours, 0), l); }
 int test_works(const char *status) { return works(status); }
+int test_clean_exit_ack(const char *status, int changed) { return clean_exit_ack(status, changed); }
 int test_set_mode(const char *path, const char *value) { return conf_set_mode(path, value); }
 int test_home(char *out, size_t n, const char *conf, const char *status, int running, int coming, int flying, int failed) { return home_text(out, n, "pid=7\nstart=9\n", conf, status, running, coming, flying, failed, 0, NULL); }
 int test_home_idle(char *out, size_t n, const char *conf, int idle) { return home_text(out, n, "pid=7\nstart=9\n", conf, "", 0, 0, 0, 0, idle, NULL); }

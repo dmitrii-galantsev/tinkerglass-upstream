@@ -312,16 +312,32 @@ test("Detected tab lists video hits strongest-first and tunes on OK", () => {
   assert.equal(cmd(r), "set-mode analog band B ch 3 freq 5771\n");
 });
 
-test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id, jumps to neighbor-cleanest (UP), and tunes on OK", async () => {
-  const r = root({ status: STATUS(), scan: SCAN });
-  const runRoot = join(r, RUN);
+function waitExit(p: ReturnType<typeof spawn>, label: string, timeoutMs = 5000): Promise<number | null> {
+  if (p.exitCode !== null) return Promise.resolve(p.exitCode);
+  return new Promise((resolveExit, rejectExit) => {
+    const t = setTimeout(() => {
+      p.off("exit", onExit);
+      rejectExit(new Error(`channels did not exit within ${timeoutMs} ms (${label})`));
+    }, timeoutMs);
+    const onExit = (code: number | null) => {
+      clearTimeout(t);
+      resolveExit(code);
+    };
+    p.once("exit", onExit);
+  });
+}
+
+test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id & old live_error, jumps to neighbor-cleanest (UP), and tunes on OK", async () => {
+  // Pre-seed an old live_error=1 from a previous request; an unchanged pre-request status must NOT fail the new live sweep.
+  const r = root({ status: "state=searched\nlive_error=1\nlink=0\n", scan: SCAN });
+  const dataDir = join(r, DATA);
 
   const text = join(r, "ui.txt");
   const p = spawn(BIN, [], {
     env: {
       ...process.env,
       TG_ROOT: r,
-      TG_RUN_ROOT: runRoot,
+      TG_RUN_ROOT: join(r, RUN),
       TG_UI_KEYS: "-",
       TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
       TG_UI_TEXT: text,
@@ -343,24 +359,26 @@ test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id, j
     }
     assert.ok(reqId, `expected search live all <req_id>, got: ${cmd(r)}`);
     // No spectrum.live file should ever be created on flash/run dir
-    assert.equal(existsSync(join(runRoot, "analog/spectrum.live")), false);
+    assert.equal(existsSync(join(r, RUN, "analog/spectrum.live")), false);
     await new Promise((f) => setTimeout(f, 150));
     const screensBefore = screens(text).length;
 
     // Datagram with mismatched payload req_id is ignored (no live redraw)
-    assert.equal(spawnSync(PUB, [runRoot, "0", reqId, "0", "deadbeef"]).status, 0);
+    assert.equal(spawnSync(PUB, [dataDir, "0", reqId, "0", "deadbeef"]).status, 0);
     await new Promise((f) => setTimeout(f, 150));
     assert.equal(screens(text).length, screensBefore, "mismatched req_id payload should be ignored");
 
-    // Matching fresh snapshot (E1 5705 MHz cleanest; 5820 MHz is -93 but 14 MHz from -30 dBm VTX on 5806) -> triggers redraw
-    assert.equal(spawnSync(PUB, [runRoot, "0", reqId, "0"]).status, 0);
+    // Matching fresh snapshot (E1 5705 MHz cleanest; 5820 MHz is -93 but 14 MHz from -30 dBm VTX on 5806) -> triggers LIVE redraw
+    assert.equal(spawnSync(PUB, [dataDir, "0", reqId, "0"]).status, 0);
     for (let i = 0; i < 100 && screens(text).length <= screensBefore; i++)
       await new Promise((f) => setTimeout(f, 20));
     assert.ok(screens(text).length > screensBefore, "matching req_id snapshot should trigger live redraw");
+    assert.doesNotMatch(readFileSync(text, "utf8"), /Live spectrum unavailable/, "old pre-request live_error must not fail new live sweep");
 
+    const exited = waitExit(p, "OK tune in live spectrum");
     send("UP");
     send("OK");
-    const code = await new Promise<number | null>((res) => p.on("exit", res));
+    const code = await exited;
     assert.equal(code, 0, `channels failed (${code}): ${err}`);
     assert.equal(cmd(r), `search live all ${reqId}\nset-mode analog band E ch 1 freq 5705\n`);
     assert.match(conf(r), /^band=E$/m);
@@ -391,19 +409,30 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
       await new Promise((f) => setTimeout(f, 20));
     assert.equal(p1.exitCode, null, "BACK in live mode should return to Search tab, not close the app");
     assert.match(screens(text1).at(-1)!.join("\n"), /\tLive spectrum\t/);
+    const exited1 = waitExit(p1, "second BACK exits after live_error");
     p1.stdin.write("BACK\n");
-    assert.equal(await new Promise<number | null>((res) => p1.on("exit", res)), 0);
+    assert.equal(await exited1, 0);
     assert.match(cmd(r1), /^search live all [0-9a-f]+\nset-mode digital\n$/);
   } finally {
     if (p1.exitCode === null) p1.kill();
   }
 
-  // 2. Mid-session stale ts_ms -> transitions to "Live sweep stopped", EXIT closes directly & restores mode
+  // 2. Deterministic LIVE -> STALE transition using controllable test clock (no tight scheduling window)
   const rStale = root({ status: STATUS(), scan: SCAN });
-  const runStale = join(rStale, RUN);
+  const dataStale = join(rStale, DATA);
+  const clockFile = join(rStale, "clock_offset_ms");
+  writeFileSync(clockFile, "0\n");
   const textStale = join(rStale, "ui_stale.txt");
   const pS = spawn(BIN, [], {
-    env: { ...process.env, TG_ROOT: rStale, TG_RUN_ROOT: runStale, TG_UI_KEYS: "-", TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: textStale },
+    env: {
+      ...process.env,
+      TG_ROOT: rStale,
+      TG_RUN_ROOT: join(rStale, RUN),
+      TG_TEST_CLOCK_FILE: clockFile,
+      TG_UI_KEYS: "-",
+      TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+      TG_UI_TEXT: textStale,
+    },
     stdio: ["pipe", "ignore", "ignore"],
   });
   try {
@@ -415,13 +444,20 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
       await new Promise((f) => setTimeout(f, 20));
     }
     assert.ok(reqId);
-    // Publish a fresh snapshot with ts_ms already 3800 ms old -> enters LIVE, then ages past 4000 ms within ~300 ms
-    assert.equal(spawnSync(PUB, [runStale, "0", reqId, "3800"]).status, 0);
+    await new Promise((f) => setTimeout(f, 120));
+    const beforeLive = screens(textStale).length;
+    // Publish a completely fresh packet (age_ms = 0), wait for LIVE redraw, then advance clock +5000 ms
+    assert.equal(spawnSync(PUB, [dataStale, "0", reqId, "0"]).status, 0);
+    for (let i = 0; i < 100 && screens(textStale).length <= beforeLive; i++)
+      await new Promise((f) => setTimeout(f, 20));
+    assert.ok(screens(textStale).length > beforeLive, "fresh snapshot should transition popup to LIVE");
+    writeFileSync(clockFile, "5000\n");
     for (let i = 0; i < 100 && !readFileSync(textStale, "utf8").includes("Live sweep stopped"); i++)
       await new Promise((f) => setTimeout(f, 25));
     assert.match(readFileSync(textStale, "utf8"), /screen\tAnalog channels\tLive sweep stopped\t1/);
+    const exitedS = waitExit(pS, "EXIT after stale sweep");
     pS.stdin.write("EXIT\n");
-    assert.equal(await new Promise<number | null>((res) => pS.on("exit", res)), 0);
+    assert.equal(await exitedS, 0);
     assert.match(cmd(rStale), /^search live all [0-9a-f]+\nset-mode digital\n$/);
   } finally {
     if (pS.exitCode === null) pS.kill();

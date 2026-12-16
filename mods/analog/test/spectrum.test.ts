@@ -1,5 +1,5 @@
 // Frequency-sorted live spectrum table, RAM-only socket IPC, GAIN_STRONG frame-gain filtering,
-// VTX cluster video verification, and scan_live recovery unit tests.
+// VTX cluster video verification, per-slot invalidation, and scan_live recovery unit tests.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
@@ -26,15 +26,24 @@ const SCAN_LIVE_TEST_SRC = `
 static int g_tunes, g_fail_after_tunes, g_radio_opens, g_cur_mhz;
 static int g_gain_want, g_gain_actual, g_stale_frames_left;
 static uint32_t g_epoch;
-static int g_vtx_mhz;
+static int g_vtx_mhz, g_fail_mhz_after_tunes, g_fail_mhz;
 static volatile int *g_stop_ptr;
 static int g_stop_after_tunes;
 static analog_spec_rx_t *g_close_rx_ptr;
 static int g_close_rx_after_tunes;
+/* Drain receiver continuously during scan_live() so the kernel unix dgram queue
+ * never fills even when net.unix.max_dgram_qlen is the default 10. */
+static analog_spec_rx_t *g_drain_rx;
+static analog_spec_t g_latest;
+static int g_have_latest;
 static radio_frame_t g_frame;
 
+static void drain_now(void) {
+  if (g_drain_rx && analog_spec_rx_read(g_drain_rx, &g_latest)) g_have_latest = 1;
+}
+
 int radio_open(void) { g_radio_opens++; g_gain_want = SCAN_GAIN; g_gain_actual = SCAN_GAIN; return 0; }
-void radio_close(void) {}
+void radio_close(void) { drain_now(); }
 void radio_gain(int db) {
   if (g_vtx_mhz && db == GAIN_STRONG && g_gain_actual != GAIN_STRONG) {
     /* Simulate 25 frames still captured at SCAN_GAIN before GAIN_STRONG reaches the samples */
@@ -50,6 +59,7 @@ void radio_gain_again(int db) {
   g_epoch++;
 }
 int radio_tune(int mhz) {
+  drain_now();
   g_cur_mhz = mhz;
   g_gain_actual = g_gain_want;
   g_stale_frames_left = 0;
@@ -67,6 +77,7 @@ void radio_stop(void) {}
 radio_frame_t *radio_next(int ms) {
   (void)ms;
   if (g_fail_after_tunes > 0 && g_tunes > g_fail_after_tunes) return NULL;
+  if (g_fail_mhz > 0 && g_cur_mhz == g_fail_mhz && g_tunes > g_fail_mhz_after_tunes) return NULL;
   if (g_stale_frames_left > 0) {
     g_stale_frames_left--;
     if (g_stale_frames_left == 0) { g_gain_actual = g_gain_want; g_epoch++; }
@@ -86,7 +97,7 @@ radio_frame_t *radio_next(int ms) {
       g_frame.u.h.peak = 12; /* ~-85 dBm noise floor at SCAN_GAIN */
     }
   } else {
-    g_frame.u.h.peak = 200;
+    g_frame.u.h.peak = (g_fail_mhz > 0 && g_cur_mhz == g_fail_mhz) ? 5 : 200;
   }
   return &g_frame;
 }
@@ -110,28 +121,29 @@ int fm_cvbs_process_phase8(fm_cvbs_demod_t *d, const uint8_t *p, uint32_t n) {
 int main(void) {
   char root[] = "/tmp/tg-scanlive-XXXXXX";
   if (!mkdtemp(root)) return 1;
-  char status[256], run[256], legacy[300];
+  char status[256], legacy[300];
   snprintf(status, sizeof status, "%s/analog.status", root);
-  snprintf(run, sizeof run, "%s/run", root);
-  mkdir(run, 0755);
-  setenv("TG_RUN_ROOT", run, 1);
+  /* Intentionally set an unrelated TG_RUN_ROOT to prove scope comes from status_path's dir. */
+  setenv("TG_RUN_ROOT", "/nonexistent/ignored", 1);
 
   /* 1. No bound receiver socket -> returns -3 (SCAN_NO_IPC) without opening radio */
   volatile int stop = 0;
   int r = scan_live(status, 1, 0xaaaaull, &stop);
   if (r != -3 || g_radio_opens != 0) { printf("FAIL no-ipc: r=%d opens=%d\\n", r, g_radio_opens); return 1; }
 
-  /* 2. Sweep 1 succeeds over RAM socket (no spectrum.live created on disk!), sweep 2 goes deaf -> SCAN_DEAF */
+  /* 2. Sweep 1 succeeds over RAM socket (concurrently drained; no spectrum.live created!),
+   *    sweep 2 goes deaf -> returns -2 (SCAN_DEAF) and keeps sweeps=1 */
   analog_spec_rx_t rx;
-  if (analog_spec_rx_open(&rx, NULL, 0xbbbbull) < 0) { printf("FAIL rx open\\n"); return 1; }
-  g_tunes = 0;
-  g_vtx_mhz = 0;
+  if (analog_spec_rx_open(&rx, root, 0xbbbbull) < 0) { printf("FAIL rx open\\n"); return 1; }
+  g_drain_rx = &rx; g_have_latest = 0; memset(&g_latest, 0, sizeof g_latest);
+  g_tunes = 0; g_vtx_mhz = 0; g_fail_mhz = 0;
   g_fail_after_tunes = 34; /* 34 deduplicated tunes in sweep 1 succeed; sweep 2 fails every tune */
   r = scan_live(status, 1, 0xbbbbull, &stop);
+  drain_now();
+  g_drain_rx = NULL;
   if (r != -2) { printf("FAIL later-deaf: expected -2, got %d\\n", r); return 1; }
 
-  /* Verify no spectrum.live file was written to TG_RUN_ROOT */
-  snprintf(legacy, sizeof legacy, "%s/analog/spectrum.live", run);
+  snprintf(legacy, sizeof legacy, "%s/spectrum.live", root);
   struct stat st;
   if (stat(legacy, &st) == 0) { printf("FAIL legacy spectrum.live should not exist\\n"); return 1; }
 
@@ -141,9 +153,8 @@ int main(void) {
   fclose(f);
   if (strncmp(sbuf, "state=live\\n", 11) != 0) { printf("FAIL status=%s\\n", sbuf); return 1; }
 
-  analog_spec_t snap = { 0 };
-  if (!analog_spec_rx_read(&rx, &snap) || snap.sweeps != 1 || snap.req_id != 0xbbbbull) {
-    printf("FAIL snap sweeps=%u req=%llx\\n", snap.sweeps, (unsigned long long)snap.req_id);
+  if (!g_have_latest || g_latest.sweeps != 1 || g_latest.req_id != 0xbbbbull) {
+    printf("FAIL snap have=%d sweeps=%u req=%llx\\n", g_have_latest, g_latest.sweeps, (unsigned long long)g_latest.req_id);
     return 1;
   }
   analog_spec_rx_close(&rx);
@@ -152,32 +163,31 @@ int main(void) {
    *    - Must skip stale frames (no clipped -10/-11 dBm readings!)
    *    - Must verify video on the strongest cluster and pin hit[] to R6 (5843) only
    *    - Cleanest channel must stay > 20 MHz away from 5843 */
-  if (analog_spec_rx_open(&rx, NULL, 0xccccull) < 0) { printf("FAIL rx3 open\\n"); return 1; }
-  stop = 0;
-  g_tunes = 0;
-  g_fail_after_tunes = 0;
-  g_vtx_mhz = 5843;
+  if (analog_spec_rx_open(&rx, root, 0xccccull) < 0) { printf("FAIL rx3 open\\n"); return 1; }
+  g_drain_rx = &rx; g_have_latest = 0; memset(&g_latest, 0, sizeof g_latest);
+  stop = 0; g_tunes = 0; g_fail_after_tunes = 0; g_fail_mhz = 0; g_vtx_mhz = 5843;
   g_stop_ptr = &stop;
   g_stop_after_tunes = 35; /* 34 sweep tunes + 1 video() check, then stop at start of sweep 2 */
   r = scan_live(status, 1, 0xccccull, &stop);
+  drain_now();
+  g_drain_rx = NULL;
   g_stop_ptr = NULL;
+  analog_spec_rx_close(&rx);
   if (r != 0) { printf("FAIL vtx-sweep: expected 0, got %d\\n", r); return 1; }
-  memset(&snap, 0, sizeof snap);
-  if (!analog_spec_rx_read(&rx, &snap) || snap.sweeps != 1) {
-    printf("FAIL vtx-snap sweeps=%u\\n", snap.sweeps);
+  if (!g_have_latest || g_latest.sweeps != 1) {
+    printf("FAIL vtx-snap have=%d sweeps=%u\\n", g_have_latest, g_latest.sweeps);
     return 1;
   }
-  analog_spec_rx_close(&rx);
   int r6_hit = 0, other_hits = 0;
-  for (int i = 0; i < snap.count; i++) {
-    if (snap.freq[i] == 5840 || snap.freq[i] == 5843 || snap.freq[i] == 5845 || snap.freq[i] == 5847) {
-      if (snap.dbm[i] > -25 || snap.dbm[i] < -36) {
-        printf("FAIL stale-gain leak on %u MHz: dbm=%d (expected -32..-30)\\n", snap.freq[i], snap.dbm[i]);
+  for (int i = 0; i < g_latest.count; i++) {
+    if (g_latest.freq[i] == 5840 || g_latest.freq[i] == 5843 || g_latest.freq[i] == 5845 || g_latest.freq[i] == 5847) {
+      if (g_latest.dbm[i] > -25 || g_latest.dbm[i] < -36) {
+        printf("FAIL stale-gain leak on %u MHz: dbm=%d (expected -32..-30)\\n", g_latest.freq[i], g_latest.dbm[i]);
         return 1;
       }
     }
-    if (snap.hit[i]) {
-      if (snap.freq[i] == 5843) r6_hit = 1;
+    if (g_latest.hit[i]) {
+      if (g_latest.freq[i] == 5843) r6_hit = 1;
       else other_hits++;
     }
   }
@@ -185,23 +195,51 @@ int main(void) {
     printf("FAIL video-hit pinning: r6_hit=%d other_hits=%d\\n", r6_hit, other_hits);
     return 1;
   }
-  const int cl = spec_cleanest(&snap, -1);
-  if (cl < 0 || abs((int)snap.freq[cl] - 5843) <= 20) {
-    printf("FAIL cleanest too close to VTX: idx=%d freq=%u\\n", cl, cl >= 0 ? snap.freq[cl] : 0);
+  const int cl = spec_cleanest(&g_latest, -1);
+  if (cl < 0 || abs((int)g_latest.freq[cl] - 5843) <= 20) {
+    printf("FAIL cleanest too close to VTX: idx=%d freq=%u\\n", cl, cl >= 0 ? g_latest.freq[cl] : 0);
     return 1;
   }
 
   /* 4. Receiver closes socket mid-sweep -> scan_live exits cleanly with 0 (not SCAN_DEAF or SCAN_NO_IPC) */
-  if (analog_spec_rx_open(&rx, NULL, 0xddddull) < 0) { printf("FAIL rx4 open\\n"); return 1; }
-  stop = 0;
-  g_tunes = 0;
-  g_vtx_mhz = 0;
+  if (analog_spec_rx_open(&rx, root, 0xddddull) < 0) { printf("FAIL rx4 open\\n"); return 1; }
+  stop = 0; g_tunes = 0; g_vtx_mhz = 0; g_fail_mhz = 0;
   g_close_rx_ptr = &rx;
   g_close_rx_after_tunes = 5;
   r = scan_live(status, 1, 0xddddull, &stop);
   g_close_rx_ptr = NULL;
   analog_spec_rx_close(&rx);
   if (r != 0 || g_tunes != 5) { printf("FAIL peer-gone: r=%d tunes=%d\\n", r, g_tunes); return 1; }
+
+  /* 5. A quiet channel (5705 MHz) that fails on sweep 2 is invalidated (not recommended by cleanest)
+   *    while preserving its peak-hold value. */
+  if (analog_spec_rx_open(&rx, root, 0xeeeeull) < 0) { printf("FAIL rx5 open\\n"); return 1; }
+  g_drain_rx = &rx; g_have_latest = 0; memset(&g_latest, 0, sizeof g_latest);
+  stop = 0; g_tunes = 0; g_vtx_mhz = 0; g_fail_after_tunes = 0;
+  g_fail_mhz = 5705;
+  g_fail_mhz_after_tunes = 34; /* succeeds on sweep 1, fails on sweep 2 */
+  g_stop_ptr = &stop;
+  g_stop_after_tunes = 68; /* finish sweep 2, stop at sweep 3 */
+  r = scan_live(status, 1, 0xeeeeull, &stop);
+  drain_now();
+  g_drain_rx = NULL;
+  g_stop_ptr = NULL;
+  analog_spec_rx_close(&rx);
+  if (r != 0 || !g_have_latest || g_latest.sweeps < 2) {
+    printf("FAIL slot-inval: r=%d have=%d sweeps=%u\\n", r, g_have_latest, g_latest.sweeps);
+    return 1;
+  }
+  int idx_5705 = -1;
+  for (int i = 0; i < g_latest.count; i++) if (g_latest.freq[i] == 5705) idx_5705 = i;
+  if (idx_5705 < 0 || g_latest.valid[idx_5705] != 0 || g_latest.peak[idx_5705] <= SPEC_DBM_NONE) {
+    printf("FAIL slot-inval state: idx=%d valid=%u peak=%d\\n", idx_5705,
+           idx_5705 >= 0 ? g_latest.valid[idx_5705] : 9, idx_5705 >= 0 ? g_latest.peak[idx_5705] : 0);
+    return 1;
+  }
+  if (spec_cleanest(&g_latest, idx_5705) == idx_5705) {
+    printf("FAIL invalidated slot still recommended as cleanest\\n");
+    return 1;
+  }
 
   char cmd[300];
   snprintf(cmd, sizeof cmd, "rm -rf %s", root);
@@ -226,12 +264,12 @@ before(() => {
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
-test("spectrum table, neighbor-aware cleanest with hysteresis, cluster midpoint, and RAM socket IPC", () => {
+test("spectrum table, neighbor-aware cleanest with hysteresis, cluster midpoint, slot validation, and RAM socket IPC", () => {
   const r = spawnSync(join(BIN, "spectrum_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });
 
-test("scan_live uses RAM-only IPC, skips stale GAIN_STRONG frames, pins VTX video hit, and detects SCAN_DEAF", () => {
+test("scan_live uses authoritative RAM IPC, skips stale GAIN_STRONG frames, pins VTX hit, invalidates failed slots, and detects SCAN_DEAF", () => {
   const r = spawnSync(join(BIN, "scan_live_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `scan_live_test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });

@@ -112,7 +112,22 @@ int main(void)
     s.hit[idx_a2] = 1;
     CHECK(spec_strongest_cluster(&s) == idx_a2);
 
-    /* 6. RAM-only abstract AF_UNIX SOCK_DGRAM IPC: bind, drain latest, disconnect detection */
+    /* 6. Per-slot invalidation excludes failed readings from cleanest while keeping peak-hold */
+    spec_build_table(&s, 1);
+    for (int i = 0; i < s.count; i++) spec_update_slot(&s, i, i == idx_e1 ? -95 : -82);
+    CHECK(spec_cleanest(&s, -1) == idx_e1);
+    spec_invalidate_slot(&s, idx_e1);
+    CHECK(s.valid[idx_e1] == 0 && s.peak[idx_e1] == -95);
+    CHECK(spec_cleanest(&s, idx_e1) != idx_e1);
+    spec_update_slot(&s, idx_e1, -98);
+    CHECK(s.valid[idx_e1] == 1 && s.peak[idx_e1] == -95); /* preserved higher peak */
+
+    /* 7. Authoritative scope extraction from status path */
+    char dirbuf[64];
+    analog_spec_scope_from_file("/data/tinkerglass/data/analog/analog.status", dirbuf, sizeof dirbuf);
+    CHECK(strcmp(dirbuf, "/data/tinkerglass/data/analog") == 0);
+
+    /* 8. RAM-only abstract AF_UNIX SOCK_DGRAM IPC: bind, drain latest, slot validation, disconnect detection */
     char scope[64];
     snprintf(scope, sizeof scope, "spec-unit-%ld", (long)getpid());
     analog_spec_tx_t tx;
@@ -127,6 +142,17 @@ int main(void)
     CHECK(analog_spec_tx_send(&tx, &s) == 1);
     s.sweeps = 2; s.cursor = 7; spec_update_slot(&s, 7, -64);
     CHECK(analog_spec_tx_send(&tx, &s) == 1);
+
+    /* Malformed datagrams (out-of-range band / ch / mismatched freq) must be rejected */
+    analog_spec_t bad = s;
+    bad.band[0] = ANALOG_BANDS;
+    CHECK(analog_spec_tx_send(&tx, &bad) == 1);
+    bad = s;
+    bad.ch[0] = 8;
+    CHECK(analog_spec_tx_send(&tx, &bad) == 1);
+    bad = s;
+    bad.freq[0] = 5999;
+    CHECK(analog_spec_tx_send(&tx, &bad) == 1);
 
     analog_spec_t out = { 0 };
     CHECK(analog_spec_rx_read(&rx, &out) == 1);

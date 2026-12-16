@@ -500,7 +500,7 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
                    ? v->spec_best : -1;
     const int sel = (n > 0 && v->spec_sel >= 0 && v->spec_sel < n) ? v->spec_sel : 0;
     int nhits = 0;
-    for (int i = 0; i < n; i++) if (sp->valid[i] && sp->hit[i]) nhits++;
+    for (int i = 0; i < n; i++) if (sp->hit[i]) nhits++;
     const int cluster_ch = (is_live && nhits == 0) ? spec_strongest_cluster(sp) : -1;
 
     /* 1. Top status & cleanest-channel highlight strip */
@@ -555,7 +555,7 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
             o += snprintf(sub + o, sizeof sub - (size_t)o, "  ·  Video:");
             int shown = 0;
             for (int i = 0; i < n && shown < 2 && o > 0 && (size_t)o < sizeof sub; i++) {
-                if (!sp->valid[i] || !sp->hit[i]) continue;
+                if (!sp->hit[i]) continue;
                 o += snprintf(sub + o, sizeof sub - (size_t)o, " %c%d",
                               ANALOG_BAND_LETTER[sp->band[i]], sp->ch[i] + 1);
                 shown++;
@@ -644,9 +644,8 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
         /* Draw verified video hit (or strongest RF cluster center) pills on top of bars. */
         int last_tag_x = -1000;
         for (int i = 0; i < n && is_live; i++) {
-            if (!sp->valid[i]) continue;
             const int mark_hit = sp->hit[i] != 0;
-            const int mark_cl = !mark_hit && i == cluster_ch;
+            const int mark_cl = !mark_hit && sp->valid[i] && i == cluster_ch;
             if (!mark_hit && !mark_cl) continue;
             const int x = start_x + i * slot_w + gap_x / 2;
             const uint32_t mcol = mark_hit ? TG_UI_DOT_GREEN : TG_UI_DOT_AMBER;
@@ -674,7 +673,7 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     tg_ui_outline(ui, PX, fy, PW, fh, 12, 1, C_LINE);
     if (n > 0) {
         const int sb = sp->band[sel], sch = sp->ch[sel], sf = sp->freq[sel];
-        const int sel_hit = sp->valid[sel] && sp->hit[sel];
+        const int sel_hit = sp->hit[sel] != 0;
         const uint32_t dot = sel == best ? C_SPEC_BEST
                            : sel_hit ? TG_UI_DOT_GREEN
                            : sp->valid[sel] ? spec_bar_color(sp->dbm[sel], 0) : TG_UI_DOT_GREY;
@@ -885,7 +884,7 @@ static int stat_changed(const char *path, const struct stat *before)
 
 static int status_live_failed(const char *status_p, const struct stat *before, int was_live)
 {
-    if (!was_live && !stat_changed(status_p, before)) return 0;
+    if (!stat_changed(status_p, before)) return 0;
     char buf[512];
     if (tgc_read(status_p, buf, sizeof buf) <= 0) return 0;
     if (kv_int(buf, "live_error", 0)) return 1;
@@ -1280,7 +1279,7 @@ int main(int argc, char **argv)
                                           ((uint64_t)tgc_mono_ms() * 2654435761ull) ^ ++live_seq;
                         if (!req_id) req_id = 1;
                         analog_spec_rx_t rx;
-                        if (analog_spec_rx_open(&rx, NULL, req_id) != 0) {
+                        if (analog_spec_rx_open(&rx, dir, req_id) != 0) {
                             v.note = "Live spectrum unavailable";
                             v.failed = 1;
                             continue;
