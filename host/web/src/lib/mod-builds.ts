@@ -1,0 +1,38 @@
+import {
+  buildArchiveUrl, discoverBuilds, downloadBuildArchive, proxyFeatures, resolveBuild,
+  type BuildDescriptor, type Discovery, type ProxyFeatures, type PullInfo,
+} from "#core/mod/builds.ts";
+import type { ModSource } from "#core/mod/source.ts";
+import { marketplaceRequest, proxyUrl } from "./mod-proxy.ts";
+
+let featuresCache: { proxy: string; value: Promise<ProxyFeatures> } | undefined;
+
+/** Capabilities of the configured marketplace, cached for this page. */
+export function features(): Promise<ProxyFeatures> {
+  const proxy = proxyUrl();
+  if (featuresCache?.proxy !== proxy) {
+    const value = marketplaceRequest(() => proxyFeatures(proxy));
+    featuresCache = { proxy, value };
+    value.catch(() => { if (featuresCache?.value === value) featuresCache = undefined; });
+  }
+  return featuresCache.value;
+}
+
+export function resolveBrowserBuild(source: ModSource, target: { pull: number } | { ref: string }):
+  Promise<{ build: BuildDescriptor; pull?: PullInfo }> {
+  return marketplaceRequest(() => resolveBuild(proxyUrl(), source, target));
+}
+
+export function downloadBrowserBuild(build: BuildDescriptor): Promise<Uint8Array> {
+  return marketplaceRequest(() => downloadBuildArchive(proxyUrl(), build));
+}
+
+export function discover(): Promise<Discovery> {
+  return marketplaceRequest(() => discoverBuilds(proxyUrl()));
+}
+
+export function buildArchiveLink(build: BuildDescriptor): string {
+  return buildArchiveUrl(proxyUrl(), build);
+}
+
+export type { BuildDescriptor, Discovery, ProxyFeatures, PullInfo };

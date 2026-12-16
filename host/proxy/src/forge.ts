@@ -30,7 +30,15 @@ export interface Forge {
   /** the same for the attestations a GitHub user (any of their repositories) published for the digest */
   userAttestations(user: string, sha256: string): Promise<{ bundle: unknown; githubId?: number }[]>;
   get(url: string, accept: string, max?: number, limitStatus?: number): Promise<Fetched>;
+  /** GET a path or URL under the GitHub API as JSON; a 404 carries `notFound` as the proxy error,
+   *  and `mapStatuses` can remap other HTTP statuses to a proxy error. */
+  api(pathOrUrl: string, notFound?: string,
+    mapStatuses?: Record<number, { status: number; message: string }>): Promise<unknown>;
+  /** Download a workflow artifact zip; the token is sent only to the first hop (api.github.com). */
+  artifactDownload(path: string, artifactId: number, max: number, limitStatus: number): Promise<Uint8Array>;
 }
+
+const ARTIFACT_HOST = /^https:\/\/productionresultssa\d{1,3}\.blob\.core\.windows\.net$/;
 
 export interface ForgeContext {
   fetch: typeof fetch;
@@ -67,17 +75,21 @@ export function makeForge(ctx: ForgeContext): Forge {
 
   const get = (url: string, accept: string, max = JSON_LIMIT, limitStatus = 502, auth = true) =>
     httpGet(url, {
-      fetch: ctx.fetch, signal: ctx.signal, timeoutMs: ctx.timeoutMs, accept, max, limitStatus, allowedOrigins,
+      fetch: ctx.fetch, signal: ctx.signal, timeoutMs: ctx.timeoutMs, accept, max, limitStatus,
+      allowedOrigin: (origin) => allowedOrigins.has(origin),
       ...(auth && token && origins.has(checkUrl(url).origin) ? { auth: header } : {}),
     });
   const getBundle = (url: string) => httpGet(url, {
     fetch: ctx.fetch, signal: ctx.signal, timeoutMs: ctx.timeoutMs, accept: "application/x-snappy",
-    max: MAX_BUNDLE_BYTES, limitStatus: 413, allowedOrigins: new Set([BUNDLE_ORIGIN]),
+    max: MAX_BUNDLE_BYTES, limitStatus: 413, allowedOrigin: (origin) => origin === BUNDLE_ORIGIN,
   });
 
-  async function json(url: string, notFound = "not found upstream"): Promise<unknown> {
+  async function json(url: string, notFound = "not found upstream",
+    mapStatuses: Record<number, { status: number; message: string }> = {}): Promise<unknown> {
     const res = await get(url, "application/json");
     if (res.status === 404) throw new ProxyError(404, notFound);
+    const mapped = mapStatuses[res.status];
+    if (mapped) throw new ProxyError(mapped.status, mapped.message, mapped.status >= 500);
     if (res.status !== 200) throw new ProxyError(502, `forge answered HTTP ${res.status}`, true);
     try { return JSON.parse(new TextDecoder().decode(res.body)); } catch { throw new ProxyError(502, "forge sent invalid JSON"); }
   }
@@ -146,6 +158,26 @@ export function makeForge(ctx: ForgeContext): Forge {
     },
     attestations: (path, sha256) => attestationsAt(`${api}/repos/${path}/attestations/sha256:${sha256}?per_page=100`),
     userAttestations: (user, sha256) => attestationsAt(`${api}/users/${encodeURIComponent(user)}/attestations/sha256:${sha256}?per_page=100`),
+    api(pathOrUrl, notFound = "not found upstream", mapStatuses) {
+      const url = /^https:\/\//.test(pathOrUrl) ? pathOrUrl : `${api}${pathOrUrl}`;
+      return json(url, notFound, mapStatuses);
+    },
+    async artifactDownload(path, artifactId, max, limitStatus) {
+      const url = `${api}/repos/${path}/actions/artifacts/${artifactId}/zip`;
+      const res = await httpGet(url, {
+        fetch: ctx.fetch, signal: ctx.signal, timeoutMs: ctx.timeoutMs,
+        accept: "application/vnd.github+json", max, limitStatus,
+        allowedOrigin: (origin) => origin === api || ARTIFACT_HOST.test(origin),
+        ...(token ? { auth: header } : {}),
+      });
+      if (res.status === 401 || res.status === 403)
+        throw new ProxyError(503, "the marketplace's GitHub token cannot download artifacts");
+      if (res.status === 404) throw new ProxyError(404, "build artifact not found");
+      if (res.status === 410) throw new ProxyError(410, "build artifact expired");
+      if (res.status !== 200)
+        throw new ProxyError(502, `GitHub artifact download failed: HTTP ${res.status}`, res.status >= 500);
+      return res.body;
+    },
   };
   async function attestationsAt(first: string): Promise<{ bundle: unknown; githubId?: number }[]> {
     let next: string | undefined = first;

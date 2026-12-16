@@ -20,7 +20,7 @@ export interface GetOptions {
   signal: AbortSignal;
   timeoutMs: number;
   accept: string;
-  allowedOrigins: Set<string>;
+  allowedOrigin: (origin: string) => boolean;
   /** sent to the first hop only; redirect targets never see it */
   auth?: [name: string, value: string];
   max: number;
@@ -70,7 +70,7 @@ export async function httpGet(input: string | URL, o: GetOptions): Promise<Fetch
   const signal = AbortSignal.any([o.signal, timer.signal]);
   try {
     let url = checkUrl(input);
-    if (!o.allowedOrigins.has(url.origin)) throw new ProxyError(502, "upstream host is not allowed");
+    if (!o.allowedOrigin(url.origin)) throw new ProxyError(502, "upstream host is not allowed");
     for (let hop = 0; ; hop++) {
       const headers: Record<string, string> = { accept: o.accept, "user-agent": "tinkerglass-mod-proxy" };
       if (hop === 0 && o.auth) headers[o.auth[0]] = o.auth[1];
@@ -79,7 +79,7 @@ export async function httpGet(input: string | URL, o: GetOptions): Promise<Fetch
         await response.body?.cancel();
         if (hop >= MAX_REDIRECTS) throw new ProxyError(502, "too many upstream redirects");
         const redirected = checkUrl(new URL(response.headers.get("location")!, url));
-        if (!o.allowedOrigins.has(redirected.origin)) throw new ProxyError(502, "upstream redirect host is not allowed");
+        if (!o.allowedOrigin(redirected.origin)) throw new ProxyError(502, "upstream redirect host is not allowed");
         url = redirected;
         continue;
       }

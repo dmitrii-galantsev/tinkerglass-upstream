@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const workflow = readFileSync(join(root, ".github/workflows/mod-release.yml"), "utf8");
@@ -15,6 +16,32 @@ function step(name: string): string {
   if (!body) throw new Error(`workflow step missing: ${name}`);
   return body.replace(/^ {10}/gm, "");
 }
+
+test("mod PR builds upload the mod archive; platform CI keeps the full bundle", () => {
+  const build = readFileSync(join(root, ".github/workflows/mod-build.yaml"), "utf8");
+  const uploads = [...build.matchAll(/      - uses: actions\/upload-artifact@([^\s#]+)[^\n]*\n((?:        .*\n)+)/g)];
+  assert.equal(uploads.length, 1, "exactly one upload-artifact step");
+  assert.match(uploads[0][1], /^[0-9a-f]{40}$/, "workflow action pinned by commit SHA");
+  const block = uploads[0][2];
+  assert.match(block, new RegExp(`^          name: ${proxyContract.build_artifacts.mod}$`, "m"));
+  assert.match(block, /^          path: platform\/out\/tinkerglass-mod\.zip$/m);
+  assert.match(block, /^          if-no-files-found: error$/m);
+
+  const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+  const at = (name: string) => ci.indexOf(`- name: ${name}`);
+  const experimental = at("Build device code, including experimental mods (compile check)");
+  const keep = at("Keep the full bundle (in-tree mods) for PR trials");
+  const core = at("Build the core-only bundle");
+  assert.ok(experimental > 0 && keep > experimental && core > keep, "full bundle is moved after the experimental build and before core-only");
+  const ciUploads = [...ci.matchAll(/      - uses: actions\/upload-artifact@[^\n]*\n((?:        .*\n)+)/g)].map((match) => match[1]);
+  const uploadNamed = (name: string) => {
+    const block = ciUploads.find((item) => new RegExp(`^          name: ${name}$`, "m").test(item));
+    assert.ok(block, `upload-artifact ${name}`);
+    return block;
+  };
+  assert.match(uploadNamed(proxyContract.build_artifacts.platform[0]), /path: out\/full\/tinkerglass-\*\.zip/);
+  assert.match(uploadNamed(proxyContract.build_artifacts.platform[1]), /path: out\/tinkerglass-\*\.zip/);
+});
 
 test("release workflow validates a mod and announces its tag on the proxy route", { skip: process.platform === "win32" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-release-workflow-"));

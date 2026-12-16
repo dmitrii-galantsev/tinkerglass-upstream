@@ -1092,7 +1092,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 9);
+      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 10);
       assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM release_images").get() as { count: number }).count, 0);
       assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM release_pins").get() as { count: number }).count, 1);
       assert.equal((migrated.prepare("SELECT yanked FROM releases").get() as { yanked: string | null }).yanked, null);
@@ -1125,7 +1125,7 @@ test("migrates release-scoped images to each cached variant", () => {
   try {
     const store = new Store(dir);
     try {
-      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 9);
+      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 10);
       const migratedImages = store.db.prepare(`SELECT variant_sha256, image_index, path
         FROM release_images ORDER BY variant_sha256`).all() as {
           variant_sha256: string; image_index: number; path: string;
@@ -1188,7 +1188,7 @@ test("concurrent proxy starts recheck migration state after acquiring the lock",
     await Promise.all([first, second]);
     const migrated = new Store(dir);
     try {
-      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 9);
+      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 10);
       assert.equal((migrated.db.prepare("SELECT COUNT(*) AS count FROM releases").get() as { count: number }).count, 1000);
     } finally { migrated.close(); }
   } finally {
@@ -1226,7 +1226,7 @@ test("removes timestamps from current proxy databases without losing cached data
         const columns = store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 9);
+      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 10);
       assert.equal(store.release("github.com/a/b", "v1.0.0")[0].yanked, null);
     } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -2545,7 +2545,7 @@ test("server answers over HTTP and shuts down", async () => {
   try {
     assert.equal(running.url, `http://127.0.0.1:${running.port}/p`);
     const res = await fetch(`${running.url}/health`);
-    assert.deepEqual(await res.json(), { status: "ok" });
+    assert.deepEqual(await res.json(), { status: "ok", features: { builds: false, discover: true } });
     assert.equal((await fetch(`http://127.0.0.1:${running.port}/health`)).status, 404);
   } finally { await running.close(); rmSync(dir, { recursive: true, force: true }); }
 });

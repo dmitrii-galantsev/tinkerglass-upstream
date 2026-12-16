@@ -2,7 +2,9 @@
 # built through its PR, not twice; a branch without a PR gets a run by hand: Actions → CI → Run
 # workflow, or `gh workflow run ci.yml --ref <branch>`). The "bundle" artifact is what
 # `./tg dev push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
-# `./tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
+# `./tg web --pr=<n>` serves locally; "bundle-full" is the bundle with in-tree mods for trying
+# a platform PR from the web app (the bundled "bundle" stays core-only). Artifacts expire after
+# 14 days.
 #
 # PR builds are versioned <version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), the others, like local
 # builds, <version>-dev-<commit>, so the goggles, logs and app tell them from releases and each other.
@@ -59,6 +61,8 @@ jobs:
         run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
+      - name: Keep the full bundle (in-tree mods) for PR trials
+        run: mkdir -p out/full && mv out/tinkerglass-*.zip out/full/
       # attested on main, so without objects from the experimental build above
       - name: Build the core-only bundle
         run: ./tg dev build --core-only --no-cache
@@ -95,6 +99,12 @@ jobs:
         with:
           name: bundle
           path: out/tinkerglass-*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-full
+          path: out/full/tinkerglass-*.zip
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v7

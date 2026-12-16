@@ -209,7 +209,13 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 ## Testing a branch or a PR
 
 - Your own checkout: `./tg web` (one command), then Connect and "Just try it" in the browser,
-  or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
+  or `./tg dev push` from the CLI. To try a pull request, branch or commit from the Marketplace page
+  ("Add a mod from GitHub"), enable Developer mode and its "Show and install untrusted mods" setting;
+  with a local proxy, give it a GitHub token to download Actions artifacts:
+  `GITHUB_TOKEN=$(gh auth token) ./tg web --local-proxy`. The proxy needs the build routes from this
+  tree (an older public proxy reports `features.builds: false` and the card offers releases only).
+  Platform build trials need the site's SDK to equal the build's.
+- Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
   `needclick`, `disconnected`). Append `-untested` for the firmware warning, `#logs`/`#more`
@@ -218,7 +224,10 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 - Someone's PR, no checkout: `./tg web --pr=<n>` serves the site CI built for it (Connect, then
   "Try"), or `./tg dev push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
   the goggles brings back the previous state. Each PR gets its own localhost port, so it never
-  shares the browser's USB permission or stored ADB key with your own dev server.
+  shares the browser's USB permission or stored ADB key with your own dev server. Platform CI uploads
+  `bundle-full` (in-tree mods) for the Marketplace page's platform PR trials as well as the core-only
+  `bundle`; mod repositories get PR artifacts from `mod-build.yaml` once pinned at a commit with the
+  upload step.
 
 ## CI, releases
 

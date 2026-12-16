@@ -8,17 +8,24 @@
   import { IS_STACK, tagline } from "#web/stack.ts";
   import { canPersistStack, stackChoices, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
   import { fitsRamInstall } from "#core/plan.ts";
+  import { buildLabel } from "#core/mod/builds.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import {
     DEFAULT_MODS,
+    addBuildSelection,
+    buildSelectionKey,
     compatibleManifest,
+    dropBuildsForMod,
     isLegacyMod,
     marketplaceSelection,
     modSelectionKey,
     modVariantKey,
+    removeBuildSelection,
+    setPlatformMods,
+    type SelectedBuild,
   } from "#web/mod-catalog.ts";
-  import AddRepository from "./AddRepository.svelte";
+  import AddFromGitHub from "./AddFromGitHub.svelte";
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
@@ -27,11 +34,13 @@
 
   let selectedMods = $state<KnownMod[]>([]);
   let selectedLocal = $state<string[]>([]);
+  let builds = $state<SelectedBuild[]>([]);
   let files = $state<File[]>([]);
   let remove = $state<string[]>([]);
   let busy = $state(false);
   let adding = $state(false);
   let error = $state("");
+  let notice = $state("");
   let catalogRevision = $state(0);
   let preview = $state<MarketplacePreview | null>(null);
   let snapshot = $state<InstalledMods | null>(null);
@@ -43,6 +52,14 @@
   const requested = $derived(withBundleDependencies(bundled, selectedLocal, [
     ...installed.map((mod) => mod.id), ...selectedMods.map((mod) => mod.id), ...remove,
   ]));
+  const installedIds = $derived(installed.map((mod) => mod.id));
+  const buildLabels = $derived(Object.fromEntries(
+    (preview?.builds ?? []).filter((build) => build.modId).map((build) => [build.modId!, build.label]),
+  ));
+  const platformBuildInfo = $derived.by(() => {
+    const build = preview?.builds.find((item) => item.modId === null);
+    return build ? { label: build.label, runUrl: build.runUrl, sha256: build.sha256 } : undefined;
+  });
   const locals = $derived(IS_STACK ? [] : localMods.map(({ id, directory }) => ({
       id,
       directory,
@@ -65,6 +82,25 @@
     try {
       if (IS_STACK) await app.loadBundle();
       snapshot = await app.installedSnapshot();
+      notice = "";
+      const trial = app.platformTrial;
+      if (trial && snapshot?.ram && snapshot.version === trial.build.platform!.version) {
+        const key = buildSelectionKey(trial.build);
+        if (!builds.some((item) => item.key === key)) {
+          const selection: SelectedBuild = {
+            key, build: trial.build, ...(trial.pull ? { pull: trial.pull } : {}),
+            label: buildLabel(trial.build, trial.pull), mods: trial.mods,
+          };
+          builds = [...builds.filter((item) => item.build.kind !== "platform"), selection];
+        }
+      } else if (trial) {
+        app.platformTrial = null;
+      }
+      if (snapshot?.ram && !app.platformTrial && /-pr-\d+-[0-9a-f]{7}$/.test(snapshot.version)) {
+        const site = (await app.loadBundle().catch(() => null))?.meta.version;
+        if (site !== snapshot.version)
+          notice = `The goggles run a temporary platform ${snapshot.version}; this plan replaces it with ${site ? `the site's ${site}` : "the site's platform"}. Paste the PR again to keep it.`;
+      }
     } catch (e) {
       snapshotError = e instanceof Error ? e.message : String(e);
     } finally {
@@ -94,6 +130,8 @@
     selectedMods = next.requests;
     remove = next.removed;
     selectedLocal = selectedLocal.filter((id) => id !== mod.id);
+    const dropped = dropBuildsForMod({ selectedMods, selectedLocal, remove, builds }, mod.id);
+    builds = dropped.builds;
     preview = null;
   }
   function toggleLocal(id: string) {
@@ -115,6 +153,8 @@
       wasSelected && installed.some((item) => item.id === id)
         ? [...new Set([...remove, id])]
         : remove.filter((item) => item !== id);
+    const dropped = dropBuildsForMod({ selectedMods, selectedLocal, remove, builds }, id);
+    builds = dropped.builds;
     preview = null;
   }
   function selectVersion(mod: KnownMod) {
@@ -135,19 +175,59 @@
       )
         selectedMods = [...selectedMods, mod];
     }
+    if (selectedMods.some((item) => item.id === mod.id)) {
+      const dropped = dropBuildsForMod({ selectedMods, selectedLocal, remove, builds }, mod.id);
+      builds = dropped.builds;
+      selectedMods = dropped.selectedMods;
+      selectedLocal = dropped.selectedLocal;
+      remove = dropped.remove;
+    }
     preview = null;
   }
   function addMods(mods: KnownMod[]) {
+    let state = { selectedMods, selectedLocal, remove, builds };
     for (const mod of mods) {
-      selectedMods = [
-        ...selectedMods.filter((item) => item.id !== mod.id),
-        mod,
-      ];
-      selectedLocal = selectedLocal.filter((id) => id !== mod.id);
-      remove = remove.filter((id) => id !== mod.id);
+      state = {
+        selectedMods: [...state.selectedMods.filter((item) => item.id !== mod.id), mod],
+        selectedLocal: state.selectedLocal.filter((id) => id !== mod.id),
+        remove: state.remove.filter((id) => id !== mod.id),
+        builds: state.builds,
+      };
+      state = dropBuildsForMod(state, mod.id);
     }
+    selectedMods = state.selectedMods;
+    selectedLocal = state.selectedLocal;
+    remove = state.remove;
+    builds = state.builds;
     preview = null;
     catalogRevision++;
+  }
+  function addBuild(selection: SelectedBuild) {
+    const state = addBuildSelection({ selectedMods, selectedLocal, remove, builds }, selection);
+    selectedMods = state.selectedMods;
+    selectedLocal = state.selectedLocal;
+    remove = state.remove;
+    builds = state.builds;
+    preview = null;
+  }
+  function removeBuild(key: string) {
+    const item = builds.find((build) => build.key === key);
+    if (item?.build.kind === "platform" && app.platformTrial &&
+        buildSelectionKey(app.platformTrial.build) === key) app.platformTrial = null;
+    const state = removeBuildSelection({ selectedMods, selectedLocal, remove, builds }, key);
+    selectedMods = state.selectedMods;
+    selectedLocal = state.selectedLocal;
+    remove = state.remove;
+    builds = state.builds;
+    preview = null;
+  }
+  function buildMods(key: string, mods: string[]) {
+    const state = setPlatformMods({ selectedMods, selectedLocal, remove, builds }, key, mods);
+    selectedMods = state.selectedMods;
+    selectedLocal = state.selectedLocal;
+    remove = state.remove;
+    builds = state.builds;
+    preview = null;
   }
   function removeSource(url: string) {
     selectedMods = selectedMods.filter((mod) => mod.source.url !== url);
@@ -175,6 +255,7 @@
         files,
         snapshot,
         requested,
+        builds,
       );
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -216,9 +297,10 @@
       </p>
     {/if}
     <p class="note info">
-      Mods run with device privileges. Check each repository or ZIP before
+      Mods run with device privileges. Check each repository, build or ZIP before
       installing. Settings and data are kept.
     </p>
+    {#if notice}<p class="note warn">{notice}</p>{/if}
   </header>
 
   <section class="section" aria-labelledby="marketplace-heading">
@@ -318,17 +400,20 @@
     {/if}
   </section>
 
-  {#if app.allowUntrusted}
-    <AddRepository
-      {sources}
-      disabled={busy || !!app.busy || snapshotLoading || !!snapshotError}
-      onadd={addMods}
-      onremove={removeSource}
-      onbusychange={(value) => {
-        adding = value;
-      }}
-    />
-  {/if}
+  <AddFromGitHub
+    {sources}
+    {builds}
+    {installedIds}
+    disabled={busy || !!app.busy || snapshotLoading || !!snapshotError}
+    onadd={addMods}
+    onremove={removeSource}
+    onaddbuild={addBuild}
+    onremovebuild={removeBuild}
+    onbuildmods={buildMods}
+    onbusychange={(value) => {
+      adding = value;
+    }}
+  />
 
   {#if app.allowUntrusted}<section
       class="card options"
@@ -415,14 +500,17 @@
         prepared={preview.prepared}
         localIds={requested}
         trustedIds={preview.trustedIds}
+        {buildLabels}
+        platformBuild={platformBuildInfo}
         currentVersion={preview.snapshot?.version ?? null}
         downgrade={!!preview.downgrade}
         endsTry={!IS_STACK && !!preview.snapshot?.ram}
       />
+      {#if preview.ramOnly}<p class="small muted">Platform builds can only be tried until restart.</p>{/if}
       <div class="row">
         {#if IS_STACK && !canPersistStack(preview.snapshot)}
           <p class="note warn" role="alert">To install permanently, cancel this preview, end the temporary install in Overview and review the permanent mods first.</p>
-        {:else if !preview.localBuild || IS_STACK}<button
+        {:else if (!preview.localBuild || IS_STACK) && !preview.ramOnly}<button
             class:primary={!preview.downgrade}
             class:danger={!!preview.downgrade}
             onclick={() => apply(false)}

@@ -114,7 +114,7 @@ function installedIdentity(mod: InstalledMod): NonNullable<MarketplaceChange["fr
     ...(mod.local ? { localSha256: mod.local.sha256 } : {}) };
 }
 
-function validatePlatform(platform: Bundle): void {
+export function checkPlatformBundle(platform: Bundle): void {
   if (platform.meta.mods.some((mod) => !isCore(mod.manifest.id)))
     throw new Error("marketplace requires a core-only platform bundle");
   for (const [path, mode, label] of [
@@ -243,7 +243,7 @@ export async function planLocalMods(
   releases.push(...requested.values());
   const retainedLocal = await retainedLocalMods(retained, readLocal);
   const platform = localPlatformBundle(localBundle);
-  validatePlatform(platform);
+  checkPlatformBundle(platform);
   const base = await composeMods(platform, releases);
   for (const mod of local) retainedLocal.push(await localBuildRelease(localBundle, mod));
   const bundle = await composeLocalMods(base, retainedLocal);
@@ -341,7 +341,7 @@ async function retainedLocalMods(mods: InstalledMod[], readLocal?: (mod: Install
 function validateMarketplaceInput(
   platform: Bundle, installed: InstalledMods | null, remove: string[],
 ): { previous: Map<string, InstalledMod>; removed: Set<string> } {
-  validatePlatform(platform);
+  checkPlatformBundle(platform);
   const previous = new Map((installed?.mods ?? []).map((mod) => [mod.id, mod]));
   if (previous.size !== (installed?.mods.length ?? 0)) throw new Error("duplicate installed mod id");
   const removed = new Set(remove);
@@ -369,7 +369,7 @@ async function planMarketplaceResolved(
   for (const item of local) {
     const id = item.mod.meta.manifest.id;
     if (requested.has(id) || requestedLocal.has(id)) throw new Error(`duplicate requested mod id ${id}`);
-    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a ZIP together`);
+    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a local archive or build together`);
     requestedLocal.set(id, item);
   }
   const retained = (installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && !requested.has(mod.id) && !requestedLocal.has(mod.id));

@@ -31,6 +31,14 @@ Newest first.
   `tg dev push --quick` returns when the mods run and `--remove=` drops mods from a local try.
 - `tg dev gui` bundles the self-contained goggle GUI page from `web/gui/` into `assets/gui.html`.
 
+- Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
+  or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
+  PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds
+  are try-until-restart only with selectable in-tree mods.
+- Mod proxy: build routes (`POST .../-/builds`, `GET .../builds/<commit>/archive`) for cached,
+  validated Actions artifacts, `/discover`, and `/health` feature flags; `mod-build.yaml` uploads
+  PR builds as artifact `mod`; platform CI keeps `bundle-full` alongside the core-only `bundle`.
+
 ### Changed
 
 - Platform contract: mod-only analog paths, file names and limits moved to the mods' own

@@ -20,6 +20,12 @@ export interface ReleaseImageRow {
   mod: string; tag: string; mod_id: string; variant_sha256: string; image_index: number;
   path: string; sha256: string; size: number; media_type: string;
 }
+export interface BuildRow {
+  repo: string; commit_sha: string; kind: "mod" | "platform";
+  run_id: number; artifact_id: number; artifact_name: string;
+  sha256: string; size: number; descriptor: string;
+  created_at: string; used_at: string;
+}
 export interface CheckRow { checked_at: string; error: string | null; }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -61,9 +67,18 @@ export class Store {
         CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
         CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
         CREATE TABLE IF NOT EXISTS lookup_generations (digest TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS builds (
+          repo TEXT NOT NULL, commit_sha TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('mod', 'platform')),
+          run_id INTEGER NOT NULL, artifact_id INTEGER NOT NULL, artifact_name TEXT NOT NULL,
+          sha256 TEXT NOT NULL, size INTEGER NOT NULL, descriptor TEXT NOT NULL,
+          created_at TEXT NOT NULL, used_at TEXT NOT NULL,
+          PRIMARY KEY (repo, commit_sha));
+        CREATE INDEX IF NOT EXISTS builds_sha ON builds (sha256);
+        CREATE INDEX IF NOT EXISTS builds_used ON builds (used_at);
       `);
       let currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-      if (currentVersion > 9) throw new Error(`unsupported proxy database version ${currentVersion}`);
+      if (currentVersion > 10) throw new Error(`unsupported proxy database version ${currentVersion}`);
       if (currentVersion < 2) {
         const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!columns.some((column) => column.name === "mod_id")) {
@@ -147,6 +162,10 @@ export class Store {
         if (!columns.some((column) => column.name === "github_id"))
           this.db.exec("ALTER TABLE bundles ADD COLUMN github_id INTEGER");
         this.db.exec("PRAGMA user_version = 9");
+        currentVersion = 9;
+      }
+      if (currentVersion < 10) {
+        this.db.exec("PRAGMA user_version = 10");
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -262,7 +281,8 @@ export class Store {
           if (!this.db.prepare(`SELECT 1 FROM releases WHERE sha256 = ? AND NOT (mod = ? AND tag = ?) LIMIT 1`)
             .get(digest, m.key, rows[0].tag) &&
             !this.db.prepare(`SELECT 1 FROM release_images WHERE sha256 = ? AND NOT (mod = ? AND tag = ?) LIMIT 1`)
-              .get(digest, m.key, rows[0].tag)) {
+              .get(digest, m.key, rows[0].tag) &&
+            !this.db.prepare(`SELECT 1 FROM builds WHERE sha256 = ? LIMIT 1`).get(digest)) {
             rmSync(join(this.dir, "sha256", digest), { force: true });
             this.verifiedBlobs.delete(digest);
           }
@@ -289,7 +309,111 @@ export class Store {
   }
 
   deleteRepo(key: string): boolean {
-    return this.deleteCached("mod = ?", [key], key);
+    const deleted = this.deleteCached("mod = ?", [key], key);
+    const rows = this.db.prepare("SELECT * FROM builds WHERE repo = ?").all(key) as unknown as BuildRow[];
+    if (!rows.length) return deleted;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM builds WHERE repo = ?").run(key);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const digest of new Set(rows.map((row) => row.sha256))) {
+      if (!this.referenced(digest)) {
+        rmSync(join(this.dir, "sha256", digest), { force: true });
+        this.verifiedBlobs.delete(digest);
+      }
+    }
+    return true;
+  }
+
+  build(repo: string, sha: string): BuildRow | undefined {
+    return this.db.prepare("SELECT * FROM builds WHERE repo = ? AND commit_sha = ?")
+      .get(repo, sha) as unknown as BuildRow | undefined;
+  }
+  addBuild(row: BuildRow, staged: { digest: string; path: string }): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    let published = false;
+    try {
+      if (this.build(row.repo, row.commit_sha)) {
+        this.db.exec("ROLLBACK");
+        this.discardStagedBlob(staged.path);
+        return false;
+      }
+      this.db.prepare(`INSERT INTO builds
+        (repo, commit_sha, kind, run_id, artifact_id, artifact_name, sha256, size, descriptor, created_at, used_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        row.repo, row.commit_sha, row.kind, row.run_id, row.artifact_id, row.artifact_name,
+        row.sha256, row.size, row.descriptor, row.created_at, row.used_at);
+      this.commitStagedBlob(staged.digest, staged.path);
+      published = true;
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+        if (published && !this.referenced(row.sha256))
+          rmSync(join(this.dir, "sha256", row.sha256), { force: true });
+      } finally {
+        this.discardStagedBlob(staged.path);
+      }
+      throw error;
+    }
+  }
+  touchBuild(repo: string, sha: string, at: string) {
+    this.db.prepare("UPDATE builds SET used_at = ? WHERE repo = ? AND commit_sha = ?").run(at, repo, sha);
+  }
+  deleteBuild(repo: string, sha: string): boolean {
+    const row = this.build(repo, sha);
+    if (!row) return false;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("DELETE FROM builds WHERE repo = ? AND commit_sha = ?").run(repo, sha);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    if (!this.referenced(row.sha256)) {
+      rmSync(join(this.dir, "sha256", row.sha256), { force: true });
+      this.verifiedBlobs.delete(row.sha256);
+    }
+    return true;
+  }
+  evictBuilds(maxBytes: number, keep?: { repo: string; commit_sha: string }) {
+    const rows = this.db.prepare("SELECT * FROM builds ORDER BY used_at ASC, repo, commit_sha").all() as unknown as BuildRow[];
+    const counts = new Map<string, number>();
+    const sizes = new Map<string, number>();
+    for (const row of rows) {
+      counts.set(row.sha256, (counts.get(row.sha256) ?? 0) + 1);
+      if (!sizes.has(row.sha256)) sizes.set(row.sha256, row.size);
+    }
+    let total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+    const victims = new Map<string, BuildRow[]>();
+    for (const row of rows) {
+      if (total <= maxBytes) break;
+      if (keep && row.repo === keep.repo && row.commit_sha === keep.commit_sha) continue;
+      const count = (counts.get(row.sha256) ?? 1) - 1;
+      counts.set(row.sha256, count);
+      if (count === 0) total -= sizes.get(row.sha256) ?? 0;
+      victims.set(row.sha256, [...(victims.get(row.sha256) ?? []), row]);
+    }
+    for (const [digest, group] of victims) {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const row of group)
+          this.db.prepare("DELETE FROM builds WHERE repo = ? AND commit_sha = ? AND sha256 = ?")
+            .run(row.repo, row.commit_sha, digest);
+        if (!this.referenced(digest)) rmSync(join(this.dir, "sha256", digest), { force: true });
+        this.db.exec("COMMIT");
+        this.verifiedBlobs.delete(digest);
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    }
   }
   deleteRelease(key: string, tag: string): boolean {
     return this.deleteCached("mod = ? AND tag = ?", [key, tag]);
@@ -369,13 +493,15 @@ export class Store {
           .run(mod, tag, mod, tag);
       for (const row of new Map(rows.map((r) => [r.sha256, r])).values()) {
         if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(row.sha256) &&
-            !this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(row.sha256))
+            !this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(row.sha256) &&
+            !this.db.prepare("SELECT 1 FROM builds WHERE sha256 = ? LIMIT 1").get(row.sha256))
           this.db.prepare(`INSERT OR IGNORE INTO pending_blob_cleanup (mod, tag, mod_id, sha256)
             VALUES (?, ?, ?, ?)`).run(row.mod, row.tag, row.mod_id, row.sha256);
       }
       for (const [digest, owner] of imageCleanup) {
         if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest) &&
-            !this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(digest))
+            !this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(digest) &&
+            !this.db.prepare("SELECT 1 FROM builds WHERE sha256 = ? LIMIT 1").get(digest))
           this.db.prepare(`INSERT OR IGNORE INTO pending_blob_cleanup (mod, tag, mod_id, sha256)
             VALUES (?, ?, ?, ?)`).run(owner.mod, owner.tag, owner.mod_id, digest);
       }
@@ -398,9 +524,7 @@ export class Store {
     for (const item of pending) {
       this.db.exec("BEGIN IMMEDIATE");
       try {
-        const artifactExists = this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(item.sha256) !== undefined;
-        const imageExists = this.db.prepare("SELECT 1 FROM release_images WHERE sha256 = ? LIMIT 1").get(item.sha256) !== undefined;
-        if (artifactExists) {
+        if (this.referenced(item.sha256)) {
           this.db.prepare(`DELETE FROM pending_blob_cleanup
             WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
             .run(item.mod, item.tag, item.mod_id, item.sha256);
@@ -414,7 +538,7 @@ export class Store {
           if (!this.db.prepare("SELECT 1 FROM bundles WHERE id = ? LIMIT 1").get(id))
             rmSync(join(this.dir, "bundles", id), { force: true });
         }
-        if (!imageExists) rmSync(join(this.dir, "sha256", item.sha256), { force: true });
+        rmSync(join(this.dir, "sha256", item.sha256), { force: true });
         this.db.prepare(`DELETE FROM pending_blob_cleanup
           WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
           .run(item.mod, item.tag, item.mod_id, item.sha256);
@@ -529,10 +653,16 @@ export class Store {
     this.verifiedBlobs.delete(digest);
     this.writeAtomic(join(this.dir, "sha256", digest), bytes);
   }
+  private referenced(digest: string): boolean {
+    if (!HEX.test(digest)) return false;
+    return this.db.prepare(`SELECT 1 FROM releases WHERE sha256 = ?
+      UNION ALL SELECT 1 FROM release_images WHERE sha256 = ?
+      UNION ALL SELECT 1 FROM builds WHERE sha256 = ? LIMIT 1`).get(digest, digest, digest) !== undefined;
+  }
   repairBlob(digest: string, bytes: Uint8Array): boolean {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
+      if (!this.referenced(digest)) {
         this.db.exec("COMMIT");
         return false;
       }

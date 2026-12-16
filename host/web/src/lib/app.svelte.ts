@@ -18,12 +18,13 @@ import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, 
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
-import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import type { BuildDescriptor, PullInfo } from "#core/mod/builds.ts";
+import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, stableJson, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildRelease, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
 } from "#core/mod/plan.ts";
-import { readLocalModRelease } from "#core/mod/compose.ts";
+import { readLocalModRelease, type LocalModRelease } from "#core/mod/compose.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";
@@ -36,10 +37,16 @@ import { IS_STACK } from "./stack.ts";
 import { canPersistStack, stackChoices, stackMod, stackRetention } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
+import { buildSelectionKey, compatibleManifest, type SelectedBuild } from "./mod-catalog.ts";
+import { downloadBrowserBuild } from "./mod-builds.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
+export type PreviewBuild = { modId: string | null; label: string; repository: string; commit: string;
+  sha256: string; runUrl: string };
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
-  downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string };
+  downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string;
+  builds: PreviewBuild[]; ramOnly: boolean;
+  platformTrial?: { build: BuildDescriptor; pull?: PullInfo; mods: string[] } };
 export const localMods: { id: string; directory: string }[] =
   import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
 export const localModIds = localMods.map(({ id }) => id);
@@ -103,6 +110,8 @@ class App {
   devMode = $state(stored("tg.dev", IS_STACK));
   /** Allow untrusted mods for this page session only. */
   allowUntrusted = $state(false);
+  /** the PR/branch platform build installed as the running RAM try (this page session only) */
+  platformTrial = $state<{ build: BuildDescriptor; pull?: PullInfo; mods: string[] } | null>(null);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
@@ -673,12 +682,24 @@ class App {
   }
 
   async previewMarketplace(selections: MarketplaceModSelection[], remove: string[], files: File[] = [],
-    expected?: InstalledMods | null, localIds: string[] = []): Promise<MarketplacePreview> {
+    expected?: InstalledMods | null, localIds: string[] = [], builds: SelectedBuild[] = []): Promise<MarketplacePreview> {
     const allowUntrusted = this.allowUntrusted;
+    if (builds.length && !allowUntrusted)
+      throw new Error("PR and branch builds require the Developer setting for untrusted mods");
     const stackBundle = IS_STACK ? await this.loadBundle() : null;
     const bundleLocalIds = new Set(stackBundle ? stackChoices(stackBundle).map((mod) => mod.manifest.id) : []);
     if (new Set(localIds).size !== localIds.length || localIds.some((id) => IS_STACK ? !bundleLocalIds.has(id) : !localModIds.includes(id)))
-      throw new Error(IS_STACK ? "local mods are only available from this site's bundle" : "local mods are only available from the local development server");
+    throw new Error(IS_STACK ? "local mods are only available from this site's bundle" : "local mods are only available from the local development server");
+    const buildKeys = new Set<string>();
+    for (const item of builds) {
+      const key = buildSelectionKey(item.build);
+      if (buildKeys.has(key)) throw new Error("duplicate build commit selected");
+      buildKeys.add(key);
+    }
+    const platformSelections = builds.filter((item) => item.build.kind === "platform");
+    if (platformSelections.length > 1) throw new Error("select only one platform build");
+    const platformSelection = platformSelections[0];
+    const modSelections = builds.filter((item) => item.build.kind === "mod");
     await this.ensureGoggles();
     const goggles = this.g, link = this.link, dev = this.dev;
     if (!goggles) throw new Error("goggles disconnected");
@@ -695,8 +716,41 @@ class App {
     } else {
       bundle = stackBundle ?? await this.loadBundle();
     }
-    const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
-    const downgrade = this.previewDowngrade(snapshot, platform);
+    const local: LocalModRelease[] = [];
+    let platform: Bundle;
+    let downgrade: Update | null;
+    let platformTrial: MarketplacePreview["platformTrial"];
+    if (platformSelection) {
+      const descriptor = platformSelection.build.platform!;
+      const zip = await downloadBrowserBuild(platformSelection.build);
+      const full = await readBundle(zip, "preview", { maxBytes: device.limits.ram_bytes });
+      if (full.meta.version !== descriptor.version)
+        throw new Error("platform build version does not match its descriptor");
+      platform = localPlatformBundle(full);
+      if (platform.meta.sdk !== device.sdk)
+        throw new Error(`This platform build uses SDK ${platform.meta.sdk}; this app uses ${device.sdk}. Try it from an app of the same SDK (./tg web --pr=<n>).`);
+      if (snapshot && this.status?.version !== snapshot.version)
+        throw new Error("installed version changed; refresh the status and preview again");
+      downgrade = null;
+      const available = new Set(descriptor.mods.map((mod) => mod.id));
+      const chosen = [...new Set(platformSelection.mods)];
+      for (const id of chosen) {
+        if (!available.has(id)) throw new Error(`${id}: selected in-tree mod is not in this build`);
+        const mod = full.meta.mods.find((item) => item.manifest.id === id);
+        if (!mod || isCore(id) || mod.manifest.schema !== 3)
+          throw new Error(`${id}: selected in-tree mod is missing or invalid`);
+        local.push(await localBuildRelease(full, mod));
+      }
+      platformTrial = {
+        build: platformSelection.build,
+        ...(platformSelection.pull ? { pull: platformSelection.pull } : {}),
+        mods: chosen,
+      };
+    } else {
+      platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
+      downgrade = this.previewDowngrade(snapshot, platform);
+    }
+    const ramOnly = !!platformSelection;
     const trustedIds = new Set<string>();
     const noteTrust = async (release: GitHubRelease) => {
       const id = release.mod.meta.manifest.id;
@@ -712,7 +766,6 @@ class App {
       return noteTrust(await downloadSelectedMod({ source, ...selection, tag: selection.tag, sha256: selection.sha256 }, allowUntrusted));
     };
     if (files.length && !allowUntrusted) throw new Error("mod ZIPs require the Developer setting for untrusted mods");
-    const local = [];
     for (const file of files) {
       if (file.size > device.limits.ram_bytes) throw new Error(`${file.name}: mod archive exceeds size limit`);
       const archive = new Uint8Array(await file.arrayBuffer());
@@ -722,6 +775,17 @@ class App {
       const mod = bundle.meta.mods.find((item) => item.manifest.id === id);
       if (!mod || isCore(id) || mod.manifest.schema !== 3) throw new Error(`${id}: selected local mod is missing or invalid`);
       local.push(await localBuildRelease(bundle, mod));
+    }
+    for (const selection of modSelections) {
+      const descriptor = selection.build.mod!;
+      const archive = await downloadBrowserBuild(selection.build);
+      const release = await readLocalModRelease(archive);
+      if (stableJson(release.mod.meta.manifest) !== stableJson(descriptor.manifest))
+        throw new Error(`${descriptor.manifest.id}: build archive does not match the descriptor`);
+      const firmware = this.fw?.version ?? "";
+      if (firmware && !compatibleManifest(release.mod.meta.manifest, device.platform, firmware, false, platform.meta.sdk))
+        throw new Error(`${release.mod.meta.manifest.name} is not compatible with the connected goggles`);
+      local.push(release);
     }
     const readLocal = (mod: InstalledMod) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
@@ -735,8 +799,28 @@ class App {
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
-    return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
-      trustedIds: [...trustedIds], bundleRevision };
+    const previewBuilds: PreviewBuild[] = [];
+    if (platformSelection && platformTrial) {
+      const info = {
+        label: platformSelection.label, repository: platformSelection.build.repository,
+        commit: platformSelection.build.commit, sha256: platformSelection.build.sha256,
+        runUrl: platformSelection.build.run.url,
+      };
+      previewBuilds.push({ modId: null, ...info });
+      for (const id of platformTrial.mods) previewBuilds.push({ modId: id, ...info });
+    }
+    for (const selection of modSelections) {
+      previewBuilds.push({
+        modId: selection.build.mod!.manifest.id, label: selection.label,
+        repository: selection.build.repository, commit: selection.build.commit,
+        sha256: selection.build.sha256, runUrl: selection.build.run.url,
+      });
+    }
+    return {
+      snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
+      trustedIds: [...trustedIds], bundleRevision, builds: previewBuilds, ramOnly,
+      ...(platformTrial ? { platformTrial } : {}),
+    };
   }
 
   private async liveBundle(): Promise<Response> {
@@ -774,6 +858,7 @@ class App {
         throw new Error("platform downgrades require Developer mode and an explicit downgrade confirmation");
       if (confirmed?.localBuild && (!opts.ram || !localModIds.length) && !IS_STACK) throw new Error("local previews are only valid for temporary installs");
       if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
+      if (confirmed?.ramOnly && !opts.ram) throw new Error("platform builds can only be tried until restart");
       if (confirmed) {
         if (JSON.stringify(snapshot) !== JSON.stringify(confirmed.snapshot))
           throw new Error("installed set changed; preview the marketplace plan again");
@@ -833,6 +918,7 @@ class App {
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
+        if (res.ok) this.platformTrial = opts.ram ? (confirmed?.platformTrial ?? null) : null;
         const u = this.progress!.upload;
         if (u.firstAt !== null && u.done > u.firstDone) {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
@@ -888,6 +974,7 @@ class App {
   endTry = () => this.guard("Ending the try", () => this.withAdb(async (dev) => {
     const r = await tgd(dev, "leave-ram");
     if (!r.ok) throw new Error(r.error);
+    this.platformTrial = null;
     this.status = await new AdbGoggles(dev).status();
   }));
 

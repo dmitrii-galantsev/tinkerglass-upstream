@@ -4,8 +4,10 @@
   import { IS_STACK } from "#web/stack.ts";
   import Icon from "./Icon.svelte";
 
-  let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false, endsTry = false }: {
+  let { prepared, localIds = [], trustedIds = [], buildLabels = {}, platformBuild, currentVersion = null, downgrade = false, endsTry = false }: {
     prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
+    buildLabels?: Record<string, string>;
+    platformBuild?: { label: string; runUrl: string; sha256: string };
     /** tinkerglass' version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
@@ -13,8 +15,10 @@
     endsTry?: boolean;
   } = $props();
   const platform = $derived(platformAction(currentVersion, prepared.plan.version, downgrade));
-  const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade" };
-  const warnings = $derived(reviewWarnings(prepared, trustedIds));
+  const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade", try: "Try" };
+  const platformShown = $derived(platformBuild && platform !== "keep" ? "try" : platform);
+  const warnings = $derived(reviewWarnings(prepared, trustedIds, buildLabels));
+  const buildNames = $derived([...(platformBuild ? ["tinkerglass platform"] : []), ...warnings.builds]);
   const names = $derived(new Map(prepared.plan.mods.map(({ manifest }) => [manifest.id, manifest.name])));
   const labels: Record<LocalPlan["changes"][number]["action"] | MarketplaceChange["action"] | "downgrade", string> = {
     keep: "Keep", add: "Add", update: "Update", "replace-source": "Change source", migrate: "Migrate",
@@ -33,15 +37,22 @@
 {#snippet platformCard()}
   <li class="change">
     <div class="change-head">
-      <div class="title"><strong>tinkerglass</strong><span class="small muted">platform</span></div>
+      <div class="title"><strong>tinkerglass</strong><span class="small muted">platform</span>{#if platformBuild}<span class="pill warn">{platformBuild.label.startsWith("PR #") ? "PR build" : "build"}</span>{/if}</div>
       <span class="pill" class:idle={platform === "keep"} class:warn={platform === "downgrade"}
-        class:accent={platform === "install" || platform === "update"}>{platformLabels[platform]}</span>
+        class:accent={platformShown === "install" || platformShown === "update" || platformShown === "try"}>{platformLabels[platformShown]}</span>
     </div>
     <div class="versions">
       <span><span class="muted small">Current</span> {currentVersion ?? "Not installed"}</span>
       <span aria-hidden="true">→</span>
       <span><span class="muted small">Planned</span> {prepared.plan.version}</span>
     </div>
+    {#if platformBuild}
+      <div class="source">
+        <strong>Build</strong>
+        <span>{platformBuild.label} · <a href={platformBuild.runUrl} target="_blank" rel="noopener">GitHub Actions run</a></span>
+        <code>sha256:{platformBuild.sha256}</code>
+      </div>
+    {/if}
   </li>
 {/snippet}
 
@@ -70,7 +81,8 @@
               <span>{item.value.identity.source} · {item.value.identity.tag}</span>
               <code>sha256:{item.value.identity.sha256}</code>
             {:else if item.value.localSha256}
-              <span>{item.label === "Planned" && localIds.includes(change.id) ? IS_STACK ? "This site's preview bundle" : "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
+              <span>{item.label === "Planned" && Object.hasOwn(buildLabels, change.id) ? `Build · ${buildLabels[change.id]}`
+                : item.label === "Planned" && localIds.includes(change.id) ? IS_STACK ? "This site's preview bundle" : "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
             {:else}
               <span>{item.label === "Current" ? "Legacy or local source unknown" : "Local directory"}</span>
             {/if}
@@ -91,6 +103,13 @@
       <Icon name="alert" />
       <strong>Experimental mods</strong>
       <span>{warnings.experimental.join(", ")} {warnings.experimental.length === 1 ? "is" : "are"} marked experimental and may behave unexpectedly.</span>
+    </div>
+  {/if}
+  {#if buildNames.length}
+    <div class="note warn" role="alert">
+      <Icon name="shield" />
+      <strong>Builds from pull requests and branches</strong>
+      <span>{buildNames.join(", ")} {buildNames.length === 1 ? "is" : "are"} not releases and nobody vouched for them; review their source. Mods and platform code run with device privileges.</span>
     </div>
   {/if}
   {#if warnings.untrusted.length}
