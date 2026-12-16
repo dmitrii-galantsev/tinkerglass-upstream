@@ -4,6 +4,7 @@ import {
 } from "#core/mod/builds.ts";
 import type { ModSource } from "#core/mod/source.ts";
 import { marketplaceRequest, proxyUrl } from "./mod-proxy.ts";
+import { withExtraSources } from "./extra-sources.ts";
 
 let featuresCache: { proxy: string; value: Promise<ProxyFeatures> } | undefined;
 
@@ -27,8 +28,9 @@ export function downloadBrowserBuild(build: BuildDescriptor): Promise<Uint8Array
   return marketplaceRequest(() => downloadBuildArchive(proxyUrl(), build));
 }
 
-export function discover(): Promise<Discovery> {
-  return marketplaceRequest(() => discoverBuilds(proxyUrl()));
+export async function discover(): Promise<Discovery> {
+  const base = await marketplaceRequest(() => discoverBuilds(proxyUrl()));
+  return withExtraSources(base);
 }
 
 export function buildArchiveLink(build: BuildDescriptor): string {

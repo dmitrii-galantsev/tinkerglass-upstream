@@ -6,7 +6,7 @@
   import { isCore, isExperimental, requiredIds } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_STACK, tagline } from "#web/stack.ts";
-  import { canPersistStack, stackChoices, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
+  import { canPersistStack, stackChoices, stackLocalMods, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
   import { fitsRamInstall } from "#core/plan.ts";
   import { buildLabel } from "#core/mod/builds.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
@@ -60,7 +60,7 @@
     const build = preview?.builds.find((item) => item.modId === null);
     return build ? { label: build.label, runUrl: build.runUrl, sha256: build.sha256 } : undefined;
   });
-  const locals = $derived(IS_STACK ? [] : localMods.map(({ id, directory }) => ({
+  const locals = $derived(IS_STACK ? stackLocalMods(app.bundle) : localMods.map(({ id, directory }) => ({
       id,
       directory,
       manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)
