@@ -6,6 +6,13 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Mods: Clock (set the goggles' date and time through DUSS `sys_event_set_date`, which also writes
+  the GFSK RTC; beta). `tg clock` shows and sets it, `tg clock ntp` syncs it, and its web panel and
+  goggles page do the same.
+- Web panels: `panelPaths.runRoot` names the run root for a mod's panel.
+
 ### SDK 1.4.0
 
 - `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the
@@ -19,7 +26,6 @@ Newest first.
 
 - `tg_ui_open_canvas` in [tg_ui.h](device/lib/ui/tg_ui.h): the fonts and a canvas without the
   screen or the buttons, e.g. for an overlay card.
-
 ### SDK 1.2.0
 
 - `cfg_get_many` on `tg_host` reads multiple config keys from one config-file revision atomically.

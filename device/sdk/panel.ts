@@ -178,4 +178,5 @@ export const panelLimits = {
 };
 export const panelPaths = {
   stockBackground: device.paths.stock_background,
+  runRoot: device.paths.run,
 };
