@@ -179,6 +179,41 @@ int main(void)
         CHECK(e > 0.9);
     }
 
+    /* ---- another antenna in one receiver's place (headband.h): as many samples with the opposite phase. Only looked at, it
+     * leaves the weights alone; changed for good, its first block already has the right ones, which smoothing has not ---- */
+    {
+        static uint32_t was[2 * N], now[2 * N];
+        for (int k = 0; k < N; k++) {
+            const double phi = k * step * (6.283185307179586 / 256.0);
+            int8_t s[8], t[8];
+            for (int a = 0; a < 4; a++) {
+                s[2 * a] = clamp8(30.0 * cos(phi + off[a])); s[2 * a + 1] = clamp8(30.0 * sin(phi + off[a]));
+                t[2 * a] = a == 2 ? (int8_t)-s[2 * a] : s[2 * a]; t[2 * a + 1] = a == 2 ? (int8_t)-s[2 * a + 1] : s[2 * a + 1];
+            }
+            was[2 * k] = pack4(s[0], s[1], s[2], s[3]); was[2 * k + 1] = pack4(s[4], s[5], s[6], s[7]);
+            now[2 * k] = pack4(t[0], t[1], t[2], t[3]); now[2 * k + 1] = pack4(t[4], t[5], t[6], t[7]);
+        }
+        double level[3];
+        int8_t before[8];
+        for (uint32_t how = CP_W_SMOOTH; how <= CP_W_FRESH; how++) {
+            cp_mrc4_reset(&m);
+            for (int f = 0; f < 8; f++) (void)cp_mrc4_run(&m, was, N, 2u, 0u, 0u, FG_TOP >> 4, out_cp, NULL, NULL);
+            memcpy(before, m.W, sizeof before);
+            const int32_t p = m.p[2];
+            m.how = how;
+            (void)cp_mrc4_run(&m, now, N, 2u, 0u, 0u, FG_TOP >> 4, out_cp, NULL, NULL);
+            level[how] = hypot((int8_t)out_cp[0], (int8_t)out_cp[1]);
+            if (how == CP_W_KEEP) CHECK(!memcmp(before, m.W, sizeof before) && m.p[2] == p);
+        }
+        CHECK(level[CP_W_FRESH] > 1.8 * level[CP_W_KEEP] && level[CP_W_FRESH] > 1.2 * level[CP_W_SMOOTH]);
+        /* a stream that begins with a look still gets weights */
+        cp_mrc4_reset(&m);
+        m.how = CP_W_KEEP;
+        (void)cp_mrc4_run(&m, was, N, 2u, 0u, 0u, FG_TOP >> 4, out_cp, NULL, NULL);
+        CHECK(hypot((int8_t)out_cp[0], (int8_t)out_cp[1]) > 0.9 * level[CP_W_FRESH]);
+        CHECK(CP_FLG_HOW_OF(CP_FLG_STRIDE4 | CP_FLG_UP(3u) | CP_FLG_HOW(CP_W_FRESH)) == CP_W_FRESH && CP_FLG_UP_OF(CP_FLG_HOW(3u)) == 0u);
+    }
+
     /* ---- a signal of a step or two loses nothing to the output's rounding ---- */
     {
         double fine[2];

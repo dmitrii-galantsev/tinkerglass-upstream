@@ -10,8 +10,8 @@
  *   IQP_FMT_PHASE8  the angle atan2(Q, I) in 1/256 turn, looked up from the top 6 + 6 bits
  *                   of I and Q. The receiver's discriminator is a byte subtraction
  *                   (fm_cvbs_process_phase8).
- *   IQP_FMT_IQ44    the top 4 + 4 bits of I and Q, no table on the sender; the receiver
- *                   turns them into phase bytes with a 256-entry table.
+ *   IQP_FMT_IQ44    the top 4 + 4 bits of I and Q; the receiver turns them into phase bytes
+ *                   with a 256-entry table. Only in old recordings: the hook no longer sends it.
  *
  * "Top bits" means bits [shift+5 : shift] (or [shift+3 : shift]) of the 16-bit sample,
  * with the shift picked from the signal level once per frame. Truncation (no rounding,
@@ -30,6 +30,10 @@
 #include <stdint.h>
 #endif
 
+/* What the hook answers a ping with: which requests it knows. 0: those before the fields in a stream request (headband.h),
+ * which it would take for a frame count. A reader that finds another number has the radio loaded anew */
+#define IQP_PROTO        1u
+
 #define IQP_MAGIC        0x31505149u   /* "IQP1" little-endian: start of every frame */
 #define IQP_FMT_PHASE8   1u
 #define IQP_FMT_IQ44     2u
@@ -38,7 +42,7 @@
 #define IQP_FMT_IQ8_MRC4 5u   /* four antennas combined on CP: 16-byte prelude (4 x uint32 ant_p), then [I Q] int8 a sample: the goggles filter it and take the phase */
 #define IQP_IQ8_MRC4_PRELUDE 16u
 #define IQP_IQ8_MRC4_UP(w)   ((w) >> 24)          /* in the prelude's first word: the samples are this many bits finer, 0 .. 3 */
-#define IQP_IQ8_MRC4_POWER(w) ((w) & 0xffffffu)   /* in each of its words */
+#define IQP_IQ8_MRC4_POWER(w) ((w) & 0xffffffu)   /* in each of its words; the top bytes of the second and third: headband.h */
 #define IQP_FMT_MASK     0x0fu
 #define IQP_FMT_ANT(f)   (((f) >> 4) & 3u)   /* in a frame header's fmt: which antenna, with ant mask 0x0f */
 #define IQP_FMT_PAUSE    0x80u   /* in a frame header's fmt: `lost` holds a receiver pause */
@@ -64,7 +68,8 @@ struct iqp_frame_hdr {
 
 /* ---- Hook commands for the packed stream (binary USB protocol of s2_ap_hook.c) ----
  *
- * CMD_IQ_STREAM_PACKED  a0 = frames (0 = 256), a1 = antenna mask (0 = 0x04),
+ * CMD_IQ_STREAM_PACKED  a0 = frames (0 = 256), a1 = antenna mask (0 = 0x04); from bit 16 and bit 8 on the
+ *                            picture's fields, for the headband's antennas (headband.h),
  *                       a2 = samples per frame (0 = 32752; header + payload is rounded down
  *                            to a multiple of 1024 bytes so every frame is whole USB packets),
  *                       a3 = IQP_F_* flags
@@ -82,7 +87,7 @@ struct iqp_frame_hdr {
                                       Arms the ring and only watches its write pointer: answers
                                       one struct iqp_probe. */
 
-#define IQP_F_IQ44      0x0001u   /* IQP_FMT_IQ44 instead of IQP_FMT_PHASE8 */
+/* 0x0001: was IQP_F_IQ44 */
 #define IQP_F_CONTINUE  0x0002u   /* the ring of the previous packed stream is still armed: carry on
                                      from where that stream stopped reading (gapless chunks) */
 #define IQP_F_KEEP      0x0004u   /* leave the ring armed when this stream ends */

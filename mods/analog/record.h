@@ -21,9 +21,9 @@ int record_wanted(int trigger, int long_press, int running);
  * within the contract's slack (the start's and the stop's delay); 0 when too short or none does */
 double record_period(double wall, unsigned frames, double field);
 
-/* The recorder's frame rate wanted: 1 and `to` when it is to change. At a start of ours (`start`), the camera's grid for
- * NTSC and DJI's for PAL (`standard`: RECORD_NTSC, RECORD_PAL, 0 not known: as it is); else DJI's, only while the
- * recorder is idle and no start of ours is pending */
+/* The recorder's frame rate wanted: 1 and `to` when it is to change. At a start of ours (`start`), the camera's grid
+ * (`standard`: RECORD_NTSC, RECORD_PAL, 0 not known: as it is); else DJI's (60 here: the caller knows better), when it is
+ * one of ours, only while the recorder is idle and no start of ours is pending */
 #define RECORD_NTSC 1
 #define RECORD_PAL 2
 int record_rate(int start, int standard, int idle, int pending, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den);

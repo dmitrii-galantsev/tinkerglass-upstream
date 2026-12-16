@@ -30,6 +30,9 @@ Newest first.
   on stdio; `tg goggles` lists pairs by Network name and ADB transport (`--goggles`, `TG_GOGGLES`);
   `tg dev push --quick` returns when the mods run and `--remove=` drops mods from a local try.
 - `tg dev gui` bundles the self-contained goggle GUI page from `web/gui/` into `assets/gui.html`.
+- Analog FPV 0.5.0 plus its weak-signal picture update (upstream PR #14): the decoder's bandwidth
+  follows measured noise, click sparks are mended, black level is learnt from clean lines only, and a
+  strong picture stays bit for bit the same (`weak_picture` setting, default on).
 
 ### Changed
 

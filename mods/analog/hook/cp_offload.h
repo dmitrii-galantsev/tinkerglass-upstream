@@ -39,6 +39,8 @@
 #define CP_FLG_STRIDE4       (1u << 0)     /* 20 MHz: average pairs of 8-byte records (stride 4 words) */
 #define CP_FLG_UP(k)         ((k) << 4)    /* the output k bits finer, 0 .. 3: cp_up() */
 #define CP_FLG_UP_OF(f)      (((f) >> 4) & 3u)
+#define CP_FLG_HOW(h)        ((h) << 6)    /* CP_W_*: what to make of the job's samples for the weights (cp_mrc4.h) */
+#define CP_FLG_HOW_OF(f)     (((f) >> 6) & 3u)
 
 typedef struct {
     /* CP-owned status (0x00..0x3f) */

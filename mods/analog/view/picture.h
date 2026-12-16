@@ -19,6 +19,8 @@ typedef struct {
     int lower;                  /* its lines lie between (below) those of the other field */
     uint64_t t_us;              /* when its last samples arrived */
     uint8_t noise[FIELD_H];     /* per line, the decoder's line_noise */
+    uint8_t tip[FIELD_H];       /* per line, the decoder's tip_noise: the picture's noise in luma codes, x4 */
+    uint8_t click[FIELD_H][FIELD_W / 8];    /* per line, the decoder's click marks, a bit a pixel */
     uint8_t y[FIELD_H][FIELD_W];
     uint8_t c[2][FIELD_H][FIELD_W / 2];     /* Cb, Cr */
 } field_t;
@@ -50,10 +52,15 @@ void field_lines_from_argb(field_t *f, const uint32_t *argb, int line0, int line
 typedef struct {
     int h;
     int burst, torn;                    /* the line before was torn; leaky count of them, in 1/256 */
+    int seen[2];                        /* fields of each parity mixed so far, to 2 */
+    unsigned hist[64], hist_n;          /* this field's tip noise, in codes, of the lines away from the edges */
+    int est, run;                       /* the last field's median and this line's running noise, x4 */
+    uint8_t above[FIELD_W];             /* the line before as the decoder drew it, before any repair */
+    uint8_t click[2][FIELD_H][FIELD_W / 8];         /* the last field's click marks, by field->lower */
     uint8_t held[2][FIELD_H];           /* times in a row; HOLD_MAX also while there is nothing to hold */
     uint8_t y[2][FIELD_H][FIELD_W], c[2][2][FIELD_H][FIELD_W / 2];      /* by field->lower */
 } calm_t;
-void field_calm(calm_t *m, field_t *f, int line0, int line1);
+void field_calm(calm_t *m, field_t *f, int line0, int line1);     /* lines in order; line0 == 0 begins a field */
 extern int g_calm;                      /* 0: no mixing with the frame before (the setting temporal_filter) */
 extern int g_hold_lost;                 /* the setting hold_lost_lines */
 

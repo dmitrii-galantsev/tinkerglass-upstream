@@ -610,15 +610,22 @@ int parity_next(parity_t *p, float frac) {
 }
 
 /* ---- grain ---- */
-#define CALM_REACH 12           /* mean difference over 5 pixels from which on nothing is mixed */
-#define CALM_MAX   160          /* of 256: the most that comes from the frame before (halves the grain) */
+#define CALM_REACH 12           /* mean difference over 5 pixels from which on nothing is mixed, with a clean picture */
+#define CALM_REACH_MAX 40       /* ... and at most, with a noisy one */
+#define CALM_MAX   128          /* of 256: the most that comes from the frame before (main's 160 trailed on real motion) */
+#define CALM_NOISE 95           /* reach = noise x 0.95 (the tip's 4-sample noise x 1.9, the picture's, x 0.5): what
+                                 * still moves at a weak signal is not mixed away; more left trails (offline, 2026-12-15) */
 
-static void calm(uint8_t *p, uint8_t *old, int n) {
+/* Mixes the line with what was shown of it a frame ago, the more the more alike over 5 pixels. reach8: 8 x the
+ * mean difference from which on nothing is mixed; the weight rises to CALM_MAX in the same share of it at every reach,
+ * so a noisier picture mixes the same differences relative to its noise. */
+static void calm(uint8_t *p, uint8_t *old, int n, int reach8) {
     int x = 0;
+    const int slope = (CALM_REACH * 8 * 4 * 128) / reach8;     /* w << 7 per unit of reach8 - m; reach8 * slope <= 49152 */
 #ifdef __ARM_NEON
     /* The differences stay in registers, a window over 16 pixels and a vector either side, the edge ones repeated
      * (n is a multiple of 16). (e w + 128) >> 8 is SQRDMULH by w << 7: exact, as w << 7 <= CALM_MAX << 7 fits. */
-    const uint16x8_t reach = vdupq_n_u16(CALM_REACH * 8), top = vdupq_n_u16(CALM_MAX << 7);
+    const uint16x8_t reach = vdupq_n_u16((uint16_t)reach8), top = vdupq_n_u16(CALM_MAX << 7), sl = vdupq_n_u16((uint16_t)slope);
     uint8x16_t pv = vld1q_u8(p), ov = vld1q_u8(old);
     int16x8_t c0 = vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(ov), vget_low_u8(pv)));
     int16x8_t c1 = vreinterpretq_s16_u16(vsubl_high_u8(ov, pv));
@@ -626,7 +633,7 @@ static void calm(uint8_t *p, uint8_t *old, int n) {
 #define CALM8(l, c, r, pb, out) do { \
         const int16x8_t m_ = vabsq_s16(vaddq_s16(vshlq_n_s16(vaddq_s16(c, vaddq_s16(vextq_s16(l, c, 7), vextq_s16(c, r, 1))), 1), \
                                                  vaddq_s16(vextq_s16(l, c, 6), vextq_s16(c, r, 2)))); \
-        const uint16x8_t w_ = vminq_u16(vshlq_n_u16(vqsubq_u16(reach, vreinterpretq_u16_s16(m_)), 9), top); \
+        const uint16x8_t w_ = vminq_u16(vmulq_u16(vqsubq_u16(reach, vreinterpretq_u16_s16(m_)), sl), top); \
         out = vaddw_u8(vreinterpretq_u16_s16(vqrdmulhq_s16(c, vreinterpretq_s16_u16(w_))), pb); } while (0)
     for (;; x += 16) {
         int16x8_t r0, r1;
@@ -656,11 +663,46 @@ static void calm(uint8_t *p, uint8_t *old, int n) {
     for (; x < n; x++) {
         int m = 2 * e[x] + 2 * (e[x - 1] + e[x + 1]) + e[x - 2] + e[x + 2];         /* 8 x the mean */
         m = m < 0 ? -m : m;
-        int w = m < CALM_REACH * 8 ? (CALM_REACH * 8 - m) * 4 : 0;
-        w = w > CALM_MAX ? CALM_MAX : w;
-        p[x] = old[x] = (uint8_t)(p[x] + ((e[x] * w + 128) >> 8));
+        int w = m < reach8 ? (reach8 - m) * slope : 0;
+        w = w > CALM_MAX << 7 ? CALM_MAX << 7 : w;
+        /* as SQRDMULH: (2 e w + 2^15) >> 16 */
+        p[x] = old[x] = (uint8_t)(p[x] + ((2 * e[x] * w + 32768) >> 16));
     }
 #endif
+}
+
+/* ---- sparks ----
+ * A click (the phase turning a whole turn within a few samples) leaves a dot 2-3 pixels wide, mostly dark on bright
+ * parts. Where the decoder marked a step over a quarter turn and the pixel lies more than SPARK_T outside all four
+ * neighbours that need no later line (the line above as decoded, the last field's two lines around it, this line a
+ * frame ago), it takes the middle of them. A mark the last field of this parity had at the same place is a white
+ * stroke of a far-deviating VTX, not a click, and a line mostly marked is snow: both are left alone. */
+#define SPARK_T 20
+#define SPARK_LINE_MOST 25      /* % of a line's pixels marked */
+static inline int mn(int a, int b) { return a < b ? a : b; }
+static inline int mx(int a, int b) { return a > b ? a : b; }
+static void spark_line(calm_t *m, field_t *f, int k, int l) {
+    const uint8_t *mk = f->click[l], *was = m->click[k][l];
+    int marked = 0;
+    for (int b = 0; b < FIELD_W / 8; b++) marked += __builtin_popcount(mk[b]);
+    if (!marked || marked * 100 > FIELD_W * SPARK_LINE_MOST || l == 0 || l + 1 >= f->h || m->seen[0] < 2 || m->seen[1] < 2) return;
+    const uint8_t *a = m->above, *p = m->y[k][l], *u = m->y[!k][k ? l : l - 1], *dn = m->y[!k][k ? l + 1 : l];
+    uint8_t *y = f->y[l];
+    for (int b = 0; b < FIELD_W / 8; b++) {
+        const unsigned bits = mk[b] & ~was[b];
+        if (!bits) continue;
+        for (int j = 0; j < 8; j++) if (bits >> j & 1) {
+            const int x = 8 * b + j, A = a[x], P = p[x], U = u[x], D = dn[x], V = y[x];
+            if (V <= mx(mx(A, P), mx(U, D)) + SPARK_T && V >= mn(mn(A, P), mn(U, D)) - SPARK_T) continue;
+            y[x] = (uint8_t)((mx(mn(A, P), mn(U, D)) + mn(mx(A, P), mx(U, D)) + 1) >> 1);
+            if (x & 1) continue;
+            for (int c = 0; c < 2; c++) {       /* the colour the same way, if it stands out too */
+                const int cx = x >> 1, cA = f->c[c][l - 1][cx], cP = m->c[k][c][l][cx], cU = m->c[!k][c][k ? l : l - 1][cx], cD = m->c[!k][c][k ? l + 1 : l][cx], cV = f->c[c][l][cx];
+                if (cV > mx(mx(cA, cP), mx(cU, cD)) + SPARK_T / 2 || cV < mn(mn(cA, cP), mn(cU, cD)) - SPARK_T / 2)
+                    f->c[c][l][cx] = (uint8_t)((mx(mn(cA, cP), mn(cU, cD)) + mn(mx(cA, cP), mx(cU, cD)) + 1) >> 1);
+            }
+        }
+    }
 }
 
 int g_calm = 1;
@@ -672,26 +714,46 @@ void field_calm(calm_t *m, field_t *f, int line0, int line1) {
         memset(m, 0, sizeof *m);
         memset(m->held, HOLD_MAX, sizeof m->held);
         m->h = f->h;
+        m->est = m->run = 0;
     }
-    const int lost_ok = __atomic_load_n(&g_hold_lost, __ATOMIC_RELAXED);
+    if (line0 == 0) {                   /* a new field: the last one's median noise is where this one's starts */
+        if (m->hist_n) { unsigned c = 0; int b = 0; while (b < 63 && (c += m->hist[b]) <= m->hist_n / 2) b++; m->est = 4 * b + 2; }
+        memset(m->hist, 0, sizeof m->hist); m->hist_n = 0;
+        m->run = m->est;
+        if (m->seen[k] < 2) m->seen[k]++;
+    }
+    const int lost_ok = __atomic_load_n(&g_hold_lost, __ATOMIC_RELAXED), on = __atomic_load_n(&g_calm, __ATOMIC_RELAXED);
     for (int l = line0; l < line1; l++) {
         const int torn = f->noise[l] >= (m->burst ? BURST_GOES_ON : BURST_BEGIN);
         const int after = m->burst;     /* the line after a burst still has it: the comb filter uses two */
         m->burst = torn;
         m->torn += (torn ? 256 : 0) - (m->torn >> 8);
+        /* the noise: one value per field from the last one, falling at once within this one where it is cleaner
+         * (a clean band in a noisy field must not be mixed as noisy), rising slowly */
+        if (l >= 10 && l + 10 < f->h) { m->hist[f->tip[l] >> 2 > 63 ? 63 : f->tip[l] >> 2]++; m->hist_n++; }
+        m->run = f->tip[l] < m->run ? f->tip[l] : m->run + ((f->tip[l] - m->run) >> 3);
+        uint8_t keep[FIELD_W];
+        memcpy(keep, f->y[l], FIELD_W);
         if ((torn || after) && m->held[k][l] < HOLD_MAX && (m->torn < BURST_LINES * 256 || (lost_ok && f->noise[l] >= LOST_NOISE))) {
             m->held[k][l]++;
             memcpy(f->y[l], m->y[k][l], FIELD_W);
             for (int p = 0; p < 2; p++) memcpy(f->c[p][l], m->c[k][p][l], FIELD_W / 2);
-            continue;
+        } else {
+            if (!torn) m->held[k][l] = 0;
+            if (!on) {
+                memcpy(m->y[k][l], f->y[l], FIELD_W);
+                for (int p = 0; p < 2; p++) memcpy(m->c[k][p][l], f->c[p][l], FIELD_W / 2);
+            } else {
+                spark_line(m, f, k, l);
+                int r = m->run * CALM_NOISE * 2 / 100;          /* run is x4 codes; reach8 = 8 x reach */
+                r = r < CALM_REACH * 8 ? CALM_REACH * 8 : r > CALM_REACH_MAX * 8 ? CALM_REACH_MAX * 8 : r;
+                calm(f->y[l], m->y[k][l], FIELD_W, r);
+                /* colour: twice as far above the clean reach (colour noise is the worst of a weak picture, and colour
+                 * lag the least seen), the same with a clean picture */
+                for (int p = 0; p < 2; p++) calm(f->c[p][l], m->c[k][p][l], FIELD_W / 2, 2 * r - CALM_REACH * 8);
+            }
         }
-        if (!torn) m->held[k][l] = 0;
-        if (!__atomic_load_n(&g_calm, __ATOMIC_RELAXED)) {
-            memcpy(m->y[k][l], f->y[l], FIELD_W);
-            for (int p = 0; p < 2; p++) memcpy(m->c[k][p][l], f->c[p][l], FIELD_W / 2);
-            continue;
-        }
-        calm(f->y[l], m->y[k][l], FIELD_W);
-        for (int p = 0; p < 2; p++) calm(f->c[p][l], m->c[k][p][l], FIELD_W / 2);
+        memcpy(m->above, keep, FIELD_W);
+        memcpy(m->click[k][l], f->click[l], FIELD_W / 8);
     }
 }

@@ -78,6 +78,7 @@ void hud_params(const hud_in_t *in, const analog_settings_t *set, hud_shown_t *s
         if (in->ants >> a & 1u) out->used |= 1u << ROW[a];
         if (in->four && in->power[a] > max) max = in->power[a];
     }
+    if (in->four) out->headband = in->headband & 3u;
     /* always rows for two: the pair in use, or the one in use and its neighbour */
     const unsigned u = out->used, a23 = 1u << G3H_A2 | 1u << G3H_A3, r01 = 1u << G3H_R0 | 1u << G3H_R1;
     out->shown = in->four ? a23 | r01 : u & (u - 1u) ? u : u & r01 ? r01 : a23;

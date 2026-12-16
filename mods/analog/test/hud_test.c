@@ -107,6 +107,14 @@ int main(void) {
     CHECK(p.used == (A2 | A3 | R0 | R1) && p.shown == p.used);
     CHECK(p.bars[G3H_A2] == 4 && p.bars[G3H_A3] == 3 && p.bars[G3H_R1] == 2 && p.bars[G3H_R0] == 0);
 
+    /* a receiver on its antenna in the headband: its row says so, in its place and with its bars; not with fewer than four */
+    CHECK(p.headband == 0 && !strcmp(g3h_ant_name(&p, G3H_A2), "A2"));
+    in.headband = 2; hud_params(&in, &d, &shown, &p);
+    CHECK(p.headband == A3 && !strcmp(g3h_ant_name(&p, G3H_A2), "A2") && !strcmp(g3h_ant_name(&p, G3H_A3), "H3"));
+    CHECK(!strcmp(g3h_ant_name(&p, G3H_R0), "R0") && !strcmp(g3h_ant_name(&p, G3H_R1), "R1") && p.bars[G3H_A3] == 3);
+    in.four = 0; hud_params(&in, &d, &shown, &p); CHECK(p.headband == 0);
+    in.four = 1; in.headband = 0;
+
     /* near the end of range: amber before the lines fail, once it has been down to one bar for 2 s; as long to go */
     in.signal_db = -74; hud_params(&in, &d, &shown, &p); CHECK(p.quality == 3);
     in.signal_db = -81;
@@ -222,6 +230,11 @@ int main(void) {
     CHECK(hud_publish(&out, &cache) == 1 && h->seq == 4);
     CHECK(h->dx1 > h->dx0 && (h->dx1 - h->dx0) * (h->dy1 - h->dy0) < h->w * h->h);   /* only the channel's part */
     CHECK(inode(out.path) == first);
+
+    /* another antenna: the same place and size */
+    in.headband = 1; hud_params(&in, &d, &shown, &p);
+    g3h_update_cache(&cache, &p);
+    CHECK(hud_publish(&out, &cache) == 1 && inode(out.path) == first);
 
     /* every level and the battery's value go into the same file, also from a narrower text to a wider one */
     for (int db = -35; db >= -99; db--) {

@@ -5,16 +5,25 @@
 #define ANALOG_VIDEO_H
 #include <stdint.h>
 
-/* As in an FM squelch: how many of the steps from sample to sample are longer than the video's
- * deviation allows (3.8 MHz). The line syncs cannot tell, the decoder finds about 200 a field in plain noise.
+/* As in an FM squelch: how many of the steps from sample to sample are a quarter turn (3.8 MHz) off the mean of the
+ * 64 around them. The line syncs cannot tell, the decoder finds about 200 a field in plain noise.
  * A recording with noise added in the receiver's 10 MHz: 0 % for a good picture, 7 % at 3 dB, 13 % at
- * 0 dB, where shapes can still be made out, 19 % at -3 dB, hardly anything; 28 % for noise alone. */
+ * 0 dB, where shapes can still be made out, 19 % at -3 dB, hardly anything; 28 % for noise alone.
+ * Off zero would not do: a bright picture from a transmitter that deviates far is there all the time, and measured as
+ * noise it took the panel off the lines and made the pacer start again. */
 #define NOISE_CLEAR 8           /* %, at most, with the line syncs */
 #define NOISE_ONLY  17
+#define NOISE_BLOCK 64
 static inline unsigned noise_steps(const uint8_t *ph, int n)
 {
     unsigned k = 0;
-    for (int i = 1; i < n; i++) k += (uint8_t)(ph[i] - ph[i - 1] + 64) > 128;
+    for (int i = 1; i < n; i += NOISE_BLOCK) {
+        const int e = i + NOISE_BLOCK < n ? i + NOISE_BLOCK : n;
+        int sum = 0;
+        for (int j = i; j < e; j++) sum += (int8_t)(uint8_t)(ph[j] - ph[j - 1]);
+        const uint8_t mean = (uint8_t)(sum / (e - i));
+        for (int j = i; j < e; j++) k += (uint8_t)(ph[j] - ph[j - 1] - mean + 64) > 128;
+    }
     return k;
 }
 

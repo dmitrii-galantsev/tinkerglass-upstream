@@ -14,6 +14,7 @@
 /* what the viewer knows, every 200 ms */
 typedef struct {
     unsigned ants;          /* the antennas in the picture now: the dump engine's mask bits R0 R1 A2 A3 */
+    unsigned headband;      /* bit 0, 1: the antenna in the headband is in use in A2's, A3's place */
     int four;               /* the running stream carries all four, whatever the settings say now */
     float power[4];         /* with four: each one's, any unit */
     int bars_beside;        /* the picture is 4:3, with black bars beside it */

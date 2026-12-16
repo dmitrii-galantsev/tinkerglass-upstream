@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* video.h: "No video signal" goes when a picture's lines arrive, and only then. The seconds are the real decoder's, on
- * signals made here: a picture from an ordinary transmitter and from one that deviates further than the noise measure
- * allows, plain noise, and a carrier with nothing on it. Not here: a weak picture, whose lines go with its noise. */
+ * signals made here: a picture from an ordinary transmitter and from one that deviates twice as far as usual (also with
+ * a bright sky), plain noise, and a carrier with nothing on it. Not here: a weak picture, whose lines go with its
+ * noise. */
 #include "../view/fm_cvbs_demod.c"
 #include "../view/video.h"
 #include <math.h>
@@ -74,7 +75,8 @@ static int second(const tx_t *t) {
 
 #define ON_AIR .carrier = 1, .video = 1
 static const tx_t OFF = { .noise = 1 }, GOOD = { ON_AIR, .blank = -0.65, .sync = 0.45, .white = 1.1, .share = 0.5, .noise = 0.1 };
-/* Twice the deviation: the sync pulses and white lie beyond pi / 2, a strong, sharp picture that measures as noisy */
+/* Twice the deviation: the sync pulses and white lie beyond pi / 2 off zero, a strong, sharp picture that once measured
+ * as noisy (the report), and with a bright sky over the noise limit */
 static const tx_t WIDE = { ON_AIR, .blank = -0.8, .sync = 0.95, .white = 2.5, .share = 0.08, .noise = 0.05 };
 static const tx_t WIDE_SKY = { ON_AIR, .blank = -0.8, .sync = 0.95, .white = 2.5, .share = 0.5, .noise = 0.05 };
 static const tx_t CARRIER = { .carrier = 1, .noise = 0.05 }, CARRIER_WEAK = { .carrier = 1, .noise = 0.65 };
@@ -93,13 +95,14 @@ static void on_the_air(int flywheel, int std_pal) {
     CHECK(!seconds_of(&OFF, 3), "transmitter off: " SAYS);
     CHECK(last.on_time <= 10 && !video_link(&last, 0), "lines in noise: " SAYS);
 
-    /* the report: the transmitter comes up after the goggles */
+    /* the report: the transmitter comes up after the goggles; the noise is measured around the steps' mean, so its
+     * picture is clear, also when it is bright */
     const int r = seconds_of(&WIDE, 3);
-    CHECK(last.noise >= NOISE_CLEAR && last.noise < NOISE_ONLY && !last.clear, "not the reported case: " SAYS);
-    CHECK(r, "a picture between the two noise limits: " SAYS);
+    CHECK(last.noise < NOISE_CLEAR && last.clear * 2 > last.fields, "the reported transmitter measures as noisy: " SAYS);
+    CHECK(r, "the reported transmitter: " SAYS);
     CHECK(last.on_time >= 90 && video_link(&last, 0), "its lines: " SAYS);
     seconds_of(&WIDE_SKY, 3);
-    CHECK(last.noise >= NOISE_ONLY, "not over the noise limit: " SAYS);
+    CHECK(last.noise < NOISE_CLEAR && last.clear * 2 > last.fields, "a bright sky measures as noisy: " SAYS);
     CHECK(v.video, "the same camera turned to the sky: " SAYS);
 
     CHECK(!seconds_of(&OFF, 3), "transmitter off again: " SAYS);

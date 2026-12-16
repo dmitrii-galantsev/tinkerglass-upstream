@@ -13,11 +13,15 @@
  * (measured: to a millionth).
  *
  * A camera gets slower while it warms up: 12 ppm in its first minute, measured, which would use up the margin in
- * three. So it is watched for some seconds first, and the panel set for where it is going (pace_rate). All times in us. */
+ * three. So it is watched for some seconds first, and the panel set for where it is going (pace_rate).
+ *
+ * No pair of factors fits better than some 3 ppm, 0.2 ms a minute. Where the panel's clock itself can be moved (trim.c,
+ * `lock`), it follows the camera instead: the margin is held at the aim, and the panel is not set again. All times in us. */
 #ifndef ANALOG_PACE_H
 #define ANALOG_PACE_H
 #include <math.h>
 #include <string.h>
+#include "../gen/tg_analog_contract.h"
 
 #define PACE_PIXELS  237.6              /* a us */
 #define PACE_ROWS    1080
@@ -27,7 +31,9 @@
 #define PACE_V_MIN   1112               /* what is tried; the panel's own 100 Hz have 1112 */
 #define PACE_V_MAX   1320
 
-#define PACE_AHEAD   1000.0             /* aim: the latest rows are written this long before they are shown */
+#define PACE_AHEAD   1000.0             /* aim: the latest rows are written this long before they are shown. Measured: a field's latest
+                                         * rows come 0.5 ms later than the aim is counted from in 0.6 % of the fields, 0.75 ms in 0.1 %,
+                                         * 1 ms in 0.015 %; with a clock that follows, that is how many have rows shown a refresh late */
 #define PACE_LATE    150.0              /* closer than this, or further than that: set it again */
 #define PACE_FAR     6000.0
 #define PACE_NEAR    2500.0             /* instead of that when a new picture begins: then a blink costs least */
@@ -43,6 +49,15 @@
 #define PACE_LATEST  2500.0
 #define PACE_SKEW_MAX 200e-6            /* no two crystals differ by more */
 #define PACE_SKEW    18e-6              /* of the one pair of goggles measured: a start for others */
+#define PACE_TRIM    ((double)TG_CLOCK_MOST_PPM)        /* ppm: how far the clock may be moved to follow */
+#define PACE_FIT     20.0               /* ppm: a timing may be this far from the camera, the clock does the rest. Within that there
+                                         * is always one whose rows take the camera's time to 0.1 ms over the picture */
+#define PACE_PULL    0.1                /* ppm for a us off the aim: back in 10 s */
+#define PACE_LEARN   0.0025             /* the same a second, kept: what the camera's rate and the skew were measured wrong by */
+#define PACE_CLOSE   100.0              /* us from the aim: no more than that is learnt from */
+#define PACE_STEP    1.0                /* ppm a refresh: the clock is not moved faster */
+#define PACE_GAP     60.0               /* looks, 30 s */
+#define PACE_GAP0    280.0              /* us, measured: a start */
 
 typedef struct {
     int h, v;                           /* the panel's timing */
@@ -59,15 +74,19 @@ typedef struct {
     int set, bad, due;                  /* it was set; looks out of bounds; to be set (again) */
     int sets, off;                      /* how often; given up */
     int looks;                          /* good ones since it was set */
+    int lock;                           /* the panel's clock can be moved */
+    double trim, learnt;                /* ppm faster: wanted; the part that was learnt */
+    double middle, gap;                 /* at the last look, as `ahead`, of the middle field; how far that is above `ahead`, over many looks */
+    double clock;                       /* ppm faster: as it runs now */
 } pace_t;
 
 static inline int pace_pal(const pace_t *p) { return p->field > 18000; }
 /* A row takes this long to come in */
 static inline double pace_in(const pace_t *p) { return (pace_pal(p) ? 288 * 64.0 : 240 * 63.5556) / p->rows; }
 static inline double pace_row(const pace_t *p) { return p->h / PACE_PIXELS; }
-static inline double pace_period(const pace_t *p) { return (double)p->h * p->v / PACE_PIXELS; }
+static inline double pace_period(const pace_t *p) { return (double)p->h * p->v / PACE_PIXELS / (1 + p->clock * 1e-6); }
 
-static inline void pace_init(pace_t *p, double skew) { memset(p, 0, sizeof *p); p->h = PACE_H; p->v = PACE_V; p->rows = PACE_ROWS; p->skew = skew; }
+static inline void pace_init(pace_t *p, double skew) { memset(p, 0, sizeof *p); p->h = PACE_H; p->v = PACE_V; p->rows = PACE_ROWS; p->skew = skew; p->gap = PACE_GAP0; }
 static inline void pace_window(pace_t *p, int y0, int rows) { p->y0 = y0; p->rows = rows; }
 
 /* The panel's vertical sync was seen: single wake-ups come late, the rhythm does not change */
@@ -94,14 +113,41 @@ static inline double pace_off(const pace_t *p, double wait) {
 /* A refresh a little longer than a field. What is too long adds up (over half of five minutes), and so does a panel that
  * runs down its rows faster than they come in. */
 static inline void pace_timing(const pace_t *p, int *h, int *v) {
-    const double want = p->field * PACE_PIXELS * (1 + p->skew) * (1 + p->warm + PACE_SLOWER);
+    const double want = p->field * PACE_PIXELS * (1 + p->skew) * (p->lock ? 1 : 1 + p->warm + PACE_SLOWER);
     double best = 1e18;
     *h = PACE_H; *v = PACE_V;
     for (int i = PACE_V_MIN; i <= PACE_V_MAX; i++) {
-        const double k = ceil(want / i);
-        const double cost = (k * i / want - 1) * 150e6 + fabs(k / PACE_PIXELS - pace_in(p)) * p->rows / 2;
-        if (cost < best) { best = cost; *h = (int)k; *v = i; }
+        /* with a clock that follows, the rows' time counts: what the panel's differs by, the lower rows wait longer */
+        for (double k = p->lock ? floor(want / i) : ceil(want / i), n = 0; n < (p->lock ? 2 : 1); n++, k++) {
+            const double ppm = (k * i / want - 1) * 1e6, rows = fabs(k / PACE_PIXELS - pace_in(p)) * p->rows;
+            const double cost = p->lock ? (fabs(ppm) > PACE_FIT ? 1e9 + fabs(ppm) : rows + fabs(ppm)) : ppm * 150 + rows / 2;
+            if (cost < best) { best = cost; *h = (int)k; *v = i; }
+        }
     }
+}
+
+/* How much faster the clock must run for the panel, as it is set, to take as long as the camera's field */
+static inline double pace_fit(const pace_t *p) {
+    return p->field > 0 ? ((double)p->h * p->v / PACE_PIXELS / (p->field * (1 + p->skew)) - 1) * 1e6 : 0;
+}
+/* A look is done: the clock a little faster while the rows are further ahead than the aim. The third lowest of 30 fields
+ * scatters by 0.3 ms from look to look (measured), the middle one by a third of that: it is the middle one that is
+ * followed, less what it is above the other in the long run. */
+static inline void pace_follow(pace_t *p) {
+    if (!p->lock || !p->set || p->field <= 0) return;
+    p->gap += (p->middle - p->ahead - p->gap) / PACE_GAP;
+    const double e = p->middle - p->gap - PACE_AHEAD, fit = pace_fit(p);
+    /* far from the aim it is on its way there: what would be learnt then holds it on the other side for a minute (seen) */
+    const double near = e > PACE_CLOSE ? PACE_CLOSE : e < -PACE_CLOSE ? -PACE_CLOSE : e;
+    const double learnt = p->learnt + PACE_LEARN * near * PACE_FIELDS * p->field * 1e-6, trim = fit + learnt + PACE_PULL * e;
+    /* at the end of its range there is nothing to learn, only to unlearn */
+    if (fabs(trim) < PACE_TRIM || (trim > 0 ? near < 0 : near > 0)) p->learnt = learnt;
+    p->trim = trim > PACE_TRIM ? PACE_TRIM : trim < -PACE_TRIM ? -PACE_TRIM : trim;
+}
+/* Every refresh: where the clock is to be put now */
+static inline double pace_clock(const pace_t *p) {
+    const double d = p->trim - p->clock;
+    return p->clock + (d > PACE_STEP ? PACE_STEP : d < -PACE_STEP ? -PACE_STEP : d);
 }
 
 /* A field begins; its rows from row0 on are written at t. Before the panel is set, what counts is the vertical sync they
@@ -119,7 +165,7 @@ static inline double pace_rows(pace_t *p, int row0, double t) {
 }
 
 /* There was no picture for a while: what comes may be another camera, or the same one switched off and on */
-static inline void pace_new(pace_t *p) { p->field = p->warm = 0; p->sets = p->off = p->n = p->due = p->bad = p->looks = 0; p->before = p->ahead; }
+static inline void pace_new(pace_t *p) { p->field = p->warm = p->learnt = 0; p->sets = p->off = p->n = p->due = p->bad = p->looks = 0; p->before = p->ahead; }
 
 /* A field with a clear picture is done */
 static inline void pace_end(pace_t *p) {
@@ -138,27 +184,32 @@ static inline void pace_end(pace_t *p) {
     /* the third lowest: a single field held up by the goggles' other work is no reason */
     if (!p->set) { p->at = PACE_AHEAD - p->least[2]; p->due = 1; return; }
     p->ahead = p->least[2] + PACE_AHEAD;
+    p->middle = p->least[PACE_FIELDS / 2] + PACE_AHEAD;
+    pace_follow(p);
     /* a camera that was switched off and on begins its fields at another moment; after a fade it does not */
     const int moved = !p->sets && p->looks < PACE_FIRST && fabs(p->ahead - p->before) > PACE_MOVED;
     p->bad = p->ahead < PACE_LATE || p->ahead > (moved ? PACE_NEAR : PACE_FAR) ? p->bad + 1 : 0;
     if (!p->bad) { p->looks++; return; }
     if (p->bad < PACE_LOOKS) return;
     if (p->looks > PACE_LONG) p->sets = 0;
-    if (p->sets < PACE_SETS) p->set = 0; else p->off = 1;       /* as at the beginning: it is due at the next look */
+    if (p->sets < PACE_SETS) p->set = 0;         /* as at the beginning: it is due at the next look */
+    else { p->off = 1; p->trim = 0; }           /* nothing follows the camera any more: the clock goes back */
 }
 
 /* The panel runs with h1 and v1 */
 static inline void pace_set(pace_t *p) {
     p->h = p->h1; p->v = p->v1;
     p->vsync = 0;
+    if (p->lock) { const double trim = pace_fit(p) + p->learnt; p->trim = trim > PACE_TRIM ? PACE_TRIM : trim < -PACE_TRIM ? -PACE_TRIM : trim; }
     p->set = 1; p->sets++;
     p->due = p->bad = p->n = p->looks = 0;
 }
 
 /* After `tries` starts, the last one `missed` us late: once more? Too early would tear the picture. Too late only costs
- * that time, and every start can be seen: that is worth a second one, not a third. */
-static inline int pace_again(double missed, int tries) {
-    return missed < -PACE_EARLY || (missed > PACE_LATER && (tries < 2 || missed > PACE_LATEST));
+ * that time, and every start can be seen: that is worth a second one, not a third. A clock that follows makes up for
+ * what is late by itself. */
+static inline int pace_again(double missed, int tries, int lock) {
+    return missed < -PACE_EARLY || (missed > PACE_LATER && ((tries < 2 && !lock) || missed > PACE_LATEST));
 }
 
 /* Two moments in a period of T that are the same but for 0.3 ms */
