@@ -73,7 +73,7 @@ test("the join band does not restrict the hotspot and leaving country empty is v
 test("stored values read as the program reads them", () => {
   assert.deepEqual(fromConfig({}), DEFAULTS);
   assert.deepEqual(fromConfig({ mode: "join", ssid: "home", psk: "", channel: "20", channel_5g: "44", band: "5low", country: "JP" }),
-    { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: true, channel: 13, channel_5g: "44", band: "5low", country: "JP" });
+    { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: true, channel: 13, channel_5g: "44", band: "5low", country: "JP", portal: true, control_pin: DEFAULTS.control_pin });
   assert.equal(fromConfig({ mode: "mesh" }).mode, "hotspot");
   assert.equal(fromConfig({ mode: "ap" }).mode, "hotspot", "ap was the stored name of the hotspot");
   assert.equal(fromConfig({ mode: "off" }).mode, "hotspot", "off was a mode until 0.3.0");
@@ -90,8 +90,28 @@ test("stored values read as the program reads them", () => {
   assert.deepEqual(problems({ ...DEFAULTS, mode: "join", ssid: "" }), { ssid: "is needed to join a network" });
 });
 
+test("the welcome page setting is on or off and reads as the program reads it", () => {
+  assert.equal(DEFAULTS.portal, true);
+  for (const ok of ["0", "1", "false", "true", "off", "on"]) assert.equal(invalid("portal", ok), null, ok);
+  assert.match(invalid("portal", "maybe")!, /must be on or off/);
+  assert.equal(fromConfig({}).portal, true);
+  for (const v of ["0", "false", "off"]) assert.equal(fromConfig({ portal: v }).portal, false, v);
+  for (const v of ["1", "true", "on"]) assert.equal(fromConfig({ portal: v }).portal, true, v);
+  assert.deepEqual(toConfig({ portal: false }), { portal: "0" });
+});
+
 test("the password state", () => {
   assert.equal(pskState(DEFAULTS.ap_psk), "default");
   assert.equal(pskState(""), "open");
   assert.equal(pskState("correct horse"), "set");
+});
+
+test("the control PIN is four digits, default 0000; bad stored values read as the default", () => {
+  assert.equal(DEFAULTS.control_pin, "0000");
+  for (const ok of ["0000", "0042", "9999"]) assert.equal(invalid("control_pin", ok), null, ok);
+  for (const bad of ["", "42", "12345", "12a4", " 000", "0000 ", "١٢٣٤"]) assert.match(invalid("control_pin", bad)!, /must be 4 digits/, bad);
+  assert.equal(fromConfig({}).control_pin, "0000");
+  assert.equal(fromConfig({ control_pin: "1357" }).control_pin, "1357");
+  assert.equal(fromConfig({ control_pin: "12" }).control_pin, "0000");
+  assert.deepEqual(toConfig({ control_pin: "0042" }), { control_pin: "0042" });
 });

@@ -7,7 +7,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Manifest } from "#core/mod/manifest.ts";
-import { buildVersion, modsForBuild } from "../src/build.ts";
+import { buildVersion, checkPreloadExports, modsForBuild } from "../src/build.ts";
+
+test("preloaded modules must define the loader's entry points in the dynamic symbol table", () => {
+  const identity = ["id", "sdk_major", "sdk_minor", "sdk_patch"]
+    .map((name) => `  20: 00000978 4 OBJECT GLOBAL DEFAULT 9 tg_mod_${name}`).join("\n");
+  const init = "  24: 00001c24 548 FUNC GLOBAL DEFAULT 12 tg_mod_init";
+  const check = (row: string) => checkPreloadExports("mod.so", `${identity}\n${row}`);
+  check(init);
+  for (const row of ["", init.replace("DEFAULT", "HIDDEN"), init.replace("12 ", "UND "), init.replace("FUNC", "OBJECT")])
+    assert.throws(() => check(row), /mod.so does not export tg_mod_init/);
+  assert.throws(() => checkPreloadExports("broken.so", init), /tg_mod_id/);
+});
 
 const mod = (id: string, experimental = false) =>
   ({ dir: id, manifest: { id, experimental } as Manifest });

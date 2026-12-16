@@ -62,10 +62,11 @@ static inline int badge_slot_on(badge_show show, const badge_pill *p) {
 
 /* one mod's pills, in Home order: what its live status writes, else its declared glyphs in grey.
  * st is NULL while the mod writes no live status. Pills that show leaves out take no slot, so
- * idle mods cannot crowd out a coloured pill. */
+ * idle mods cannot crowd out a coloured pill; neither does one the mod writes as `pill=- ...`. */
 static inline void badge_add(badge_state *s, const char decl[][16], int ndecl, const tg_status *st, badge_show show) {
     for (int i = 0; i < ndecl && s->n < TG_STATUS_BADGE_MAX; i++) {
         const tg_status_pill *live = st && i < st->npill ? &st->pill[i] : NULL;
+        if (live && !strcmp(live->glyph, "-")) continue;
         badge_pill p = { .glyph = tg_ui_icon_named(live && *live->glyph ? live->glyph : decl[i]),
                          .tone = live ? live->tone : TG_TONE_GREY, .count = live ? live->count : -1 };
         p.level = live && p.glyph == TG_ICON_SIGNAL ? live->level : 0;
@@ -174,6 +175,9 @@ static inline void badge_slots(badge_show show, const badge_state *s, int w, int
         at = left - BADGE_GAP;
     }
 }
+
+/* The pills are part of the GUI plane: a lease that shows the GUI (alpha above 0, as analog's 255) keeps them */
+static inline int badge_blocked_by(int lease, int alpha, int busy, int popup) { return (lease && !alpha) || busy || popup; }
 
 /* Compare only pills that can reach the bitmap; hidden, clipped or non-signal levels don't dirty it. */
 static inline badge_state badge_visible(const badge_state *s, badge_show show, int width, int hidden) {

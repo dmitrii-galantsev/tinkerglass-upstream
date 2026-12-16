@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LocalPlan, MarketplaceChange, MarketplacePlan } from "#core/mod/plan.ts";
   import { changeAction, platformAction, reviewWarnings } from "#web/mod-review.ts";
+  import { IS_STACK } from "#web/stack.ts";
   import Icon from "./Icon.svelte";
 
   let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false, endsTry = false }: {
@@ -69,7 +70,7 @@
               <span>{item.value.identity.source} · {item.value.identity.tag}</span>
               <code>sha256:{item.value.identity.sha256}</code>
             {:else if item.value.localSha256}
-              <span>{item.label === "Planned" && localIds.includes(change.id) ? "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
+              <span>{item.label === "Planned" && localIds.includes(change.id) ? IS_STACK ? "This site's preview bundle" : "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
             {:else}
               <span>{item.label === "Current" ? "Legacy or local source unknown" : "Local directory"}</span>
             {/if}

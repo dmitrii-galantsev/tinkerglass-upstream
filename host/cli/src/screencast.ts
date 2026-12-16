@@ -1,4 +1,4 @@
-// `tg screencast`: a Screen Cast session (mods/screencast/web/cast.ts) over USB or TCP, its
+// `tg screencast`: a Screen Cast session over USB or TCP, its
 // frames written to ffplay, stdout, a file or local TCP clients.
 import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
@@ -7,19 +7,19 @@ import { Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { device } from "../../core/src/contract.ts";
 import { Role, type Pipe } from "../../core/src/link.ts";
+import { adbAvailable, describeGoggles, listGoggles, selectTransport, type Target } from "./adb.ts";
 import { discover, DISCOVERY_PORT, type Endpoint } from "./discover.ts";
-import { startCast, type Cast } from "../../../mods/screencast/web/cast.ts";
-import { Health, healthLine } from "../../../mods/screencast/web/health.ts";
-import { DEFAULTS } from "../../../mods/screencast/web/settings.ts";
-import { PIXFMT, type Info, type Want } from "../../../mods/screencast/web/wire.ts";
+import { startCast, type Cast } from "./screencast-cast.ts";
+import { Health, healthLine } from "./screencast-health.ts";
+import { PIXFMT, type Info, type Want } from "./screencast-wire.ts";
 
-export interface ScreencastOpts {
+const DEFAULTS = { port: device.screencast_net.port, discoveryPort: device.screencast_net.discovery_port };
+
+export interface ScreencastOpts extends Target {
   want: Want;
   sink: "ffplay" | "stdout" | "file" | "tcp";
   file?: string;
   port?: number;
-  /** the goggles' serial (USB iSerialNumber, the one adb shows) when more than one DJI device is attached */
-  serial?: string;
   host?: string;
   discover?: boolean;
   /** The goggles' `discovery_port` setting; DISCOVERY_PORT when unset. */
@@ -221,31 +221,38 @@ export function makeSink(o: ScreencastOpts, info: Info, fail: (why: string) => v
   }
 }
 
-/** The goggles among the DJI devices: by serial when given; else the goggles by name, since an air
- *  unit shares DJI's VID and usually enumerates first. */
-export function pickGoggles(devs: USBDevice[], serial?: string): USBDevice {
-  const dji = devs.filter((d) => d.vendorId === device.usb.vid);
-  if (serial !== undefined) {
-    const d = dji.find((x) => x.serialNumber === serial);
-    if (!d) throw new Error(`no goggles with serial ${serial} on USB`);
-    return d;
+async function goggles(selection: Target): Promise<USBDevice> {
+  let mod: typeof import("usb");
+  try { mod = await import("usb"); }    // native (libusb): loaded only when a cast starts
+  catch { throw new Error("the 'usb' package is missing (pnpm install; on Linux it needs libusb)"); }
+  if (selection.goggles) {
+    const chosen = await selectTransport(selection);
+    const found = mod.getDeviceList().filter(d => d.deviceDescriptor.idVendor === device.usb.vid &&
+      `${d.busNumber}-${d.portNumbers.join(".")}` === chosen.usb);
+    if (found.length !== 1) throw new Error("cannot match the ADB transport to a USB port; connect just one pair and omit --goggles");
+    return mod.WebUSBDevice.createInstance(found[0]);
   }
-  const d = dji.find((x) => /goggle/i.test(x.productName ?? "")) ?? dji[0];
+  const devs = await new mod.WebUSB({ allowAllDevices: true }).getDevices();
+  const d = await pickGoggles(devs, selection.serial);
   if (!d) throw new Error("no goggles on USB");
   return d;
 }
 
-async function goggles(serial?: string): Promise<USBDevice> {
-  let mod: { WebUSB: new (o: { allowAllDevices: boolean }) => USB };
-  try { mod = await import("usb"); }    // native (libusb): loaded only when a cast starts
-  catch { throw new Error("the 'usb' package is missing (pnpm install; on Linux it needs libusb)"); }
-  return pickGoggles(await new mod.WebUSB({ allowAllDevices: true }).getDevices(), serial);
+export async function pickGoggles(devs: USBDevice[], serial?: string): Promise<USBDevice | undefined> {
+  const matches = devs.filter(d => d.vendorId === device.usb.vid && (!serial || d.serialNumber === serial));
+  if (serial && !matches.length) throw new Error("no DJI USB device matches the requested serial; no device was switched");
+  const named = matches.filter(x => /goggle/i.test(x.productName ?? ""));
+  if (matches.length > 1 && (serial || named.length !== 1)) {
+    const rows = adbAvailable() ? await listGoggles() : [];
+    throw new Error(`several DJI USB devices; no device was switched. Use --goggles NAME if ADB is enabled, otherwise connect one pair at a time.\n${describeGoggles(rows)}`);
+  }
+  return named[0] ?? matches[0];
 }
 
 /** Cast until the goggles end it or the user presses Ctrl-C. Resolves with why it ended. */
 export async function screencast(o: ScreencastOpts): Promise<string> {
   const networked = !!o.host || !!o.discover;
-  const usb = networked ? undefined : await goggles(o.serial);
+  const usb = networked ? undefined : await goggles(o);
   const pipe = networked ? await openBridge(o) : undefined;
   const health = new Health(false);
   const out: { sink?: Sink } = {};       // made at the first frame, when its format is known

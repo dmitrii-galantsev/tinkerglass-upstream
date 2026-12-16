@@ -120,6 +120,8 @@ export interface WatchOpts {
   /** a UI pid to ignore (the one before a reload) */
   notUi?: number | null;
   dir?: string;
+  /** return at the early report (the mods run) instead of at tgd's check */
+  untilRunning?: boolean;
 }
 
 /** How long a session that was never seen running may take to appear before it counts as
@@ -158,7 +160,7 @@ export async function waitHealthy(dev: Device, o: WatchOpts): Promise<TgdStatus 
         if (!isHealthy(s)) o.log(`the mods are running (${rep?.loaded}/${rep?.expected} modules loaded, the UI draws); the full check follows at ${device.limits.health_check_s} s`);
         o.running?.(s);
       }
-      if (isHealthy(s)) return s;
+      if (isHealthy(s) || (o.untilRunning && isRunning(s))) return s;
       // the session ended: failed. A detached tgd takes the session lock a moment after
       // `start` returned, so "not running" counts only once it ran, or after a grace period.
       if (s?.session.running) seen = true;

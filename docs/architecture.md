@@ -75,8 +75,10 @@ relabel leaves it alone. Versions up to 0.3.0 used `/data/vendor/tinkerglass`. O
 init relabels everything under `/data/vendor` to `vendor_data_file` early in the boot (seen on
 one 01.00.1600 unit at every boot: the directories' change time is about a second after
 power-on; on another 01.00.1600 unit the labels survived, cause unknown). There `tgd boot` could
-not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
-data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
+not open its own tree and every boot start ended in the stock UI. Such a tree exists only while
+the version on `/vendor` is one up to 0.3.0, so it is that version's data: a commit moves it over
+(config, data, state, log, replacing what `/data/tinkerglass` has) and removes it. A RAM try
+copies it instead and leaves it, since that version reads it again after a restart. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
 policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`; only the host runs a copy of a leftover `tgd` there (`tinkerglass-tgd.<hex>`) to uninstall it, and every uninstall removes `/data/local/tmp/tinkerglass*` (such copies, and the `tinkerglass-dev` dir of earlier dev tools).
 
@@ -761,6 +763,15 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs
    (the goggles' log, the PC Display bridge's, this computer's USB/ADB log, the report), More
    (pause, developer mode, uninstall, disconnect).
+
+#### Watch the cast
+
+The Screen Cast standalone web panel (`mods/screencast/web/Panel.svelte`) watches the cast over
+the USB video interface or the bridge's HTTP stream, and the Network standalone panel
+(`mods/network/web/Panel.svelte`) sets the hotspot or joined network. The platform web app carries
+no mod-specific card or source import: panels use `PanelClient` (`launch` without replacing,
+`writeRunFile` for request files, `video`, and the USB mode mark) and plain `fetch` on the
+network.
 
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload

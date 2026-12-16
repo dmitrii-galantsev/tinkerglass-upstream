@@ -9,10 +9,11 @@ export function panelHeight(event: MessageEvent<unknown>, source: Window | null)
   return Math.max(1, Math.ceil(data.height));
 }
 
-export function panelDocument(html: string, css: string): string {
+export function panelDocument(html: string, css: string, remote = false): string {
   const styles = JSON.stringify(`${css}\nhtml { scrollbar-gutter: auto; overflow: hidden; }\nbody { background: transparent; display: flow-root; }`)
     .replace(/</g, "\\u003c");
   const script = `<script>
+${remote ? 'document.documentElement.dataset.remote = "true";' : ""}
 document.addEventListener("DOMContentLoaded", () => {
   const style = document.createElement("style");
   style.textContent = ${styles};

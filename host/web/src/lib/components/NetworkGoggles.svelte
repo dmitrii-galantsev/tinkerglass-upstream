@@ -1,0 +1,135 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import Icon from "./Icon.svelte";
+  import NetworkControl from "./NetworkControl.svelte";
+  import {
+    findNetworkGoggles, localNetworkPermission, normalizeGogglesBase, NETWORK_CANDIDATES,
+    type LocalNetworkPermission, type NetworkGoggles,
+  } from "#web/network-discovery.ts";
+
+  const STORE = "tg.goggles.hosts";
+  let phase = $state<"idle" | "searching" | "done">("idle");
+  let found = $state<NetworkGoggles[]>([]);
+  let permission = $state<LocalNetworkPermission>("prompt");
+  let remembered = $state<string[]>([]);
+  let hostInput = $state("");
+  let hostError = $state("");
+  let selected = $state("");
+  const hosted = typeof location !== "undefined" && location.origin === "https://tg.popi.tech";
+  const typed = $derived(normalizeGogglesBase(hostInput));
+  let alive = true;
+
+  function loadRemembered(): string[] {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(STORE) ?? "[]");
+      return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && normalizeGogglesBase(v.replace(/^http:\/\//, "")) === v) : [];
+    } catch { return []; }
+  }
+  function saveRemembered(list: string[]) {
+    remembered = list;
+    try { localStorage.setItem(STORE, JSON.stringify(list)); } catch { /* private mode */ }
+  }
+  async function search() {
+    if (phase === "searching" || selected) return;
+    hostError = "";
+    if (hostInput.trim() && !typed) { hostError = "Enter an IP address or a name like tinkerglass-ab12.local."; return; }
+    if (typed && !remembered.includes(typed)) saveRemembered([...remembered, typed]);
+    selected = "";
+    found = [];
+    phase = "searching";
+    permission = await localNetworkPermission();
+    if (!alive || permission === "denied") { phase = "idle"; return; }
+    const r = await findNetworkGoggles({ candidates: [...NETWORK_CANDIDATES, ...remembered], timeoutMs: permission === "prompt" ? 15000 : 2400 });
+    permission = await localNetworkPermission();
+    if (!alive) return;
+    found = r;
+    phase = "done";
+  }
+
+  onMount(() => {
+    remembered = loadRemembered();
+  });
+  onDestroy(() => { alive = false; });
+</script>
+
+<section id="wifi" class="net card" aria-labelledby="net-title">
+  <div class="head">
+    <span class="badge"><Icon name="wifi" size={22} /></span>
+    <div class="stack tight">
+      <h2 id="net-title">Connect over Wi-Fi</h2>
+      <p class="small muted">Join the goggles' hotspot or use the same Wi-Fi. No USB needed.</p>
+    </div>
+  </div>
+
+  <form class="row host" onsubmit={(e) => { e.preventDefault(); void search(); }}>
+    <input type="text" aria-label="Optional goggles IP address or name" bind:value={hostInput}
+      placeholder="Optional IP or tinkerglass-ab12.local" autocomplete="off" spellcheck="false" />
+    <button type="submit" disabled={phase === "searching" || !!selected}>
+      <Icon name="refresh" size={16} /> {phase === "done" ? "Search again" : "Find goggles"}
+    </button>
+  </form>
+  {#if hostError}<p class="small warn" role="alert">{hostError}</p>{/if}
+  {#if found.length}
+    <div class="found" class:chosen={!!selected}>
+      {#each found as g (g.address)}
+        {#if !selected || selected === g.address}
+        <div class="row item">
+          <span class="gname"><Icon name="goggles" size={18} /> Goggles{#if g.id} <span class="pill">{g.id}</span>{/if}
+            <span class="pill ok">{g.mode === "hotspot" ? "Hotspot" : "Wi-Fi"}</span>
+          </span>
+          <span class="mono small muted">{g.address} {g.hostname}</span>
+          {#if hosted && selected !== g.address}
+            <button class="primary" onclick={() => (selected = g.address)} disabled={!!selected}>Remote</button>
+          {/if}
+          <a class="btn" href={g.guiUrl} target="_blank" rel="noopener noreferrer"><Icon name="cast" size={16} /> Open goggle GUI</a>
+          {#if selected === g.address}
+            <NetworkControl base={`http://${g.address}`} close={() => (selected = "")} />
+          {/if}
+        </div>
+        {/if}
+      {/each}
+    </div>
+  {:else if phase === "searching"}
+    <p class="row small muted" role="status"><span class="spin"><Icon name="refresh" size={16} /></span> Looking for goggles on your network…</p>
+  {:else if phase === "done" && permission !== "denied"}
+    <p class="small muted" role="status">No reply. Check that the Network portal is on. If your browser blocks discovery, open the GUI directly.</p>
+  {:else if permission !== "denied"}
+    <p class="small muted">Allow local network access when asked. For multiple goggles, enter each device's name or IP and search.</p>
+  {/if}
+
+  {#if permission === "denied"}
+    <p class="small warn">Local network access is blocked for this site. Allow it in the browser's site settings, then search again.</p>
+  {/if}
+
+  <div class="row small">
+    <span>Open GUI directly:</span>
+    {#if typed}<a href={`${typed}/gui`} target="_blank" rel="noopener noreferrer">{typed.slice(7)}</a>{/if}
+    <a href={`${NETWORK_CANDIDATES[0]}/gui`} target="_blank" rel="noopener noreferrer">Hotspot</a>
+    <a href={`${NETWORK_CANDIDATES[1]}/gui`} target="_blank" rel="noopener noreferrer">tinkerglass.local</a>
+    {#if remembered.length}<button class="link" onclick={() => saveRemembered([])}>Forget saved addresses</button>{/if}
+  </div>
+</section>
+
+<style>
+  .net { max-width: 620px; margin: 0 auto 24px; width: 100%; padding: 20px; gap: 14px; scroll-margin-top: 80px; }
+  .net:has(.chosen) .host { display: none; }
+  .head { display: flex; gap: 14px; align-items: center; }
+  .badge { display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); flex: none; }
+  .tight { gap: 2px; }
+  h2 { margin: 0; }
+  .found { display: grid; gap: 8px; }
+  .item { gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+  .gname { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; }
+  .item .mono { margin-right: auto; overflow-wrap: anywhere; }
+  .host { gap: 8px; flex-wrap: nowrap; }
+  .host input { flex: 1; min-width: 0; }
+  .warn { color: var(--warn); }
+  .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 600px) {
+    .net { padding: 16px; }
+    .item .btn { width: 100%; }
+    .host { flex-wrap: wrap; }
+    .host button { width: 100%; }
+  }
+</style>

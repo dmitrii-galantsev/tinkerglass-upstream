@@ -206,9 +206,7 @@ component that takes a `client: PanelClient` prop (`import type { PanelClient } 
 calls `connectPanel()` from `#tg/panel` in the iframe, mounts the component with the client, and
 may import shared styles from `#tg/panel.css`.
 
-The in-tree Network and Screen Cast panels are legacy site-bundled panels, not standalone
-release panels. They use `web/LegacyPanel.svelte` and their manifests do not declare
-`web.panel`; an app without those bundled panels shows generic settings instead.
+The in-tree Network and Screen Cast mods are standalone panels (`mods/network`, `mods/screencast`).
 
 Build and pack a standalone panel with:
 
@@ -219,7 +217,8 @@ Build and pack a standalone panel with:
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
-`restart()`, `requestRestart()`, `launch(menuIndex, args)` and `video.open/send/recv/close`. All operations are
+`writeRunFile(name, bytes)`, `restart()`, `requestRestart()`, `launch(menuIndex, args, options?)`,
+`switchUsb()` and `video.open/send/recv/close`. All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
 Builds flatten source asset globs, so use `assets/<basename>` for installed assets;
 `restart()` and `requestRestart()` ask the host to confirm before reloading the goggles' UI;
@@ -227,6 +226,12 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 data slots and menu entries are limited to the mod's manifest;
 data and video payloads have size limits. Video is exclusive to one panel. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+`launch(menuIndex, args, { replace })` returns `{ alreadyRunning }`: with `replace` false
+(the default is true) it starts nothing when the entry already runs and says so, and a running
+program can be asked for work through a request file written with `writeRunFile(name, bytes)`
+into the mod's own run directory (`run/<id>/<name>`, small files only).
+`status()` also carries the goggles' USB mode mark when the app knows it
+(`usb: { enabled, active } | null`), and `switchUsb()` enters the tinkerglass USB mode now.
 Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform RAM
 limit. This exposes device files to panel code without confirmation; install panels you trust.
 `panelPaths.stockBackground` names the stock JPEG path.
@@ -451,6 +456,12 @@ device-native mod code runs with device privileges.
   `unit` such as `"%"`).
 - A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
+- `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
+  leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
+  opens an on-screen keypad to edit it; in the app it is a numeric password field, the settings
+  schema marks it secret, and `tg config` hides the value unless `--show-secrets`. It cannot be
+  referenced by `when`. That only masks it: the config file holds it in plain text, mode 0644,
+  readable by any process on the goggles (and over ADB).
 - `string` settings are text fields in the app; the goggles have no keyboard, so the mod's page lists them
   read-only under "Set in the web app", at the foot of the page (a `secret` one only as set, not set or the default); with
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the
@@ -487,6 +498,30 @@ device-native mod code runs with device privileges.
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
+- `tg_ui_present` converts and copies the whole canvas. An app that redraws only part of it
+  calls `tg_ui_present_rects(ui, boxes, n)` with the boxes that changed since its last present
+  (clipped, grown to even coordinates); only those rows are converted and copied. Host builds run
+  with `TG_UI_CHECK_RECTS=1` abort, naming the first pixel, when the canvas differs from what the
+  declared boxes say.
+- An app that draws its own screens (not `tg_ui_pane`) can say what they show, so `tg ui` and
+  `tg mcp` drive it without a screenshot: `tg_ui_report_screen(ui, &r)` with `r.screen` (its name
+  for the host, e.g. `"hunt"`), `title`, `note`, `sel` and `rows` (label, value, a
+  `tg_ui_item_kind`, a choice's `options`, a slider's `min`/`max`, `danger`), and
+  `tg_ui_report_fields(ui, fields, n)` for live `key=value` readings (level, bearing). Labels and
+  values are what the screen shows, so the host's `set <row> <value>` and `<row>=<value>`
+  predicates work on them. Report both once a frame, the fields right after the screen (another
+  screen drops them); a change is written at the next present or key wait, the live fields alone
+  at most four times a second. While no host asks (`tg_ui_report_wanted(ui)`, check it before
+  building your strings) nothing is formatted or written, so a 60 fps app pays nothing. The
+  format is `docs/dev.md` "Driving the UI".
+- `tg_ui_open_overlay(app)` opens the app's screen as an opaque full-screen overlay over the video
+  plane while another program holds it (falling back to `tg_ui_open`). `tg_ui_present_stats` reports
+  where the last present spent its time, `tg_ui_frames_shown` reads core.display's frame clock,
+  `tg_ui_key_repeat` says the last UP/DOWN key was an auto-repeat, and `tg_ui_item.dim` draws a row
+  dimmed.
+- [tg_popup.h](../device/sdk/tg_popup.h) publishes a popup or overlay card; `tg_popup_write_px` and
+  `tg_popup_write_area` write only a changed rectangle and `tg_popup_write_card`/`tg_popup_write`
+  the whole card.
 - Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
@@ -551,7 +586,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 ```json
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
-  "glyph": "display",          // signal router wifi cast display picture person devices fault settings
+  "glyph": "display",          // signal router wifi cast display picture person devices fault settings film
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it
@@ -590,7 +625,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts) |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;

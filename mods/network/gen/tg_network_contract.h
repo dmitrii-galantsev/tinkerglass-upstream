@@ -2,6 +2,26 @@
 #ifndef TG_NETWORK_CONTRACT_H
 #define TG_NETWORK_CONTRACT_H
 
+#define TG_NETWORK_PORTAL_BIN "mods/network/bin/network_portal"
+#define TG_NETWORK_PORTAL_PORT 80
+#define TG_NETWORK_PORTAL_DNS_PER_S 32
+#define TG_NETWORK_PORTAL_RELEASED_MAX 32
+#define TG_NETWORK_PORTAL_ENTRY "portal"
+#define TG_NETWORK_PORTAL_MDNS_PORT 5353
+#define TG_NETWORK_PORTAL_MDNS_NAME "tinkerglass.local"
+#define TG_NETWORK_CONTROL_PIN_KEY "control_pin"
+#define TG_NETWORK_CONTROL_PIN_DEFAULT "0000"
+#define TG_NETWORK_CONTROL_SESSION_MS 3600000
+#define TG_NETWORK_CONTROL_FAILS_MAX 5
+#define TG_NETWORK_CONTROL_LOCK_MS 30000
+#define TG_NETWORK_CONTROL_SESSIONS_MAX 8
+#define TG_NETWORK_CONTROL_ATTEMPTS_MAX 8
+#define TG_NETWORK_CONTROL_BODY_MAX 4096
+#define TG_NETWORK_GUI_ASSET "mods/network/assets/gui.html"
+#define TG_NETWORK_GUI_MAX_BYTES 65536
+#define TG_NETWORK_GUI_SCREENCAST_MOD "screencast"
+#define TG_NETWORK_GUI_SCREENCAST_STATUS "screencast/status"
+#define TG_NETWORK_GUI_SCREENCAST_DEFAULT_HTTP_PORT 47802
 #define TG_NETWORK_STATE_FILE "network.state"
 #define TG_NETWORK_LOG_FILE "network.log"
 #define TG_NETWORK_LOG_MAX_BYTES 65536
@@ -45,6 +65,8 @@
 #define TG_WIFI_FALLBACK_COUNTRY "US"
 #define TG_WIFI_CHANNEL_MAX 13
 #define TG_WIFI_ISO_COUNTRIES "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+#define TG_WIFI_PORTAL_NAMES_COUNT 14
+#define TG_WIFI_PORTAL_NAMES { "captive.apple.com", "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients3.google.com", "www.msftconnecttest.com", "www.msftncsi.com", "detectportal.firefox.com", "nmcheck.gnome.org", "connectivity-check.ubuntu.com", "networkcheck.kde.org", "connect.rom.miui.com", "connectivitycheck.platform.hicloud.com", "connectivitycheck.grapheneos.network", "grapheneos.online" }
 #define TG_WIFI_SSID_MAX 32
 #define TG_WIFI_PSK_MIN 8
 #define TG_WIFI_PSK_MAX 63

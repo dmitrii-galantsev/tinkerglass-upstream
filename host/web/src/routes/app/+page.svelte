@@ -3,6 +3,7 @@
   import { app } from "#web/app.svelte.ts";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import Connect from "#web/components/Connect.svelte";
+  import NetworkGoggles from "#web/components/NetworkGoggles.svelte";
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
@@ -33,7 +34,7 @@
   });
 </script>
 
-<svelte:head><title>tinkerglass — app</title></svelte:head>
+<svelte:head><title>tinkerglass app</title></svelte:head>
 
 <svelte:document onpointerdowncapture={blockedPress} />
 
@@ -44,10 +45,11 @@
   {/if}
 
   {#if !webusb && !app.dev}
+    <NetworkGoggles />
     <div class="stack unsupported">
       <span class="ico bad"><Icon name="unlink" size={24} /></span>
       {#if ios}
-        <h1>iPhone and iPad can't connect to the goggles</h1>
+        <h1>iPhone and iPad can't connect over USB</h1>
         <p class="lead">Apple lets no browser on iOS or iPadOS talk to USB devices (WebUSB), not even Chrome or Edge there.</p>
       {:else if typeof window !== "undefined" && !window.isSecureContext}
         <h1>Open this page over https</h1>

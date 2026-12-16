@@ -168,6 +168,37 @@ test("local RAM preview retains exact releases and explicitly replaces only sele
   await assert.rejects(planLocalMods(conflicted, snapshot([beta]), ["alpha"], null, exact), /conflicts with beta/);
 });
 
+test("local RAM preview explicitly removes selected installed mods, including legacy ones", async () => {
+  const platform = await platformFixture();
+  const alpha = await fixture("alpha", "local");
+  const beta = await fixture("beta");
+  const bundle: Bundle = { ...platform,
+    meta: { ...platform.meta, mods: [{ manifest: alpha.mod.meta.manifest, files: alpha.mod.meta.files }] },
+    files: new Map([...platform.files, ...alpha.mod.files]) };
+  const unexpected = async () => { throw new Error("unexpected read"); };
+  const exact = async (source: typeof beta.source) => {
+    assert.equal(source.url, beta.source.url);
+    return beta;
+  };
+  const result = await planLocalMods(bundle, snapshot([beta], ["legacy"]), ["alpha"], null, exact, undefined, undefined, ["legacy"]);
+  assert.deepEqual(result.changes.map((change) => [change.id, change.action]),
+    [["beta", "keep"], ["legacy", "remove"], ["alpha", "add-local"]]);
+  assert.equal(result.changes[1].to, null);
+  assert.equal(result.changes[1].from?.identity, null);
+  assert.deepEqual(result.plan.mods.map((mod) => mod.manifest.id).sort(), ["alpha", "beta"]);
+  assert.ok(!result.plan.files.some((file) => file.path.startsWith("mods/legacy/")));
+  const removedRelease = await planLocalMods(bundle, snapshot([beta]), ["alpha"], null, unexpected, undefined, undefined, ["beta"]);
+  assert.deepEqual(removedRelease.changes.map((change) => [change.id, change.action]),
+    [["beta", "remove"], ["alpha", "add-local"]]);
+  assert.deepEqual(removedRelease.plan.mods.map((mod) => mod.manifest.id), ["alpha"]);
+  await assert.rejects(planLocalMods(bundle, snapshot([beta], ["legacy"]), ["alpha"], null, unexpected, undefined, undefined,
+    ["legacy", "legacy"]), /duplicate removed/);
+  await assert.rejects(planLocalMods(bundle, snapshot([beta], ["legacy"]), ["alpha"], null, exact, undefined, undefined,
+    ["missing"]), /cannot remove missing: not installed/);
+  await assert.rejects(planLocalMods(bundle, snapshot([beta], ["alpha"]), ["alpha"], null, exact, undefined, undefined,
+    ["alpha"]), /cannot remove and select/);
+});
+
 test("local RAM preview retains proxied releases and installed ZIP mods", async () => {
   const platform = await platformFixture();
   const alpha = await fixture("alpha", "local");

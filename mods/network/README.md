@@ -9,7 +9,10 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 - **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
   `tinkerglass`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
-  dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
+  dnsmasq. With the welcome page off no gateway is handed out, so a PC keeps its own internet route.
+  With the welcome page on (default) the lease names the goggles as router and DNS: iOS runs its
+  captive check only when DHCP gives a gateway, and `network_portal` answers only the system
+  connectivity-check names and refuses everything else at once, so other resolvers still work.
 - **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 or 5 GHz, kept to `band`) with `psk`
   (empty: open) and take an address by DHCP (busybox udhcpc, no default route is added).
 - **DJI's Wi-Fi comes first**: `dji_network` owns the radio while the goggles' own Wi-Fi is on.
@@ -42,6 +45,8 @@ the default.
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
 | `band` | `both` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
+| `portal` | on | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`, `/gui` and `/control`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
+| `control_pin` | `0000` | `portal` only: 4-digit PIN for the goggle GUI (`limits.settings_pin_digits`). Type `pin`: shown as `****` on the goggles, edited there with a keypad (OK on the row), hidden by `tg config` unless `--show-secrets`. Default is public: change it on a shared network |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
 mode uses, takes the link down and runs `up` again; a link that is down
@@ -59,6 +64,7 @@ tg network                                        # show (the password only with
 tg network --mode=hotspot --ap_psk='a long passphrase' --hotspot_5g=off --channel=11
 tg network --mode=hotspot --channel_5g=36 --country=DE
 tg network --mode=join --ssid=home --psk='example-passphrase'   # --psk= for an open network
+tg network --portal=off                           # no welcome page, nothing on ports 53 or 80
 tg dev open network                               # the switch: starts the link, or stops it when it is up
 ```
 
@@ -170,6 +176,141 @@ answer (`signal_error: "the link is down"`, exit 0), not a failure. A hotspot wh
 status` gives no `freq` reports the channel of the `hostapd.conf` it was started with, not the
 settings (the holder brings it up again with those within a second).
 
+### Captive portal (`portal=on`, the default)
+
+`mods/network/bin/network_portal` is started as the fourth recorded daemon, on the link's address
+only: `up` starts it before dnsmasq (hotspot) or after the lease (join), and `down` stops it with the
+other daemons. It binds its sockets, forks into the background and the starter's command returns
+(the exit status is the answer: 1 when a socket it needs cannot be bound, with the reason on stderr).
+The network program writes `network_portal.conf` in the run directory: `address=`, `mode=`, `port=`,
+`dns=` the UDP port or 0, `run=` the run root the registrations and control requests are read from,
+and `config=` the network config file the PIN is read from. Ordinary requests write no file; the
+GUI writes only its bounded launch/reload/power requests and atomic config saves under the config
+lock. It logs to stderr.
+
+The link never depends on it. A portal that cannot start leaves the link up, `portal=` in the state
+file empty and, in hotspot mode, option 6 of the lease empty as it is with the portal off (no lease
+names a DNS server that is not there). The holder looks at it every poll: a portal that died is
+removed from `portal=` at once and started again, at most every 5 s. dnsmasq's option 6 is fixed when
+the link comes up: a portal that could not start then gives that link no DNS option even after it is
+started again later (until the link is brought up again), and one that dies later leaves leases naming a
+DNS server that does not answer until it is back; in join mode a portal started for an address the network has
+since renewed is stopped and started again for the current one.
+
+| Request on port 80 | Answer |
+|---|---|
+| `Host` is `captive.apple.com` (or the agent is `CaptiveNetworkSupport`) and that client called `/release` | `200` with Apple's `Success` page |
+| any other `Host` that is not the link's address or mDNS name | `302` to `http://<address>/` (which opens the GUI) — never `204`, so a phone keeps mobile data |
+| `GET /` | `302` to `http://<address>/gui`: the root always opens the GUI, so a phone's captive portal lands on it |
+| `GET /api/services` | `{"name":"tinkerglass","id":"<4 hex>","hostname":"tinkerglass-<id>.local","address":…,"mode":"ap"&#124;"join","services":[{"id":…,"title":…,"port":…,"path":…}]}`, including the built-in `control` entry |
+| `OPTIONS /api/services` | `200` CORS preflight (`Access-Control-Allow-Methods: GET, OPTIONS`, `Access-Control-Allow-Headers: *`, `Access-Control-Max-Age: 600`) |
+| `GET /release` | the client's address is marked released (32 in RAM, gone with the link), `204` |
+| `GET /gui`, `GET /control` | the self-contained goggle GUI page (`assets/gui.html`; 65,536 bytes in the contract), no CORS, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP with `frame-src` only for the Screen Cast HTTP port |
+| `GET /gui/manifest.webmanifest`, `GET /gui/icon-*.png` | the phone web-app manifest and its icons (`icon-192.png`, `icon-512.png`, `maskable-512.png` beside `gui.html`); the same paths under `/control/` also answer |
+| `GET /control/api/state`, `GET /control/api/config` | session required; JSON status/apps and the settings schema with secret and PIN values left out |
+| `POST /control/api/login`, `/logout`, `/action`, `/config` | `X-Tinkerglass-Control: 1` and own `Origin` when sent, with the hosted remote exception below; login establishes the session |
+| anything else, or not a `GET` | `404` / `405` (POST is allowed only under `/control/api/`) |
+
+In hotspot mode it also answers UDP 53 for `wifi.portal_names` (contract): `A` with the link's
+address and TTL 0, an empty answer for `AAAA`, `REFUSED` at once for every other name, at most
+`network.portal_dns_per_s` answers a second. A packet that is truncated, oversized, a response, has
+more than one question, a name with a dot or a NUL inside a label, or a compression pointer that
+does not point back into the question is dropped without a reply.
+
+In both modes the portal also answers mDNS on UDP 5353 for `tinkerglass.local` (contract
+`network.portal_mdns_name`) and for `tinkerglass-<id>.local`, an A record with the link's address
+and TTL 120, to multicast `224.0.0.251` or back to the sender when the query sets the QU bit. The
+short `id` comes from the last two bytes of the Wi-Fi interface's MAC address. Network saves it
+in `data/network/device_id` for later links and for `tg goggles`, even with the portal off. If
+neither the saved id nor the MAC is available, the install receipt supplies a temporary id.
+The portal receives `id=`; two goggles on the same network therefore
+each have their own name (`http://tinkerglass-ab12.local/gui`), while `tinkerglass.local` stays
+as the shared legacy name. The goggle GUI shows the name under Status. The mDNS socket binds every
+address and joins the multicast group on the link's address; if that fails the portal still serves
+HTTP and logs the reason. `network_portal.conf` `mdns=0` turns it off (tests do).
+
+Limits and rules (section 5 of the plan): 8 connections, one request head of at most 2048 bytes and
+2 s in total (a client that drips bytes is closed too, with no answer); header names are read
+case-blind and only up to the blank line; a second `Host` or a malformed head is `400`; the
+`Location` of a redirect is always the link's own address, never the client's `Host`; a `Host` that
+is not the link's address (a slash, an at sign, another suffix) is a foreign host. Outside the GUI and control API, CORS follows the cast
+bridge's rule: `https://` origins and `http://localhost`
+or `http://127.0.0.1` (any port) are echoed with `Vary: Origin` and
+`Access-Control-Allow-Private-Network: true`, nothing else is; `/api/services` also answers the
+`OPTIONS` preflight, so the hosted web app can find goggles on the local network once the browser
+grants local network access. `/release` keeps 32 addresses; a 33rd pushes out the oldest, so a client
+that releases late still gets in.
+Registrations are regular files only (no link, no FIFO), at most eight, listed by mod id, with a
+title of printable ASCII and a path of `[A-Za-z0-9/_.~%?=-]`.
+
+**Registering an app** (no mod is known by name): a mod that serves HTTP on the link writes
+`run/<mod>/portal` (`network.portal_entry` in `contract.json`), `key=value` lines beginning with
+`pid=` and `start=` as its status file does, then `title=`, `port=`, `path=` (a leading `/`).
+The portal reads the run root on each request and ignores a file whose writer is gone or whose
+values are out of range. Screen Cast writes it in 0.4.0.
+
+### Goggle GUI (`/gui`, also `/control`)
+
+The portal serves a single self-contained web page built from `web/gui/` with
+`./tg dev gui --dir=mods/network` into `assets/gui.html` (checked fresh by
+`test/gui-asset.test.ts`). It is a plain HTTP web app for iOS Safari, the captive-portal webview and
+PC browsers, with a compact responsive touch layout whose inline icons follow the repo's icon set,
+and home-screen metadata: a web-app manifest plus 192/512/maskable PNG icons served next to the
+page, and Apple mobile-web-app meta/link tags. Settings mods and controls fold into collapsible sections.
+The portal is plain HTTP, so on Android Chrome/Vanadium it is not a secure origin: the browser
+offers only a home-screen shortcut that opens in the browser, not a standalone app install.
+
+**Hosted remote.** On `https://tg.popi.tech/app/`, choose **Use Wi-Fi instead** and **Find goggles**.
+Allow local network access for discovery. The app checks `192.168.4.1`, `tinkerglass.local` and
+addresses you entered. Use a device-specific `.local` name or IP for multiple goggles on one network.
+**Remote** asks for the control PIN and provides status, buttons and app launch. Only this exact HTTPS
+origin gets control preflights and CORS responses on `/control/api/{login,state,action,logout}`.
+The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted actions are
+limited to keys and launching apps. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
+encrypted. For live video with buttons, older portals or a browser that blocks local HTTP,
+open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
+does not accept for network streams; USB Remote uses its separate video interface instead.
+
+- **PIN login**: `POST /control/api/login` reads `control_pin` from the config on each attempt,
+  compares in constant time, and returns `401 Not accepted` for any wrong PIN. Five failures per
+  client address lock it for 30 s (`429 Too many attempts`). A correct PIN sets
+  `tgctl=<32 hex>; HttpOnly; SameSite=Strict; Path=/control; Max-Age=3600`. Sessions live in RAM,
+  expire after an hour, are bound to the client address and keep at most 8 slots. Webviews that drop
+  cookies can ask for `token=1`; the response then also carries the session token for the
+  `X-Tinkerglass-Control-Token` header (same origin, same expiry, same address binding). The PIN is
+  never logged, returned or shown in status; `logout` clears the session and cookie.
+- **Live view**: when Screen Cast is running on the network link, the Live tab embeds its existing
+  viewer (`http://<link address>:<http_port>/`) in an iframe, inheriting the viewer's WebCodecs or
+  fMP4/ManagedMediaSource player (the iOS path). Other tabs keep the same player above the page
+  or beside the Control buttons on wider screens. Expand returns to Live. Hide preview keeps the
+  stream connected; use Stop on Live to end the cast. `frame-src` in the
+  page CSP allows only that host and port. Start/stop uses core.menu launch requests
+  (`screencast --network` and `screencast --stop`), so it starts on the network link only.
+- **Settings**: `GET /control/api/config` reads the installed settings schema (`current/settings`)
+  and each mod's `config/<id>.conf`, hides all secret and PIN values, and returns field metadata
+  (type, options, range, unit, `live`, `when`, and for secret strings whether a value is set).
+  `POST /control/api/config` accepts one mod's changed fields (`mod=`, `<key>=`, `apply=1`),
+  validates and normalizes them like the console/config writer, and saves under
+  `config/.lock` with temp file, fsync and atomic rename, preserving unknown lines. Live fields
+  apply without a reload; any changed non-live field returns `reload_needed` and with `apply=1`
+  writes `run/reload.req` atomically and returns `reloading`. The PIN change applies to new logins
+  at once.
+- **Status and info**: `GET /control/api/state` returns the build version, battery from the pack's
+  MCU line in `/blackbox/system/system.log`, the Network state file, Screen Cast status and
+  configured HTTP port, and the launchable menu apps. All fresh state-changing actions require the
+  session and CSRF header.
+- **Actions**: `key` (`UP`/`DOWN`/`LEFT`/`RIGHT`/`OK`/`BACK` writes the same evdev events as
+  `tg dev key`), `launch` (a non-hidden, non-toggle menu entry through a core.menu launch
+  request), `screencast` (`on`/`off`), `reload` (`run/reload.req`) and `power` (`off`/`reboot`,
+  `run/power.req`). There is no shell or arbitrary command endpoint. Bodies are limited to
+  `network.control_body_max` bytes and oversized requests are refused with `413`.
+- **Headers**: the page has a strict CSP (`default-src 'none'`, inline styles/scripts only,
+  `connect-src 'self'`, `frame-src` the Screen Cast port, `frame-ancestors 'none'`, `base-uri 'none'`,
+  `form-action 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and no CORS.
+- **Hardware status**: host-tested only; key injection from `network_portal`, live view inside the
+  iOS captive-portal sheet, Screen Cast launch requests and power requests have not been tried on
+  goggles (docs/safety.md).
+
 ### State file `$TG_RUN_ROOT/network/network.state`
 
 `key=value` lines, mode 0644, replaced atomically:
@@ -186,6 +327,7 @@ ssid=home
 since=1764937000         unix seconds
 band=5low                the band setting the link came up with
 country=                 hostapd country on a 5 GHz hotspot, empty otherwise
+portal=80                the captive portal's port while it runs; empty with portal off or a portal that is gone
 starter_pid=1233         the process that reserved this attempt, retained when the holder takes over
 starter_start=8812300    its /proc start time, paired with starter_pid
 ```
@@ -205,7 +347,8 @@ The mod's row and card on the goggles' Home, its line in the LIVE footer and its
 file changes and by the holder each poll, only when its text changes. It names the state's `pid` and
 `start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
-and `signal`'s dBm as bars; amber below `network.weak_dbm`), starting or stopping (amber). While
+and `signal`'s dBm as bars; amber below `network.weak_dbm`; the tag reads `public pw` while the
+default hotspot password is in use), starting or stopping (amber). While
 the link is down there is no file and Home shows Off. A press that brings nothing up leaves a red file without `pid`
 that says why and what to do, until the next state change replaces it; the Network page shows it under the switch:
 
@@ -285,5 +428,15 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 command order, refusals, board ini, stale daemons, down, the command runner (exit status, timeout,
 stop), udhcpc's script and the lease renewal, band (scan lists, the out-of-band verdict, the
 hotspot toggle and country, roaming out), `signal`, and the CLI contract (state file, holder,
-`changed`, exit codes, toggle, `status --json`). `test/settings.test.ts`: the checks the app and
-`tg network` share. Screen Cast's `test/net_ask.test.ts` runs its side against this program.
+`changed`, exit codes, toggle, `status --json`), the portal's start order, `portal=` and the off
+case byte for byte, a portal that dies or a joined address that changes under the holder, the
+default password's single source. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
+the portal program built for the host (under the address and undefined-behaviour sanitizers when the
+compiler has them), its policy table row by row, DNS on loopback sockets and a seeded in-process fuzz
+of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its
+bound, the sockets bound to the link's address only, no file written for ordinary requests, the real
+program's detach and failed binds, PIN sessions and the token fallback, bounded key/launch/Screen
+Cast/reload/power actions, state and settings API
+masking/validation/atomic saves, and the GUI page headers. `test/gui-asset.test.ts` checks the committed `assets/gui.html` equals a fresh esbuild
+bundle and fits the contract. Screen Cast's `test/net_ask.test.ts` runs its side against this
+program.

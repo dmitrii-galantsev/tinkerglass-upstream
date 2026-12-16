@@ -219,6 +219,22 @@ test("secret settings: only on a string, true or false", () => {
   assert.throws(() => validateManifest({ ...base, config: { on: { type: "bool", label: "On", default: true, secret: true } } }), /secret must be true or false, on a string/);
 });
 
+test("pin settings: a fixed number of digits, secret, hidden from tg config and not usable in when", () => {
+  const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
+  const m = validateManifest({ ...base, config: { control_pin: { type: "pin", label: "Control PIN", default: "0042", live: true } } });
+  assert.equal(settingsText([{ manifest: m, files: [] }]), "tinkerglass-settings\t1\nmod\txy\tx\npin\txy\tcontrol_pin\t0042\tControl PIN\nlive\txy\tcontrol_pin\n");
+  assert.deepEqual(hiddenSettings(m, { control_pin: "0042", other: "x" }), ["control_pin", "other"]);
+  for (const bad of ["123", "12345", "12a4", ""])
+    assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: bad } } }), /a pin default must be 4 digits/);
+  for (const bad of [42, true])
+    assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: bad } } }), /default must be string/);
+  assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: "0000", secret: true } } }), /secret must be true or false, on a string/);
+  assert.throws(() => validateManifest({ ...base, config: {
+    p: { type: "pin", label: "P", default: "0000" },
+    on: { type: "bool", label: "On", default: true, when: { p: "0000" } },
+  } }), /when needs another bool, enum or int setting of this mod, not p/);
+});
+
 test("tg config hides secrets, and fails closed on what the local manifest cannot vouch for", () => {
   const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
   const m = validateManifest({ ...base, config: { pw: { type: "string", label: "P", default: "", secret: true }, name: { type: "string", label: "N", default: "" } } });
@@ -269,6 +285,16 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }]), d), null);
   assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), d)?.to, "0.1.0-dev-bbbbbbb");
   assert.equal(updateFor(st("0.1.0-dev-ccccccc", [{ id: "pcdisplay", version: "0.4.0" }]), b)?.to, "0.1.0");
+  // the stack site: its build (version plus commit) decides, so a stack build over the same release
+  // and any other differing build is offered, and the same build is not
+  const stack = structuredClone(b) as typeof b;
+  stack.meta.version = "0.1.0-stack-abcdef1";
+  const mods = [{ id: "pcdisplay", version: "0.4.0" }];
+  assert.equal(updateFor(st("0.1.0", mods), stack), null);
+  assert.equal(updateFor(st("0.1.0", mods), stack, { anyBuild: true })?.to, "0.1.0-stack-abcdef1");
+  assert.equal(updateFor(st("0.2.0", [{ id: "pcdisplay", version: "0.5.0" }]), stack, { anyBuild: true })?.from, "0.2.0");
+  assert.equal(updateFor(st("0.1.0-stack-abcdef1", mods), stack, { anyBuild: true }), null);
+  assert.equal(updateFor(null, stack, { anyBuild: true }), null);
 });
 
 test("downgrade: offered only for a bundle older than the goggles, never alongside an update", async () => {

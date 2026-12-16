@@ -45,6 +45,24 @@ void ui_log(tg_ui *ui, char level, const char *fmt, ...) {
 
 uint32_t *tg_ui_pixels(tg_ui *ui) { return ui->px; }
 
+static uint32_t ui_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u);
+}
+
+void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out) { *out = ui->stat; }
+
+uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us) {
+    pthread_mutex_lock(&ui->mu);
+    const uint32_t n = ui->shown;
+    if (last_us) *last_us = ui->shown_us;
+    pthread_mutex_unlock(&ui->mu);
+    return n;
+}
+
+int tg_ui_key_repeat(const tg_ui *ui) { return ui->repeat; }
+
 int tg_ui_load_palette(tg_ui *ui) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_PALETTE);
@@ -120,6 +138,7 @@ int tg_ui_load_palette(tg_ui *ui) {
 #define LUMA (STRIDE * TG_UI_H)
 #define FRAME_BYTES (LUMA + LUMA / 2)
 
+/* Reference conversion of the whole canvas; the present path uses conv_rect, which must match it byte for byte. */
 __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
     uint8_t *uv = out + LUMA;
     for (int y = 0; y < TG_UI_H; y += 2) {
@@ -139,6 +158,132 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
             c[x + 1] = (uint8_t)(128 + ((112 * rs - 102 * gs - 10 * bs + 128) >> 8));
         }
     }
+}
+
+#ifdef __aarch64__
+#include <arm_neon.h>
+
+static inline uint8x8_t luma8(uint8x8_t r, uint8x8_t g, uint8x8_t b) {
+    uint16x8_t v = vmlal_u8(vmlal_u8(vmull_u8(r, vdup_n_u8(47)), g, vdup_n_u8(157)), b, vdup_n_u8(16));
+    return vadd_u8(vshrn_n_u16(vaddq_u16(v, vdupq_n_u16(128)), 8), vdup_n_u8(16));
+}
+
+/* 16 pixels of two rows: their luma, and the 8 chroma pairs of their 2x2 blocks; conv_rect's arithmetic exactly */
+static inline void conv16(const uint32_t *r0, const uint32_t *r1, uint8_t *y0, uint8_t *y1, uint8_t *c) {
+    const uint8x16x4_t a = vld4q_u8((const uint8_t *)r0), b = vld4q_u8((const uint8_t *)r1);   /* b, g, r, a */
+    vst1q_u8(y0, vcombine_u8(luma8(vget_low_u8(a.val[2]), vget_low_u8(a.val[1]), vget_low_u8(a.val[0])),
+                             luma8(vget_high_u8(a.val[2]), vget_high_u8(a.val[1]), vget_high_u8(a.val[0]))));
+    vst1q_u8(y1, vcombine_u8(luma8(vget_low_u8(b.val[2]), vget_low_u8(b.val[1]), vget_low_u8(b.val[0])),
+                             luma8(vget_high_u8(b.val[2]), vget_high_u8(b.val[1]), vget_high_u8(b.val[0]))));
+    const int16x8_t rs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[2]), vpaddlq_u8(b.val[2])), 2));
+    const int16x8_t gs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[1]), vpaddlq_u8(b.val[1])), 2));
+    const int16x8_t bs = vreinterpretq_s16_u16(vshrq_n_u16(vaddq_u16(vpaddlq_u8(a.val[0]), vpaddlq_u8(b.val[0])), 2));
+    /* both sums stay within +-28943, so 16 bits hold them; >> is arithmetic as in the scalar code */
+    int16x8_t u = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(rs, -26), gs, -87), bs, 112);
+    int16x8_t v = vmlaq_n_s16(vmlaq_n_s16(vmulq_n_s16(rs, 112), gs, -102), bs, -10);
+    u = vaddq_s16(vshrq_n_s16(vaddq_s16(u, vdupq_n_s16(128)), 8), vdupq_n_s16(128));
+    v = vaddq_s16(vshrq_n_s16(vaddq_s16(v, vdupq_n_s16(128)), 8), vdupq_n_s16(128));
+    const uint8x8x2_t uv = { { vmovn_u16(vreinterpretq_u16_s16(u)), vmovn_u16(vreinterpretq_u16_s16(v)) } };
+    vst2_u8(c, uv);
+}
+#endif
+
+/* The same arithmetic over a rectangle, with the luma rows split from the chroma so the compiler vectorises them
+ * (14 ns/px scalar, measured); on the goggles NEON does 16 pixels at a time. */
+static void conv_rect(const uint32_t *px, uint8_t *out, ui_rect r) {
+    uint8_t *uv = out + LUMA;
+    for (int y = r.y0; y < r.y1; y += 2) {
+        const uint32_t *r0 = px + (size_t)y * TG_UI_W, *r1 = r0 + TG_UI_W;
+        uint8_t *y0 = out + (size_t)y * STRIDE, *y1 = y0 + STRIDE, *c = uv + (size_t)(y / 2) * STRIDE;
+        int x0 = r.x0;
+#ifdef __aarch64__
+        for (; x0 + 16 <= r.x1; x0 += 16) conv16(r0 + x0, r1 + x0, y0 + x0, y1 + x0, c + x0);
+#endif
+        for (int x = x0; x < r.x1; x++) {
+            const uint32_t a = r0[x], b = r1[x];
+            y0[x] = (uint8_t)(16 + ((47 * ((a >> 16) & 255) + 157 * ((a >> 8) & 255) + 16 * (a & 255) + 128) >> 8));
+            y1[x] = (uint8_t)(16 + ((47 * ((b >> 16) & 255) + 157 * ((b >> 8) & 255) + 16 * (b & 255) + 128) >> 8));
+        }
+        for (int x = x0; x < r.x1; x += 2) {
+            const uint32_t q0 = r0[x], q1 = r0[x + 1], q2 = r1[x], q3 = r1[x + 1];
+            const int rs = (((q0 >> 16) & 255) + ((q1 >> 16) & 255) + ((q2 >> 16) & 255) + ((q3 >> 16) & 255)) >> 2;
+            const int gs = (((q0 >> 8) & 255) + ((q1 >> 8) & 255) + ((q2 >> 8) & 255) + ((q3 >> 8) & 255)) >> 2;
+            const int bs = ((q0 & 255) + (q1 & 255) + (q2 & 255) + (q3 & 255)) >> 2;
+            c[x] = (uint8_t)(128 + ((-26 * rs - 87 * gs + 112 * bs + 128) >> 8));
+            c[x + 1] = (uint8_t)(128 + ((112 * rs - 102 * gs - 10 * bs + 128) >> 8));
+        }
+    }
+}
+
+/* A declared box clipped to the canvas, then grown to even coordinates (a chroma sample covers 2x2 pixels). */
+static int rect_norm(tg_ui_box b, ui_rect *r) {
+    int x0 = b.x, y0 = b.y, x1 = (int)b.x + b.w, y1 = (int)b.y + b.h;
+    if (b.w <= 0 || b.h <= 0) return 0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > TG_UI_W) x1 = TG_UI_W;
+    if (y1 > TG_UI_H) y1 = TG_UI_H;
+    if (x1 <= x0 || y1 <= y0) return 0;
+    *r = (ui_rect){ x0 & ~1, y0 & ~1, (x1 + 1) & ~1, (y1 + 1) & ~1 };
+    return 1;
+}
+
+static int rect_in(ui_rect a, ui_rect b) { return a.x0 >= b.x0 && a.y0 >= b.y0 && a.x1 <= b.x1 && a.y1 <= b.y1; }
+
+static void dirty_add(ui_dirty *d, ui_rect r) {
+    if (d->n < 0) return;
+    for (int i = 0; i < d->n;) {
+        if (rect_in(r, d->r[i])) return;
+        if (rect_in(d->r[i], r)) d->r[i] = d->r[--d->n];
+        else i++;
+    }
+    if (d->n == UI_DIRTY_MAX) { d->n = -1; return; }
+    d->r[d->n++] = r;
+}
+
+/* Convert what changed into the staging frame (the whole canvas for boxes == NULL, and until the staging frame
+ * has been whole once) and record it for every frame slot. Returns 0 when there is nothing to show. */
+static int stage_boxes(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (!boxes || !ui->staged) {
+        conv_rect(ui->px, ui->nv12, (ui_rect){ 0, 0, TG_UI_W, TG_UI_H });
+        ui->stat.px = TG_UI_W * TG_UI_H;
+        for (int s = 0; s < UI_FRAMES; s++) ui->dirty[s].n = -1;
+        ui->staged = 1;
+        return 1;
+    }
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        ui_rect r;
+        if (!rect_norm(boxes[i], &r)) continue;
+        conv_rect(ui->px, ui->nv12, r);
+        ui->stat.px += (uint32_t)((r.x1 - r.x0) * (r.y1 - r.y0));
+        for (int s = 0; s < UI_FRAMES; s++) dirty_add(&ui->dirty[s], r);
+        k++;
+    }
+    return k;
+}
+
+/* Bring one frame slot up to the staging frame: its rows of each box it lacks, or all of it. */
+static void slot_fill(tg_ui *ui, int slot) {
+    ui_dirty *d = &ui->dirty[slot];
+    uint8_t *dst = ui->va[slot];
+    if (d->n < 0) {
+        memcpy(dst, ui->nv12, FRAME_BYTES);
+    } else {
+        for (int i = 0; i < d->n; i++) {
+            const ui_rect r = d->r[i];
+            const size_t len = (size_t)(r.x1 - r.x0);
+            for (int y = r.y0; y < r.y1; y++) {
+                const size_t o = (size_t)y * STRIDE + r.x0;
+                memcpy(dst + o, ui->nv12 + o, len);
+            }
+            for (int y = r.y0 / 2; y < r.y1 / 2; y++) {
+                const size_t o = LUMA + (size_t)y * STRIDE + r.x0;
+                memcpy(dst + o, ui->nv12 + o, len);
+            }
+        }
+    }
+    d->n = 0;
 }
 
 /* ---- screenshots (tg dev snap) while the app is in front --------------------- */
@@ -177,6 +322,7 @@ static void answer_screencap(tg_ui *ui) {
 #define ST_CAP 65536
 #define ST_OUT_CAP (2 * ST_CAP + 512)     /* header (token, app, numbers) + view + modal */
 #define ST_FIELD 240
+#define ST_FIELD_MS 250                 /* live fields: at most four writes a second */
 
 /* whole records only: one that does not fit is dropped, never cut (the host parses lines) */
 static void st_add(char *buf, size_t *n, size_t cap, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
@@ -199,18 +345,29 @@ static const char *st_field(char out[ST_FIELD + 1], const char *s) {
     return out;
 }
 
+static const char *st_request(tg_ui *ui);
+
 static int st_ready(tg_ui *ui) {
     if (ui->st_out) return 1;
     ui->st_view = malloc(ST_CAP);
     ui->st_modal = malloc(ST_CAP);
     ui->st_last = malloc(ST_OUT_CAP);
     ui->st_out = malloc(ST_OUT_CAP);
-    if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out) {
+    ui->st_app = malloc(ST_CAP);
+    ui->st_fields = malloc(ST_CAP);
+    ui->st_struct = malloc(ST_CAP);
+    ui->st_last_struct = malloc(ST_CAP);
+    if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out || !ui->st_app || !ui->st_fields ||
+        !ui->st_struct || !ui->st_last_struct) {
         free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
+        free(ui->st_app); free(ui->st_fields); free(ui->st_struct); free(ui->st_last_struct);
         ui->st_view = ui->st_modal = ui->st_last = ui->st_out = NULL;
+        ui->st_app = ui->st_fields = ui->st_struct = ui->st_last_struct = NULL;
         return 0;
     }
-    ui->st_view_n = ui->st_modal_n = ui->st_last_n = 0;
+    ui->st_view_n = ui->st_modal_n = ui->st_last_n = ui->st_app_n = ui->st_fields_n = 0;
+    ui->st_struct_n = ui->st_last_struct_n = 0;
+    ui->st_app_on = 0;
     return 1;
 }
 
@@ -222,6 +379,7 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
     char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1], d[ST_FIELD + 1];
     char *o = ui->st_view;
     size_t *n = &ui->st_view_n;
+    ui->st_app_on = 0;
     *n = 0;
     ui->st_modal_n = 0;
     st_add(o, n, ST_CAP, "view\tpane\nfocus\t%s\npage\t%d\ntab\t%d\n", s->focus ? "content" : "rail", s->dim_rail ? 1 : 0, s->tab);
@@ -244,6 +402,7 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
 void ui_state_message(tg_ui *ui, const char *title, const char *text) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_app_on = 0;
     ui->st_view_n = ui->st_modal_n = 0;
     st_add(ui->st_view, &ui->st_view_n, ST_CAP, "view\tmessage\ntitle\t%s\ntext\t%s\n", st_field(a, title), st_field(b, text));
 }
@@ -275,14 +434,68 @@ void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, 
 
 void ui_state_modal_end(tg_ui *ui) { ui->st_modal_n = 0; }
 
+/* ---- an app's own screens (tg_ui_report_*, docs/mods.md "Driving the UI") ---- */
+
+/* Kinds that are readings or headings: nothing to select, as on a tg_ui_pane's own items */
+static int st_selectable(int kind) {
+    return kind != TG_ITEM_HEADER && kind != TG_ITEM_ROW && kind != TG_ITEM_LIVE && kind != TG_ITEM_NOTE &&
+           kind != TG_ITEM_HERO && kind != TG_ITEM_BAR && kind != TG_ITEM_LOG;
+}
+
+void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r) {
+    if (!tg_ui_report_wanted(ui) || !st_ready(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1], c[ST_FIELD + 1];
+    const char *name = r->screen ? r->screen : "";
+    if (!ui->st_app_on || strncmp(name, ui->st_screen, sizeof ui->st_screen - 1)) ui->st_fields_n = 0;
+    snprintf(ui->st_screen, sizeof ui->st_screen, "%s", name);
+    ui->st_app_on = 1;
+    ui->st_modal_n = 0;
+    ui->st_app_n = 0;
+    st_add(ui->st_app, &ui->st_app_n, ST_CAP, "view\tapp\nscreen\t%s\ntitle\t%s\nnote\t%s\t%d\nsel\t%d\n",
+           st_field(a, r->screen), st_field(b, r->title), st_field(c, r->note), r->note_failed, r->sel);
+    for (int i = 0; i < r->nrows; i++) {
+        const tg_ui_report_row *row = &r->rows[i];
+        const int k = row->kind >= 0 && row->kind < (int)(sizeof ITEM_KIND / sizeof ITEM_KIND[0]) ? row->kind : TG_ITEM_ROW;
+        char flags[4] = "", *f = flags;
+        if (st_selectable(k)) *f++ = 's';
+        if (row->danger) *f++ = 'd';
+        *f = 0;
+        const char *fl = st_field(a, row->label), *fv = st_field(b, row->value);
+        st_add(ui->st_app, &ui->st_app_n, ST_CAP, "item\t%d\t%s\t%s\t%s\t%s\t\t\n", i, ITEM_KIND[k], flags, fl, fv);
+        for (int j = 0; j < row->noptions; j++)
+            st_add(ui->st_app, &ui->st_app_n, ST_CAP, "opt\t%d\t%d\t%s\n", i, j, st_field(a, row->options[j]));
+        if (k == TG_ITEM_SLIDER && row->min <= row->max)
+            st_add(ui->st_app, &ui->st_app_n, ST_CAP, "range\t%d\t%d\t%d\n", i, row->min, row->max);
+    }
+}
+
+void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n) {
+    if (!ui->st_app_on || !ui->st_app || !tg_ui_report_wanted(ui)) return;
+    char a[ST_FIELD + 1], b[ST_FIELD + 1];
+    ui->st_fields_n = 0;
+    for (int i = 0; i < n; i++)
+        st_add(ui->st_fields, &ui->st_fields_n, ST_CAP, "field\t%s\t%s\n", st_field(a, f[i].key), st_field(b, f[i].value));
+}
+
+int tg_ui_report_wanted(tg_ui *ui) {
+    if (!ui->st_live) return 0;
+    return *st_request(ui) != 0;
+}
+
 /* The host's token while its request is fresh, else "": without a host nothing is written. */
 static const char *st_request(tg_ui *ui) {
+    const int64_t now = tgc_mono_ms();
+    /* no request known: the file is looked at 4 times a second, so a frame costs nothing then */
+    if (!ui->st_token[0] && ui->st_req_ms && now - ui->st_req_ms < ST_FIELD_MS) return ui->st_token;
+    ui->st_req_ms = now;
     char p[TGC_PATH_MAX];
     struct stat st;
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE_REQ);
     if (stat(p, &st) != 0 || labs((long)(time(NULL) - st.st_mtime)) > TG_LIMIT_UI_STATE_REQ_S) {
         ui->st_token[0] = ui->st_written[0] = 0;
-        ui->st_last_n = 0;                       /* the next request gets the state even if nothing changed */
+        ui->st_last_n = ui->st_last_struct_n = 0;   /* the next request gets the state even if nothing changed */
+        ui->st_app_n = ui->st_fields_n = 0;         /* an app's report is stale by then: it reports again first */
+        ui->st_screen[0] = 0;
         memset(&ui->st_req, 0, sizeof ui->st_req);
         return ui->st_token;
     }
@@ -298,28 +511,55 @@ static const char *st_request(tg_ui *ui) {
     return ui->st_token;
 }
 
+/* The header and the screen (or message, modal) without the seq line and the live fields: what a key
+ * count or a screen change rewrites at once. Fields alone wait for ST_FIELD_MS. */
+static void st_build(tg_ui *ui, int shown) {
+    ui->st_struct_n = 0;
+    st_add(ui->st_struct, &ui->st_struct_n, ST_CAP, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", ui->st_token,
+           (int)getpid(), ui->app, shown, ui->st_keys, ui->st_dropped);
+    if (!shown) return;
+    const size_t bn = ui->st_app_on ? ui->st_app_n : ui->st_view_n;
+    const size_t mn = ui->st_modal_n;
+    if (ui->st_struct_n + bn + mn >= ST_CAP) return;
+    memcpy(ui->st_struct + ui->st_struct_n, ui->st_app_on ? ui->st_app : ui->st_view, bn);
+    ui->st_struct_n += bn;
+    if (mn) {
+        memcpy(ui->st_struct + ui->st_struct_n, ui->st_modal, mn);
+        ui->st_struct_n += mn;
+    }
+}
+
 static void st_write(tg_ui *ui, int shown) {
     if (!ui->st_live) return;
     const char *token = st_request(ui);
     if (!*token || !st_ready(ui)) return;
-    size_t n = 0;
-    st_add(ui->st_out, &n, ST_OUT_CAP, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", token, (int)getpid(), ui->app,
-           shown, ui->st_keys, ui->st_dropped);
-    if (shown) {
-        memcpy(ui->st_out + n, ui->st_view, ui->st_view_n);
-        n += ui->st_view_n;
-        memcpy(ui->st_out + n, ui->st_modal, ui->st_modal_n);
-        n += ui->st_modal_n;
-    }
+    if (shown && ui->st_app_on && !ui->st_app_n) return;   /* not reported since the request came: nothing true to say */
+    st_build(ui, shown);
+    const size_t fn = shown && ui->st_app_on ? ui->st_fields_n : 0;
+    if (ui->st_struct_n + fn >= ST_CAP) return;
+    size_t n = ui->st_struct_n;
+    memcpy(ui->st_out, ui->st_struct, n);
+    memcpy(ui->st_out + n, ui->st_fields, fn);
+    n += fn;
     if (n == ui->st_last_n && !memcmp(ui->st_out, ui->st_last, n)) return;
-    char head[64], p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
-    int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
+    const int64_t now = tgc_mono_ms();
+    if (ui->st_struct_n == ui->st_last_struct_n && !memcmp(ui->st_struct, ui->st_last_struct, ui->st_struct_n) &&
+        now - ui->st_field_ms < ST_FIELD_MS)
+        return;
+    char head[64];
+    const int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
+    memcpy(ui->st_last, ui->st_out, n);
+    ui->st_last_n = n;
+    memcpy(ui->st_last_struct, ui->st_struct, ui->st_struct_n);
+    ui->st_last_struct_n = ui->st_struct_n;
+    ui->st_field_ms = now;
+    char p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE);
     snprintf(tmp, sizeof tmp, "%s.%d", p, (int)getpid());
     /* no fsync: what is on screen now, worthless after a power cut */
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
-    int ok = write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
+    int ok = hn > 0 && write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
     fchmod(fd, 0644);
     close(fd);
     if (!ok || rename(tmp, p) < 0) {             /* retried at the next call, the key wait's polls included */
@@ -354,7 +594,8 @@ static int popup_open(tg_ui *ui) {
         ui->popup_lock = -1;
         return -2;
     }
-    ui->popup_len = sizeof(tg_popup_hdr) + (size_t)ui->pop_w * ui->pop_h * 4;
+    const int px = ui->overlay ? 0 : ui->pop_x, py = ui->overlay ? 0 : ui->pop_y, pw = ui->overlay ? TG_UI_W : ui->pop_w, ph = ui->overlay ? TG_UI_H : ui->pop_h;
+    ui->popup_len = sizeof(tg_popup_hdr) + (size_t)pw * ph * 4;
     /* A crashed holder can leave both its mapping and its acknowledgement behind. */
     char ack[TGC_PATH_MAX];
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_POPUP ".shown");
@@ -365,7 +606,7 @@ static int popup_open(tg_ui *ui) {
     void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
     if (m == MAP_FAILED) return -1;
     ui->popup_map = m;
-    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = ui->pop_x, .y = ui->pop_y, .w = ui->pop_w, .h = ui->pop_h };
+    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = px, .y = py, .w = pw, .h = ph };
     ui->popup = 1;
     return 0;
 }
@@ -386,8 +627,25 @@ static void popup_close(tg_ui *ui) {
 
 /* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
  * area so core.display copies and redraws only that (tg_popup.h) */
-static int popup_present(tg_ui *ui) {
-    if (tg_popup_write(ui->popup_map, ui->px, TG_UI_W) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+/* Only the union of the boxes is compared and copied: a full card is about 50 ms on the goggles. */
+static int popup_present(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    tg_popup_hdr *h = ui->popup_map;
+    tg_popup_rect a = { 0, 0, h->w, h->h };
+    if (boxes) {
+        a = (tg_popup_rect){ h->w, h->h, 0, 0 };
+        for (int i = 0; i < n; i++) {
+            ui_rect r;
+            if (!rect_norm(boxes[i], &r)) continue;
+            if (r.x0 - h->x < a.x0) a.x0 = r.x0 - h->x;
+            if (r.y0 - h->y < a.y0) a.y0 = r.y0 - h->y;
+            if (r.x1 - h->x > a.x1) a.x1 = r.x1 - h->x;
+            if (r.y1 - h->y > a.y1) a.y1 = r.y1 - h->y;
+        }
+    }
+    const uint32_t t0 = ui_us();
+    if (tg_popup_write_area(h, ui->px, TG_UI_W, a) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    ui->stat.conv_us = ui_us() - t0;
+    ui->stat.px = a.x1 > a.x0 && a.y1 > a.y0 ? (uint32_t)((a.x1 - a.x0) * (a.y1 - a.y0)) : 0;
     return 0;
 }
 
@@ -468,8 +726,12 @@ static int hal_load(void) {
 static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
     (void)inst; (void)plane;
     tg_ui *ui = user;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     pthread_mutex_lock(&ui->mu);
     for (int i = 0; i < UI_FRAMES; i++) if (ui->desc[i] == fb) ui->busy[i] = 0;
+    ui->shown++;
+    ui->shown_us = (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
     pthread_mutex_unlock(&ui->mu);
     return 0;
 }
@@ -535,12 +797,17 @@ static void screen_close(tg_ui *ui) {
     }
 }
 
-int tg_ui_present(tg_ui *ui) {
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     if (ui->canvas) return -1;
     ui_state_flush(ui);
-    if (ui->popup) return popup_present(ui);
+    if (boxes && n <= 0) return 0;
+    ui->stat = (tg_ui_present_stat){ 0 };
+    if (ui->popup) return popup_present(ui, boxes, n);
     if (!ui->disp) return -1;
-    to_nv12(ui->px, ui->nv12);
+    uint32_t t = ui_us();
+    if (!stage_boxes(ui, boxes, n)) return 0;
+    uint32_t t1 = ui_us();
+    ui->stat.conv_us = t1 - t;
     int slot = -1;
     for (int t = 0; t < 50 && slot < 0; t++) {   /* the display returns a frame once the next one shows */
         pthread_mutex_lock(&ui->mu);
@@ -549,9 +816,15 @@ int tg_ui_present(tg_ui *ui) {
         pthread_mutex_unlock(&ui->mu);
         if (slot < 0) usleep(10000);
     }
+    t = ui_us();
+    ui->stat.wait_us = t - t1;
     if (slot < 0) { ui_log(ui, 'W', "no free frame"); return -1; }
-    memcpy(ui->va[slot], ui->nv12, FRAME_BYTES);
-    if (H.push_frame(ui->disp, ui->plane, ui->desc[slot]) != 0) {
+    slot_fill(ui, slot);
+    t1 = ui_us();
+    ui->stat.copy_us = t1 - t;
+    const int pr = H.push_frame(ui->disp, ui->plane, ui->desc[slot]);
+    ui->stat.push_us = ui_us() - t1;
+    if (pr != 0) {
         pthread_mutex_lock(&ui->mu);
         ui->busy[slot] = 0;
         pthread_mutex_unlock(&ui->mu);
@@ -640,19 +913,39 @@ static void keys_close(tg_ui *ui) {
     for (int i = 0; i < 2; i++) if (ui->key_fd[i] >= 0) { close(ui->key_fd[i]); ui->key_fd[i] = -1; }
 }
 
+/* The joystick's driver has no auto-repeat, so a held UP or DOWN is repeated here, faster after a
+ * while. Asks the driver whether it is still held: a lost release must not scroll on. */
+#define REPEAT_AFTER 400
+static int held_key(tg_ui *ui, int64_t now) {
+    if (!ui->held || now < ui->held_next_ms) return TG_UI_NONE;
+    unsigned char down[KEY_MAX / 8 + 1] = { 0 };
+    if (ioctl(ui->key_fd[ui->held_dev], EVIOCGKEY(sizeof down), down) < 0 || !(down[ui->held_code / 8] >> ui->held_code % 8 & 1)) {
+        ui->held = 0;
+        return TG_UI_NONE;
+    }
+    ui->held_next_ms = now + (now - ui->held_ms > 1500 ? 35 : 90);
+    return ui->held;
+}
+
 static int key_next(tg_ui *ui, int timeout_ms) {
     int64_t end = timeout_ms < 0 ? -1 : tgc_mono_ms() + timeout_ms;
     const char *devs[2] = { TG_KEY_BACK_DEV, TG_KEY_UP_DEV };
-    while (!g_stop) {
+    /* the devices are read at least once: an app whose frames run late asks with 0 and must still get keys */
+    for (int first = 1; !g_stop; first = 0) {
         answer_screencap(ui);
         ui_state_poll(ui);
         int64_t now = tgc_mono_ms();
         if (ui->back_down_ms && now - ui->back_down_ms >= 1500) { ui->back_down_ms = 0; return UI_KEY_BACK_HELD; }
-        if (end >= 0 && now >= end) return TG_UI_NONE;
+        if (end >= 0 && now >= end && !first) return TG_UI_NONE;
+        int wait = ui->held && ui->held_next_ms - now < 100 ? (int)(ui->held_next_ms > now ? ui->held_next_ms - now : 0) : 100;
+        if (end >= 0 && end - now < wait) wait = end > now ? (int)(end - now) : 0;
         struct pollfd pf[2] = { { ui->key_fd[0], POLLIN, 0 }, { ui->key_fd[1], POLLIN, 0 } };
-        int wait = end >= 0 && end - now < 100 ? (int)(end - now) : 100;
         int r = poll(pf, 2, wait);
         if (r < 0 && errno != EINTR) return TG_UI_EXIT;
+        if (r == 0) {
+            int k = held_key(ui, tgc_mono_ms());
+            if (k) { ui->repeat = 1; return k; }
+        }
         if (r <= 0) continue;
         for (int i = 0; i < 2; i++) {
             if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return TG_UI_EXIT;
@@ -670,8 +963,16 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                     if (KEYMAP[k].key == TG_UI_BACK) {
                         if (ev.value == 1) ui->back_down_ms = tgc_mono_ms();
                         else if (ev.value == 0 && ui->back_down_ms) { ui->back_down_ms = 0; return TG_UI_BACK; }
-                    } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
-                        return KEYMAP[k].key;
+                    } else if (ev.value == 1) {
+                        int key = KEYMAP[k].key;
+                        ui->held = key == TG_UI_UP || key == TG_UI_DOWN ? key : 0;
+                        ui->held_dev = i;
+                        ui->held_code = ev.code;
+                        ui->held_ms = tgc_mono_ms();
+                        ui->held_next_ms = ui->held_ms + REPEAT_AFTER;
+                        return key;
+                    } else if (ev.value == 0 && ev.code == ui->held_code) {
+                        ui->held = 0;
                     }
                 }
             }
@@ -690,10 +991,66 @@ static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }
 static void keys_close(tg_ui *ui) { (void)ui; }
 
-int tg_ui_present(tg_ui *ui) {
+/* TG_UI_CHECK_RECTS=1: the canvas must equal what the declared boxes say it is (a shadow canvas that only
+ * the boxes update), and the frame slots, filled the way the device fills them, must equal a full conversion. */
+static void check_abort(const char *what, int x, int y, uint32_t got, uint32_t want) {
+    fprintf(stderr, "tg_ui: undeclared change: %s differs at (%d,%d): has %08x, declared %08x\n", what, x, y, (unsigned)got, (unsigned)want);
+    abort();
+}
+
+static void check_canvas(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    const size_t px = (size_t)TG_UI_W * TG_UI_H;
+    if (!ui->shadow) {
+        ui->shadow = malloc(px * 4);
+        if (!ui->shadow) abort();
+        memcpy(ui->shadow, ui->px, px * 4);
+    } else if (!boxes) {
+        memcpy(ui->shadow, ui->px, px * 4);
+    } else {
+        for (int i = 0; i < n; i++) {
+            ui_rect r;
+            tg_ui_box b = boxes[i];
+            if (!rect_norm(b, &r)) continue;
+            int x0 = b.x < 0 ? 0 : b.x, y0 = b.y < 0 ? 0 : b.y;
+            int x1 = b.x + b.w > TG_UI_W ? TG_UI_W : b.x + b.w, y1 = b.y + b.h > TG_UI_H ? TG_UI_H : b.y + b.h;
+            for (int y = y0; y < y1; y++)
+                memcpy(ui->shadow + (size_t)y * TG_UI_W + x0, ui->px + (size_t)y * TG_UI_W + x0, (size_t)(x1 - x0) * 4);
+        }
+    }
+    if (memcmp(ui->shadow, ui->px, px * 4) == 0) return;
+    for (size_t i = 0; i < px; i++)
+        if (ui->shadow[i] != ui->px[i]) check_abort("canvas", (int)(i % TG_UI_W), (int)(i / TG_UI_W), ui->px[i], ui->shadow[i]);
+}
+
+static void check_slot(tg_ui *ui, const tg_ui_box *boxes, int n) {
+    if (!stage_boxes(ui, boxes, n)) return;
+    ui->chk_rng = ui->chk_rng * 1664525u + 1013904223u;
+    const int slot = (int)((ui->chk_rng >> 16) % UI_FRAMES);
+    slot_fill(ui, slot);
+    to_nv12(ui->px, ui->chk_ref);
+    for (int y = 0; y < TG_UI_H + TG_UI_H / 2; y++)
+        if (memcmp(ui->va[slot] + (size_t)y * STRIDE, ui->chk_ref + (size_t)y * STRIDE, TG_UI_W)) {
+            const uint8_t *a = ui->va[slot] + (size_t)y * STRIDE, *b = ui->chk_ref + (size_t)y * STRIDE;
+            int x = 0;
+            while (a[x] == b[x]) x++;
+            fprintf(stderr, "tg_ui: frame slot %d differs from a full conversion at %s row %d, byte %d: has %02x, want %02x\n",
+                    slot, y < TG_UI_H ? "luma" : "chroma", y < TG_UI_H ? y : y - TG_UI_H, x, a[x], b[x]);
+            abort();
+        }
+}
+
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     if (ui->canvas) return -1;
     ui_state_flush(ui);
-    if (ui->popup) popup_present(ui);
+    int shown = !boxes;
+    for (int i = 0; boxes && i < n && !shown; i++) shown = rect_norm(boxes[i], &(ui_rect){ 0 });
+    ui->stat = (tg_ui_present_stat){ 0 };
+    if (ui->check_rects) {
+        check_canvas(ui, boxes, n);
+        if (shown) check_slot(ui, boxes, n);
+    }
+    if (!shown) return 0;
+    if (ui->popup) popup_present(ui, boxes, n);
     const char *pat = getenv("TG_UI_DUMP");      /* e.g. /tmp/x/frame-%03d.ppm */
     ui->pushed++;
     if (!pat) return 0;
@@ -741,6 +1098,9 @@ static int key_next(tg_ui *ui, int timeout_ms) {
         pos = strchr(pos, ',');
         if (pos) *pos++ = 0;
         if (!strcmp(tok, "TIMEOUT") && timeout_ms >= 0) return TG_UI_NONE;
+        const size_t n = strlen(tok);
+        ui->repeat = n > 1 && tok[n - 1] == '*';
+        if (ui->repeat) tok[n - 1] = 0;
         for (int i = 1; i < 8; i++) if (!strcmp(tok, names[i])) return i == TG_UI_EXIT ? UI_KEY_BACK_HELD : i;
     }
     return TG_UI_EXIT;
@@ -751,6 +1111,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 int tg_ui_key(tg_ui *ui, int timeout_ms) {
     if (ui->canvas) return TG_UI_EXIT;           /* no buttons: waiting would block until killed */
     ui_state_flush(ui);
+    ui->repeat = 0;
     int k = key_next(ui, timeout_ms);
     if (k == UI_KEY_BACK_HELD) {
         tg_ui_key_sound(ui, TG_UI_BACK);
@@ -759,6 +1120,8 @@ int tg_ui_key(tg_ui *ui, int timeout_ms) {
     if (k != TG_UI_NONE) ui->st_keys++;
     return k;
 }
+
+int tg_ui_present(tg_ui *ui) { return tg_ui_present_rects(ui, NULL, 0); }
 
 void tg_ui_key_sound(tg_ui *ui, int k) {
     if (ui->key_sounds && k >= TG_UI_UP && k <= TG_UI_BACK) {
@@ -798,6 +1161,7 @@ void tg_ui_key_sounds(tg_ui *ui) { ui->key_sounds = 1; }
 static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h) {
     tg_ui *ui = calloc(1, sizeof *ui);
     if (!ui) return NULL;
+    ui->overlay = popup == 3;
     ui->pop_x = x; ui->pop_y = y; ui->pop_w = w; ui->pop_h = h;
     snprintf(ui->app, sizeof ui->app, "%s", app ? app : "ui");
     ui->lease_fd = ui->key_fd[0] = ui->key_fd[1] = ui->popup_fd = ui->popup_lock = ui->sound_fd = -1;
@@ -812,20 +1176,30 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
     if (fe && *fe) snprintf(fonts, sizeof fonts, "%s", fe);
     else tgc_join(fonts, sizeof fonts, TG_PATH_CURRENT, TG_FILE_UI_FONTS);
     ui->px = calloc((size_t)TG_UI_W * TG_UI_H, 4);
+#ifdef TG_HOST
+    const char *chk = getenv("TG_UI_CHECK_RECTS");
+    ui->check_rects = chk && !strcmp(chk, "1");
+    if (ui->check_rects) {
+        ui->nv12 = calloc(1, FRAME_BYTES);
+        ui->chk_ref = calloc(1, FRAME_BYTES);
+        for (int i = 0; i < UI_FRAMES; i++) ui->va[i] = calloc(1, FRAME_BYTES);
+        if (!ui->nv12 || !ui->chk_ref || !ui->va[UI_FRAMES - 1]) goto fail;
+    }
+#endif
     if (!ui->px || ui_fonts_load(ui, fonts) < 0) goto fail;
     if (popup) {
         /* the UI shows the card over itself; wait for core.display to say so */
         int rc = popup_open(ui);
         if (rc == -2) goto fail;
         if (rc == 0) {
-            if (popup == 2) memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);   /* a bar: nothing yet */
+            if (popup >= 2) memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);   /* a bar: nothing yet */
             else tg_ui_message(ui, "", NULL);
             tg_ui_present(ui);
 #ifdef TG_HOST
             int ok = 1;
 #else
             int ok = 0;
-            for (int i = 0; i < 50 && !(ok = popup_shown()); i++) usleep(20000);
+            for (int i = 0; i < 150 && !(ok = popup_shown()); i++) usleep(20000);   /* seen at 0.9 s and more */
 #endif
             if (ok && keys_open(ui) == 0) {
                 ui_log(ui, 'I', "popup in front");
@@ -834,10 +1208,10 @@ static tg_ui *open_common(const char *app, int popup, int x, int y, int w, int h
                 return ui;
             }
             keys_close(ui);
-            ui_log(ui, 'W', "core.display did not show the popup%s", popup == 2 ? "" : ": full screen instead");
+            ui_log(ui, 'W', "core.display did not show the popup%s", popup >= 2 ? "" : ": full screen instead");
         }
         popup_close(ui);
-        if (popup == 2) goto fail;
+        if (popup >= 2) goto fail;
         ui->pushed = 0;
     }
 #ifndef TG_HOST
@@ -878,7 +1252,7 @@ tg_ui *tg_ui_open_canvas(const char *app) {
 
 tg_ui *tg_ui_open(const char *app) { return open_common(app, 0, POP_X, POP_Y, POP_W, POP_H); }
 tg_ui *tg_ui_open_popup(const char *app) { return open_common(app, 1, POP_X, POP_Y, POP_W, POP_H); }
-
+tg_ui *tg_ui_open_overlay(const char *app) { return open_common(app, 3, 0, 0, TG_UI_W, TG_UI_H); }
 tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h) {
     if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > TG_UI_W - w || y > TG_UI_H - h) return NULL;
     return open_common(app, 2, x, y, w, h);
@@ -897,5 +1271,11 @@ void tg_ui_close(tg_ui *ui) {
     free(ui->px);
     free(ui->nv12);
     free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
+    free(ui->st_app); free(ui->st_fields); free(ui->st_struct); free(ui->st_last_struct);
+    #ifdef TG_HOST
+    for (int i = 0; i < UI_FRAMES; i++) free(ui->va[i]);
+    free(ui->chk_ref);
+    free(ui->shadow);
+#endif
     free(ui);
 }

@@ -34,6 +34,9 @@ int tgc_mkdirs(const char *path, mode_t mode);
 int tgc_rm_rf(const char *path);
 int tgc_fsync_dir(const char *dir);
 int tgc_copy_file(const char *src, const char *dst, mode_t mode);
+/* Recursive copy to a new `dst`, modes kept; symlinks and special files are skipped. A
+ * failure leaves a partial `dst` for the caller to remove. */
+int tgc_copy_tree(const char *src, const char *dst);
 
 /* 1 if a session (tgd start/boot) currently holds the session lock. */
 int tgc_session_running(void);

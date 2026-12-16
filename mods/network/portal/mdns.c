@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* The portal's mDNS answer for the link's hostname (TG_NETWORK_PORTAL_MDNS_NAME): one A record.
+ * Queries are ordinary DNS questions (no compression pointers); malformed packets get no answer. */
+#include <stddef.h>
+#include <string.h>
+#include <strings.h>
+
+#include "mdns.h"
+#include "tg_network_contract.h"
+
+#define MDNS_TTL 120
+#define MDNS_TYPE_A 1
+#define MDNS_TYPE_ANY 255
+#define MDNS_CLASS_IN 1
+#define MDNS_CLASS_CACHE_FLUSH 0x8000
+
+static int decode_name(const unsigned char *msg, size_t n, size_t off, char *name, size_t cap, size_t *next) {
+    size_t nl = 0, p = off;
+    int done = 0;
+    while (p < n) {
+        unsigned c = msg[p++];
+        if (c & 0xc0) return 0;
+        if (c == 0) { done = 1; break; }
+        if (c > 63 || p + c > n) return 0;
+        if (nl) {
+            if (nl + 1 >= cap) return 0;
+            name[nl++] = '.';
+        }
+        if (nl + c >= cap) return 0;
+        for (size_t i = 0; i < c; i++) {
+            unsigned char ch = msg[p + i];
+            name[nl++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + ('a' - 'A')) : (char)ch;
+        }
+        p += c;
+    }
+    if (!done || nl >= cap) return 0;
+    name[nl] = 0;
+    *next = p;
+    return 1;
+}
+
+static size_t encode_name(unsigned char *out, size_t cap, const char *hostname) {
+    const char *s = hostname;
+    size_t at = 0;
+    while (*s) {
+        const char *dot = strchr(s, '.');
+        size_t len = dot ? (size_t)(dot - s) : strlen(s);
+        if (!len || len > 63 || at + 1 + len + 1 > cap) return 0;
+        out[at++] = (unsigned char)len;
+        memcpy(out + at, s, len);
+        at += len;
+        if (!dot) break;
+        s = dot + 1;
+    }
+    if (at + 1 > cap) return 0;
+    out[at++] = 0;
+    return at;
+}
+
+int mdns_handle_name(const unsigned char *in, size_t n, const unsigned char ip[4], const char *hostname,
+                     unsigned char *out, size_t cap, size_t *olen, int *unicast, int legacy) {
+    if (!in || !out || !ip || !olen || !unicast || !hostname || !*hostname || n < 12) return 0;
+    if (in[2] & 0x80) return 0;
+    if ((in[2] & 0x78) != 0) return 0;
+    unsigned qd = ((unsigned)in[4] << 8) | in[5];
+    if (!qd || qd > 16) return 0;
+    size_t off = 12;
+    int found = 0, uni = 0;
+    for (unsigned i = 0; i < qd; i++) {
+        char name[128];
+        size_t next = 0;
+        if (!decode_name(in, n, off, name, sizeof name, &next) || next + 4 > n) return 0;
+        unsigned qtype = ((unsigned)in[next] << 8) | in[next + 1];
+        unsigned qclass = ((unsigned)in[next + 2] << 8) | in[next + 3];
+        off = next + 4;
+        if (!found && !strcasecmp(name, hostname) &&
+            (qtype == MDNS_TYPE_A || qtype == MDNS_TYPE_ANY) &&
+            (qclass & 0x7fff) == MDNS_CLASS_IN) {
+            found = 1;
+            uni = (qclass & MDNS_CLASS_CACHE_FLUSH) != 0;
+        }
+    }
+    if (!found || cap < 12) return 0;
+    memset(out, 0, 12);
+    out[0] = in[0];
+    out[1] = in[1];
+    out[2] = 0x84;
+    out[3] = 0x00;
+    out[5] = 1;
+    out[7] = 1;
+    size_t at = 12;
+    size_t nl = encode_name(out + at, cap - at, hostname);
+    if (!nl) return 0;
+    at += nl;
+    if (at + 4 + 2 + 2 + 2 + 4 + 2 + 4 > cap) return 0;
+    out[at++] = 0;
+    out[at++] = MDNS_TYPE_A;
+    out[at++] = 0;
+    out[at++] = MDNS_CLASS_IN;
+    out[at++] = 0xc0;
+    out[at++] = 0x0c;
+    out[at++] = 0;
+    out[at++] = MDNS_TYPE_A;
+    unsigned cls = MDNS_CLASS_IN | (legacy ? 0 : MDNS_CLASS_CACHE_FLUSH);
+    out[at++] = (unsigned char)(cls >> 8);
+    out[at++] = (unsigned char)(cls & 0xff);
+    out[at++] = 0;
+    out[at++] = 0;
+    out[at++] = 0;
+    out[at++] = (unsigned char)(legacy ? 10 : MDNS_TTL);
+    out[at++] = 0;
+    out[at++] = 4;
+    memcpy(out + at, ip, 4);
+    at += 4;
+    *olen = at;
+    *unicast = uni || legacy;
+    return 1;
+}
+
+int mdns_handle(const unsigned char *in, size_t n, const unsigned char ip[4],
+                unsigned char *out, size_t cap, size_t *olen, int *unicast, int legacy) {
+    return mdns_handle_name(in, n, ip, TG_NETWORK_PORTAL_MDNS_NAME, out, cap, olen, unicast, legacy);
+}

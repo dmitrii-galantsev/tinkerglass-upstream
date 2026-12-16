@@ -47,9 +47,9 @@ export interface LocalPlan {
   plan: Plan;
   changes: {
     id: string;
-    action: "keep" | "add" | "update" | "replace-source" | "migrate" | "add-local" | "replace-with-local";
+    action: "keep" | "add" | "update" | "replace-source" | "migrate" | "remove" | "add-local" | "replace-with-local";
     from: { version: string; identity: ModReleaseIdentity | null; localSha256?: string } | null;
-    to: { version: string; identity: ModReleaseIdentity | null; localSha256?: string; capabilities: string[]; panel?: boolean };
+    to: { version: string; identity: ModReleaseIdentity | null; localSha256?: string; capabilities: string[]; panel?: boolean } | null;
   }[];
 }
 
@@ -217,6 +217,7 @@ export async function planLocalMods(
     sources: MarketplaceRequest[];
     readLatest: (source: ModSource, selection?: MarketplaceRequestSelection) => Promise<GitHubRelease>;
   },
+  remove: string[] = [],
 ): Promise<LocalPlan> {
   if (localBundle.source !== "local") throw new Error("local development requires a local bundle");
   const selected = new Set(localIds);
@@ -226,10 +227,18 @@ export async function planLocalMods(
     throw new Error("selected local mod is missing or invalid");
   const previous = new Map((installed?.mods ?? []).map((mod) => [mod.id, mod]));
   if (previous.size !== (installed?.mods.length ?? 0)) throw new Error("duplicate installed mod id");
+  const removed = new Set(remove);
+  if (removed.size !== remove.length) throw new Error("duplicate removed mod id");
+  for (const id of removed) {
+    if (!previous.has(id)) throw new Error(`cannot remove ${id}: not installed`);
+    if (selected.has(id)) throw new Error(`${id}: cannot remove and select`);
+  }
   const requested = additional ? await resolveRequestedMods(additional.sources, additional.readLatest) : new Map<string, GitHubRelease>();
   for (const id of requested.keys())
     if (selected.has(id)) throw new Error(`mod id ${id} is selected from both a local directory and a repository`);
-  const retained = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id));
+  for (const id of requested.keys())
+    if (removed.has(id)) throw new Error(`${id}: cannot remove and select`);
+  const retained = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id) && !removed.has(mod.id));
   const releases = installed ? await fetchInstalledMods({ ...installed, mods: retained.filter((mod) => !mod.local) }, readExact) : [];
   releases.push(...requested.values());
   const retainedLocal = await retainedLocalMods(retained, readLocal);
@@ -248,6 +257,8 @@ export async function planLocalMods(
       ...(mod.local ? { localSha256: mod.local.sha256 } : {}),
       capabilities: mod.release?.manifest.capabilities ?? mod.local?.meta.manifest.capabilities ?? [] },
   }));
+  for (const mod of installed?.mods ?? []) if (removed.has(mod.id))
+    changes.push({ id: mod.id, action: "remove", from: installedIdentity(mod), to: null });
   for (const [id, release] of requested) {
     const old = previous.get(id);
     const identity = releaseIdentity(release);
