@@ -1,56 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /*
- * spectrum.h — Frequency-sorted tunable 5.8 GHz channel table and seqlocked
- * live sweep snapshot shared between `analog_view scan ... live` (writer) and
- * `channels` Search tab's live spectrum mode (reader).
+ * spectrum.h — Frequency-sorted tunable 5.8 GHz channel table, neighbor-aware
+ * cleanest-channel scoring, and RAM-only live sweep IPC between
+ * `analog_view scan ... live` (sender) and `channels` Search tab (receiver).
  *
- * Stored under $TG_RUN_ROOT/analog/spectrum.live (fixed-size mmap, no flash
- * rewrites during continuous sweeps).
+ * Transport: Linux abstract-namespace AF_UNIX SOCK_DGRAM socket bound by
+ * `channels` before requesting the sweep. Datagrams stay entirely in kernel
+ * RAM (zero files, zero inode/mtime updates, zero flash writes on /data).
  */
 #ifndef ANALOG_SPECTRUM_H
 #define ANALOG_SPECTRUM_H
 
 #include <errno.h>
-#include <fcntl.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
+#include "bands.h"
 #include "tg_contract.h"
 
-#define SPEC_MAGIC      0x43455053u /* "SPEC" */
-#define SPEC_VERSION    3u
-#define SPEC_REL        "analog/spectrum.live"
+#define SPEC_MAGIC                  0x43455053u /* "SPEC" */
+#define SPEC_VERSION                4u
 
-#define SPEC_MAX        64          /* 39 unique common (A B E F R), 63 unique all tunable */
-#define SPEC_BANDS      11
-#define SPEC_RADIO_MIN  5472        /* Sparrow2 tunable range (matches view/scan.c) */
-#define SPEC_RADIO_MAX  5967
-#define SPEC_DBM_NONE   (-127)
-
-static const char SPEC_BANDS_LETTER[SPEC_BANDS + 1] = "ABEFRLDUOHX";
-static const unsigned short SPEC_BAND_MHZ[SPEC_BANDS][8] = {
-    { 5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725 }, /* A */
-    { 5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866 }, /* B */
-    { 5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945 }, /* E */
-    { 5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880 }, /* F */
-    { 5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917 }, /* R */
-    { 5333, 5373, 5413, 5453, 5493, 5533, 5573, 5613 }, /* L */
-    { 5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621 }, /* D */
-    { 5325, 5348, 5371, 5394, 5417, 5440, 5463, 5486 }, /* U */
-    { 5474, 5492, 5510, 5528, 5546, 5564, 5582, 5600 }, /* O */
-    { 5653, 5703, 5753, 5803, 5853, 5903, 5953, 6003 }, /* H */
-    { 4990, 5020, 5050, 5080, 5110, 5140, 5170, 5200 }, /* X */
-};
+#define SPEC_MAX                    64          /* 39 unique common (A B E F R), 63 unique all tunable */
+#define SPEC_DBM_NONE               (-127)
+#define SPEC_NEIGHBOR_MHZ           20          /* match SAME_MHZ in view/scan.c */
+#define SPEC_HYST_X10               30          /* 3.0 dB hysteresis before moving cleanest highlight */
+#define SPEC_CLUSTER_MHZ            12          /* max gap between adjacent bars of one 10 MHz cluster */
+#define SPEC_CLUSTER_MIN_OVER_NOISE 12          /* dB above noise floor to mark an active RF cluster */
+#define SPEC_CLUSTER_DROP           6           /* dB below peak still belonging to the same cluster */
 
 typedef struct {
     uint32_t magic;
     uint32_t version;
-    uint32_t seq;               /* odd while writing, even when stable */
+    uint32_t seq;               /* monotonic publish counter */
     uint32_t sweeps;            /* completed full sweeps */
     uint64_t req_id;            /* request token binding snapshot to active Search session */
     int64_t  ts_ms;             /* CLOCK_MONOTONIC ms of last update */
@@ -58,20 +46,21 @@ typedef struct {
     int32_t  count;             /* number of frequency-sorted slots in [0..SPEC_MAX] */
     int32_t  cursor;            /* slot index currently being measured, or -1 */
     uint16_t freq[SPEC_MAX];    /* strictly ascending frequency in MHz */
-    uint8_t  band[SPEC_MAX];    /* band index 0..10 in SPEC_BANDS_LETTER */
+    uint8_t  band[SPEC_MAX];    /* band index 0..10 in ANALOG_BAND_LETTER */
     uint8_t  ch[SPEC_MAX];      /* 0-based channel index 0..7 */
     int16_t  dbm[SPEC_MAX];     /* latest est_dbm, or SPEC_DBM_NONE */
+    int16_t  avg_x10[SPEC_MAX]; /* multi-sweep EMA in 0.1 dB units, or SPEC_DBM_NONE * 10 */
     int16_t  peak[SPEC_MAX];    /* peak-hold est_dbm, or SPEC_DBM_NONE */
     uint8_t  valid[SPEC_MAX];   /* 1 once measured at least once */
-    uint8_t  hit[SPEC_MAX];     /* optional video-hit marker from last scan */
+    uint8_t  hit[SPEC_MAX];     /* 1: verified analog video hit from sweep check */
 } analog_spec_t;
 
 /* Populate a strictly frequency-sorted table of unique tunable channels
- * (5472..5967 MHz, skipping untunable L1-L4 / D1-D3 / U1-U7 / H8 / X).
+ * (ANALOG_SCAN_MIN..ANALOG_SCAN_MAX, skipping untunable L1-L4 / D1-D3 / U1-U7 / H8 / X).
  * On shared frequencies (e.g. R7 == F8 == 5880 MHz), Raceband / common bands win. */
 static inline void spec_build_table(analog_spec_t *s, int common)
 {
-    static const int ORDER[SPEC_BANDS] = { 4, 3, 2, 1, 0, 5, 6, 7, 8, 9, 10 };
+    static const int ORDER[ANALOG_BANDS] = { 4, 3, 2, 1, 0, 5, 6, 7, 8, 9, 10 };
     memset(s, 0, sizeof *s);
     s->magic = SPEC_MAGIC;
     s->version = SPEC_VERSION;
@@ -79,18 +68,17 @@ static inline void spec_build_table(analog_spec_t *s, int common)
     s->cursor = -1;
 
     int n = 0;
-    for (int oi = 0; oi < SPEC_BANDS; oi++) {
+    for (int oi = 0; oi < ANALOG_BANDS; oi++) {
         const int b = ORDER[oi];
-        if (common && b > 4) continue;
+        if (common && b >= ANALOG_COMMON) continue;
         for (int c = 0; c < 8; c++) {
-            const uint16_t f = SPEC_BAND_MHZ[b][c];
-            if (f < SPEC_RADIO_MIN || f > SPEC_RADIO_MAX) continue;
+            const uint16_t f = ANALOG_MHZ[b][c];
+            if (f < ANALOG_SCAN_MIN || f > ANALOG_SCAN_MAX) continue;
             int dup = 0;
             for (int i = 0; i < n; i++) {
                 if (s->freq[i] == f) { dup = 1; break; }
             }
             if (dup || n >= SPEC_MAX) continue;
-            /* insertion sort ascending by frequency */
             int at = n;
             while (at > 0 && s->freq[at - 1] > f) {
                 s->freq[at] = s->freq[at - 1];
@@ -107,22 +95,144 @@ static inline void spec_build_table(analog_spec_t *s, int common)
     s->count = n;
     for (int i = 0; i < SPEC_MAX; i++) {
         s->dbm[i] = SPEC_DBM_NONE;
+        s->avg_x10[i] = SPEC_DBM_NONE * 10;
         s->peak[i] = SPEC_DBM_NONE;
     }
 }
 
-/* Index [0..count-1] of the cleanest (lowest RF level) measured channel, or -1. */
-static inline int spec_cleanest(const analog_spec_t *s)
+/* Record a newly measured reading in slot i, updating peak-hold and a ~3-sweep
+ * exponential moving average (alpha = 1/3 in 0.1 dB units). */
+static inline void spec_update_slot(analog_spec_t *s, int i, int dbm)
 {
-    int best = -1;
-    for (int i = 0; i < s->count && i < SPEC_MAX; i++) {
-        if (!s->valid[i]) continue;
-        if (best < 0 || s->dbm[i] < s->dbm[best] ||
-            (s->dbm[i] == s->dbm[best] && s->peak[i] < s->peak[best])) {
-            best = i;
+    if (i < 0 || i >= s->count || i >= SPEC_MAX) return;
+    const int x10 = dbm * 10;
+    if (!s->valid[i] || s->avg_x10[i] <= SPEC_DBM_NONE * 10) {
+        s->avg_x10[i] = (int16_t)x10;
+        s->peak[i] = (int16_t)dbm;
+    } else {
+        const int sum = (int)s->avg_x10[i] * 2 + x10;
+        s->avg_x10[i] = (int16_t)((sum >= 0 ? sum + 1 : sum - 1) / 3);
+        if (dbm > s->peak[i]) s->peak[i] = (int16_t)dbm;
+    }
+    s->dbm[i] = (int16_t)dbm;
+    s->valid[i] = 1;
+}
+
+static inline int spec_slot_avg_x10(const analog_spec_t *s, int i)
+{
+    if (s->avg_x10[i] > SPEC_DBM_NONE * 10) return s->avg_x10[i];
+    return (int)s->dbm[i] * 10;
+}
+
+static inline int spec_slot_avg_dbm(const analog_spec_t *s, int i)
+{
+    const int x10 = spec_slot_avg_x10(s, i);
+    return (x10 >= 0 ? x10 + 5 : x10 - 5) / 10;
+}
+
+/* Strongest smoothed reading within ±SPEC_NEIGHBOR_MHZ of slot i (in 0.1 dB). */
+static inline int spec_neighbor_score_x10(const analog_spec_t *s, int i)
+{
+    const int n = s->count < SPEC_MAX ? s->count : SPEC_MAX;
+    const int fi = (int)s->freq[i];
+    int worst = spec_slot_avg_x10(s, i);
+    for (int j = 0; j < n; j++) {
+        if (!s->valid[j]) continue;
+        const int df = (int)s->freq[j] - fi;
+        if (df >= -SPEC_NEIGHBOR_MHZ && df <= SPEC_NEIGHBOR_MHZ) {
+            const int v = spec_slot_avg_x10(s, j);
+            if (v > worst) worst = v;
         }
     }
+    return worst;
+}
+
+/* Index [0..count-1] of the cleanest measured channel, or -1.
+ * Each channel is scored by the strongest smoothed reading within ±20 MHz so
+ * channels sitting beside a strong VTX are avoided. When prev_best is valid,
+ * the highlight only moves if another channel improves the score by >= 3.0 dB. */
+static inline int spec_cleanest(const analog_spec_t *s, int prev_best)
+{
+    const int n = s->count < SPEC_MAX ? s->count : SPEC_MAX;
+    int best = -1, best_score = 0, best_own = 0;
+    for (int i = 0; i < n; i++) {
+        if (!s->valid[i]) continue;
+        const int sc = spec_neighbor_score_x10(s, i);
+        const int own = spec_slot_avg_x10(s, i);
+        if (best < 0 || sc < best_score ||
+            (sc == best_score && (own < best_own || (own == best_own && s->peak[i] < s->peak[best])))) {
+            best = i;
+            best_score = sc;
+            best_own = own;
+        }
+    }
+    if (best < 0) return -1;
+    if (prev_best >= 0 && prev_best < n && s->valid[prev_best] && prev_best != best) {
+        const int prev_score = spec_neighbor_score_x10(s, prev_best);
+        if (best_score > prev_score - SPEC_HYST_X10) return prev_best;
+    }
     return best;
+}
+
+/* Representative channel index of the strongest active RF cluster, or -1 when
+ * the band is quiet. Prefers a verified video hit within ±20 MHz of the peak;
+ * otherwise picks the channel nearest the midpoint of the high-bar cluster. */
+static inline int spec_strongest_cluster(const analog_spec_t *s)
+{
+    const int n = s->count < SPEC_MAX ? s->count : SPEC_MAX;
+    int vals[SPEC_MAX], nv = 0, p = -1, peak_x10 = 0;
+    for (int i = 0; i < n; i++) {
+        if (!s->valid[i]) continue;
+        const int v = spec_slot_avg_x10(s, i);
+        int at = nv;
+        while (at > 0 && vals[at - 1] > v) { vals[at] = vals[at - 1]; at--; }
+        vals[at] = v;
+        nv++;
+        if (p < 0 || v > peak_x10 || (v == peak_x10 && s->dbm[i] > s->dbm[p])) {
+            p = i;
+            peak_x10 = v;
+        }
+    }
+    if (p < 0 || nv == 0) return -1;
+    const int noise_x10 = vals[nv / 4];
+    if (peak_x10 < noise_x10 + SPEC_CLUSTER_MIN_OVER_NOISE * 10) return -1;
+
+    /* Prefer a verified video hit in the strongest cluster if one is present. */
+    int best_hit = -1;
+    for (int i = 0; i < n; i++) {
+        if (!s->valid[i] || !s->hit[i]) continue;
+        if (abs((int)s->freq[i] - (int)s->freq[p]) <= SPEC_NEIGHBOR_MHZ) {
+            if (best_hit < 0 || spec_slot_avg_x10(s, i) > spec_slot_avg_x10(s, best_hit))
+                best_hit = i;
+        }
+    }
+    if (best_hit >= 0) return best_hit;
+
+    const int thresh = peak_x10 - SPEC_CLUSTER_DROP * 10;
+    int lo = p, hi = p;
+    for (int i = p - 1; i >= 0; i--) {
+        if (!s->valid[i]) continue;
+        if ((int)s->freq[lo] - (int)s->freq[i] > SPEC_CLUSTER_MHZ) break;
+        if (spec_slot_avg_x10(s, i) < thresh) break;
+        lo = i;
+    }
+    for (int i = p + 1; i < n; i++) {
+        if (!s->valid[i]) continue;
+        if ((int)s->freq[i] - (int)s->freq[hi] > SPEC_CLUSTER_MHZ) break;
+        if (spec_slot_avg_x10(s, i) < thresh) break;
+        hi = i;
+    }
+    const int mid2 = (int)s->freq[lo] + (int)s->freq[hi];
+    int center = p, best_d = 100000;
+    for (int i = lo; i <= hi; i++) {
+        if (!s->valid[i]) continue;
+        const int d = abs(2 * (int)s->freq[i] - mid2);
+        if (d < best_d || (d == best_d && spec_slot_avg_x10(s, i) > spec_slot_avg_x10(s, center))) {
+            best_d = d;
+            center = i;
+        }
+    }
+    return center;
 }
 
 /* Find slot matching (band, ch), falling back to exact or nearest frequency. */
@@ -138,138 +248,131 @@ static inline int spec_find_slot(const analog_spec_t *s, int band, int ch, int f
     return best >= 0 ? best : 0;
 }
 
-static inline void analog_spec_path(char *out, size_t n)
+/* ---- RAM-only abstract AF_UNIX SOCK_DGRAM IPC ---------------------------- */
+
+static inline socklen_t analog_spec_addr(struct sockaddr_un *a, const char *scope, uint64_t req_id)
 {
-    const char *root = getenv("TG_RUN_ROOT");
-    snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, SPEC_REL);
+    memset(a, 0, sizeof *a);
+    a->sun_family = AF_UNIX;
+    if (!scope || !*scope) {
+        const char *root = getenv("TG_RUN_ROOT");
+        scope = (root && *root) ? root : TG_PATH_RUN;
+    }
+    size_t slen = strlen(scope);
+    while (slen > 1 && scope[slen - 1] == '/') slen--;
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0; i < slen; i++) {
+        h ^= (unsigned char)scope[i];
+        h *= 1099511628211ull;
+    }
+    a->sun_path[0] = '\0';
+    int n = snprintf(a->sun_path + 1, sizeof a->sun_path - 1,
+                     "tg.analog.spec.%016llx.%016llx",
+                     (unsigned long long)h, (unsigned long long)req_id);
+    if (n < 0) n = 0;
+    if ((size_t)n >= sizeof a->sun_path - 1) n = (int)(sizeof a->sun_path - 2);
+    return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)n);
 }
 
 typedef struct {
-    analog_spec_t *map;
-    char path[256];
-} analog_spec_writer_t;
+    int fd;
+    uint64_t req_id;
+} analog_spec_rx_t;
 
-static inline void analog_spec_write(analog_spec_writer_t *w, const analog_spec_t *in)
+static inline int analog_spec_rx_open(analog_spec_rx_t *r, const char *scope, uint64_t req_id)
 {
-    if (!w || !w->map) return;
-    analog_spec_t *m = w->map;
-    uint32_t seq = __atomic_load_n(&m->seq, __ATOMIC_RELAXED);
-    if (seq & 1u) seq++;
-    uint32_t odd = seq + 1u;
-    if (odd == 0) odd = 1u;
-    __atomic_store_n(&m->seq, odd, __ATOMIC_RELAXED);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-
-    m->magic = SPEC_MAGIC;
-    m->version = SPEC_VERSION;
-    m->sweeps = in->sweeps;
-    m->req_id = in->req_id;
-    m->ts_ms = in->ts_ms;
-    m->common = in->common;
-    m->count = in->count;
-    m->cursor = in->cursor;
-    memcpy(m->freq, in->freq, sizeof m->freq);
-    memcpy(m->band, in->band, sizeof m->band);
-    memcpy(m->ch, in->ch, sizeof m->ch);
-    memcpy(m->dbm, in->dbm, sizeof m->dbm);
-    memcpy(m->peak, in->peak, sizeof m->peak);
-    memcpy(m->valid, in->valid, sizeof m->valid);
-    memcpy(m->hit, in->hit, sizeof m->hit);
-
-    uint32_t next = odd + 1u;
-    if (next == 0) next = 2u;
-    __atomic_store_n(&m->seq, next, __ATOMIC_RELEASE);
-}
-
-static inline int analog_spec_writer_open(analog_spec_writer_t *w, const char *path, int common, uint64_t req_id)
-{
-    memset(w, 0, sizeof *w);
-    if (path && *path) snprintf(w->path, sizeof w->path, "%s", path);
-    else analog_spec_path(w->path, sizeof w->path);
-    char dir[256];
-    snprintf(dir, sizeof dir, "%s", w->path);
-    char *slash = strrchr(dir, '/');
-    if (slash) { *slash = 0; mkdir(dir, 0755); }
-
-    int fd = open(w->path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (!r) return -1;
+    r->fd = -1;
+    r->req_id = req_id;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
-    if (posix_fallocate(fd, 0, (off_t)sizeof(analog_spec_t)) != 0) {
+    int rcvbuf = 131072;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof rcvbuf);
+    struct sockaddr_un a;
+    socklen_t alen = analog_spec_addr(&a, scope, req_id);
+    if (bind(fd, (const struct sockaddr *)&a, alen) < 0) {
         close(fd);
         return -1;
     }
-    analog_spec_t *m = mmap(NULL, sizeof(analog_spec_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    close(fd);
-    if (m == MAP_FAILED) return -1;
-    /* Preserve any existing m->seq across reopens and publish initial table through the seqlock. */
-    w->map = m;
-    analog_spec_t init;
-    spec_build_table(&init, common);
-    init.req_id = req_id;
-    analog_spec_write(w, &init);
+    r->fd = fd;
     return 0;
 }
 
-static inline void analog_spec_writer_close(analog_spec_writer_t *w)
+static inline void analog_spec_rx_close(analog_spec_rx_t *r)
 {
-    if (!w || !w->map) return;
-    munmap(w->map, sizeof(analog_spec_t));
-    w->map = NULL;
+    if (r && r->fd >= 0) {
+        close(r->fd);
+        r->fd = -1;
+    }
+}
+
+/* Drain all queued datagrams and return the latest valid snapshot, or 0 if none. */
+static inline int analog_spec_rx_read(analog_spec_rx_t *r, analog_spec_t *out)
+{
+    if (!r || r->fd < 0 || !out) return 0;
+    int got = 0;
+    for (int i = 0; i < 256; i++) {
+        analog_spec_t snap;
+        ssize_t n = recv(r->fd, &snap, sizeof snap, MSG_DONTWAIT);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n != (ssize_t)sizeof snap) continue;
+        if (snap.magic != SPEC_MAGIC || snap.version != SPEC_VERSION) continue;
+        if (snap.count < 0 || snap.count > SPEC_MAX) continue;
+        *out = snap;
+        got = 1;
+    }
+    return got;
 }
 
 typedef struct {
-    const analog_spec_t *map;
-    ino_t ino;
-    char path[256];
-} analog_spec_reader_t;
+    int fd;
+    uint32_t seq;
+    uint64_t req_id;
+} analog_spec_tx_t;
 
-static inline void analog_spec_reader_init(analog_spec_reader_t *r, const char *path)
+static inline int analog_spec_tx_open(analog_spec_tx_t *w, const char *scope, uint64_t req_id)
 {
-    memset(r, 0, sizeof *r);
-    if (path && *path) snprintf(r->path, sizeof r->path, "%s", path);
-    else analog_spec_path(r->path, sizeof r->path);
-}
-
-static inline void analog_spec_reader_close(analog_spec_reader_t *r)
-{
-    if (r && r->map) {
-        munmap((void *)r->map, sizeof(analog_spec_t));
-        r->map = NULL;
-        r->ino = 0;
-    }
-}
-
-static inline int analog_spec_read(analog_spec_reader_t *r, analog_spec_t *out)
-{
-    if (!r || !out) return 0;
-    struct stat st;
-    if (stat(r->path, &st) < 0 || (size_t)st.st_size < sizeof(analog_spec_t)) {
-        analog_spec_reader_close(r);
-        return 0;
-    }
-    if (!r->map || st.st_ino != r->ino) {
-        analog_spec_reader_close(r);
-        int fd = open(r->path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0) return 0;
-        const analog_spec_t *m = mmap(NULL, sizeof(analog_spec_t), PROT_READ, MAP_SHARED, fd, 0);
+    if (!w) return -1;
+    memset(w, 0, sizeof *w);
+    w->fd = -1;
+    w->req_id = req_id;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    socklen_t alen = analog_spec_addr(&a, scope, req_id);
+    if (connect(fd, (const struct sockaddr *)&a, alen) < 0) {
         close(fd);
-        if (m == MAP_FAILED) return 0;
-        r->map = m;
-        r->ino = st.st_ino;
+        return -1;
     }
-    const analog_spec_t *m = r->map;
-    for (int tries = 0; tries < 4; tries++) {
-        uint32_t s1 = __atomic_load_n(&m->seq, __ATOMIC_ACQUIRE);
-        if (!s1 || (s1 & 1u)) continue;
-        analog_spec_t snap = *m;
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        uint32_t s2 = __atomic_load_n(&m->seq, __ATOMIC_RELAXED);
-        if (s1 != s2) continue;
-        if (snap.magic != SPEC_MAGIC || snap.version != SPEC_VERSION) return 0;
-        if (snap.count < 0 || snap.count > SPEC_MAX) return 0;
-        *out = snap;
-        return 1;
-    }
+    w->fd = fd;
     return 0;
+}
+
+/* Send one snapshot datagram. Returns 1 on send, 0 on transient queue-full/EINTR,
+ * -1 if the receiver closed its socket. */
+static inline int analog_spec_tx_send(analog_spec_tx_t *w, analog_spec_t *in)
+{
+    if (!w || w->fd < 0 || !in) return -1;
+    in->magic = SPEC_MAGIC;
+    in->version = SPEC_VERSION;
+    if (++w->seq == 0) w->seq = 1;
+    in->seq = w->seq;
+    ssize_t n = send(w->fd, in, sizeof *in, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (n == (ssize_t)sizeof *in) return 1;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == EINTR))
+        return 0;
+    return -1;
+}
+
+static inline void analog_spec_tx_close(analog_spec_tx_t *w)
+{
+    if (w && w->fd >= 0) {
+        close(w->fd);
+        w->fd = -1;
+    }
 }
 
 #endif /* ANALOG_SPECTRUM_H */

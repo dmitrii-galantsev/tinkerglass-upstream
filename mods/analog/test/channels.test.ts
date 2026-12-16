@@ -37,26 +37,31 @@ static int64_t mono_ms(void) {
 }
 int main(int argc, char **argv) {
   if (argc < 5) return 2;
-  const char *path = argv[1];
+  const char *scope = argv[1];
   int common = atoi(argv[2]);
-  uint64_t req_id = (uint64_t)strtoull(argv[3], NULL, 16);
+  uint64_t sock_req = (uint64_t)strtoull(argv[3], NULL, 16);
   int64_t age_ms = atoll(argv[4]);
-  analog_spec_writer_t w;
-  if (analog_spec_writer_open(&w, path, common, req_id) < 0) return 1;
+  uint64_t body_req = argc > 5 ? (uint64_t)strtoull(argv[5], NULL, 16) : sock_req;
+  analog_spec_tx_t tx;
+  if (analog_spec_tx_open(&tx, scope, sock_req) < 0) return 1;
   analog_spec_t s;
   spec_build_table(&s, common);
-  s.req_id = req_id;
+  s.req_id = body_req;
   s.sweeps = 1;
   s.cursor = 0;
   s.ts_ms = mono_ms() + (INT64_C(1) << 32) - age_ms;
   for (int i = 0; i < s.count; i++) {
-    s.valid[i] = 1;
-    s.dbm[i] = (s.freq[i] == 5705) ? -91 : (s.freq[i] == 5806) ? -60 : -78;
-    s.peak[i] = s.dbm[i];
+    int dbm = -78;
+    if (s.freq[i] == 5705) dbm = -92;
+    else if (abs((int)s.freq[i] - 5705) <= 20) dbm = -91;
+    else if (s.freq[i] == 5806) dbm = -30;
+    else if (s.freq[i] == 5820) dbm = -93; /* 14 MHz from 5806 VTX: must lose to E1 (5705) */
+    spec_update_slot(&s, i, dbm);
+    if (s.freq[i] == 5806) s.hit[i] = 1;
   }
-  analog_spec_write(&w, &s);
-  analog_spec_writer_close(&w);
-  return 0;
+  int rc = analog_spec_tx_send(&tx, &s) == 1 ? 0 : 1;
+  analog_spec_tx_close(&tx);
+  return rc;
 }
 `;
 
@@ -307,19 +312,16 @@ test("Detected tab lists video hits strongest-first and tunes on OK", () => {
   assert.equal(cmd(r), "set-mode analog band B ch 3 freq 5771\n");
 });
 
-test("Search tab Live spectrum ignores stale snapshot, binds to req_id, jumps to cleanest (UP), and tunes on OK", async () => {
+test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id, jumps to neighbor-cleanest (UP), and tunes on OK", async () => {
   const r = root({ status: STATUS(), scan: SCAN });
-  mkdirSync(join(r, RUN, "analog"), { recursive: true });
-  const specPath = join(r, RUN, "analog/spectrum.live");
-  // Pre-seed a stale snapshot from an earlier session with a different req_id
-  assert.equal(spawnSync(PUB, [specPath, "0", "deadbeef", "0"]).status, 0);
+  const runRoot = join(r, RUN);
 
   const text = join(r, "ui.txt");
   const p = spawn(BIN, [], {
     env: {
       ...process.env,
       TG_ROOT: r,
-      TG_RUN_ROOT: join(r, RUN),
+      TG_RUN_ROOT: runRoot,
       TG_UI_KEYS: "-",
       TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
       TG_UI_TEXT: text,
@@ -340,11 +342,18 @@ test("Search tab Live spectrum ignores stale snapshot, binds to req_id, jumps to
       await new Promise((f) => setTimeout(f, 20));
     }
     assert.ok(reqId, `expected search live all <req_id>, got: ${cmd(r)}`);
+    // No spectrum.live file should ever be created on flash/run dir
+    assert.equal(existsSync(join(runRoot, "analog/spectrum.live")), false);
     await new Promise((f) => setTimeout(f, 150));
     const screensBefore = screens(text).length;
 
-    // Publish matching fresh snapshot (E1 5705 MHz = -91 dB cleanest) -> triggers redraw
-    assert.equal(spawnSync(PUB, [specPath, "0", reqId, "0"]).status, 0);
+    // Datagram with mismatched payload req_id is ignored (no live redraw)
+    assert.equal(spawnSync(PUB, [runRoot, "0", reqId, "0", "deadbeef"]).status, 0);
+    await new Promise((f) => setTimeout(f, 150));
+    assert.equal(screens(text).length, screensBefore, "mismatched req_id payload should be ignored");
+
+    // Matching fresh snapshot (E1 5705 MHz cleanest; 5820 MHz is -93 but 14 MHz from -30 dBm VTX on 5806) -> triggers redraw
+    assert.equal(spawnSync(PUB, [runRoot, "0", reqId, "0"]).status, 0);
     for (let i = 0; i < 100 && screens(text).length <= screensBefore; i++)
       await new Promise((f) => setTimeout(f, 20));
     assert.ok(screens(text).length > screensBefore, "matching req_id snapshot should trigger live redraw");
@@ -363,7 +372,7 @@ test("Search tab Live spectrum ignores stale snapshot, binds to req_id, jumps to
 });
 
 test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits live mode when conf save fails (tr == 1)", async () => {
-  // 1. Service reports live_error=1 -> UI shows error note, BACK restores mode
+  // 1. Service reports live_error=1 -> UI shows error note, BACK returns to Search tab & restores mode, second BACK exits
   const r1 = root({ status: STATUS(), scan: SCAN });
   const text1 = join(r1, "ui1.txt");
   const p1 = spawn(BIN, [], {
@@ -378,19 +387,23 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
       await new Promise((f) => setTimeout(f, 25));
     assert.match(readFileSync(text1, "utf8"), /screen\tAnalog channels\tLive spectrum unavailable\t1/);
     p1.stdin.write("BACK\n");
+    for (let i = 0; i < 100 && !cmd(r1).includes("set-mode digital"); i++)
+      await new Promise((f) => setTimeout(f, 20));
+    assert.equal(p1.exitCode, null, "BACK in live mode should return to Search tab, not close the app");
+    assert.match(screens(text1).at(-1)!.join("\n"), /\tLive spectrum\t/);
+    p1.stdin.write("BACK\n");
     assert.equal(await new Promise<number | null>((res) => p1.on("exit", res)), 0);
     assert.match(cmd(r1), /^search live all [0-9a-f]+\nset-mode digital\n$/);
   } finally {
     if (p1.exitCode === null) p1.kill();
   }
 
-  // 2. Mid-session stale ts_ms -> transitions to "Live sweep stopped"
+  // 2. Mid-session stale ts_ms -> transitions to "Live sweep stopped", EXIT closes directly & restores mode
   const rStale = root({ status: STATUS(), scan: SCAN });
-  mkdirSync(join(rStale, RUN, "analog"), { recursive: true });
-  const specStale = join(rStale, RUN, "analog/spectrum.live");
+  const runStale = join(rStale, RUN);
   const textStale = join(rStale, "ui_stale.txt");
   const pS = spawn(BIN, [], {
-    env: { ...process.env, TG_ROOT: rStale, TG_RUN_ROOT: join(rStale, RUN), TG_UI_KEYS: "-", TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: textStale },
+    env: { ...process.env, TG_ROOT: rStale, TG_RUN_ROOT: runStale, TG_UI_KEYS: "-", TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: textStale },
     stdio: ["pipe", "ignore", "ignore"],
   });
   try {
@@ -403,12 +416,13 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
     }
     assert.ok(reqId);
     // Publish a fresh snapshot with ts_ms already 3800 ms old -> enters LIVE, then ages past 4000 ms within ~300 ms
-    assert.equal(spawnSync(PUB, [specStale, "0", reqId, "3800"]).status, 0);
+    assert.equal(spawnSync(PUB, [runStale, "0", reqId, "3800"]).status, 0);
     for (let i = 0; i < 100 && !readFileSync(textStale, "utf8").includes("Live sweep stopped"); i++)
       await new Promise((f) => setTimeout(f, 25));
     assert.match(readFileSync(textStale, "utf8"), /screen\tAnalog channels\tLive sweep stopped\t1/);
-    pS.stdin.write("BACK\n");
+    pS.stdin.write("EXIT\n");
     assert.equal(await new Promise<number | null>((res) => pS.on("exit", res)), 0);
+    assert.match(cmd(rStale), /^search live all [0-9a-f]+\nset-mode digital\n$/);
   } finally {
     if (pS.exitCode === null) pS.kill();
   }
@@ -424,17 +438,19 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
   assert.match(cmd(r2), /^search live all [0-9a-f]+\nset-mode analog band R ch 5 freq 5806\n$/);
 });
 
-test("Search tab Live spectrum respects Common scope, on-air confirmation, armed gate, and restores mode on BACK", () => {
-  // Common scope + BACK restores digital
+test("Search tab Live spectrum respects Common scope, on-air confirmation, armed gate, and BACK returns to Search tab restoring mode immediately", () => {
+  // Common scope: first BACK stops sweep, immediately restores digital, returns to Search tab; second BACK closes app without duplicate restore
   const r1 = root({ conf: "mode=0\nband=R\nchannel=4\nfreq_mhz=5806\nscan_bands=1\n", status: STATUS(), scan: SCAN });
-  run(r1, `${TO_SEARCH_FROM_R5},DOWN,OK,BACK`);
+  const text1 = join(r1, "ui_back.txt");
+  run(r1, `${TO_SEARCH_FROM_R5},DOWN,OK,BACK,BACK`, [], text1);
   assert.match(cmd(r1), /^search live common [0-9a-f]+\nset-mode digital\n$/);
+  assert.match(screens(text1).at(-1)!.join("\n"), /\tLive spectrum\t.*\*/);
 
-  // On air: first OK only asks for confirmation; second OK starts live sweep and BACK restores R5
+  // On air: first OK only asks for confirmation; second OK starts live sweep; BACK restores R5 & returns to Search tab; second BACK exits
   const r2 = root({ conf: ON_AIR, status: STATUS(1), scan: SCAN });
   run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,EXIT`);
   assert.equal(cmd(r2), "");
-  run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,OK,BACK`);
+  run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,OK,BACK,BACK`);
   assert.match(cmd(r2), /^search live all [0-9a-f]+\nset-mode analog band R ch 5 freq 5806\n$/);
 
   // Armed O4 refuses live spectrum

@@ -395,7 +395,8 @@ In the mod's run folder (`run/analog/`):
 | `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done, the list open or a hold (blue: `Held`, `foxhunt · 5695 · 10`), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
 | `service.log` | service and its children | what they print, emptied at 256 KiB; the console's Logs shows it as Analog |
 | `radio.guard` | preload | atomic 0600 file, one decimal line `grant sampled safe\n`. `sampled` is the original CLOCK_BOOTTIME timestamp in ms, not the write time. `safe` is 1 only for a fresh disconnected, disarmed sample and a quiet recorder. Replaced every coordination cycle while Analog owns the foreground, including release and recovery. Cleared on restart or loss of foreground. Missing, mismatched, stale, future or unsafe samples and the separate `flying` marker veto resets. |
-| `spectrum.live` | `analog_view scan ... live` | seqlocked live frequency-sorted spectrum snapshot read by Search's Live spectrum view |
+
+Live spectrum snapshots travel over a RAM-only abstract-namespace `AF_UNIX` `SOCK_DGRAM` socket bound by `channels` (no files written in `run/analog/` during continuous sweeps).
 
 ## The legacy local radio lease
 
