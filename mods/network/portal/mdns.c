@@ -101,23 +101,31 @@ int mdns_handle_name(const unsigned char *in, size_t n, const unsigned char ip[4
     }
     if (!found || cap < 12) return 0;
     memset(out, 0, 12);
-    out[0] = in[0];
-    out[1] = in[1];
+    if (legacy) {
+        out[0] = in[0];
+        out[1] = in[1];
+        out[5] = 1;
+    }
     out[2] = 0x84;
     out[3] = 0x00;
-    out[5] = 1;
     out[7] = 1;
     size_t at = 12;
     size_t nl = encode_name(out + at, cap - at, hostname);
     if (!nl) return 0;
     at += nl;
-    if (at + 4 + 2 + 2 + 2 + 4 + 2 + 4 > cap) return 0;
-    out[at++] = 0;
-    out[at++] = MDNS_TYPE_A;
-    out[at++] = 0;
-    out[at++] = MDNS_CLASS_IN;
-    out[at++] = 0xc0;
-    out[at++] = 0x0c;
+    if (legacy) {
+        if (at + 4 > cap) return 0;
+        out[at++] = 0;
+        out[at++] = MDNS_TYPE_A;
+        out[at++] = 0;
+        out[at++] = MDNS_CLASS_IN;
+    }
+    size_t need = (legacy ? 2 : 0) + 2 + 2 + 4 + 2 + 4;
+    if (at + need > cap) return 0;
+    if (legacy) {
+        out[at++] = 0xc0;
+        out[at++] = 0x0c;
+    }
     out[at++] = 0;
     out[at++] = MDNS_TYPE_A;
     unsigned cls = MDNS_CLASS_IN | (legacy ? 0 : MDNS_CLASS_CACHE_FLUSH);
