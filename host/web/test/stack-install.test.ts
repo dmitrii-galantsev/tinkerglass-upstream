@@ -5,7 +5,7 @@ import { device } from "#core/contract.ts";
 import { validateManifest } from "#core/mod/manifest.ts";
 import { type InstalledMods } from "#core/mod/installed.ts";
 import { localBuildRelease, localPlatformBundle, planMarketplace } from "#core/mod/plan.ts";
-import { stackChoices, stackRetention, toggleBundle, canPersistStack, withBundleDependencies } from "../src/lib/stack-install.ts";
+import { stackChoices, stackLocalMods, stackRetention, toggleBundle, canPersistStack, withBundleDependencies } from "../src/lib/stack-install.ts";
 
 async function fixture(): Promise<Bundle> {
   const data = new TextEncoder().encode("fixture");
@@ -54,6 +54,15 @@ test("site includes one shared dependency without replacing existing selections"
   }
   assert.deepEqual(withBundleDependencies(choices, [], []), []);
   assert.deepEqual(withBundleDependencies(choices, ["analog"], []), ["analog"]);
+});
+
+test("stack Local listing carries the bundle's mods and manifests", async () => {
+  const bundle = await fixture();
+  const locals = stackLocalMods(bundle);
+  assert.deepEqual(locals.map(({ id }) => id), ["network", "screencast", "analog"]);
+  assert.deepEqual(locals.map(({ manifest }) => manifest.name), ["network", "screencast", "analog"]);
+  assert.equal(locals.every(({ directory }) => directory === ""), true);
+  assert.deepEqual(stackLocalMods(null), []);
 });
 
 test("stack removed installed mods are explicit and never implicit", async () => {

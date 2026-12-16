@@ -60,8 +60,15 @@ export interface Discovery {
   pulls: {
     repository: string; number: number; title: string; author: string; url: string;
     draft: boolean; updatedAt: string; kind: BuildKind;
+    /** list the entry came from (client-side extra sources); proxy entries leave it unset */
+    source?: string; trusted?: boolean;
   }[];
-  repositories: { repository: string; description: string; stars: number; updatedAt: string }[];
+  repositories: {
+    repository: string; description: string; stars: number; updatedAt: string;
+    source?: string; trusted?: boolean;
+  }[];
+  /** client-side note when extra sources were incomplete (rate limit, network) */
+  notice?: string;
 }
 
 const REF = /^(?!\/)(?!.*\/\/)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}(?<!\/)$/;

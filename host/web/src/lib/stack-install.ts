@@ -1,6 +1,6 @@
 import type { Bundle } from "#core/bundle.ts";
 import type { InstalledMod, InstalledMods } from "#core/mod/installed.ts";
-import { isCore, requiredIds } from "#core/mod/manifest.ts";
+import { isCore, requiredIds, type Manifest } from "#core/mod/manifest.ts";
 import { localBuildRelease } from "#core/mod/plan.ts";
 
 export function stackMod(id: string) {
@@ -9,6 +9,12 @@ export function stackMod(id: string) {
 
 export function stackChoices(bundle: Bundle) {
   return bundle.meta.mods.filter(({ manifest }) => manifest.schema === 3 && stackMod(manifest.id));
+}
+
+/** The stack bundle's mods in the catalog's Local shape: selected and previewed like From this site. */
+export function stackLocalMods(bundle: Bundle | null): { id: string; directory: string; manifest: Manifest }[] {
+  if (!bundle) return [];
+  return stackChoices(bundle).map(({ manifest }) => ({ id: manifest.id, directory: "", manifest }));
 }
 
 export function toggleBundle(id: string, selected: string[], removed: string[]) {
