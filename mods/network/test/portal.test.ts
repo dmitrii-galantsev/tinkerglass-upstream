@@ -524,6 +524,27 @@ test("mDNS: the link hostname gets an A record; case, ANY and QU work; other nam
   assert.match(fuzz.stdout, /replies=\d+ drops=\d+/);
 });
 
+test("mDNS: compressed names answer, as Avahi's A+AAAA query; pointers into the header, forward or looping get nothing", () => {
+  const ip = "192.168.4.1";
+  const ask = (buf: Buffer, legacy = false) => spawnSync(BIN, legacy ? ["mdns", ip, "legacy"] : ["mdns", ip], { input: buf });
+  const header = [0x12, 0x34, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
+  const name = Buffer.from([11, ...Buffer.from("tinkerglass"), 5, ...Buffer.from("local"), 0]);
+  // one A question for the name, then AAAA with the name as a pointer to offset 12 (Avahi's shape)
+  const avahi = Buffer.from([...header, ...name, 0, 1, 0, 1, 0xc0, 0x0c, 0, 28, 0, 1]);
+  const r = ask(avahi);
+  assert.equal(r.status, 0, r.stderr?.toString());
+  assert.ok(r.stdout.subarray(r.stdout.length - 4).equals(Buffer.from([192, 168, 4, 1])));
+  // suffix compression: "foo.tinkerglass.local" points after "foo" to the name at offset 12
+  const suffix = Buffer.from([...header, ...name, 0, 1, 0, 1, 3, ...Buffer.from("foo"), 0xc0, 0x0c, 0, 1, 0, 1]);
+  const named = spawnSync(BIN, ["mdnsname", ip, "0", "foo.tinkerglass.local"], { input: suffix });
+  assert.equal(named.status, 0, named.stderr?.toString());
+  for (const bad of [
+    Buffer.from([...header.slice(0, 4), 0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0x0c, 0, 1, 0, 1]),       // pointer to itself
+    Buffer.from([...header, 0xc0, 0x00, 0, 1, 0, 1]),                                          // pointer into the header
+    Buffer.from([...header, 0xc0, 0x12, 0, 1, 0, 1]),                                          // pointer forward
+  ]) assert.equal(ask(bad).status, 1);
+});
+
 // ---- DNS: more ----------------------------------------------------------------------------------
 
 test("DNS: a response, a label with a dot or a NUL, a pointer into the header and several questions are dropped", async () => {
