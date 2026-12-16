@@ -68,7 +68,7 @@
             {#if verdict.verified && !roles.length}<span class="badge bad" title="Valid signature, but not by this repository's workflow, the organization or a maintainer">Unrecognized signer</span>{/if}
             {#if verdict.signedAt}<time class="badge neutral" title="Signed" datetime={verdict.signedAt.toISOString()}>{when(verdict.signedAt)}</time>{/if}
             {#if repoUrl}<a class="badge neutral link" href={githubId ? `${repoUrl}/attestations/${githubId}` : `${repoUrl}/attestations`}
-              title={githubId ? "Open this attestation on GitHub" : "Open the repository's attestations on GitHub"}><Icon name="github" size={13} /> GitHub ↗</a>{/if}
+              title={githubId ? "Open this attestation on GitHub" : "Open the repository's attestations on GitHub"}><Icon name="github" size={13} /> GitHub</a>{/if}
           </span>
         </summary>
 
@@ -113,7 +113,7 @@
                   {#if view.trigger}<span class="chip" title="Triggering event"><span class="kind">trigger</span> {view.trigger}</span>{/if}
                   {#if view.runner}<span class="chip" class:warn={view.runner.selfHosted}><span class="kind">runner</span> {view.runner.label}</span>{/if}
                   {#if view.buildType}<span class="chip"><span class="kind">type</span> {view.buildType}</span>{/if}
-                  {#if view.run}<a class="chip" href={view.run.url}><span class="kind">run</span> {view.run.label} ↗</a>{/if}
+                  {#if view.run}<a class="chip" href={view.run.url}><span class="kind">run</span> {view.run.label}</a>{/if}
                 </div>
               </section>
             {/if}
@@ -127,7 +127,7 @@
                   {#if view.signer}<span class="chip" title="Version (commit or tag) of the signing workflow"><span class="kind">version</span> <span class="mono">{view.signer.version.length > 20 ? view.signer.version.slice(0, 7) : view.signer.version}</span></span>{/if}
                   {#if view.issuer}<span class="chip" title="Identity provider that vouched for the signer"><span class="kind">issuer</span> {view.issuer}</span>{/if}
                   {#if verdict.logIndex !== undefined}<a class="chip" href={`https://search.sigstore.dev/?logIndex=${verdict.logIndex}`}
-                    title="Look up the signature in the Rekor transparency log"><span class="kind">log</span> {verdict.logIndex} ↗</a>{/if}
+                    title="Look up the signature in the Rekor transparency log"><span class="kind">log</span> {verdict.logIndex}</a>{/if}
                 </div>
               </section>
             {/if}

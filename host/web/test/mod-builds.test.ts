@@ -123,3 +123,18 @@ test("build origins map PRs and branches to source and strip unsupported URLs", 
   assert.equal(buildOrigin(modBuild("alpha", { ref: "feature/example" })).ref, "feature/example");
   assert.throws(() => parseOrigins(JSON.stringify({ schema: 1, platform: { ...origin, repository: "javascript:evil" }, mods: {} })));
 });
+
+test("a release replaces the matching build, not its neighbours; undo keeps the installed copy", async () => {
+  const { chooseReleases, toggleRelease } = await import("../src/lib/mod-catalog.ts");
+  const state = { builds: [modBuild("alpha"), platformBuild(["beta"])], selectedLocal: ["gamma"],
+    selectedMods: [], remove: ["delta"] };
+  const release = { id: "alpha", source: { url: REPO } } as never;
+  const chosen = chooseReleases(state, [release]);
+  assert.deepEqual(chosen.builds.map(item => item.mods), [["beta"]]);
+  assert.deepEqual(chosen.selectedLocal, ["gamma"]);
+  assert.deepEqual(chosen.selectedMods, [release]);
+  assert.equal(state.builds.length, 2);
+  const undone = toggleRelease(chosen, [{ id: "alpha", release: null, version: "1.0.0" }], release, true, true);
+  assert.deepEqual(undone.remove, ["delta"]);
+  assert.deepEqual(undone.selectedMods, []);
+});

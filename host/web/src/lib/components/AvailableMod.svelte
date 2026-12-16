@@ -1,15 +1,20 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { Manifest } from "#core/mod/manifest.ts";
+  import { app } from "#web/app.svelte.ts";
+  import { modIcon, plain, tagline } from "#web/stack.ts";
+  import { siteOrigin } from "#web/provenance.ts";
+  import OriginLinks from "./OriginLinks.svelte";
+  import { isCore, requiredIds, type Manifest } from "#core/mod/manifest.ts";
   import AuthorLinks from "./AuthorLinks.svelte";
   import type { ModSource } from "#core/mod/source.ts";
   import type { ModTrust } from "#core/mod/trust.ts";
   import type { VersionOption } from "#web/mod-catalog.ts";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Icon from "./Icon.svelte";
   import ModFacts from "./ModFacts.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { id, manifest, version, source, tag, versions = [], versionValue = "", onversion, stars = null, downloads = null, attestations = null, trust, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+  let { site = false, compatible, previous, included = false, undo = false, id, manifest, version, source, tag, versions = [], versionValue = "", onversion, stars = null, downloads = null, attestations = null, trust, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
+    undo?: boolean; site?: boolean; compatible?: boolean; previous?: string; included?: boolean;
     id: string;
     manifest?: Manifest;
     version?: string;
@@ -35,7 +40,8 @@
     children?: Snippet;
   } = $props();
 
-  const icon = $derived<IconName>(id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle");
+  const icon = $derived(modIcon({ id }));
+  const action = $derived(included ? "Required" : selected ? previous && !site && !undo ? "Remove" : "Undo" : migration === "remove" ? "Keep" : "Try");
   const name = $derived(manifest?.name ?? id);
 </script>
 
@@ -48,19 +54,41 @@
       {#if manifest?.authors?.length}<p class="byline">by <AuthorLinks authors={manifest.authors} /></p>{/if}
     </div>
     {#if onselect}
-      <label class="select">
-        <input type="checkbox" checked={selected} onchange={onselect} disabled={disabled || (yanked !== undefined && !selected)}
-          aria-label={`Select ${local ? "local" : "remote"} ${name}${manifest ? "" : ` (${id})`}`} />
-      </label>
+      <button class="try" onclick={onselect} disabled={disabled || (yanked !== undefined && !selected)}
+        aria-pressed={selected} aria-label={`${action} ${name}`}>{action}</button>
     {/if}
   </div>
 
   {#if manifest}
-    <p class="summary">{manifest.summary}</p>
+    <p class="summary">{plain(site ? tagline(manifest) : manifest.summary)}</p>
+    {#if compatible !== undefined}
+      <div class="small muted">
+        <strong>{site ? "This site" : local ? "Local" : trust?.org ? "tinkerglass-org" : trust?.maintainer ? "Trusted maintainer" : "Not reviewed"}</strong>
+        {#if site || local} · Not reviewed{/if}
+        {#if app.fw?.version} · {compatible ? "Compatible" : "Incompatible firmware or SDK"}{/if}
+        {#if previous} · Installed v{previous}{/if}
+      </div>
+      {#if site && app.bundle}
+        <OriginLinks origin={siteOrigin(app.bundle)} />
+        {#if app.bundle.meta.built}<span class="small muted">Built {app.bundle.meta.built.slice(0,10)}</span>{/if}
+        <details class="small"><summary>Details</summary>
+          <p>{plain(manifest.summary)}</p>
+          {#if manifest.description}<p>{plain(manifest.description)}</p>{/if}
+          {#if manifest.capabilities?.length}<p>{plain(manifest.capabilities.join(" · "))}</p>{/if}
+          {#each manifest.links?.companions ?? [] as c}<a href={c.url}>{c.label}</a>{/each}
+        </details>
+        {@const deps = requiredIds(manifest).filter(id => !isCore(id))}
+        {#if deps.length}<p class="small">Requires: {deps.join(", ")}</p>{/if}
+        {#each Object.entries(manifest.conflicts ?? {}) as [id, range]}
+          <p class="small">Conflicts with {id}{range === "*" ? "" : ` ${range}`}{app.status?.mods?.some(m => m.id === id) ? " (installed)" : ""}</p>
+        {/each}
+      {:else if source && tag}<OriginLinks release={{ source: source.url, tag }} />{/if}
+    {/if}
     <div class="meta">
+    {#if site || !versions.length}<strong class="small">v{manifest.version}</strong>{:else}
     <VersionSelect options={versions} value={versionValue} onchange={onversion} {disabled}>
       {#snippet note()}{#if update}<span class="badge">{update.chosen ? `updating to ${update.version}` : `${update.version} available`}</span>{/if}{/snippet}
-    </VersionSelect>
+    </VersionSelect>{/if}
     <ModFacts {manifest} {source} {tag} {stars} {downloads} {attestations} {trust} />
     </div>
   {:else}
@@ -73,8 +101,8 @@
       <Icon name={migration === "migrate" ? "refresh" : "alert"} size={14} />
       {migration === "migrate" ? "Will be migrated to this marketplace release"
         : migration === "remove" ? "Will be removed"
-        : migration === "local-untrusted" ? "Installed locally — select a marketplace release to replace it, or uncheck to remove it"
-        : "Not in the marketplace: unselect it to remove it"}
+        : migration === "local-untrusted" ? "Installed locally. Choose a release to replace it or remove it."
+        : "Not in the marketplace. Choose Remove to uninstall."}
     </p>
   {/if}
 
@@ -84,8 +112,8 @@
 </article>
 
 <style>
-  .available { position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; height: 100%; padding: 20px;
-    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow);
+  .available { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; height: 100%; padding: 18px;
+    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
     overflow-wrap: anywhere; transition: border-color 0.15s, box-shadow 0.15s; }
   .available:hover { border-color: var(--line-strong); }
   .badge { padding: 1px 6px; line-height: 1.2; border-radius: 5px; background: #f28c28; color: #1f1100; font-size: 11px; font-weight: 700; }
@@ -95,32 +123,23 @@
   .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
     color: var(--accent); background: var(--accent-soft); }
   .heading { display: grid; gap: 4px; flex: 1; min-width: 0; }
-  .select { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -16px -16px 0 0; cursor: pointer; }
-  .select:has(input:disabled) { cursor: not-allowed; }
-  .select::after { content: ""; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
-  .select:has(input:disabled)::after { cursor: not-allowed; }
-  .select input { position: relative; z-index: 2; appearance: none; width: 23px; height: 23px; margin: 0; cursor: inherit;
-    border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); display: grid; place-items: center;
-    transition: background 0.15s, border-color 0.15s; }
-  .select input::after { content: ""; width: 10px; height: 5px; margin-top: -2px; border-left: 2px solid var(--accent-ink);
-    border-bottom: 2px solid var(--accent-ink); transform: rotate(-45deg) scale(0); transition: transform 0.12s; }
-  .select input:checked { background: var(--accent); border-color: var(--accent); }
-  .select input:checked::after { transform: rotate(-45deg) scale(1); }
-  .select input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .select input:disabled { opacity: 0.5; }
-  .available :global(a), .available :global(button) { position: relative; z-index: 2; }
+  .try { flex: none; min-width: 66px; color: var(--accent); }
+  .try[aria-pressed="true"] { background: var(--accent-soft); }
+  summary { cursor: pointer; }
   h3 { font-size: 17px; }
   h3 a { color: inherit; text-decoration: none; }
   h3 a:hover { color: var(--accent); text-decoration: underline; }
   .summary { color: var(--muted); line-height: 1.5; }
   .byline { color: var(--muted); font-size: 13px; }
-  .meta { display: grid; gap: 14px; margin-top: auto; }
+  .meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .fact { padding: 4px 9px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
   .migration { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
   .migration.warn { background: var(--warn-soft); color: var(--warn); }
   .yanked { padding: 10px 12px; border-radius: var(--r-sm); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
   @media (max-width: 600px) {
-    .available { padding: 16px; }
+    .available { padding: 14px; }
+    .top { flex-wrap: wrap; }
+    .heading { flex-basis: 110px; }
   }
 </style>
