@@ -12,14 +12,16 @@
  *   analog.status     link
  *   flying            there while an O4 aircraft is armed
  *   analog.cmd        appended: "set-mode analog band R ch 5 freq 5806",
- *                     "set-mode digital", "search all|common"
+ *                     "set-mode digital", "search all|common",
+ *                     "search live all|common"
  *
  * Left rail has three tabs:
  *   Matrix    (default) 5x8 Band x Channel grid starting directly on the last
  *             channel — one OK tunes immediately with no forced scan. Top bar
  *             offers instant last-channel tune and Main 5 / More 5 band paging.
  *   Detected  channels that had video in the last scan, strongest first.
- *   Search    optional band scan (never forced on open unless search_on_open=1).
+ *   Search    optional band scan and live frequency-sorted spectrum sweep
+ *             (never forced on open unless search_on_open=1).
  *
  * Leaving after a search without a lock re-sends the current mode, so the
  * radio is never left parked on a scan frequency.
@@ -40,6 +42,7 @@
 
 #include "tg_ui.h"
 #include "files_lock.h"
+#include "spectrum.h"
 #include "tgc.h"
 #include "tg_analog_contract.h"
 #include "ui_coord.h"
@@ -294,11 +297,13 @@ static int search_on_open(int enabled, const conf_t *c, int picture, int armed, 
 /* ---- UI state & native tg_ui drawing ------------------------------------- */
 
 enum { TAB_MATRIX = 0, TAB_DETECTED = 1, TAB_SEARCH = 2, NTABS = 3 };
+enum { SRCH_ONE_SHOT = 0, SRCH_LIVE = 1, SRCH_SCOPE = 2, SRCH_ITEMS = 3 };
 
 typedef struct {
     const char *note;
     int failed;
     int searching;      /* seconds into a search, -1: none */
+    int live_spec;      /* 1 while Search tab displays the live spectrum */
     int picture;        /* a picture is on air: a search stops it */
     int tab;            /* TAB_* */
     int focus;          /* 0 = left rail, 1 = content pane */
@@ -307,7 +312,9 @@ typedef struct {
     int mat_col;        /* 0..7 when mat_row >= 0 */
     int mat_top;        /* 0 = last-channel quick tune, 1 = band page switch */
     int det_sel;        /* selected index in Detected tab */
-    int srch_sel;       /* selected index in Search tab (0 = Search, 1 = Scope) */
+    int srch_sel;       /* selected index in Search tab (SRCH_*) */
+    int spec_sel;       /* selected bar index in live spectrum [0..spec.count-1] */
+    analog_spec_t spec; /* live frequency-sorted spectrum snapshot */
 } view_t;
 
 /* Exact tg_ui_pane content geometry (matches device/lib/ui/draw.c) */
@@ -484,6 +491,171 @@ static void draw_matrix_content(tg_ui *ui, const conf_t *c, const scan_t *sc, co
     tg_ui_text(ui, TG_FONT_SMALL, PX + PW - sigw - 18, fy + 8, sig, (se && se->hit) ? TG_UI_DOT_GREEN : C_MUTED);
 }
 
+#define SPEC_DB_TOP (-25)
+#define SPEC_DB_BOT (-100)
+#define C_SPEC_BEST 0xff34f5a4u
+#define C_SPEC_HOT  0xffe5484du
+#define C_SPEC_PEAK 0xd8ffffffu
+
+static int spec_db_to_y(int dbm, int y_top, int y_bot)
+{
+    if (dbm > SPEC_DB_TOP) dbm = SPEC_DB_TOP;
+    if (dbm < SPEC_DB_BOT) dbm = SPEC_DB_BOT;
+    return y_top + (SPEC_DB_TOP - dbm) * (y_bot - y_top) / (SPEC_DB_TOP - SPEC_DB_BOT);
+}
+
+static uint32_t spec_bar_color(int dbm, int is_best)
+{
+    if (is_best) return C_SPEC_BEST;
+    if (dbm <= -82) return C_ACCENT;
+    if (dbm <= -65) return TG_UI_DOT_AMBER;
+    return C_SPEC_HOT;
+}
+
+static void draw_spectrum_content(tg_ui *ui, const view_t *v)
+{
+    const analog_spec_t *sp = &v->spec;
+    const int n = sp->count > 0 && sp->count <= SPEC_MAX ? sp->count : 0;
+    const int best = spec_cleanest(sp);
+    const int sel = (n > 0 && v->spec_sel >= 0 && v->spec_sel < n) ? v->spec_sel : 0;
+
+    /* 1. Top status & cleanest-channel highlight strip */
+    const int ay = TOP, ah = 62, gap = 14;
+    const int w1 = 416, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
+    tg_ui_rect(ui, PX, ay, w1, ah, 14, C_PANE_ROW);
+    tg_ui_outline(ui, PX, ay, w1, ah, 14, 1, C_LINE);
+    tg_ui_rect(ui, PX + 16, ay + 25, 12, 12, 6, sp->sweeps > 0 ? TG_UI_DOT_GREEN : TG_UI_DOT_AMBER);
+    tg_ui_text(ui, TG_FONT_STRONG, PX + 38, ay + 10, "Live spectrum", C_TEXT);
+    char sw_s[32];
+    if (sp->sweeps > 0) snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
+    else snprintf(sw_s, sizeof sw_s, "Sweeping...");
+    int sww = tg_ui_text_width(ui, TG_FONT_SMALL, sw_s);
+    tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 16, ay + 13, sw_s, sp->sweeps > 0 ? C_ACCENT : TG_UI_DOT_AMBER);
+
+    tg_ui_rect(ui, x2, ay, w2, ah, 14, best >= 0 ? C_HIT_BG : C_PANE_ROW);
+    tg_ui_outline(ui, x2, ay, w2, ah, 14, best >= 0 ? 2 : 1, best >= 0 ? C_HIT_EDGE : C_LINE);
+    tg_ui_rect(ui, x2 + 14, ay + 16, 92, 30, 8, best >= 0 ? C_SPEC_BEST : C_PANE_CHIP);
+    int clw = tg_ui_text_width(ui, TG_FONT_SMALL, "cleanest");
+    tg_ui_text(ui, TG_FONT_SMALL, x2 + 14 + (92 - clw) / 2, ay + 13, "cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
+    char best_s[48];
+    if (best >= 0) {
+        snprintf(best_s, sizeof best_s, "%s%d  ·  %u MHz  (%d dB)",
+                 BANDS[sp->band[best]], sp->ch[best] + 1, sp->freq[best], sp->dbm[best]);
+    } else {
+        snprintf(best_s, sizeof best_s, "Scanning...");
+    }
+    tg_ui_text(ui, TG_FONT_STRONG, x2 + 118, ay + 10, best_s, best >= 0 ? C_SPEC_BEST : C_MUTED);
+
+    /* 2. Frequency-sorted histogram card */
+    const int cy = ay + ah + 14;
+    const int ch_h = 544;
+    tg_ui_rect(ui, PX, cy, PW, ch_h, 14, C_PANE_ROW);
+    tg_ui_outline(ui, PX, cy, PW, ch_h, 14, 1, C_LINE);
+
+    char sub[72];
+    if (n > 0) {
+        snprintf(sub, sizeof sub, "%u–%u MHz  ·  %s (%d ch)",
+                 sp->freq[0], sp->freq[n - 1],
+                 sp->common ? "Common bands" : "All tunable", n);
+    } else {
+        snprintf(sub, sizeof sub, "5470–5969 MHz");
+    }
+    tg_ui_text(ui, TG_FONT_SMALL, PX + 18, cy + 8, sub, C_MUTED);
+
+    /* Compact legend on top-right of chart */
+    static const struct { const char *lbl; uint32_t col; } LEG[] = {
+        { "Clean", C_SPEC_BEST }, { "Quiet", C_ACCENT }, { "Busy", TG_UI_DOT_AMBER }, { "Strong", C_SPEC_HOT },
+    };
+    int lx = PX + PW - 18;
+    for (int i = 3; i >= 0; i--) {
+        int lw = tg_ui_text_width(ui, TG_FONT_SMALL, LEG[i].lbl);
+        lx -= lw;
+        tg_ui_text(ui, TG_FONT_SMALL, lx, cy + 8, LEG[i].lbl, C_MUTED);
+        lx -= 16;
+        tg_ui_rect(ui, lx, cy + 20, 10, 10, 3, LEG[i].col);
+        lx -= 14;
+    }
+
+    const int px0 = PX + 62, px1 = PX + PW - 18;
+    const int py0 = cy + 56, py1 = cy + ch_h - 52;
+
+    static const int GRIDS[] = { -30, -50, -70, -90 };
+    for (unsigned g = 0; g < sizeof GRIDS / sizeof GRIDS[0]; g++) {
+        const int gy = spec_db_to_y(GRIDS[g], py0 + 8, py1 - 6);
+        tg_ui_rect(ui, px0, gy, px1 - px0, 1, 0, C_LINE);
+        char gl[12];
+        snprintf(gl, sizeof gl, "%d", GRIDS[g]);
+        int gw = tg_ui_text_width(ui, TG_FONT_SMALL, gl);
+        tg_ui_text(ui, TG_FONT_SMALL, px0 - 10 - gw, gy - 17, gl, C_DIM);
+    }
+
+    if (n > 0) {
+        const int plot_w = px1 - px0;
+        const int slot_w = plot_w / n;
+        const int gap_x = slot_w >= 16 ? 4 : 3;
+        const int bar_w = slot_w > gap_x ? slot_w - gap_x : 1;
+        const int start_x = px0 + (plot_w - slot_w * n) / 2;
+        int last_tick_x = -1000;
+
+        for (int i = 0; i < n; i++) {
+            const int x = start_x + i * slot_w + gap_x / 2;
+            if (i == sel) {
+                tg_ui_rect(ui, x - 2, py0 + 2, bar_w + 4, (py1 - py0) - 4, 4, C_PANE_SEL);
+                tg_ui_outline(ui, x - 2, py0 + 2, bar_w + 4, (py1 - py0) - 4, 4, 2, C_ACCENT);
+            }
+            if (sp->valid[i]) {
+                const int y = spec_db_to_y(sp->dbm[i], py0 + 8, py1 - 6);
+                int bh = (py1 - 6) - y;
+                if (bh < 5) bh = 5;
+                tg_ui_rect(ui, x, py1 - 6 - bh, bar_w, bh, 3, spec_bar_color(sp->dbm[i], i == best));
+                const int py = spec_db_to_y(sp->peak[i], py0 + 8, py1 - 6);
+                tg_ui_rect(ui, x, py, bar_w, 2, 1, C_SPEC_PEAK);
+                if (i == best) tg_ui_rect(ui, x + (bar_w > 6 ? 2 : 0), py0 + 4, bar_w > 6 ? bar_w - 4 : bar_w, 6, 3, C_SPEC_BEST);
+            } else {
+                tg_ui_rect(ui, x, py1 - 10, bar_w, 4, 2, C_DIM);
+            }
+            if (i == sp->cursor) tg_ui_rect(ui, x, py1 - 2, bar_w, 4, 2, TG_UI_DOT_BLUE);
+
+            /* Frequency axis ticks at well-spaced intervals + first/last slot */
+            const int is_edge = (i == 0 || i == n - 1);
+            const int cx = x + bar_w / 2;
+            if (is_edge || (cx - last_tick_x >= 120 && px1 - cx >= 70)) {
+                char fl[8];
+                snprintf(fl, sizeof fl, "%u", sp->freq[i]);
+                int fw = tg_ui_text_width(ui, TG_FONT_MONO, fl);
+                int tx = cx - fw / 2;
+                if (tx < px0) tx = px0;
+                if (tx + fw > px1) tx = px1 - fw;
+                if (tx - last_tick_x >= 96 || i == 0) {
+                    tg_ui_rect(ui, cx, py1 + 2, 1, 5, 0, C_DIM);
+                    tg_ui_text(ui, TG_FONT_MONO, tx, py1 + 10, fl, i == sel ? C_TEXT : C_DIM);
+                    last_tick_x = tx + fw;
+                }
+            }
+        }
+    }
+
+    /* 3. Selected channel detail strip (same position and style as Matrix tab) */
+    const int fy = cy + ch_h + 14;
+    const int fh = 52;
+    tg_ui_rect(ui, PX, fy, PW, fh, 12, C_PANE_CHIP);
+    tg_ui_outline(ui, PX, fy, PW, fh, 12, 1, C_LINE);
+    if (n > 0) {
+        const int sb = sp->band[sel], sch = sp->ch[sel], sf = sp->freq[sel];
+        const uint32_t dot = sel == best ? C_SPEC_BEST : sp->valid[sel] ? spec_bar_color(sp->dbm[sel], 0) : TG_UI_DOT_GREY;
+        tg_ui_rect(ui, PX + 16, fy + 20, 12, 12, 6, dot);
+        char info[96];
+        snprintf(info, sizeof info, "%s%d  ·  %d MHz  ·  %s%s",
+                 BANDS[sb], sch + 1, sf, BAND_NAMES[sb], sel == best ? "  [Cleanest]" : "");
+        tg_ui_text(ui, TG_FONT_BODY, PX + 38, fy + 4, info, sel == best ? C_SPEC_BEST : C_TEXT);
+        char sig[48];
+        if (sp->valid[sel]) snprintf(sig, sizeof sig, "Now %d dB  ·  Peak %d dB", sp->dbm[sel], sp->peak[sel]);
+        else snprintf(sig, sizeof sig, "Waiting for sweep");
+        int sigw = tg_ui_text_width(ui, TG_FONT_SMALL, sig);
+        tg_ui_text(ui, TG_FONT_SMALL, PX + PW - sigw - 18, fy + 8, sig, sp->valid[sel] ? C_TEXT : C_MUTED);
+    }
+}
+
 static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, const view_t *v)
 {
     static char label[SCAN_MAX + 1][32], detail[SCAN_MAX + 1][48];
@@ -500,7 +672,8 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
     const tg_ui_tab tabs[NTABS] = {
         { .label = "Matrix",   .icon = TG_ICON_PICTURE, .dot = c->mode ? TG_UI_DOT_GREEN : 0 },
         { .label = "Detected", .icon = TG_ICON_SIGNAL,  .value = hits_val[0] ? hits_val : NULL },
-        { .label = "Search",   .icon = TG_ICON_ROUTER,  .dot = v->searching >= 0 ? TG_UI_DOT_AMBER : 0, .value = "~13 s" },
+        { .label = "Search",   .icon = TG_ICON_ROUTER,  .dot = (v->searching >= 0 || v->live_spec) ? TG_UI_DOT_AMBER : 0,
+                               .value = v->live_spec ? "live" : "~13 s" },
     };
     const tg_ui_line live[2] = {
         { .label = "Mode",    .value = c->mode ? "Analog" : "O4", .dot = c->mode ? TG_UI_DOT_GREEN : TG_UI_DOT_GREY },
@@ -535,15 +708,22 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
         hint = v->focus == 1 ? "LEFT  tabs   ·   BACK  close" : "BACK  close";
     } else {
         const char *scope = c->scan_bands ? "Common bands" : "All channels";
-        if (v->searching >= 0) {
+        if (v->live_spec) {
+            items[n++] = (tg_ui_item){ .label = "", .kind = TG_ITEM_NOTE };
+            hint = "LEFT RIGHT  channel   ·   UP  cleanest   ·   OK  tune   ·   BACK  stop";
+        } else if (v->searching >= 0) {
             snprintf(search_detail, sizeof search_detail, "%s  ·  %d s", scope, v->searching);
             items[n++] = (tg_ui_item){ .label = "Searching", .value = search_detail, .kind = TG_ITEM_LIVE,
                                        .icon = TG_ICON_SIGNAL, .level = v->searching % 5, .dot = TG_UI_DOT_AMBER };
             hint = "BACK  stop";
         } else {
+            static char live_detail[64];
             snprintf(search_detail, sizeof search_detail, "%s  ·  about 13 s", v->picture ? "Stops the picture" : scope);
+            snprintf(live_detail, sizeof live_detail, "%s  ·  highlights cleanest", v->picture ? "Stops the picture" : "Continuous frequency sweep");
             items[n++] = (tg_ui_item){ .label = sc->n ? "Search again" : "Search band",
                                        .detail = search_detail, .kind = TG_ITEM_ACTION };
+            items[n++] = (tg_ui_item){ .label = "Live spectrum",
+                                       .detail = live_detail, .kind = TG_ITEM_ACTION };
             items[n++] = (tg_ui_item){ .label = "Scan scope", .value = scope, .kind = TG_ITEM_CHOICE,
                                        .detail = "Common bands (R F E B A) or all tunable channels" };
             sel = v->srch_sel;
@@ -560,6 +740,7 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
     };
     tg_ui_pane(ui, &screen);
     if (v->tab == TAB_MATRIX) draw_matrix_content(ui, c, sc, v);
+    else if (v->tab == TAB_SEARCH && v->live_spec) draw_spectrum_content(ui, v);
     tg_ui_present(ui);
 }
 
@@ -630,6 +811,91 @@ static void toggle_scan_scope(const char *conf_p, conf_t *c, view_t *v)
         v->note = "Scope not saved";
         v->failed = 1;
     }
+}
+
+static void seed_spectrum(analog_spec_t *sp, const scan_t *sc, int common)
+{
+    spec_build_table(sp, common);
+    for (int i = 0; i < sp->count; i++) {
+        for (int j = 0; j < sc->n; j++) {
+            if (sc->e[j].freq == sp->freq[i]) {
+                sp->dbm[i] = (int16_t)sc->e[j].dbm;
+                sp->peak[i] = (int16_t)sc->e[j].dbm;
+                sp->valid[i] = 1;
+                sp->hit[i] = (uint8_t)sc->e[j].hit;
+                break;
+            }
+        }
+    }
+}
+
+/* Live repeat-sweep spectrum inside the Search tab.
+ * Returns 1 if a channel was tuned & saved (caller exits), -1 on BACK/EXIT (caller restores mode). */
+static int run_live_spectrum(tg_ui *ui, const char *dir, const char *cmd_p, const char *conf_p,
+                             const conf_t *c, const scan_t *sc, const list_t *l, view_t *v, int *searched)
+{
+    seed_spectrum(&v->spec, sc, c->scan_bands);
+    v->spec_sel = spec_find_slot(&v->spec, c->band, c->channel, c->freq);
+    v->tab = TAB_SEARCH;
+    v->focus = 1;
+    v->live_spec = 1;
+
+    analog_spec_reader_t reader;
+    analog_spec_reader_init(&reader, NULL);
+    uint32_t last_seq = 0;
+    analog_spec_t live;
+    if (analog_spec_read(&reader, &live) && live.common == c->scan_bands && live.count > 0) {
+        v->spec = live;
+        last_seq = live.seq;
+    }
+    draw(ui, c, sc, l, v);
+
+    int rc = -1;
+    for (;;) {
+        if (!ui_current()) break;
+        const int k = tg_ui_key(ui, 100);
+        int dirty = 0;
+        if (k == TG_UI_EXIT || k == TG_UI_BACK) break;
+        if (k != TG_UI_NONE) {
+            v->note = NULL;
+            v->failed = 0;
+            dirty = 1;
+        }
+        if (v->spec.count > 0) {
+            if (k == TG_UI_LEFT) {
+                v->spec_sel = (v->spec_sel + v->spec.count - 1) % v->spec.count;
+            } else if (k == TG_UI_RIGHT) {
+                v->spec_sel = (v->spec_sel + 1) % v->spec.count;
+            } else if (k == TG_UI_UP) {
+                const int best = spec_cleanest(&v->spec);
+                if (best >= 0) v->spec_sel = best;
+            } else if (k == TG_UI_OK) {
+                if (is_armed(dir)) {
+                    v->note = "Refused: O4 armed";
+                    v->failed = 1;
+                } else {
+                    const int b = v->spec.band[v->spec_sel];
+                    const int ch = v->spec.ch[v->spec_sel];
+                    const int freq = v->spec.freq[v->spec_sel];
+                    const int tr = tune_channel(cmd_p, conf_p, b, ch, freq, v);
+                    if (tr >= 0) *searched = 0;
+                    if (tr == 0) { rc = 1; break; }
+                }
+            }
+        }
+        if (analog_spec_read(&reader, &live) && live.seq != last_seq &&
+            live.common == c->scan_bands && live.count > 0) {
+            v->spec = live;
+            if (v->spec_sel >= v->spec.count) v->spec_sel = v->spec.count - 1;
+            last_seq = live.seq;
+            dirty = 1;
+        }
+        if (dirty) draw(ui, c, sc, l, v);
+    }
+
+    analog_spec_reader_close(&reader);
+    v->live_spec = 0;
+    return rc;
 }
 
 static void clear_the_plane(const char *dir, const char *status_p)
@@ -860,14 +1126,16 @@ int main(int argc, char **argv)
             }
         } else if (v.tab == TAB_SEARCH) {
             if (k == TG_UI_LEFT) {
-                if (v.srch_sel == 1) toggle_scan_scope(conf_p, &c, &v);
+                if (v.srch_sel == SRCH_SCOPE) toggle_scan_scope(conf_p, &c, &v);
                 else v.focus = 0;
-            } else if (k == TG_UI_RIGHT && v.srch_sel == 1) {
+            } else if (k == TG_UI_RIGHT && v.srch_sel == SRCH_SCOPE) {
                 toggle_scan_scope(conf_p, &c, &v);
-            } else if (k == TG_UI_UP || k == TG_UI_DOWN) {
-                v.srch_sel ^= 1;
+            } else if (k == TG_UI_UP) {
+                v.srch_sel = (v.srch_sel + SRCH_ITEMS - 1) % SRCH_ITEMS;
+            } else if (k == TG_UI_DOWN) {
+                v.srch_sel = (v.srch_sel + 1) % SRCH_ITEMS;
             } else if (k == TG_UI_OK) {
-                if (v.srch_sel == 1) {
+                if (v.srch_sel == SRCH_SCOPE) {
                     toggle_scan_scope(conf_p, &c, &v);
                 } else {
                     reload_conf(conf_p, &c, text, sizeof text);
@@ -881,30 +1149,48 @@ int main(int argc, char **argv)
                     }
                     confirm_until = 0;
                     const char *what = c.scan_bands ? "common" : "all";
-                    char line[24];
-                    snprintf(line, sizeof line, "search %s", what);
-                    if (ui_command(cmd_p, line) == 0) {
-                        searched = 1;
-                        tgc_log('I', "analog", "search %s requested", what);
-                        const int wr = wait_search(ui, scan_p, &c, &sc, &list, &v);
-                        if (wr < 0) break;
-                        if (wr == 0) {
-                            n = tgc_read(scan_p, text, sizeof text);
-                            scan_load(&sc, n >= 0 ? text : "");
-                            list_build(&list, &sc, &c, expanded);
-                            v.tab = sc.hits > 0 ? TAB_DETECTED : TAB_MATRIX;
-                            v.det_sel = 0;
-                            tgc_log('I', "analog", "search done: %d channels, %d hits", sc.n, sc.hits);
+                    if (v.srch_sel == SRCH_LIVE) {
+                        char line[32];
+                        snprintf(line, sizeof line, "search live %s", what);
+                        if (ui_command(cmd_p, line) == 0) {
+                            searched = 1;
+                            tgc_log('I', "analog", "search live %s requested", what);
+                            const int lr = run_live_spectrum(ui, dir, cmd_p, conf_p, &c, &sc, &list, &v, &searched);
+                            if (lr > 0) {
+                                tg_ui_close(ui);
+                                return 0;
+                            }
+                            break;
                         } else {
-                            v.tab = TAB_SEARCH;
-                            v.srch_sel = 0;
-                            v.note = "Search timed out";
+                            v.note = "Not sent";
                             v.failed = 1;
-                            tgc_log('W', "analog", "search timed out");
                         }
                     } else {
-                        v.note = "Not sent";
-                        v.failed = 1;
+                        char line[24];
+                        snprintf(line, sizeof line, "search %s", what);
+                        if (ui_command(cmd_p, line) == 0) {
+                            searched = 1;
+                            tgc_log('I', "analog", "search %s requested", what);
+                            const int wr = wait_search(ui, scan_p, &c, &sc, &list, &v);
+                            if (wr < 0) break;
+                            if (wr == 0) {
+                                n = tgc_read(scan_p, text, sizeof text);
+                                scan_load(&sc, n >= 0 ? text : "");
+                                list_build(&list, &sc, &c, expanded);
+                                v.tab = sc.hits > 0 ? TAB_DETECTED : TAB_MATRIX;
+                                v.det_sel = 0;
+                                tgc_log('I', "analog", "search done: %d channels, %d hits", sc.n, sc.hits);
+                            } else {
+                                v.tab = TAB_SEARCH;
+                                v.srch_sel = SRCH_ONE_SHOT;
+                                v.note = "Search timed out";
+                                v.failed = 1;
+                                tgc_log('W', "analog", "search timed out");
+                            }
+                        } else {
+                            v.note = "Not sent";
+                            v.failed = 1;
+                        }
                     }
                 }
             }

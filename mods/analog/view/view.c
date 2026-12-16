@@ -908,7 +908,8 @@ int main(int argc, char **argv) {
     } else if (argc > 1 && argv[1][0] != '-') return 2;
     if (argc >= 2 && !strcmp(argv[1], "hold")) return hold_main(argc, argv, &g_exit);
     if (argc >= 3 && !strcmp(argv[1], "scan")) {
-        const int r = scan(argv[2], argc > 3 && !strcmp(argv[3], "common"), &g_exit);
+        const int common = argc > 3 && !strcmp(argv[3], "common");
+        const int r = (argc > 4 && !strcmp(argv[4], "live")) ? scan_live(common, &g_exit) : scan(argv[2], common, &g_exit);
         return r == -2 ? SCAN_DEAF : r < 0;
     }
     for (int c; (c = getopt(argc, argv, "f:t:r:F:g:a:s:n:w")) != -1;) {

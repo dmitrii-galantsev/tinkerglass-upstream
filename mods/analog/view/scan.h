@@ -13,4 +13,6 @@ extern const unsigned short SCAN_MHZ[SCAN_BANDS][8];
  * 0, -1 (no radio, or *stop became nonzero), or -2: the radio sent nothing (`scan` exits with SCAN_DEAF). */
 #define SCAN_DEAF 4
 int scan(const char *path, int common, const volatile int *stop);
+/* Continuous frequency-sorted live sweep writing to $TG_RUN_ROOT/analog/spectrum.live until *stop. */
+int scan_live(int common, const volatile int *stop);
 #endif

@@ -45,7 +45,8 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
 2. Another channel, or a new search: **More > tinkerglass > Mods > Analog FPV > Band and channel** (the page's first row).
    The left rail switches between **Matrix** (default: 5x8 Band × Channel grid starting on your last channel, with a top
    **last** quick-tune bar and a **Main 5 / More 5** band pager), **Detected** (hits from the last scan, strongest first),
-   and **Search** (optional band scan). OK on any channel tunes it, remembers it and closes the page. The console's Home
+   and **Search** (optional one-shot band scan, or **Live spectrum** for a continuous frequency-sorted sweep highlighting
+   the cleanest channel). OK on any channel tunes it, remembers it and closes the page. The console's Home
    shows whether analog is on, the channel and the picture's state.
 3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
 
@@ -373,7 +374,7 @@ In the mod's data folder (`path.analog_dir` in [contract.json](contract.json), g
 
 | File | Who writes | What |
 |---|---|---|
-| `analog.cmd` | UI, channel list, a holding mod | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search all\|common`, `hold freq 5695 bw 10\|20 holder <mod id>` (further words ignored) |
+| `analog.cmd` | UI, channel list, a holding mod | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search [live] all\|common`, `hold freq 5695 bw 10\|20 holder <mod id>` (further words ignored) |
 | `analog.conf` | UI, channel list, service | `key=value`, atomic: `mode`, the remembered channel, `scan_bands` (1: a first search only of the common bands) |
 | `analog.status` | service, picture, hold | `state`, `link`, `video`, `noise`, `sync`, `lines` (% of lines whose sync came on time; from 50 there is a `link`, and after two seconds `video`, also where the transmitter measures as noisy), `signal_db`, `channel`, `freq_mhz`, `standard`, `hud_battery`, `recording_s` (negative when not recording fields); a hold: `state=holding`, `link`, `holder`, `freq_mhz`, `bw_mhz`, `gain`, `signal_db`, `ant`, and for a moment `refused=<command>` |
 | `levels` | hold | FIFO of 48-byte `ANL1` records, one per millisecond while held (`view/hold_levels.h`): magic, seq, `t_mono_us`, `p[4]` mean per-antenna power (16-bit sample squared), `gain` dB, `mhz`, flags (1 CP prelude, 2 raw fallback), `bw`, version 1. Non-blocking on both ends; full pipe records are dropped, no flash content writes. Left in place for the next hold |
@@ -394,6 +395,7 @@ In the mod's run folder (`run/analog/`):
 | `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done, the list open or a hold (blue: `Held`, `foxhunt · 5695 · 10`), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
 | `service.log` | service and its children | what they print, emptied at 256 KiB; the console's Logs shows it as Analog |
 | `radio.guard` | preload | atomic 0600 file, one decimal line `grant sampled safe\n`. `sampled` is the original CLOCK_BOOTTIME timestamp in ms, not the write time. `safe` is 1 only for a fresh disconnected, disarmed sample and a quiet recorder. Replaced every coordination cycle while Analog owns the foreground, including release and recovery. Cleared on restart or loss of foreground. Missing, mismatched, stale, future or unsafe samples and the separate `flying` marker veto resets. |
+| `spectrum.live` | `analog_view scan ... live` | seqlocked live frequency-sorted spectrum snapshot read by Search's Live spectrum view |
 
 ## The legacy local radio lease
 

@@ -46,7 +46,7 @@
 #define HOLD_STALE_MS SERVICE_MS(TG_LIMIT_ANALOG_HOLD_STALE_S * 1000)
 
 typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN, W_HOLD } what_t;
-typedef struct { what_t what; int mhz, bw, common; char name[8], holder[32]; } want_t;
+typedef struct { what_t what; int mhz, bw, common, live; char name[8], holder[32]; } want_t;
 
 static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300], hold[300]; } F;
 
@@ -89,6 +89,7 @@ static want_t parse(const char *line) {
     char band;
     int ch, mhz, bw;
     if (!strncmp(line, "set-mode digital", 16)) w.what = W_DIGITAL;
+    else if (!strncmp(line, "search live ", 12)) { w.what = W_SCAN; w.live = 1; w.common = !strncmp(line + 12, "common", 6); }
     else if (!strncmp(line, "search ", 7)) { w.what = W_SCAN; w.common = !strncmp(line + 7, "common", 6); }
     else if (sscanf(line, "set-mode analog band %c ch %d freq %d", &band, &ch, &mhz) == 3 && mhz >= 5470 && mhz <= 5969 && ch >= 1 && ch <= 8) {
         w.what = W_VIEW;
@@ -199,7 +200,7 @@ static pid_t spawn(const char *self, const want_t *w, int fd, uint64_t lease) {
     snprintf(desc, sizeof desc, "%d", fd);
     snprintf(token, sizeof token, "%" PRIu64, lease);
     const char *view[] = { self, "worker", desc, token, "-f", mhz, "-s", F.status, "-n", w->name, NULL };
-    const char *scan[] = { self, "worker", desc, token, "scan", F.scan, w->common ? "common" : "all", NULL };
+    const char *scan[] = { self, "worker", desc, token, "scan", F.scan, w->common ? "common" : "all", w->live ? "live" : NULL, NULL };
     const char *hold[] = { self, "worker", desc, token, "hold", "-f", mhz, "-b", bw, "-m", w->holder, "-s", F.status, NULL };
     const pid_t us = getpid(), p = fork();
     if (p == 0) {
@@ -383,6 +384,7 @@ int analog_service(const char *dir, const char *self, volatile int *stop, int co
         if (take(&want, &lease)) {
             fails = 0;
             if (want.what == W_HOLD) say("asked for a hold by %s", want.holder);
+            else if (want.what == W_SCAN && want.live) say("asked for live spectrum");
             else say("asked for %s", want.what == W_VIEW ? want.name : what_name(want.what));
             now.what = W_NOTHING;
         }

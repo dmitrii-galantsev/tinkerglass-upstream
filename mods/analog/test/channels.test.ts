@@ -12,7 +12,8 @@ import { tmpDir } from "../../../host/leftovers.ts";
 
 const { after, before, test } = linuxC;
 
-const DIR = dirname(fileURLToPath(import.meta.url));
+const DIR = resolve(dirname(fileURLToPath(import.meta.url)));
+const MOD = resolve(DIR, "..");
 const REPO = resolve(DIR, "../../..");
 const CONTRACT = JSON.parse(readFileSync(join(REPO, "contract/device.json"), "utf8"));
 const ANALOG = JSON.parse(readFileSync(join(DIR, "../contract.json"), "utf8"));
@@ -30,8 +31,8 @@ before(() => {
     "-DTG_HOST", "-DANALOG_TEST_SESSION", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
     "-I", join(DIR, "../gen"),
-    "-Wl,--wrap=tgc_mono_ms", join(REPO, "mods/analog/test/late_clock.c"),
-    "-o", BIN, join(REPO, "mods/analog/channels.c"), join(REPO, "device/lib/ui/ui.c"),
+    "-Wl,--wrap=tgc_mono_ms", join(MOD, "test/late_clock.c"),
+    "-o", BIN, join(MOD, "channels.c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
   ], { stdio: "inherit" });
 });
@@ -67,7 +68,14 @@ function root(opts: { conf?: string; status?: string; scan?: string | null; scan
 
 function run(r: string, keys: string, args: string[] = [], text?: string): void {
   const p = spawnSync(BIN, args, {
-    env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), ...(text ? { TG_UI_TEXT: text } : {}) },
+    env: {
+      ...process.env,
+      TG_ROOT: r,
+      TG_RUN_ROOT: join(r, RUN),
+      TG_UI_KEYS: keys,
+      TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+      ...(text ? { TG_UI_TEXT: text } : {}),
+    },
     encoding: "utf8", timeout: 20000,
   });
   assert.equal(p.status, 0, `channels failed:\n${p.stdout ?? ""}${p.stderr ?? ""}`);
@@ -255,4 +263,35 @@ test("Detected tab lists video hits strongest-first and tunes on OK", () => {
   assert.equal(items[1].tag, "on air");
   assert.equal(items[2].selected, true);
   assert.equal(cmd(r), "set-mode analog band B ch 3 freq 5771\n");
+});
+
+test("Search tab Live spectrum starts live sweep, jumps to cleanest (UP), and tunes on OK", () => {
+  const r = root({ status: STATUS(), scan: SCAN });
+  // SCAN has E1 5705 (-87 dB, cleanest), B3 5771 (-70), R5 5806 (-64)
+  // Search tab -> DOWN selects Live spectrum -> OK starts live sweep -> UP jumps to cleanest (E1) -> OK tunes E1
+  run(r, `${TO_SEARCH_FROM_R5},DOWN,OK,UP,OK`);
+  assert.equal(cmd(r), "search live all\nset-mode analog band E ch 1 freq 5705\n");
+  assert.match(conf(r), /^band=E$/m);
+  assert.match(conf(r), /^channel=0$/m);
+  assert.match(conf(r), /^freq_mhz=5705$/m);
+});
+
+test("Search tab Live spectrum respects Common scope, on-air confirmation, armed gate, and restores mode on BACK", () => {
+  // Common scope + BACK restores digital
+  const r1 = root({ conf: "mode=0\nband=R\nchannel=4\nfreq_mhz=5806\nscan_bands=1\n", status: STATUS(), scan: SCAN });
+  run(r1, `${TO_SEARCH_FROM_R5},DOWN,OK,BACK`);
+  assert.equal(cmd(r1), "search live common\nset-mode digital\n");
+
+  // On air: first OK only asks for confirmation; second OK starts live sweep and BACK restores R5
+  const r2 = root({ conf: ON_AIR, status: STATUS(1), scan: SCAN });
+  run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,EXIT`);
+  assert.equal(cmd(r2), "");
+  run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,OK,BACK`);
+  assert.equal(cmd(r2), "search live all\nset-mode analog band R ch 5 freq 5806\n");
+
+  // Armed O4 refuses live spectrum
+  const r3 = root({ status: STATUS(1), scan: SCAN });
+  writeFileSync(join(r3, DATA, "flying"), "");
+  run(r3, `${TO_SEARCH_FROM_R5},DOWN,OK,EXIT`);
+  assert.equal(cmd(r3), "");
 });

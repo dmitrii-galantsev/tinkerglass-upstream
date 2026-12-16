@@ -4,8 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "fm_cvbs_demod.h"
 #include "radio.h"
+#include "../spectrum.h"
 
 /* As in channels.c */
 const char SCAN_LETTER[SCAN_BANDS + 1] = "ABEFRLDUOHX";
@@ -149,4 +151,71 @@ int scan(const char *path, int common, const volatile int *stop) {
         }
     const int ok = !ferror(f);
     return fclose(f) == 0 && ok && rename(tmp, path) == 0 ? 0 : -1;
+}
+
+static int64_t scan_mono_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int scan_live(int common, const volatile int *stop) {
+    if (radio_open() < 0) return -1;
+    analog_spec_writer_t w;
+    if (analog_spec_writer_open(&w, NULL, common) < 0) {
+        radio_close();
+        return -1;
+    }
+    analog_spec_t st;
+    spec_build_table(&st, common);
+    st.ts_ms = scan_mono_ms();
+    analog_spec_write(&w, &st);
+
+    int deaf = 0;
+    while (!*stop) {
+        int measured = 0, tried = 0;
+        int last_mhz = 0, last_dbm = SPEC_DBM_NONE;
+        for (int i = 0; i < st.count && !*stop; i++) {
+            const int mhz = st.freq[i];
+            int dbm;
+            if (last_mhz > 0 && mhz - last_mhz <= 2) {
+                dbm = last_dbm;
+            } else {
+                int gain = SCAN_GAIN;
+                double lvl = level(mhz, SCAN_GAIN);
+                if (lvl > 1200) { gain = GAIN_STRONG; lvl = level(mhz, GAIN_STRONG); }
+                tried++;
+                if (lvl >= 0) {
+                    measured++;
+                } else {
+                    if (st.sweeps == 0 && tried >= 2 && !measured) { deaf = 1; break; }
+                    continue;
+                }
+                if (lvl < 1) lvl = 1;
+                lvl *= pow(10.0, (SCAN_GAIN - gain) / 20.0);
+                dbm = (int)lrint(20.0 * log10(lvl / 2047.0)) - SCAN_GAIN - 30;
+                if (dbm < -120) dbm = -120;
+                if (dbm > 0) dbm = 0;
+                last_mhz = mhz;
+                last_dbm = dbm;
+            }
+            st.dbm[i] = (int16_t)dbm;
+            if (!st.valid[i] || dbm > st.peak[i]) st.peak[i] = (int16_t)dbm;
+            st.valid[i] = 1;
+            st.cursor = i;
+            st.ts_ms = scan_mono_ms();
+            analog_spec_write(&w, &st);
+        }
+        if (deaf) break;
+        if (!*stop) {
+            st.sweeps++;
+            st.cursor = -1;
+            st.ts_ms = scan_mono_ms();
+            analog_spec_write(&w, &st);
+        }
+    }
+    analog_spec_writer_close(&w);
+    radio_close();
+    if (deaf) { fprintf(stderr, "scan_live: the radio measured nothing\n"); return -2; }
+    return 0;
 }
