@@ -133,6 +133,11 @@ static int mdns_fuzz(long count, unsigned long long seed) {
         0x12, 0x34, 0x00, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
         11, 't', 'i', 'n', 'k', 'e', 'r', 'g', 'l', 'a', 's', 's', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 1, 0, 1,
     };
+    static const unsigned char VALID_COMPRESSED[] = {
+        0x12, 0x34, 0x00, 0x00, 0, 2, 0, 0, 0, 0, 0, 0,
+        11, 't', 'i', 'n', 'k', 'e', 'r', 'g', 'l', 'a', 's', 's', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 1, 0, 1,
+        0xc0, 0x0c, 0, 28, 0, 1,
+    };
     static const unsigned char IP[4] = { 192, 168, 4, 1 };
     long replies = 0, drops = 0;
     g_rng = seed ? seed : 88172645463325252ULL;
@@ -144,18 +149,20 @@ static int mdns_fuzz(long count, unsigned long long seed) {
             in = malloc(n ? n : 1);
             for (size_t j = 0; j < n; j++) in[j] = (unsigned char)rnd();
         } else {
-            n = sizeof VALID;
-            if (rnd() % 3 == 0) n = rnd() % (sizeof VALID + 1);
+            const unsigned char *seed_pkt = (rnd() & 1) ? VALID_COMPRESSED : VALID;
+            size_t slen = seed_pkt == VALID_COMPRESSED ? sizeof VALID_COMPRESSED : sizeof VALID;
+            n = slen;
+            if (rnd() % 3 == 0) n = rnd() % (slen + 1);
             in = malloc(n ? n : 1);
-            memcpy(in, VALID, n);
+            memcpy(in, seed_pkt, n);
             for (unsigned k = rnd() % 4; k && n; k--) in[rnd() % n] = (unsigned char)rnd();
         }
         unsigned char out[256];
         size_t olen = 0;
         int uni = 0;
         if (mdns_handle(in, n, IP, out, sizeof out, &olen, &uni, 0)) {
-            if (olen < 12 || olen > sizeof out || !(out[2] & 0x80) || out[4] != 0 || out[5] != 1 ||
-                out[6] != 0 || out[7] != 1 || out[8] || out[9] || out[10] || out[11]) {
+            if (olen < 12 || olen > sizeof out || out[0] || out[1] || !(out[2] & 0x80) ||
+                out[4] || out[5] || out[6] != 0 || out[7] != 1 || out[8] || out[9] || out[10] || out[11]) {
                 fprintf(stderr, "bad mdns reply for input %ld: %zu bytes\n", i, olen);
                 return 1;
             }
