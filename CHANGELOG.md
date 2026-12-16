@@ -33,6 +33,13 @@ Newest first.
 - Analog FPV 0.5.0 plus its weak-signal picture update (upstream PR #14): the decoder's bandwidth
   follows measured noise, click sparks are mended, black level is learnt from clean lines only, and a
   strong picture stays bit for bit the same (`weak_picture` setting, default on).
+- Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
+  or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
+  PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds
+  are try-until-restart only with selectable in-tree mods.
+- Mod proxy: build routes (`POST .../-/builds`, `GET .../builds/<commit>/archive`) for cached,
+  validated Actions artifacts, `/discover`, and `/health` feature flags; `mod-build.yaml` uploads
+  PR builds as artifact `mod`; platform CI keeps `bundle-full` alongside the core-only `bundle`.
 
 ### Changed
 

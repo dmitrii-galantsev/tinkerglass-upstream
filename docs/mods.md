@@ -198,6 +198,42 @@ instances (such as GitHub's own for private repositories) show as not verified. 
 for. The cards' badge counter is the cached bundle count; the "Trusted" or "Untrusted" chip is the verification result,
 the same one installs use.
 
+## Trying pull requests, branches and commits
+
+The web app's Marketplace page has an "Add a mod from GitHub" card that accepts a `github.com` URL:
+a repository or release (latest or `/releases/tag/<tag>`), a pull request (`/pull/<n>`, with or without
+further path segments), a commit (`/commit/<sha>`) or a branch/tag (`/tree/<ref>`). Repositories and
+releases use the normal verified release flow. Pull requests, commits and branches use the mod proxy's
+build routes: the proxy finds the newest successful GitHub Actions run for that commit, downloads its
+`mod` artifact (a mod repository) or `bundle-full`, else `bundle`, artifact (a platform repository or a
+fork whose `source.full_name` is `tinkerglass-org/tinkerglass`; `platform_repository` in
+[`contract/mod-proxy.json`](../contract/mod-proxy.json)), validates the inner archive, caches it and
+serves it; the app checks the descriptor, digest and archive again before planning.
+
+- **Builds are untrusted** and need the Developer setting "Show and install untrusted mods"
+  (`allowUntrusted`) in the web app. There is no attestation for a PR build; review its source.
+- **Mod builds** (a standalone mod archive) are added to the plan as local releases, like a ZIP or a
+  local checkout, and may be installed persistently with the untrusted setting.
+- **Platform builds** are try-until-restart only. A `bundle-full` carries the PR's in-tree mods and the
+  card lets you pick them; a core-only `bundle` has none. The platform build must use the same SDK as
+  the web app (`platform.sdk`); a build from another SDK is refused with a message (use
+  `./tg web --pr=<n>` or the PR's preview site for web-app changes). The plan's platform card shows the
+  build label, Actions run and digest.
+- A repo URL whose release fails (no release or missing topic) offers "Try the latest build of the
+  default branch" as a separate, untrusted action instead of silently switching source.
+- **Discovery**: the card's "Discover pull requests and mod repositories" section loads `/discover`
+  on demand: open PRs in the trusted organization and repositories with the `tinkerglass-mod` topic;
+  each row's Try button pastes its URL.
+- **Mod repository PR builds** need `mod-build.yaml` with the artifact upload step, pinned in the mod
+  repository's `ci.yml` at a platform commit that includes it. The reusable workflow uploads
+  `platform/out/tinkerglass-mod.zip` as artifact `mod` on non-tag runs. Re-running an older CI run uses
+  that commit's original workflow files and does not produce the artifact; the proxy's error says so.
+- An old proxy without builds advertises no features on `/health`; the card then offers repositories
+  and releases only and hides discovery. The proxy needs a GitHub token to download Actions artifacts
+  (`TG_PROXY_TOKEN_GITHUB_COM` or `GITHUB_TOKEN`); platform CI uploads `bundle-full` for platform PR
+  trials. See [mod-proxy.md](mod-proxy.md) and [dev.md](dev.md). Forks of mod repositories are accepted
+  when their upstream repository has the topic.
+
 ## Web panels
 
 Schema 3 mods can declare `web: { "panel": "web/Panel.svelte" }`. `Panel.svelte` is a Svelte

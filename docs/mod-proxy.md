@@ -42,7 +42,7 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 
 Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, DELETE, OPTIONS`; allowed request headers `accept`,
 `content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
-x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
+x-mod-release-id, x-mod-asset-id, x-build-kind, x-build-commit, x-build-sha256, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
 `cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
 seconds. Health, errors, announcements, uploads and preflight responses use `cache-control: no-store`; errors are
 `{ "error": msg }`.
@@ -76,7 +76,46 @@ The former `POST /repos/<forge>/<path>[?tag=<tag>]` is removed.
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
 | `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs admin JWT) |
 | `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations[?log-index=<n>]` | delete all bundles and lookup status for the digest, or only the bundles with Rekor log index `n` (needs `cache:delete`; 404 if none match) |
-| `GET /health` | `{ "status": "ok" }` |
+| `GET /health` | `{ "status": "ok", "features": { "builds": bool, "discover": true } }`; `builds` needs a GitHub token and a nonzero cache |
+| `POST /repos/<forge>/<path>/-/builds` | resolve and cache the Actions build of `{ "pull": n }` or `{ "ref": "HEAD\|branch\|tag\|sha" }`; returns `{ build: BuildDescriptor, pull?: PullInfo }` |
+| `GET\|HEAD /repos/<forge>/<path>/-/builds/<commit>/archive` | stream a cached build archive (a mod release zip or a platform bundle); ETag and cache headers as releases |
+| `GET /discover` | open PRs in the trusted organization and repositories with the `tinkerglass-mod` topic (cached ten minutes) |
+
+### Builds
+
+A build is GitHub Actions output for a commit: `{ "pull": n }` resolves the PR's head commit, `{ "ref": ... }`
+resolves a branch, tag, `HEAD` (default branch) or commit. The repository is fetched first: private repositories are
+refused; the configured `platform_repository` or a fork whose `source.full_name` is it is a **platform** repository;
+anything else needs the `tinkerglass-mod` topic and is a **mod** repository (a fork of a mod repository is accepted
+when its upstream repository has the topic). The newest successful run for that head
+commit (at most five successful runs checked) must have an unexpired artifact named `mod` for mod repositories, or
+`bundle-full` then `bundle` for platform repositories (artifact names from `contract/mod-proxy.json`). The artifact
+zip is unwrapped and validated like an install: a mod archive through `readModRelease` (schema 3, not a core ID), a
+platform bundle through the bounded `readBundle` and platform checks (core-only interface plus in-tree mods). The
+first artifact cached for a commit is pinned. `mod-build.yaml` uploads `mod` on non-tag runs; platform CI uploads
+`bundle-full` (the experimental build with in-tree mods) and `bundle` (core-only). A mod repository gets PR artifacts
+only after its `ci.yml` pins `mod-build.yaml` at a platform commit that includes the upload step; re-running an older
+run keeps its original workflow files and produces no artifact.
+
+Builds need `TG_PROXY_TOKEN_GITHUB_COM` or `GITHUB_TOKEN`: GitHub requires authentication to download Actions
+artifacts, and the token is sent only to the first hop (`api.github.com`); the signed redirect is fetched without it.
+Redirects are allowed only to `api.github.com` and `productionresultssa<digits>.blob.core.windows.net`. Artifact zips
+are capped at `maxArchiveBytes + build_artifact_overhead_bytes` and the inner archive at `maxArchiveBytes`. A missing
+token or a token GitHub refuses gives 503; running CI and maintainer-approval waits give 409; expired artifacts 410.
+Blobs use the content-addressed store and are shared with release archives; cache rows are evicted least-recently-used
+to `buildCacheBytes`. A missing or corrupt blob is downloaded again from its recorded artifact while that exists.
+Builds never add a repository to the release catalog, `/repos`, stars or download counts. Deleting a repository
+(`DELETE /repos/...`) also deletes its builds. An old proxy (`user_version` 9) ignores the `builds` table; rolling back
+from database version 10 needs `PRAGMA user_version = 9` first. Builds are untrusted: the proxy validates structure,
+not publisher identity, and does not store attestations for them.
+
+### Discovery
+
+`GET /discover` makes two GitHub search requests (open PRs in `trusted_github_owner`'s organization, repositories with
+the `tinkerglass-mod` topic), keeps only platform-repository or topic-repository PRs, and caches the JSON for ten
+minutes. A cache hit contacts no upstream and is not rate-limited; an upstream failure serves the last result with
+`stale: true` for up to an hour before returning 502. It works without a token under GitHub's lower anonymous search
+limits. Drafts are kept with `draft: true`; forks are reached by pasting their URL.
 
 The three listing routes read the cache only, including yanked variants. An unknown repository, tag or mod ID returns 404; HEAD has the same status and
 headers as GET, without a body.
@@ -198,8 +237,11 @@ configured GitHub tokens.
 The API is `https://api.github.com`. Authentication uses `Authorization: Bearer`.
 
 - HTTPS only, no URL credentials, at most 5 manual redirects, 60 s deadline per request including the body.
-- Fetches and redirects are limited to GitHub/API origins and GitHub release-asset origins.
-- Tokens go only to GitHub site and API origins; redirect targets are fetched without auth.
+- Fetches and redirects are limited to GitHub/API origins, GitHub release-asset origins, and—for Actions artifact
+  downloads only—`productionresultssa<digits>.blob.core.windows.net`. The release and attestation getters keep their
+  exact origin sets.
+- Tokens go only to GitHub site and API origins; redirect targets are fetched without auth. A fine-grained token
+  limited to public repositories avoids exposing private releases through the cache.
 - Tokens come from `TG_PROXY_TOKEN_GITHUB_COM` or `GITHUB_TOKEN`, in that order. They are never logged or returned.
 
 ## Configuration
@@ -214,6 +256,7 @@ database per variant and changed through the admin API; `yanked` is not a config
 | `adminPublicKey` | unset disables cache deletes, yank changes and token uploads (404), not uploads of verifying bundles; Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` or `TG_PROXY_ADMIN_PUBLIC_KEY_FILE` (path to the PEM) also work, not both |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
+| `buildCacheBytes` | `contract/mod-proxy.json` `limits.build_cache_bytes` (256 MiB); integer 0 to 2^40; 0 disables build resolution |
 
 ### Admin tokens
 
@@ -279,7 +322,9 @@ manually after its variant is cached. Use the repository catalog (`releases[].ta
 adds a nullable yank reason to each cached variant; database v4 preserves the full upstream asset pin when cached
 variants are deleted; database v5 makes failed archive cleanup retryable; database v6 invalidates in-flight attestation
 lookups across proxy processes; database v7 tracks release-scoped images; database v8 tracks variant-scoped images.
-Migration copies each v7 release image set to every cached variant of that mod and release.
+Migration copies each v7 release image set to every cached variant of that mod and release. Database version 10 adds
+the `builds` table. An older proxy ignores tables it does not know; set `PRAGMA user_version = 9` before rolling a
+v10 database back to a proxy built before builds.
 
 ### Rate limiting and Cloudflare Tunnel
 

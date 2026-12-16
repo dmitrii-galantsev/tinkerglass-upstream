@@ -35,14 +35,14 @@ export interface ModVariantSelection {
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-function repoPath(source: ModSource): string {
+export function repoPath(source: ModSource): string {
   const url = new URL(source.url);
   if (url.hostname !== "github.com" || source.owner.includes("/"))
     throw new Error("invalid mod proxy source");
   return `/repos/github.com/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`;
 }
 
-function validTag(value: unknown): value is string {
+export function validTag(value: unknown): value is string {
   return typeof value === "string" && /^v?\d[0-9A-Za-z.+-]{0,63}$/.test(value);
 }
 
@@ -73,7 +73,7 @@ export function modProxyUrl(input: string): string {
   return url.href.replace(/\/$/, "");
 }
 
-class ModProxyHttpError extends Error {
+export class ModProxyHttpError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -81,10 +81,13 @@ class ModProxyHttpError extends Error {
   }
 }
 
-async function request(url: string, method: "GET" | "POST" = "GET"): Promise<Response> {
+export async function request(url: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { method, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error" });
+    response = await fetch(url, {
+      method, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error",
+      ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
   } catch (error) {
     throw new Error(`cannot reach the mod proxy at ${url}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }

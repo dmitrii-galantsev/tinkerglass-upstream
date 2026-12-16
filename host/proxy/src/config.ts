@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { device } from "../../core/src/contract.ts";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { canonicalIp } from "./rate-limit.ts";
 
 export interface ProxyConfig {
@@ -10,6 +11,7 @@ export interface ProxyConfig {
   adminPublicKey?: string;
   requestsPerMinute: number;
   trustedProxies: string[];
+  buildCacheBytes: number;
 }
 
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -39,7 +41,7 @@ function readAdminKeyFile(file: string): string {
 export function parseConfig(value: unknown, env: Record<string, string | undefined> = {}): ProxyConfig {
   if (value === undefined) value = {};
   if (!object(value)) throw new Error("proxy config must be a JSON object");
-  noUnknown(value, ["refreshSeconds", "maxArchiveBytes", "adminPublicKey", "requestsPerMinute", "trustedProxies"], "config");
+  noUnknown(value, ["refreshSeconds", "maxArchiveBytes", "adminPublicKey", "requestsPerMinute", "trustedProxies", "buildCacheBytes"], "config");
   if (env.TG_PROXY_UPLOAD_TOKEN !== undefined)
     throw new Error("TG_PROXY_UPLOAD_TOKEN is no longer supported; configure TG_PROXY_ADMIN_PUBLIC_KEY");
   const refreshSeconds = value.refreshSeconds === undefined ? 3600 : value.refreshSeconds;
@@ -60,6 +62,11 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
   const requestsPerMinute = value.requestsPerMinute === undefined ? 5 : value.requestsPerMinute;
   if (typeof requestsPerMinute !== "number" || !Number.isSafeInteger(requestsPerMinute) || requestsPerMinute < 1)
     throw new Error("config requestsPerMinute must be a positive integer");
+  const buildCacheBytes = value.buildCacheBytes === undefined
+    ? proxyContract.limits.build_cache_bytes : value.buildCacheBytes;
+  if (typeof buildCacheBytes !== "number" || !Number.isSafeInteger(buildCacheBytes) ||
+      buildCacheBytes < 0 || buildCacheBytes > 2 ** 40)
+    throw new Error("config buildCacheBytes must be an integer from 0 to 1099511627776");
   const proxies = value.trustedProxies === undefined ? [] : value.trustedProxies;
   if (!Array.isArray(proxies)) throw new Error("config trustedProxies must be an array of IP addresses");
   const trustedProxies = proxies.map((address: unknown) => {
@@ -68,7 +75,7 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
     return ip;
   });
   return {
-    refreshSeconds, maxArchiveBytes, requestsPerMinute, trustedProxies,
+    refreshSeconds, maxArchiveBytes, requestsPerMinute, trustedProxies, buildCacheBytes,
     ...(adminPublicKey !== undefined ? { adminPublicKey } : {}),
   };
 }

@@ -3,8 +3,97 @@ import { device } from "#core/contract.ts";
 import { compareModCounts, type KnownMod } from "#core/mod/proxy.ts";
 import type { ModSource } from "#core/mod/source.ts";
 import type { InstalledMod } from "#core/mod/installed.ts";
+import type { BuildDescriptor, PullInfo } from "#core/mod/builds.ts";
 import { matchesTrust, type ModTrust, type TrustRole } from "#core/mod/trust.ts";
 import { gt, prerelease, rcompare, satisfies, valid } from "semver";
+
+export type SelectedBuild = {
+  key: string;
+  build: BuildDescriptor;
+  pull?: PullInfo;
+  label: string;
+  /** platform build: the in-tree mod ids chosen for the trial; mod build: empty */
+  mods: string[];
+};
+
+export const buildSelectionKey = (build: Pick<BuildDescriptor, "repository" | "commit">) =>
+  `${build.repository}\0${build.commit}`;
+
+export type BuildSelectionState<M extends { id: string } = { id: string }> = {
+  selectedMods: M[];
+  selectedLocal: string[];
+  remove: string[];
+  builds: SelectedBuild[];
+};
+
+/** Remove a mod from everything except a platform build's own in-tree list. */
+function dropMod<M extends { id: string }>(state: BuildSelectionState<M>, id: string): void {
+  state.selectedMods = state.selectedMods.filter((mod) => mod.id !== id);
+  state.selectedLocal = state.selectedLocal.filter((item) => item !== id);
+  state.remove = state.remove.filter((item) => item !== id);
+  state.builds = state.builds
+    .filter((item) => !(item.build.kind === "mod" && item.build.mod!.manifest.id === id))
+    .map((item) => item.build.kind === "platform"
+      ? { ...item, mods: item.mods.filter((modId) => modId !== id) } : item);
+}
+
+/** Add a resolved build, enforcing the catalog/local/build conflict rules. */
+export function addBuildSelection<M extends { id: string }>(
+  input: BuildSelectionState<M>, selection: SelectedBuild,
+): BuildSelectionState<M> {
+  const state: BuildSelectionState<M> = {
+    selectedMods: [...input.selectedMods], selectedLocal: [...input.selectedLocal],
+    remove: [...input.remove], builds: [...input.builds],
+  };
+  if (selection.build.kind === "platform") {
+    state.builds = state.builds.filter((item) => item.build.kind !== "platform");
+    const available = new Set(selection.build.platform!.mods.map((mod) => mod.id));
+    const chosen = [...new Set(selection.mods)].filter((id) => available.has(id));
+    for (const id of chosen) dropMod(state, id);
+    state.builds.push({ ...selection, mods: chosen });
+    return state;
+  }
+  const id = selection.build.mod!.manifest.id;
+  dropMod(state, id);
+  state.builds.push({ ...selection, mods: [] });
+  return state;
+}
+
+/** Toggle the chosen in-tree mods of a platform build. */
+export function setPlatformMods<M extends { id: string }>(
+  input: BuildSelectionState<M>, key: string, mods: string[],
+): BuildSelectionState<M> {
+  const state: BuildSelectionState<M> = {
+    selectedMods: [...input.selectedMods], selectedLocal: [...input.selectedLocal],
+    remove: [...input.remove], builds: [...input.builds],
+  };
+  const platform = state.builds.find((item) => item.key === key && item.build.kind === "platform");
+  if (!platform) return state;
+  const available = new Set(platform.build.platform!.mods.map((mod) => mod.id));
+  const chosen = [...new Set(mods)].filter((id) => available.has(id));
+  for (const id of chosen) dropMod(state, id);
+  state.builds = state.builds.map((item) => item.key === key ? { ...item, mods: chosen } : item);
+  return state;
+}
+
+export function removeBuildSelection<M extends { id: string }>(
+  input: BuildSelectionState<M>, key: string,
+): BuildSelectionState<M> {
+  return { ...input, builds: input.builds.filter((item) => item.key !== key) };
+}
+
+/** Selecting a catalog or local mod drops builds for that mod id (keeps the selection itself). */
+export function dropBuildsForMod<M extends { id: string }>(
+  input: BuildSelectionState<M>, id: string,
+): BuildSelectionState<M> {
+  return {
+    ...input,
+    builds: input.builds
+      .filter((item) => !(item.build.kind === "mod" && item.build.mod!.manifest.id === id))
+      .map((item) => item.build.kind === "platform"
+        ? { ...item, mods: item.mods.filter((modId) => modId !== id) } : item),
+  };
+}
 
 export type ListedMod =
   | { kind: "local"; mod: { id: string; directory: string; manifest?: Manifest } }
