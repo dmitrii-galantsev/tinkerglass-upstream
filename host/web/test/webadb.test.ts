@@ -74,3 +74,25 @@ test("an ADB handshake that gets no answer is tried once more on a reset connect
   await assert.rejects(second, /did not answer/);
   assert.equal(calls.at(-1), "close");
 });
+
+test("shared serial does not authorize the other product during reconnect", async () => {
+  const { sameUsbDevice } = await import("../src/lib/webadb.ts");
+  const usb = (productName: string) => ({ vendorId: 1, productName, serialNumber: "shared" }) as USBDevice;
+  assert.equal(sameUsbDevice(usb("Goggles3-Alpha"), usb("Goggles3-Bravo")), false);
+  assert.equal(sameUsbDevice(usb("Goggles3-Alpha"), usb("Goggles3-Alpha")), true);
+});
+
+test("the last used product stays selected regardless of enumeration order", async () => {
+  const { usbChoices } = await import("../src/lib/goggles-picker.ts");
+  const { device } = await import("#core/contract.ts");
+  const usb = (productName: string) => ({ vendorId: device.usb.vid, productName, serialNumber: "shared" }) as USBDevice;
+  const a = usb("Alpha"), b = usb("Bravo");
+  const history = [{ product: "Bravo", name: "tinkerglass-0123", version: "0.4.0" }];
+  for (const list of [[a,b], [b,a]]) {
+    const last = usbChoices(list, history).find(p => p.last)!;
+    assert.equal(last.usb, b);
+    assert.equal(last.label, history[0].name);
+    assert.equal(last.version, "0.4.0");
+  }
+  assert.ok(usbChoices([b,usb("Bravo")], history).every(p => p.ambiguous && !p.last));
+});

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Start: connect the goggles. One button; the stages show while it works, and a second
-  // click is asked for only when the browser needs a fresh permission for the ADB device.
+  import { onMount } from "svelte";
+  import { usbChoices } from "#web/goggles-picker.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
   import { IS_STACK } from "#web/stack.ts";
   import Icon from "./Icon.svelte";
@@ -16,15 +16,36 @@
   ];
   const at = $derived(stages.findIndex(([k]) => k === app.stage));
   const connecting = $derived(app.screen === "connecting");
+  let pairs = $state.raw<ReturnType<typeof usbChoices>>([]);
+  let selected = $state.raw<USBDevice>();
+  onMount(() => {
+    if (!navigator.usb) return;
+    let revision = 0;
+    async function refresh() {
+      const current = ++revision;
+      const devices = await navigator.usb.getDevices().catch(() => []);
+      if (current !== revision) return;
+      pairs = usbChoices(devices);
+      if (!pairs.some(p => p.usb === selected))
+        selected = pairs.find(p => p.last)?.usb ?? (pairs.length === 1 ? pairs[0].usb : undefined);
+    }
+    void refresh();
+    navigator.usb.addEventListener("connect", refresh);
+    navigator.usb.addEventListener("disconnect", refresh);
+    return () => {
+      navigator.usb.removeEventListener("connect", refresh);
+      navigator.usb.removeEventListener("disconnect", refresh);
+    };
+  });
 </script>
 
 <div class="connect card">
   <div class="head">
     <span class="badge"><Icon name="goggles" size={30} /></span>
     <div class="stack tight">
-      <span class="eyebrow">Get started</span>
+
       <h2>{app.needClick ? "One more click" : connecting ? "Connecting…" : "Connect over USB"}</h2>
-      {#if !connecting && !app.needClick}<a class="small" href="#wifi">Use Wi-Fi instead</a>{/if}
+      {#if !connecting && !app.needClick}<a class="small" href="#wifi">Remote control over Wi-Fi</a>{/if}
     </div>
   </div>
 
@@ -50,25 +71,43 @@
       {/each}
     </ol>
   {:else}
-    <ol class="how">
-      <li>Switch the goggles on and wait for their menu.</li>
-      <li>Plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</li>
-      <li>{mobile ? "Tap" : "Click"} Connect and choose the goggles in the list.</li>
-    </ol>
+    {#if pairs.length}
+      <fieldset>
+        <legend class="small muted">Authorized goggles</legend>
+        {#each pairs as pair (pair.usb)}
+          <label class:chosen={selected === pair.usb}>
+            <input type="radio" name="goggles" checked={selected === pair.usb} disabled={pair.ambiguous}
+              onchange={() => selected = pair.usb} />
+            <span><strong>{pair.label}</strong>
+              {#if pair.version}<span class="small muted">Last seen: v{pair.version}</span>{/if}
+              {#if pair.ambiguous}<span class="small">Unplug the other pair to tell them apart.</span>{/if}
+            </span>
+          </label>
+        {/each}
+      </fieldset>
+    {:else}
+      <p class="muted">Power on the goggles, wait for the menu and plug them into this {mobile ? "phone" : "computer"} with a USB-C cable.</p>
+    {/if}
     {#if IS_STACK}
       <p class="small">Connecting over ADB can enable root access and put SELinux in permissive mode until the goggles restart. Connecting does not install mods.</p>
     {/if}
     {#if IS_STACK && !mobile}
-      <p class="adb-hint small" data-testid="adb-hint"><Icon name="unlink" size={16} /> If adb is using the goggles, <code>adb kill-server</code> releases them and disconnects other adb devices too.</p>
+      <p class="adb-hint small" data-testid="adb-hint"><Icon name="unlink" size={16} /><span>If adb is using the goggles, <code>adb kill-server</code> releases them and disconnects other adb devices too.</span></p>
     {/if}
   {/if}
 
   <div class="row">
     {#if app.needClick}
       <button class="primary big" onclick={app.pickDevice} disabled={!!app.busy}><Icon name="plug" /> Choose the goggles</button>
-    {:else}
-      <button class="primary big" onclick={app.connect} disabled={!!app.busy}>
-        <Icon name="plug" /> {connecting ? "Connecting…" : "Connect"}
+      <button onclick={app.disconnect} disabled={!!app.busy}>Cancel</button>
+    {:else if !connecting}
+      {#if pairs.length}
+        <button class="primary big" onclick={() => app.connect(selected)} disabled={!selected || !!app.busy}>
+          <Icon name="plug" /> Connect
+        </button>
+      {/if}
+      <button class:primary={!pairs.length} class="big" onclick={() => app.connect()} disabled={!!app.busy}>
+        <Icon name="goggles" /> Add goggles
       </button>
     {/if}
   </div>
@@ -80,7 +119,7 @@
       {#if !mobile && app.claimError === null}
         <details>
           <summary>Windows: the goggles don't show up in the list</summary>
-          <p class="small">Install the WinUSB driver once: open <a href="https://zadig.akeo.ie">Zadig</a>, Options → List All Devices, choose
+          <p class="small">Install the WinUSB driver once: open <a href="https://zadig.akeo.ie">Zadig</a>, Options, List All Devices, choose
             <b>BULK Interface (Interface 4)</b> (USB ID 2CA3 0020 04), WinUSB, Install or Replace Driver. Only interface 4 is needed.
             Then replug the goggles and reload this page.</p>
           <p class="small">Still missing after Connect? Close other programs that use the goggles, e.g. a running <code>adb</code>
@@ -112,8 +151,12 @@ sudo udevadm control --reload</pre>
   .head { display: flex; gap: 16px; align-items: center; }
   .badge { display: inline-grid; place-items: center; width: 58px; height: 58px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .tight { gap: 4px; }
-  .how { margin: 0; padding-left: 22px; display: grid; gap: 6px; color: var(--muted); }
-  .how li::marker { color: var(--accent); font-weight: 700; }
+  fieldset { display: grid; min-width: 0; border: none; padding: 0; margin: 0; gap: 8px; }
+  legend { margin-bottom: 6px; }
+  label { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); cursor: pointer; }
+  label > span { display: grid; overflow-wrap: anywhere; }
+  label.chosen { background: var(--accent-soft); border-color: var(--accent); }
+  input { accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
   .adb-hint { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--muted); }
   .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
   .stages li { display: flex; gap: 12px; align-items: center; }

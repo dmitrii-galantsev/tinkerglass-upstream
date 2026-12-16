@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { pairHistory } from "#web/goggles-picker.ts";
   import Icon from "./Icon.svelte";
   import NetworkControl from "./NetworkControl.svelte";
   import {
@@ -56,18 +57,24 @@
   <div class="head">
     <span class="badge"><Icon name="wifi" size={22} /></span>
     <div class="stack tight">
-      <h2 id="net-title">Connect over Wi-Fi</h2>
-      <p class="small muted">Join the goggles' hotspot or use the same Wi-Fi. No USB needed.</p>
+      <h2 id="net-title">Wi-Fi remote</h2>
+      <p class="small muted">Join the goggles' hotspot or use the same Wi-Fi. Use USB to install mods.</p>
     </div>
   </div>
 
   <form class="row host" onsubmit={(e) => { e.preventDefault(); void search(); }}>
     <input type="text" aria-label="Optional goggles IP address or name" bind:value={hostInput}
-      placeholder="Optional IP or tinkerglass-ab12.local" autocomplete="off" spellcheck="false" />
+      placeholder="IP or .local name" autocomplete="off" spellcheck="false" />
     <button type="submit" disabled={phase === "searching" || !!selected}>
       <Icon name="refresh" size={16} /> {phase === "done" ? "Search again" : "Find goggles"}
     </button>
   </form>
+  <div class="row small">
+    {#each remembered as base (base)}<a href={`${base}/gui`} target="_blank" rel="noopener noreferrer">{base.slice(7)}</a>{/each}
+    {#each pairHistory().filter(p => p.name && !remembered.includes(`http://${p.name}.local`)) as pair}
+      <button class="link" disabled={phase === "searching" || !!selected} onclick={() => { hostInput = `${pair.name}.local`; void search(); }}>Find {pair.name}</button>
+    {/each}
+  </div>
   {#if hostError}<p class="small warn" role="alert">{hostError}</p>{/if}
   {#if found.length}
     <div class="found" class:chosen={!!selected}>

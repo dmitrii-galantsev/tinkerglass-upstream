@@ -152,6 +152,7 @@
         <Icon name={app.lost ? "unlink" : "plug"} size={15} /> USB{app.lost ? " · no answer" : app.dev ? " · ADB" : ""}
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
+      <button class="chip" onclick={app.disconnect} disabled={!!app.busy}><Icon name="goggles" size={16} /> {app.pairName} Switch goggles</button>
       {#if app.usbStock}
         <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
           <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
@@ -354,6 +355,7 @@
   .tight { gap: 4px; }
   .acts { gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
   .conn .link { font-size: inherit; margin-left: 2px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
