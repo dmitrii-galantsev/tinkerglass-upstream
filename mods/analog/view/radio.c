@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "radio.h"
+#include "headband.h"
 #include "tg_contract.h"
 #include <dirent.h>
 #include <errno.h>
@@ -36,7 +37,7 @@ static struct {
     req_t out_req;
     int queued, out_busy;
     unsigned head;                      /* next URB to complete */
-    unsigned pos, len; int have;        /* the one being read is head - 1 */
+    unsigned off, len; int have;        /* the one being read is head - 1 */
     uint8_t *buf;
 
     pthread_t th; int running;
@@ -49,6 +50,7 @@ static struct {
     int gain_in;                        /* radio_frame_t.gain */
     int hasty;                          /* only looking: the stock firmware never answers */
     unsigned urb;                       /* bytes an IN transfer: the stream's frame size */
+    uint32_t pos, run;                  /* radio_frame_t's, of the next frame */
     uint32_t carry;                     /* samples dropped here, owed to the next frame's `lost` */
     uint64_t good_us;                   /* when the radio's last report came */
     radio_stats_t st;
@@ -133,11 +135,13 @@ static int attach(int quiet) {
     }
     closedir(dir);
     const char *why = "not on USB";
+    uint32_t proto = 0;
     if (path[0] && (R.fd = open(path, O_RDWR | O_CLOEXEC)) < 0) why = strerror(errno);
     if (R.fd >= 0) {
         unsigned iface = IFACE;
         if (endpoints() < 0 || ioctl(R.fd, USBDEVFS_CLAIMINTERFACE, &iface) < 0) why = "its interface is taken";
-        else if (command(CMD_PING, 0, NULL) < 0) why = "the receive hook does not answer";
+        else if (command(CMD_PING, 0, &proto) < 0) why = "the receive hook does not answer";
+        else if (proto != IQP_PROTO) why = "the receive hook is another version's";
         else return 0;
         close(R.fd);
         R.fd = -1;
@@ -281,10 +285,10 @@ static int ask(const req_t *q) {
 static int read_exact(void *dst, unsigned n) {
     uint8_t *o = dst;
     while (n) {
-        if (R.have && R.pos < R.len) {
-            unsigned c = R.len - R.pos < n ? R.len - R.pos : n;
-            memcpy(o, R.buf + (size_t)((R.head + URBS - 1) % URBS) * RADIO_FRAME_MAX + R.pos, c);
-            o += c; n -= c; R.pos += c;
+        if (R.have && R.off < R.len) {
+            unsigned c = R.len - R.off < n ? R.len - R.off : n;
+            memcpy(o, R.buf + (size_t)((R.head + URBS - 1) % URBS) * RADIO_FRAME_MAX + R.off, c);
+            o += c; n -= c; R.off += c;
             continue;
         }
         if (R.have) { R.have = 0; if (submit_in((R.head + URBS - 1) % URBS) < 0) return -1; }
@@ -292,7 +296,7 @@ static int read_exact(void *dst, unsigned n) {
         if (!u || u->status != 0) return -1;
         if (u == &g_out) continue;
         if (u != &R.in[R.head]) return -1;
-        R.len = (unsigned)u->actual_length; R.pos = 0; R.have = 1;
+        R.len = (unsigned)u->actual_length; R.off = 0; R.have = 1;
         R.head = (R.head + 1) % URBS;
     }
     return 0;
@@ -313,6 +317,9 @@ static int take_frame(unsigned bytes) {
         if (db != R.gain_in) { R.gain_in = db; R.epoch++; pthread_mutex_lock(&R.mu); R.st.gains++; pthread_mutex_unlock(&R.mu); }
     }
     f->gain_epoch = R.epoch; f->gain = R.gain_in;
+    R.pos += f->u.h.lost;
+    f->pos = R.pos; f->run = R.run;
+    R.pos += f->u.h.n;
     if (full) R.carry += f->u.h.n + f->u.h.lost;
     else { f->u.h.lost += R.carry; R.carry = 0; f->t_us = now_us(); }
     pthread_mutex_lock(&R.mu);
@@ -332,8 +339,10 @@ static int chunk(const req_t *q, const req_t *next) {
     const unsigned f = IQP_STATUS_FMT(r.status), n = IQP_STATUS_N(r.status);
     const unsigned bytes = (f == IQP_FMT_IQ8X4 ? n * 8u : f == IQP_FMT_PH8X2 ? n * 2u + IQP_PH8X2_PRELUDE :
                             f == IQP_FMT_IQ8_MRC4 ? n * 2u + IQP_IQ8_MRC4_PRELUDE : n) + (unsigned)sizeof(struct iqp_frame_hdr);
+    /* the hook counts from the ring's start: one begun anew in the middle is another run to both */
+    if ((q->a[3] & IQP_F_CONTINUE) && !IQP_STATUS_RESUMED(r.status)) { R.pos = 0; R.run++; }
     if (bytes > RADIO_FRAME_MAX || (next && ask(next) < 0)) return -1;
-    for (uint32_t i = 0; i < q->a[0]; i++) if (take_frame(bytes) < 0) return -1;
+    for (uint32_t i = 0; i < (q->a[0] & 0xffffu); i++) if (take_frame(bytes) < 0) return -1;
     if (read_exact(&st, sizeof st) < 0 || st.magic != IQP_STATS_MAGIC) return -1;
     pthread_mutex_lock(&R.mu);
     R.st.ring_lost += st.lost; R.st.paused += st.paused; R.st.pauses += st.pauses;
@@ -437,6 +446,22 @@ void radio_gain(int db) {
     if (R.gain_ok) __atomic_store_n(&R.gain_want, db, __ATOMIC_RELAXED);
 }
 
+static struct { uint32_t run, at, len16; } g_fields;    /* under R.mu */
+void radio_fields(uint32_t run, uint32_t at, uint32_t len16) {
+    pthread_mutex_lock(&R.mu);
+    g_fields.run = run; g_fields.at = at; g_fields.len16 = len16;
+    pthread_mutex_unlock(&R.mu);
+}
+
+/* A request with what is known of the fields now */
+static req_t with_fields(req_t q) {
+    pthread_mutex_lock(&R.mu);
+    const uint32_t at = g_fields.at, len16 = g_fields.run == R.run ? g_fields.len16 : HB_NONE;
+    pthread_mutex_unlock(&R.mu);
+    q.a[0] = hb_a0(q.a[0], len16); q.a[1] = hb_a1(q.a[1], at);
+    return q;
+}
+
 static int g_again;                     /* atomic; stays until it is done, also over a break of the stream */
 void radio_gain_again(int db) {
     if (!R.gain_ok) return;             /* unknown firmware: nothing is written there */
@@ -445,7 +470,7 @@ void radio_gain_again(int db) {
 }
 
 static int stream(void) {
-    R.head = R.pos = R.len = 0; R.have = R.queued = R.out_busy = 0;
+    R.head = R.off = R.len = 0; R.pos = 0; R.run++; R.have = R.queued = R.out_busy = 0;
     for (unsigned i = 0; i < URBS; i++) if (submit_in(i) < 0) return -1;
     req_t q = R.first, more = R.first, last = R.first;
     more.a[3] |= IQP_F_CONTINUE;
@@ -455,8 +480,9 @@ static int stream(void) {
         const int want = __atomic_load_n(&R.gain_want, __ATOMIC_RELAXED);
         const int again = __atomic_load_n(&g_again, __ATOMIC_ACQUIRE);
         if (want == R.gain_now && !again) {
-            if (chunk(&q, &more) < 0) return -1;
-            q = more;
+            const req_t next = with_fields(more);
+            if (chunk(&q, &next) < 0) return -1;
+            q = next;
             continue;
         }
         if (chunk(&q, NULL) < 0 || gain_set_gapless(want) < 0 || ask(&more) < 0) return -1;
@@ -502,7 +528,7 @@ static void *reader(void *arg) {
 int radio_start(int antennas, uint32_t flags) {
     /* IQP_FMT_PH8X2, IQP_FMT_IQ8_MRC4: 2 bytes a sample in frames (and transfers) twice as long: as many samples a frame, so the hook's cost
      * per frame stays spread as thin (raw frames of a quarter of the samples took it to 50 core cycles a sample) */
-    const int cp = !(flags & IQP_F_IQ44) && (flags & IQP_F_CP_OFFLOAD) && (flags & IQP_F_FOUR) && antennas == RADIO_ALL;
+    const int cp = (flags & IQP_F_CP_OFFLOAD) && (flags & IQP_F_FOUR) && antennas == RADIO_ALL;
     const int four = !cp && (flags & IQP_F_FOUR) && antennas == RADIO_ALL, raw = four || ((flags & IQP_F_COMBINE) && antennas == RADIO_ALL);
     const unsigned hdr = (unsigned)sizeof(struct iqp_frame_hdr);
     R.urb = four ? RADIO_FRAME_MAX : raw || cp ? RADIO_FRAME_2 : RADIO_FRAME;

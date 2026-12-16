@@ -10,8 +10,7 @@
  *   already analog         the channel list, through the menu's launch
  *                          request, exactly as a tap starts an app
  *   a channel remembered   tune it at once: one set-mode line, no UI
- *   nothing remembered     search (all, or common per scan_bands) + the
- *                          list, which waits out the search with feedback
+ *   nothing remembered     open the channel matrix right away (no forced scan)
  *
  * The analog radio is a separate process (view/service.c): everything here is
  * its command files, the same protocol channels.c shows (see that file for the
@@ -54,7 +53,7 @@ static const char *const BANDS[11] = { "A","B","E","F","R","L","D","U","O","H","
 
 /* ---- the decision, over the files' contents (host-tested) --------------- */
 
-typedef enum { E_NOTHING = 0, E_TUNE, E_LIST, E_SEARCH } entry_act_t;
+typedef enum { E_NOTHING = 0, E_TUNE, E_LIST } entry_act_t;
 
 typedef struct { int mode, locked, band, channel, freq, scan_bands; } econf_t;
 
@@ -110,7 +109,7 @@ static entry_act_t decide(const char *conf, int flying, long enter_age_ms)
     conf_load(&c, conf);
     if (c.mode) return E_LIST;
     if (c.locked) return E_TUNE;
-    return E_SEARCH;
+    return E_LIST;
 }
 
 /* What the service is needed for, when none runs. `last`: the last command
@@ -290,18 +289,10 @@ static int entry_step(void)
         return -1;
     case E_LIST:
         if (launch_app(g_launch, NULL) == 0) {
-            TG_LOG(H, TG_INFO, "entry: already analog, the channel list");
+            TG_LOG(H, TG_INFO, "entry: %s, the channel list", c.mode ? "already analog" : "first entry");
             return 0;
         }
         TG_LOG(H, TG_WARN, "entry: the launch request could not be written");
-        return -1;
-    case E_SEARCH:
-        snprintf(line, sizeof line, "search %s", c.scan_bands ? "common" : "all");
-        if (cmd_append(g_cmd, line) == 0 && launch_app(g_launch, "--entry-search") == 0) {
-            TG_LOG(H, TG_INFO, "entry: nothing remembered, %s + the list", line);
-            return 0;
-        }
-        TG_LOG(H, TG_WARN, "entry: the search command could not be written");
         return -1;
     }
     return -1;

@@ -9,16 +9,17 @@ VTX ))) the goggles' O4 radio ─ receive hook ─USB─► analog_view ─ FM, 
 
 Status: **beta**, Goggles 3 with firmware 01.00.1600 (build 38460) only. On anything else the mod changes
 nothing. Tested with one NTSC transmitter, on the bench and in flight. What was validated and what was not is in
-[docs/safety.md](../../docs/safety.md).
+[docs/safety.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md).
 
 ## Using it
 
-1. Middle button > **Status** > **Switch** > **ANALOG**. The first time it searches all channels (about 13 s with the
-   radio's start) and shows the list, strongest first; later it goes straight to the remembered channel.
+1. Middle button > **Status** > **Switch** > **ANALOG**. If a channel is remembered it tunes straight to it; on the first
+   entry it opens the channel matrix right away (no forced scan) so you can pick any channel or press **Search**.
 2. Another channel, or a new search: **More > tinkerglass > Mods > Analog FPV > Band and channel** (the page's first row).
-   The page opens on **Search again**. Below it are the channels that had video in the last search, strongest first, and
-   the remembered one; **All channels** at the end adds the rest. OK on a channel tunes it, remembers it and closes the
-   page. The console's Home shows whether analog is on, the channel and the picture's state.
+   The left rail switches between **Matrix** (default: 5x8 Band × Channel grid starting on your last channel, with a top
+   **last** quick-tune bar and a **Main 5 / More 5** band pager), **Detected** (hits from the last scan, strongest first),
+   and **Search** (optional band scan). OK on any channel tunes it, remembers it and closes the page. The console's Home
+   shows whether analog is on, the channel and the picture's state.
 3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
 
 ### Quick bar
@@ -43,10 +44,10 @@ through core.display's lease, which keeps it from the UI only while the UI shows
 | | |
 |---|---|
 | Channels | bands A, B, E, F, R and the others of the list between 5472 and 5967 MHz |
-| Antennas | all four of the goggles' antennas, combined |
+| Antennas | four of the goggles' six at a time, combined; the left and the right one each from the fold-out or the headband |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
-| Recording | the Record button and the shortcut bar, with the goggles' own recorder: 29.97 fps (NTSC), the goggles' UI is in it. The file lasts as long as the flight: the recorder's frame rate is set to the camera's for each recording and given back after, and the frame times of a finished recording are made even |
+| Recording | the Record button and the shortcut bar, with the goggles' own recorder: every field, 59.94 fps with NTSC and 50 with PAL (29.97 and 25 where DJI's capture is not the one we know), the goggles' UI is in it. The file lasts as long as the flight: the recorder's frame rate is set to the camera's for each recording and given back after, and the frame times of a finished recording are made even |
 | Album | the picture pauses while a video plays and comes back by itself |
 | Flying O4 | ANALOG, a search and a new channel are refused while a connected O4 aircraft is armed, and for 10 s after its link is lost |
 | Sleep | no screensaver and no sleep while analog is on, with a signal or without: switch the goggles off after flying |
@@ -65,14 +66,15 @@ In More > tinkerglass > Mods > Analog FPV (or `tg config analog key=value`):
 | `picture_shape` | 4:3 | `16:9` fills the whole panel (1920x1080), for a camera that sends 16:9: in an analog signal it looks squeezed in 4:3 (1440x1080). `Native 2x` centres 1280x960 with doubled pixels across and exact 2x NTSC height (4:3 on PAL), keeping the OSD crisp. The signal does not say which it is. The picture starts again a second or two after it changes. |
 | `click_filter` | Phase impulses | White and black dots of a weak signal. `Single samples`: a sample of frequency far outside both neighbours is replaced by their mean. `Phase impulses`: a sample of phase thrown off and back goes midway (about 2.5 dB better on recordings, see [FM-CLICKS.md](FM-CLICKS.md)). `Off`. A `1` or `0` saved before these choices counts as the default. Applies at once. |
 | `channel_filter` | on | All four antennas: a 6 MHz low-pass on the combined signal before its phase is taken. Applies at once. |
-| `steady_black` | on | Each line takes the smoothed black level instead of its own back porch's: fewer bright and dark stripes on a weak link. Applies at once. |
+| `steady_black` | on | Each line takes the black level and the sync height learnt from clean lines instead of its own back porch's: fewer bright and dark stripes on a weak link and no dark band after a Wi-Fi burst. Applies at once. |
+| `weak_picture` | on | On a weak link the decoder narrows its bandwidth as the noise grows (below): much less grain and colour confetti, softer detail and paler colour on small things. A strong picture is decoded exactly as with it off. Applies at once. |
 | `sync_flywheel` | on | Line and field syncs are taken only near where the camera's timing puts them, and missed ones are replaced by that prediction: at the edge of range the picture stays noisy but tears and jumps by rows or fields far less often (none in the bench test at -86 dB). Another timing (a camera or transmitter restarted) is taken after a few pulses agree on it. Off: any sync pulse is taken, as before. Measurements in [SYNC.md](SYNC.md). Applies at once. |
 | `hold_lost_lines` | on | Lines with nothing of the picture left (the signal gone for a moment) show the frame before's, up to two frames in a row; a weak picture is still shown as it is. Applies at once. |
-| `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
-| `search_on_open` | on | Opening the channel page in analog mode searches by itself when the last search is older than 10 minutes or found no video. Never while a picture is on air (a search stops the picture) and never while an O4 aircraft is armed. In O4 mode, and with the setting off, only the very first entry searches: the page cannot see an O4 link, and a search drops it. |
+| `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain; how much follows the noise the decoder measures on the sync pulses, and on a weak link it also mends the dots that clicks leave. Applies at once. |
+| `search_on_open` | off | Off by default: opening the channel picker goes straight to the matrix on your last channel without scanning. When on, opening in analog mode searches automatically if the last search is older than 10 minutes or found no video (never while a picture is on air or an O4 aircraft is armed). |
 | `cp_offload` | on | All four antennas: the radio's idle second core (CP, `hook/cp_hook.c`) combines them instead of the goggles, and sends the combined I/Q (31 MB/s instead of 123 MB/s). The goggles still run `channel_filter` and take the phase. Without that core the goggles combine as before. The picture starts again within a second when it changes. |
 
-Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, signal, gain and
+Every picture also writes `radio.log` beside `analog.status`: every 10 s the fields, sync, noise, the weak-picture level (`weak`, 0 off), signal, gain and
 the samples lost to the ring and to pauses, and each break of the stream with how long it was silent.
 
 ### Gain
@@ -161,15 +163,39 @@ With `cp_offload` off, or when the CP hook is unavailable or times out, the AP h
 combine all four antennas on Linux NEON ([view/mrc4.c](view/mrc4.c)).
 The 8-bit rounding is about 16 times coarser than the 16-bit samples', so the gain goes up to +35 dB instead of +20 in this mode.
 
+**The headband's antennas.** The goggles have six antennas for the radio's four receivers. The crossed pair in the middle
+has two of its own; the left and the right receiver each have a switch between a fold-out antenna and one in the headband.
+DJI's firmware picks among them for O4, on reference signals of the aircraft. For analog it names the fold-outs, so until
+now the headband's were never in use. Both switches are pins of the radio (0x5200c818, bits 0 and 1), and a switch goes over
+in about 1 us without losing a sample.
+
+With `cp_offload` the hook looks at the antenna not in use inside the vertical blanking, the left side in one field and
+the right in the next ([view/headband.h](view/headband.h)): 50 us of samples, counted only as far as they have the
+transmitter in common with another receiver, so that a noisy antenna does not pass for a good one. What decides is the
+sum of all four receivers, averaged over 8 looks (a quarter of a second; at first from the 4th on): from 5 % more on,
+the antennas change places, also in the blanking. The combining leaves its weights alone during a look and takes fresh
+ones after a change. The goggles tell the radio with each request where the fields are. With no picture for a second
+there is nothing to spoil, and the looks go on at any time. With `sync_flywheel` off, or a picture it has not locked
+onto for a second, the fold-outs are in use. Simulated with fading at 10 m/s and antennas 6 dB apart: 1.2 to 1.3 dB more
+in the weakest tenth of the time. In flight (2026-12-14, some 8 minutes) it was 0.14 dB on average: the fold-outs were
+mostly the better ones. The headband's help where a fold-out is covered, folded or badly turned. radio.log has a line
+every 10 s: the share of the looks with the headband's antenna in use (left/right), looks a second, changes, and the sum
+in dB against the same looks with the fold-outs.
+
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.
 A single-sample spike in the demodulated video, which is what a click of the receiver is, is replaced by the mean of its two
 neighbours (and only if it lies outside their range by more than 1.3 rad: edges are left as they are).
 
-**The panel.** The lines are written into the picture that is on the panel, 1-2 ms before it draws them, instead of
+**The panel.** The lines are written into the picture that is on the panel, 1 ms before it draws them, instead of
 collecting a field first. For that the panel has to run exactly as fast as the camera: its timing is set once per picture,
-to the camera's field rate (NTSC 59.94 Hz, PAL 50 Hz) within a few millionths
-([view/pace.h](view/pace.h)). If that fails three times, whole fields are shown instead.
+to the camera's field rate (NTSC 59.94 Hz, PAL 50 Hz) within 20 millionths, and from then on its pixel clock follows the
+camera: the fraction of the PLL it comes from is moved by a few millionths, so that the lines stay that far ahead for the
+whole flight ([view/pace.h](view/pace.h), [view/trim.c](view/trim.c)). About one field in several thousand has a strip of rows
+that comes too late for that and is shown one refresh later. Where the PLL is not the one known, the timing alone is set,
+within a few millionths, and the lines are 1 to 6 ms ahead. Every field goes to the panel this way, also in noise: only the
+pacer's measurements wait for a clear picture. Before the timing is set, and if setting it fails three times, whole fields are
+shown instead.
 
 **The service.** `analog_view serve` owns the radio from the moment it leaves O4 until it is back there. It runs the
 picture or a search as a child process; one that dies or hangs is started again, the second time with a freshly loaded
@@ -185,9 +211,19 @@ clips stored: the four cores' idle 15.5 % -> 23 %.
 
 A weak burst can still carry reliable colour: the decoder checks whether its phase agrees across lines (PAL: every second line).
 
+**A weak picture gets less bandwidth.** FM noise grows with frequency, so at full bandwidth a weak picture is mostly grain
+and colour confetti. The decoder measures the noise on every sync pulse; once a field's median passes about CNR 16 the
+detail lift after the line comb turns into a gentle low-pass, colour is smoothed across and down the lines and faint
+colour (noise on grey) is taken out, more as the noise grows. NTSC colour then switches on and off from the burst averaged
+over lines instead of line by line, which removes grey bands. A strong picture is decoded bit for bit as before. The cost
+is softer detail, paler and slightly spread colour on small things, and a few lines of colour shift downwards, all only on
+a weak link. Measured offline on flight footage through a simulated link and on captures at the edge of range: luma error
+-2 to -5 dB, colour noise -5 to -12 dB from CNR 12 down to 2; not yet in flight, not with a PAL camera, not at the
+10 MHz bandwidth. `weak_picture` off keeps the full bandwidth at any noise.
+
 ## Files
 
-In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/device.json)):
+In the mod's data folder (`analog_dir` in [contract/device.json](https://github.com/tinkerglass-org/tinkerglass/blob/main/contract/device.json)):
 
 | File | Who writes | What |
 |---|---|---|
@@ -206,7 +242,7 @@ In the mod's run folder (`run/analog/`):
 
 | File | Who writes | What |
 |---|---|---|
-| `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](../../docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done or the list open (blue), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
+| `status` | the preload's entry worker | Home's row, card, LIVE line and pill ([docs/mods.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/mods.md), Home): off (grey, the remembered channel), starting or searching (amber), a search done or the list open (blue), a picture (green: channel, standard, signal), no video (amber), the service gave up (red) |
 | `service.log` | service and its children | what they print, emptied at 256 KiB; the console's Logs shows it as Analog |
 
 ## The ANALOG row
@@ -243,6 +279,15 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
 - **The panel gets its timing back.** Analog changes its blanking only, for 59.94 or 50 Hz, with DJI's own calls, and goes back to
   the mode it found when the picture ends. A timing of one's own must not stay: DJI's player would bring the panel to a standstill after a
   video. After a crash it stays until the picture begins and ends again, or a power cycle.
+- **The panel's clock gets its rate back.** While a picture is shown, the fraction of the PLL behind the panel's pixel clock
+  is written directly, by at most 100 millionths: the kernel has no call for it and never changes it after boot. The DSI
+  link's reference, the front camera's clock and the second display path come from the same PLL and move with it. It is
+  written only where the device tree names the known PLL, marks its rate as one the kernel leaves alone, and its
+  registers read as its own rate, or as what a run that was killed may have left of it. While it follows, it moves by
+  one millionth a refresh at most; it is put back in one step: by the picture when it ends, by the service after a
+  picture that died or was killed and on every way back to digital. After a killed service it stays, within those 100
+  millionths, until the next picture starts, or a power cycle; so it does where the service cannot reach it, which it says
+  in its log.
 - No writes to `/system`, `/vendor` or any partition.
 
 ## Build and test
@@ -273,12 +318,13 @@ size; a change shows within a second.
 - Battery: the goggles' battery percentage and charging indicator are read from `dji_sys`'s blackbox log every 2 s (`--%`
   after about 14 s without a new report). DJI's own icon is hidden only while the HUD is on the screen and has a value
   (`hud_battery` in analog.status, core.display's `overlay_shown`).
-- Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the
+- Antennas: those in use are lit. A2 and A3 become H2 and H3 while that receiver is on its antenna in the headband, and the
+  icon lights that half of the band over the goggles instead of the fold-out antenna. With all four combined each has the bars of its own power; with two, both have the
   stronger one's, the only level known. 4/3/2/1 bars from -55/-65/-75/-85 dB.
 - Colour: how well the picture holds, from the lines whose sync came on time in the last second: green (cyan with one
   antenna) from about 80 %, amber from about 60 %, red below and on NO SIG (`video` in analog.status, where the bars are
   hidden). Amber too when the strongest antenna has been down to one bar for about two seconds, before the picture fails.
-  Not the measured noise: a transmitter that deviates far or is off the channel looks noisy with a clean picture.
+  Not the measured noise.
 - Level: `signal_db`, the frames' peak less the gain: dB, not an RSSI.
 - The dump engine's mask bits 0..3 are R0 R1 A2 A3 (AnalG3N's names): R0 and R1 are the crossed pair in the middle of
   the headset, A2 the left and A3 the right of the antennas that fold out (covered by hand, 2026-12-13).

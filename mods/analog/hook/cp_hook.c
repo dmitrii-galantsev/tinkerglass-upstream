@@ -110,6 +110,7 @@ void cp_hook_idle(void)
                     if (src && dst && ns > 0u) {
                         cp_mpu_r10_set(1);
                         uint32_t full = 0u, looked = 0u;
+                        g_mrc.how = CP_FLG_HOW_OF(flg);
                         const uint32_t pk = cp_mrc4_run(&g_mrc, src, ns, stride, c->dc, CP_FLG_UP_OF(flg),
                                                         FG_TOP >> 4, dst, &full, &looked);
                         cp_mpu_r10_set(0);

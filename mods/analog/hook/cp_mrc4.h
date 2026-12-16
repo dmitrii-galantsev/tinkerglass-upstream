@@ -21,6 +21,11 @@
 #endif
 #define CP_W_STEP  64u                  /* the weights come from every 64th sample */
 #define CP_W_SUM 252                    /* sum of |W| at most */
+/* Where the weights of a call's blocks come from: the smoothed past and the block, as always; the past alone, for samples
+ * with a look at another antenna in them; each block alone, where an antenna has been changed for another (headband.h) */
+#define CP_W_SMOOTH 0u
+#define CP_W_KEEP   1u
+#define CP_W_FRESH  2u
 
 typedef struct {
     int32_t p[4], cr[4], ci[4];         /* smoothed power & correlation with ref */
@@ -28,6 +33,7 @@ typedef struct {
     int32_t have;
     int8_t  W[8];                       /* cached MRC weights */
     int32_t b[2];                       /* cached DC bias */
+    uint32_t how;                       /* CP_W_*, the caller's */
 } cp_mrc4_t;
 
 static inline void cp_mrc4_reset(cp_mrc4_t *m)
@@ -36,6 +42,7 @@ static inline void cp_mrc4_reset(cp_mrc4_t *m)
     m->ref = 0; m->have = 0;
     for (int i = 0; i < 8; i++) m->W[i] = 0;
     m->b[0] = m->b[1] = 0;
+    m->how = CP_W_SMOOTH;
 }
 
 #if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
@@ -302,7 +309,8 @@ static inline uint32_t cp_mrc4_run(cp_mrc4_t *m, const uint32_t *src, uint32_t n
 
     for (uint32_t at = 0u; at < n; at += CP_W_BLOCK) {
         const uint32_t len = n - at < CP_W_BLOCK ? n - at : CP_W_BLOCK;
-        cp_mrc4_weights(m, src + at * stride, len, stride, dc, m->W, m->b);
+        if (m->how == CP_W_FRESH) m->have = 0;
+        if (m->how != CP_W_KEEP || !m->have) cp_mrc4_weights(m, src + at * stride, len, stride, dc, m->W, m->b);
         cp_mrc4_block(m, src + at * stride, len, stride, up, dst + 2u * at);
     }
 

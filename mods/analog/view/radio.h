@@ -21,6 +21,7 @@ typedef struct {
     uint32_t gain_epoch;                /* changes of gain that have reached the samples: from the first frame with the next
                                            number on, the samples are at the new gain */
     int gain;                           /* theirs, in dB */
+    uint32_t pos, run;                  /* the first sample's place in the stream, lost ones counted; a stream begun again is another run */
     int led;                            /* 1: the radio follows the level itself (IQP_F_FAST_GAIN) and `gain` is what it chose */
     union { struct iqp_frame_hdr h; uint8_t bytes[RADIO_FRAME_MAX]; } u;
 } radio_frame_t;
@@ -50,6 +51,9 @@ void radio_gain_again(int db);          /* with a new window even if it is the g
 /* The oldest frame not taken yet (NULL after timeout_ms); valid until radio_done(). */
 radio_frame_t *radio_next(int timeout_ms);
 void radio_done(void);
+/* Where the picture's fields are, so that the radio can look at the headband's antennas in the blanking (headband.h):
+ * line 0 of one at `at` in the stream `run`, one every `len16` * 16 samples, or HB_NONE, HB_FREE */
+void radio_fields(uint32_t run, uint32_t at, uint32_t len16);
 void radio_stats(radio_stats_t *s);
 void radio_stop(void);                  /* stream off, the O4 search runs again */
 void radio_close(void);                 /* stop, and the stock channels back */

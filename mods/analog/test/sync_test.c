@@ -3,6 +3,7 @@
  * pure noise, a transmitter restart at another phase, a radio pause and the setting switched off and on, every line
  * start lies on the camera's grid again and every line in its row. Off, the flywheel gives the old decoder. */
 #include "../view/fm_cvbs_demod.c"
+#include "../view/headband.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,13 +34,17 @@ static double video(double n) {
     return -0.65;
 }
 
+static double fake[2];                          /* where a broad pulse comes that is none of the camera's; 0: none */
+
 static int run(long n, int noise) {
     static uint8_t ph[2048];
     int fields = 0;
     while (n > 0) {
         const int k = n < 2048 ? (int)n : 2048;
         for (int i = 0; i < k; i++) {
-            phase += video((double)(fed + i)) + 0.08 * (urand() + urand() + urand() - 1.5);
+            const double at = (double)(fed + i);
+            const int f = (at >= fake[0] && at < fake[0] + 20 * US) || (at >= fake[1] && at < fake[1] + 20 * US);
+            phase += (f && fake[0] > 0 ? -0.65 - 0.45 : video(at)) + 0.08 * (urand() + urand() + urand() - 1.5);
             ph[i] = noise ? (uint8_t)(urand() * 256) : (uint8_t)((long)lrint(phase * 256 / (2 * M_PI)) & 255);
         }
         fields += fm_cvbs_process_phase8(&d, ph, (uint32_t)k);
@@ -181,10 +186,103 @@ static void field_edge_gaps(void) {
     steady(150, "after a gap at a field's end");
 }
 
+/* Two pulses as wide as a field sync at line 154, one to three fields apart, while the camera's own come on time: the
+ * picture stays. (It jumped for a field: one frame of a flight's recording, 2026-12-14, from just that line.) */
+static void false_field_syncs(void) {
+    for (int fields = 1; fields <= 3; fields++) {
+        memset(&d, 0, sizeof d);
+        fm_cvbs_init(&d, (uint32_t)FS, 1);
+        fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+        run((long)(0.25 * FS), 0);
+        calibrate();
+        while (d.cur_line != 100) run(16, 0);
+        const double line0 = (double)(fed - d.ph_pend_n - d.vb_len) + d.line_start - 100 * PL;
+        fake[0] = line0 + 154.3 * PL;
+        fake[1] = fake[0] + fields * 262.5 * PL;
+        run((long)(70 * PL), 0);
+        CHECK(d.v_cand == 1, "the first false pulse was not seen as one: %d", d.v_cand);
+        const uint32_t seen = d.vsync_count;
+        steady(150, fields == 1 ? "false field syncs, one field apart" : fields == 2 ? "two fields apart" : "three fields apart");
+        CHECK(d.vsync_count - seen >= 10, "the second was not seen: %u field syncs", d.vsync_count - seen);
+        fake[0] = fake[1] = 0;
+    }
+}
+
+/* The camera's fields move by whole lines, its lines stay: the other phase is still taken, and soon */
+static void fields_move(void) {
+    for (int lines = 30; lines <= 230; lines += 50) {
+        memset(&d, 0, sizeof d);
+        fm_cvbs_init(&d, (uint32_t)FS, 1);
+        fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+        run((long)(0.25 * FS), 0);
+        calibrate();
+        n0 += lines * PL;
+        run((long)(0.06 * FS), 0);
+        steady(100, "after the fields moved by whole lines");
+    }
+}
+
+/* Where the decoder says the fields are: the looks at the headband's antennas (headband.h) that the radio times by it fall
+ * between the broad pulses and the picture, also 100 ms later */
+static void fields_known(void) {
+    int32_t ago = 0; float period = 0;
+    memset(&d, 0, sizeof d);
+    fm_cvbs_init(&d, (uint32_t)FS, 1);
+    fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+    CHECK(!fm_cvbs_field(&d, &ago, &period), "a field before there is a signal");
+    run((long)(0.3 * FS), 0);
+    for (int k = 0; k < 40; k++) {
+        run(40000, 0);
+        CHECK(fm_cvbs_field(&d, &ago, &period), "no field with a clean picture");
+        const uint32_t a0 = hb_a0(64, (uint32_t)lrintf(period / 16)), a1 = hb_a1(15, (uint32_t)(fed - ago));
+        uint32_t room;
+        const uint32_t now = (uint32_t)fed + (uint32_t)(0.1 * FS) * (uint32_t)(k & 1), w = hb_wait(now, hb_at(a1, now), a0 >> 16, &room);
+        for (int end = 0; end < 2; end++) {
+            const double half = fmod(2 * ((double)now + w + (end ? room + HB_LASTS : 0) - n0) / PL, 525);     /* broad 6..12, picture from 42 */
+            CHECK(half > 12 && half < 36, "a look %s at half line %.1f", end ? "ends" : "begins", half);
+        }
+    }
+    d.flywheel = 0;
+    CHECK(!fm_cvbs_field(&d, &ago, &period), "fields known without the flywheel");
+}
+
+/* steady_black: the levels come back with the picture after a second of snow; noise lines that passed the height test
+ * by chance used to keep them from being learnt again, and the picture came back late and dark (review R1) */
+static double picture_mean(void) {
+    double s = 0; long n = 0;
+    for (int l = 40; l < 200; l++) for (int x = 100; x < 540; x++) {
+#ifdef CVBS_OUT_YUV
+        s += d.out_y[l][x];
+#else
+        s += (d.fb[l * CVBS_OUT_W + x] >> 8) & 0xff;     /* green */
+#endif
+        n++; }
+    return s / n;
+}
+static void levels_after_snow(void) {
+    memset(&d, 0, sizeof d);
+    fm_cvbs_init(&d, (uint32_t)FS, 1);
+    d.steady_black = 1;
+    fed = 0; phase = 0; rs = 7654321ull; n0 = 400.3;
+    run((long)(0.4 * FS), 0);
+    const double before = picture_mean();
+    CHECK(d.lv_n > 0, "levels learnt from the clean picture");
+    run((long)(1.2 * FS), 1);
+    CHECK(d.lv_n == 0, "forgotten in snow: %d lines", d.lv_n);
+    n0 = (double)fed + 333.3;
+    run((long)(0.1 * FS), 0);           /* six fields */
+    const double after = picture_mean();
+    CHECK(fabs(after - before) < 4, "the picture after the snow at its level: %.1f, before %.1f", after, before);
+}
+
 int main(void) {
     scenario(1);
+    false_field_syncs();
+    fields_move();
+    fields_known();
     starts_in_noise();
     field_edge_gaps();
+    levels_after_snow();
     scenario(0);                        /* the old decoder: runs through, its errors are not judged */
     if (fails) return 1;
     puts("sync: ok");
