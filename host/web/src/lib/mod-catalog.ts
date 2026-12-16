@@ -284,3 +284,33 @@ export const DEFAULT_MODS = [
   "https://github.com/tinkerglass-org/tinkerglass-mod-background",
   "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
 ];
+
+export type TrySelection = BuildSelectionState<KnownMod>;
+
+export function keepInstalled(state: TrySelection, id: string, removing = false): TrySelection {
+  const remove = state.remove.filter(item => item !== id);
+  if (removing) remove.push(id);
+  return { ...dropBuildsForMod(state, id), remove, selectedMods: state.selectedMods.filter(m => m.id !== id),
+    selectedLocal: state.selectedLocal.filter(item => item !== id) };
+}
+
+export function chooseReleases(state: TrySelection, mods: KnownMod[]): TrySelection {
+  for (const mod of mods) {
+    state = keepInstalled(state, mod.id);
+    state.selectedMods.push(mod);
+  }
+  return state;
+}
+
+export function toggleRelease(state: TrySelection, installed: InstalledMod[], mod: KnownMod, selected: boolean, stack: boolean) {
+  if (stack && selected && state.selectedMods.some(m => m.id === mod.id)) return keepInstalled(state, mod.id);
+  const next = marketplaceSelection(mod, selected, installed, state.selectedMods, state.remove);
+  return { ...keepInstalled(state, mod.id), selectedMods: next.requests, remove: next.removed };
+}
+
+export function changeVersion(state: TrySelection, installed: InstalledMod[], mod: KnownMod) {
+  const chosen = state.selectedMods.some(m => modSelectionKey(m) === modSelectionKey(mod));
+  const current = installed.some(m => m.id === mod.id && m.release?.identity.source === mod.source.url);
+  if (!chosen && (!current || state.remove.includes(mod.id) || state.selectedLocal.includes(mod.id))) return state;
+  return isInstalledRelease(mod, installed) ? keepInstalled(state, mod.id) : chooseReleases(state, [mod]);
+}

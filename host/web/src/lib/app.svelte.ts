@@ -49,7 +49,7 @@ export type PreviewBuild = { modId: string | null; label: string; repository: st
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
   downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string;
   origins: Origins; builds: PreviewBuild[]; ramOnly: boolean;
-  platformTrial?: { build: BuildDescriptor; pull?: PullInfo; mods: string[] } };
+  platformTrial?: { build: BuildDescriptor; pull?: PullInfo; ref?: string; mods: string[] } };
 export const localMods: { id: string; directory: string }[] =
   import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
 export const localModIds = localMods.map(({ id }) => id);
@@ -114,7 +114,7 @@ class App {
   /** Allow untrusted mods for this page session only. */
   allowUntrusted = $state(false);
   /** the PR/branch platform build installed as the running RAM try (this page session only) */
-  platformTrial = $state<{ build: BuildDescriptor; pull?: PullInfo; mods: string[] } | null>(null);
+  platformTrial = $state<{ build: BuildDescriptor; pull?: PullInfo; ref?: string; mods: string[] } | null>(null);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
@@ -502,14 +502,20 @@ class App {
   }
 
   refresh = async () => {
+    const generation = this.generation;
     if (this.link && this.g) {
-      this.status = await this.g.status();
+      const status = await this.g.status();
+      if (generation === this.generation) this.status = status;
       return;
     }
     const dev = this.dev;
     if (!dev) return;
-    try { this.status = await new AdbGoggles(dev).status(); } catch (e) {
-      try { if (await this.reopenAdb(dev)) this.status = await new AdbGoggles(dev).status(); } catch { throw e; }
+    const read = async () => {
+      const status = await new AdbGoggles(dev).status();
+      if (generation === this.generation && this.dev === dev) this.status = status;
+    };
+    try { await read(); } catch (e) {
+      try { if (await this.reopenAdb(dev)) await read(); } catch { throw e; }
     }
   };
 
@@ -792,6 +798,7 @@ class App {
       platformTrial = {
         build: platformSelection.build,
         ...(platformSelection.pull ? { pull: platformSelection.pull } : {}),
+        ...(platformSelection.ref ? { ref: platformSelection.ref } : {}),
         mods: chosen,
       };
     } else {
@@ -972,7 +979,10 @@ class App {
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
-        if (res.ok) this.platformTrial = opts.ram ? (confirmed?.platformTrial ?? null) : null;
+        if (res.ok) {
+          this.platformTrial = opts.ram ? (confirmed?.platformTrial ?? null) : null;
+          if (this.usb) rememberPair(this.usb, "", res.status?.version ?? "");
+        }
         const u = this.progress!.upload;
         if (u.firstAt !== null && u.done > u.firstDone) {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);

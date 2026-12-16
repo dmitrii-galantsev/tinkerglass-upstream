@@ -24,6 +24,7 @@
 {/if}
 
 <style>
+  select { min-width: 0; max-width: 100%; width: 100%; }
   .head { display: flex; align-items: center; gap: 6px; min-height: 20px; line-height: 1.2; }
   .version { position: relative; z-index: 2; display: grid; gap: 5px; font-size: 13px; font-weight: 620; }
 </style>

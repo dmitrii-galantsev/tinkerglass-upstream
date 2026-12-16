@@ -42,7 +42,8 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
     onEvent(fn: (event: LinkEvent) => void) { emit = fn; }
     can() { return false; }
     async close() {}
-    async status() { return { tgd: '{"ok":true,"installed":true}' }; }
+    async readWhole() { return new TextEncoder().encode("0123"); }
+    async status() { return { tgd: '{"ok":true,"installed":true,"build":{}}' }; }
     async getConfig() { return { mods: [{ mod: "network", values: [{ key: "ap_psk", value: "fixture-b" }] }] }; }
   }
   class Usb {
@@ -50,7 +51,7 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
     configurations = [{ interfaces: [{ alternates: [{ interfaceClass: USB_CLASS, interfaceSubclass: USB_SUBCLASS,
       interfaceProtocol: USB_PROTOCOL.control0 }] }] }];
     fixtureLink = new Link();
-    constructor(readonly serialNumber: string) {}
+    constructor(readonly serialNumber: string, readonly productName = "") {}
   }
   class AdbFixture {
     closes = 0;
@@ -60,7 +61,8 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
   }
   const a = new AdbFixture(new Usb("a")), b = new Usb("b");
   const asAdb = (fixture: AdbFixture) => fixture as unknown as WebAdbDevice;
-  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return [b]; }, addEventListener() {} } });
+  let granted = [b];
+  Object.defineProperty(navigator, "usb", { configurable: true, value: { async getDevices() { return granted; }, addEventListener() {} } });
   t.after(() => Reflect.deleteProperty(navigator, "usb"));
   const { app } = await import("../src/lib/app.svelte.ts");
   const password = async () => (await app.g?.getConfig("network"))?.ap_psk;
@@ -135,4 +137,26 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
     }
   });
 
+
+  await t.test("an explicit pair remains pinned when its same-serial neighbour is first or alone", async () => {
+    const first = new Usb("shared", "Goggles3-Alpha"), second = new Usb("shared", "Goggles3-Bravo");
+    const back = new Usb("shared", second.productName);
+    granted = [first, second];
+    app.bundle = {} as never;
+    await app.connect(second as unknown as USBDevice);
+    assert.equal(app.usb, second, app.error ?? app.lines.join("; "));
+    assert.equal(app.link, second.fixtureLink);
+    granted = [first];
+    await app.reconnect();
+    assert.notEqual(app.usb, first);
+    granted = [first, back];
+    await app.reconnect();
+    assert.equal(app.usb, back);
+    await app.disconnect();
+    assert.equal(app.link, null);
+    assert.equal(app.usb, null);
+    await app.connect(first as unknown as USBDevice);
+    assert.equal(app.usb, first);
+    await app.disconnect();
+  });
 });
