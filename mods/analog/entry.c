@@ -209,6 +209,9 @@ static int home_text(char *out, size_t n, const char *self, const char *conf, co
     } else if (!strncmp(status, "state=searching\n", 16)) {
         tone = AMBER; value = "Searching"; shortv = "Search";
         snprintf(detail, sizeof detail, "%s", c.scan_bands ? "Common bands" : "All channels");
+    } else if (!strncmp(status, "state=live\n", 11)) {
+        tone = AMBER; value = "Live spectrum"; shortv = "Live";
+        snprintf(detail, sizeof detail, "%s", c.scan_bands ? "Common bands" : "All channels");
     } else if (!strncmp(status, "state=searched\n", 15)) {
         tone = BLUE; value = "Pick a channel"; shortv = "Pick";
         snprintf(detail, sizeof detail, "Search done");
@@ -497,8 +500,8 @@ static void refuse_start(const char *last, int ours)
 #define STARTS_MAX 20
 static int works(const char *status)
 {
-    return !strncmp(status, "state=viewing\n", 14) || !strncmp(status, "state=searched\n", 15) ||
-           !strncmp(status, "state=holding\n", 14);
+    return  !strncmp(status, "state=viewing\n", 14) || !strncmp(status, "state=searched\n", 15) ||
+           !strncmp(status, "state=holding\n", 14) || !strncmp(status, "state=live\n", 11);
 }
 
 static void service_step(void)

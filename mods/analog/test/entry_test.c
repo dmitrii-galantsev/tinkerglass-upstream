@@ -508,9 +508,11 @@ int main(void)
     CHECK(test_service("hold freq 5695 bw 10 holder foxhunt\n", 0, 0, "mode=0\n") == S_START && !test_wants_screen("hold freq 5695 bw 10 holder foxhunt\n", 0, "mode=0\n"),
           "a hold starts the service and needs no screen: the mod holding it has the screen");
 
-    CHECK(test_works("state=viewing\nlink=0\n") && test_works("state=searched\n"), "a picture or a search: earlier starts don't count");
+    CHECK(test_works("state=viewing\nlink=0\n") && test_works("state=searched\n") && test_works("state=live\nlink=0\n"),
+          "a picture, search, or live sweep: earlier starts don't count");
     CHECK(test_works("state=holding\nlink=0\nfreq_mhz=5695\n"), "a hold works too: a holder's starts don't use up the service's");
-    CHECK(!test_works("state=starting\n") && !test_works("state=digital\n") && !test_works(""), "anything else does not prove that it works");
+    CHECK(!test_works("state=starting\n") && !test_works("state=searching\n") && !test_works("state=digital\n") && !test_works(""),
+          "anything else does not prove that it works");
 
     /* ---- is an O4 aircraft flying ---- */
     int64_t until = 0;

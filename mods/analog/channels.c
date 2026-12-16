@@ -298,12 +298,14 @@ static int search_on_open(int enabled, const conf_t *c, int picture, int armed, 
 
 enum { TAB_MATRIX = 0, TAB_DETECTED = 1, TAB_SEARCH = 2, NTABS = 3 };
 enum { SRCH_ONE_SHOT = 0, SRCH_LIVE = 1, SRCH_SCOPE = 2, SRCH_ITEMS = 3 };
+enum { SPEC_STATE_STARTING = 0, SPEC_STATE_LIVE = 1, SPEC_STATE_STALE = 2, SPEC_STATE_FAILED = 3 };
 
 typedef struct {
     const char *note;
     int failed;
     int searching;      /* seconds into a search, -1: none */
     int live_spec;      /* 1 while Search tab displays the live spectrum */
+    int spec_state;     /* SPEC_STATE_* */
     int picture;        /* a picture is on air: a search stops it */
     int tab;            /* TAB_* */
     int focus;          /* 0 = left rail, 1 = content pane */
@@ -491,11 +493,13 @@ static void draw_matrix_content(tg_ui *ui, const conf_t *c, const scan_t *sc, co
     tg_ui_text(ui, TG_FONT_SMALL, PX + PW - sigw - 18, fy + 8, sig, (se && se->hit) ? TG_UI_DOT_GREEN : C_MUTED);
 }
 
-#define SPEC_DB_TOP (-25)
-#define SPEC_DB_BOT (-100)
-#define C_SPEC_BEST 0xff34f5a4u
-#define C_SPEC_HOT  0xffe5484du
-#define C_SPEC_PEAK 0xd8ffffffu
+#define SPEC_DB_TOP   (-25)
+#define SPEC_DB_BOT   (-100)
+#define SPEC_START_MS 25000
+#define SPEC_STALE_MS 4000
+#define C_SPEC_BEST   0xff34f5a4u
+#define C_SPEC_HOT    0xffe5484du
+#define C_SPEC_PEAK   0xd8ffffffu
 
 static int spec_db_to_y(int dbm, int y_top, int y_bot)
 {
@@ -516,7 +520,8 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
 {
     const analog_spec_t *sp = &v->spec;
     const int n = sp->count > 0 && sp->count <= SPEC_MAX ? sp->count : 0;
-    const int best = spec_cleanest(sp);
+    const int is_live = v->spec_state == SPEC_STATE_LIVE;
+    const int best = is_live ? spec_cleanest(sp) : -1;
     const int sel = (n > 0 && v->spec_sel >= 0 && v->spec_sel < n) ? v->spec_sel : 0;
 
     /* 1. Top status & cleanest-channel highlight strip */
@@ -524,13 +529,20 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     const int w1 = 416, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
     tg_ui_rect(ui, PX, ay, w1, ah, 14, C_PANE_ROW);
     tg_ui_outline(ui, PX, ay, w1, ah, 14, 1, C_LINE);
-    tg_ui_rect(ui, PX + 16, ay + 25, 12, 12, 6, sp->sweeps > 0 ? TG_UI_DOT_GREEN : TG_UI_DOT_AMBER);
-    tg_ui_text(ui, TG_FONT_STRONG, PX + 38, ay + 10, "Live spectrum", C_TEXT);
+    const uint32_t st_dot = is_live ? TG_UI_DOT_GREEN
+                          : v->spec_state == SPEC_STATE_STARTING ? TG_UI_DOT_AMBER : C_SPEC_HOT;
+    const char *st_title = is_live ? "Live spectrum"
+                         : v->spec_state == SPEC_STATE_STARTING ? "Starting…"
+                         : v->spec_state == SPEC_STATE_STALE ? "Sweep stopped" : "Sweep error";
+    tg_ui_rect(ui, PX + 16, ay + 25, 12, 12, 6, st_dot);
+    tg_ui_text(ui, TG_FONT_STRONG, PX + 38, ay + 10, st_title, is_live ? C_TEXT : st_dot);
     char sw_s[32];
-    if (sp->sweeps > 0) snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
-    else snprintf(sw_s, sizeof sw_s, "Sweeping...");
+    if (is_live && sp->sweeps > 0) snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
+    else if (is_live) snprintf(sw_s, sizeof sw_s, "Sweeping...");
+    else if (v->spec_state == SPEC_STATE_STARTING) snprintf(sw_s, sizeof sw_s, "Waiting...");
+    else snprintf(sw_s, sizeof sw_s, "BACK to exit");
     int sww = tg_ui_text_width(ui, TG_FONT_SMALL, sw_s);
-    tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 16, ay + 13, sw_s, sp->sweeps > 0 ? C_ACCENT : TG_UI_DOT_AMBER);
+    tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 16, ay + 13, sw_s, is_live ? C_ACCENT : C_MUTED);
 
     tg_ui_rect(ui, x2, ay, w2, ah, 14, best >= 0 ? C_HIT_BG : C_PANE_ROW);
     tg_ui_outline(ui, x2, ay, w2, ah, 14, best >= 0 ? 2 : 1, best >= 0 ? C_HIT_EDGE : C_LINE);
@@ -541,8 +553,10 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     if (best >= 0) {
         snprintf(best_s, sizeof best_s, "%s%d  ·  %u MHz  (%d dB)",
                  BANDS[sp->band[best]], sp->ch[best] + 1, sp->freq[best], sp->dbm[best]);
-    } else {
+    } else if (v->spec_state == SPEC_STATE_STARTING || is_live) {
         snprintf(best_s, sizeof best_s, "Scanning...");
+    } else {
+        snprintf(best_s, sizeof best_s, "Unavailable");
     }
     tg_ui_text(ui, TG_FONT_STRONG, x2 + 118, ay + 10, best_s, best >= 0 ? C_SPEC_BEST : C_MUTED);
 
@@ -607,14 +621,14 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
                 const int y = spec_db_to_y(sp->dbm[i], py0 + 8, py1 - 6);
                 int bh = (py1 - 6) - y;
                 if (bh < 5) bh = 5;
-                tg_ui_rect(ui, x, py1 - 6 - bh, bar_w, bh, 3, spec_bar_color(sp->dbm[i], i == best));
+                tg_ui_rect(ui, x, py1 - 6 - bh, bar_w, bh, 3, is_live ? spec_bar_color(sp->dbm[i], i == best) : C_DIM);
                 const int py = spec_db_to_y(sp->peak[i], py0 + 8, py1 - 6);
-                tg_ui_rect(ui, x, py, bar_w, 2, 1, C_SPEC_PEAK);
+                tg_ui_rect(ui, x, py, bar_w, 2, 1, is_live ? C_SPEC_PEAK : C_MUTED);
                 if (i == best) tg_ui_rect(ui, x + (bar_w > 6 ? 2 : 0), py0 + 4, bar_w > 6 ? bar_w - 4 : bar_w, 6, 3, C_SPEC_BEST);
             } else {
                 tg_ui_rect(ui, x, py1 - 10, bar_w, 4, 2, C_DIM);
             }
-            if (i == sp->cursor) tg_ui_rect(ui, x, py1 - 2, bar_w, 4, 2, TG_UI_DOT_BLUE);
+            if (is_live && i == sp->cursor) tg_ui_rect(ui, x, py1 - 2, bar_w, 4, 2, TG_UI_DOT_BLUE);
 
             /* Frequency axis ticks at well-spaced intervals + first/last slot */
             const int is_edge = (i == 0 || i == n - 1);
@@ -669,11 +683,17 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
     if (c->mode || c->locked) snprintf(channel, sizeof channel, "%s%d", BANDS[c->band], c->channel + 1);
     else snprintf(channel, sizeof channel, "-");
 
+    const uint32_t srch_dot = v->searching >= 0 ? TG_UI_DOT_AMBER
+                            : !v->live_spec ? 0
+                            : v->spec_state == SPEC_STATE_LIVE ? TG_UI_DOT_GREEN
+                            : v->spec_state == SPEC_STATE_STARTING ? TG_UI_DOT_AMBER : C_SPEC_HOT;
+    const char *srch_val = !v->live_spec ? "~13 s"
+                         : v->spec_state == SPEC_STATE_LIVE ? "live"
+                         : v->spec_state == SPEC_STATE_STARTING ? "start" : "stop";
     const tg_ui_tab tabs[NTABS] = {
         { .label = "Matrix",   .icon = TG_ICON_PICTURE, .dot = c->mode ? TG_UI_DOT_GREEN : 0 },
         { .label = "Detected", .icon = TG_ICON_SIGNAL,  .value = hits_val[0] ? hits_val : NULL },
-        { .label = "Search",   .icon = TG_ICON_ROUTER,  .dot = (v->searching >= 0 || v->live_spec) ? TG_UI_DOT_AMBER : 0,
-                               .value = v->live_spec ? "live" : "~13 s" },
+        { .label = "Search",   .icon = TG_ICON_ROUTER,  .dot = srch_dot, .value = srch_val },
     };
     const tg_ui_line live[2] = {
         { .label = "Mode",    .value = c->mode ? "Analog" : "O4", .dot = c->mode ? TG_UI_DOT_GREEN : TG_UI_DOT_GREY },
@@ -813,40 +833,57 @@ static void toggle_scan_scope(const char *conf_p, conf_t *c, view_t *v)
     }
 }
 
-static void seed_spectrum(analog_spec_t *sp, const scan_t *sc, int common)
+static int stat_changed(const char *path, const struct stat *before)
 {
-    spec_build_table(sp, common);
-    for (int i = 0; i < sp->count; i++) {
-        for (int j = 0; j < sc->n; j++) {
-            if (sc->e[j].freq == sp->freq[i]) {
-                sp->dbm[i] = (int16_t)sc->e[j].dbm;
-                sp->peak[i] = (int16_t)sc->e[j].dbm;
-                sp->valid[i] = 1;
-                sp->hit[i] = (uint8_t)sc->e[j].hit;
-                break;
-            }
-        }
-    }
+    struct stat now;
+    if (stat(path, &now) != 0) return 0;
+    return now.st_ino != before->st_ino || now.st_size != before->st_size ||
+           now.st_mtim.tv_sec != before->st_mtim.tv_sec || now.st_mtim.tv_nsec != before->st_mtim.tv_nsec;
+}
+
+static int status_live_failed(const char *status_p, const struct stat *before, int was_live)
+{
+    if (!was_live && !stat_changed(status_p, before)) return 0;
+    char buf[512];
+    if (tgc_read(status_p, buf, sizeof buf) <= 0) return 0;
+    if (kv_int(buf, "live_error", 0)) return 1;
+    if (!strncmp(buf, "state=failed\n", 13)) return 2;
+    if (was_live && (!strncmp(buf, "state=digital\n", 14) || !strncmp(buf, "state=searched\n", 15))) return 3;
+    return 0;
 }
 
 /* Live repeat-sweep spectrum inside the Search tab.
- * Returns 1 if a channel was tuned & saved (caller exits), -1 on BACK/EXIT (caller restores mode). */
-static int run_live_spectrum(tg_ui *ui, const char *dir, const char *cmd_p, const char *conf_p,
+ * Returns:
+ *   1 if tuned & saved (caller exits),
+ *   2 if tune command was accepted but conf save failed (caller exits live mode preserving note),
+ *  -1 on BACK/EXIT (caller restores previous mode). */
+static int run_live_spectrum(tg_ui *ui, const char *dir, const char *status_p, const char *cmd_p, const char *conf_p,
+                             uint64_t req_id, const struct stat *status_before,
                              const conf_t *c, const scan_t *sc, const list_t *l, view_t *v, int *searched)
 {
-    seed_spectrum(&v->spec, sc, c->scan_bands);
+    spec_build_table(&v->spec, c->scan_bands);
+    v->spec.req_id = req_id;
     v->spec_sel = spec_find_slot(&v->spec, c->band, c->channel, c->freq);
     v->tab = TAB_SEARCH;
     v->focus = 1;
     v->live_spec = 1;
+    v->spec_state = SPEC_STATE_STARTING;
 
     analog_spec_reader_t reader;
     analog_spec_reader_init(&reader, NULL);
+    const int64_t start_ms = tgc_mono_ms();
+    int64_t last_rx_ms = 0;
     uint32_t last_seq = 0;
     analog_spec_t live;
-    if (analog_spec_read(&reader, &live) && live.common == c->scan_bands && live.count > 0) {
+
+    if (analog_spec_read(&reader, &live) && live.req_id == req_id &&
+        live.common == c->scan_bands && live.count > 0 &&
+        live.ts_ms > 0 && start_ms - live.ts_ms <= SPEC_STALE_MS &&
+        (live.cursor >= 0 || live.sweeps > 0)) {
         v->spec = live;
         last_seq = live.seq;
+        last_rx_ms = start_ms;
+        v->spec_state = SPEC_STATE_LIVE;
     }
     draw(ui, c, sc, l, v);
 
@@ -854,11 +891,14 @@ static int run_live_spectrum(tg_ui *ui, const char *dir, const char *cmd_p, cons
     for (;;) {
         if (!ui_current()) break;
         const int k = tg_ui_key(ui, 100);
+        const int64_t now_ms = tgc_mono_ms();
         int dirty = 0;
         if (k == TG_UI_EXIT || k == TG_UI_BACK) break;
         if (k != TG_UI_NONE) {
-            v->note = NULL;
-            v->failed = 0;
+            if (v->spec_state == SPEC_STATE_LIVE || v->spec_state == SPEC_STATE_STARTING) {
+                v->note = NULL;
+                v->failed = 0;
+            }
             dirty = 1;
         }
         if (v->spec.count > 0) {
@@ -866,7 +906,7 @@ static int run_live_spectrum(tg_ui *ui, const char *dir, const char *cmd_p, cons
                 v->spec_sel = (v->spec_sel + v->spec.count - 1) % v->spec.count;
             } else if (k == TG_UI_RIGHT) {
                 v->spec_sel = (v->spec_sel + 1) % v->spec.count;
-            } else if (k == TG_UI_UP) {
+            } else if (k == TG_UI_UP && v->spec_state == SPEC_STATE_LIVE) {
                 const int best = spec_cleanest(&v->spec);
                 if (best >= 0) v->spec_sel = best;
             } else if (k == TG_UI_OK) {
@@ -880,16 +920,49 @@ static int run_live_spectrum(tg_ui *ui, const char *dir, const char *cmd_p, cons
                     const int tr = tune_channel(cmd_p, conf_p, b, ch, freq, v);
                     if (tr >= 0) *searched = 0;
                     if (tr == 0) { rc = 1; break; }
+                    if (tr == 1) { rc = 2; break; }
                 }
             }
         }
-        if (analog_spec_read(&reader, &live) && live.seq != last_seq &&
-            live.common == c->scan_bands && live.count > 0) {
+
+        if (analog_spec_read(&reader, &live) && live.req_id == req_id &&
+            live.common == c->scan_bands && live.count > 0 && live.seq != last_seq &&
+            live.ts_ms > 0 && now_ms - live.ts_ms <= SPEC_STALE_MS &&
+            (live.cursor >= 0 || live.sweeps > 0)) {
             v->spec = live;
             if (v->spec_sel >= v->spec.count) v->spec_sel = v->spec.count - 1;
             last_seq = live.seq;
+            last_rx_ms = now_ms;
+            if (v->spec_state != SPEC_STATE_LIVE) {
+                v->spec_state = SPEC_STATE_LIVE;
+                v->note = NULL;
+                v->failed = 0;
+            }
             dirty = 1;
         }
+
+        const int sf = status_live_failed(status_p, status_before, v->spec_state == SPEC_STATE_LIVE);
+        if (sf && v->spec_state != SPEC_STATE_FAILED) {
+            v->spec_state = SPEC_STATE_FAILED;
+            v->note = sf == 1 ? "Live spectrum unavailable" : "Live sweep stopped";
+            v->failed = 1;
+            dirty = 1;
+        } else if (v->spec_state == SPEC_STATE_LIVE) {
+            const int ts_stale = v->spec.ts_ms > 0 && now_ms - v->spec.ts_ms > SPEC_STALE_MS;
+            const int rx_stale = last_rx_ms > 0 && now_ms - last_rx_ms > SPEC_STALE_MS;
+            if (ts_stale || rx_stale) {
+                v->spec_state = SPEC_STATE_STALE;
+                v->note = "Live sweep stopped";
+                v->failed = 1;
+                dirty = 1;
+            }
+        } else if (v->spec_state == SPEC_STATE_STARTING && now_ms - start_ms > SPEC_START_MS) {
+            v->spec_state = SPEC_STATE_FAILED;
+            v->note = "Live sweep timed out";
+            v->failed = 1;
+            dirty = 1;
+        }
+
         if (dirty) draw(ui, c, sc, l, v);
     }
 
@@ -1150,16 +1223,24 @@ int main(int argc, char **argv)
                     confirm_until = 0;
                     const char *what = c.scan_bands ? "common" : "all";
                     if (v.srch_sel == SRCH_LIVE) {
-                        char line[32];
-                        snprintf(line, sizeof line, "search live %s", what);
+                        static uint32_t live_seq;
+                        uint64_t req_id = ((uint64_t)(uint32_t)getpid() << 32) ^
+                                          ((uint64_t)tgc_mono_ms() * 2654435761ull) ^ ++live_seq;
+                        if (!req_id) req_id = 1;
+                        struct stat status_before;
+                        if (stat(status_p, &status_before) != 0) memset(&status_before, 0, sizeof status_before);
+                        char line[64];
+                        snprintf(line, sizeof line, "search live %s %llx", what, (unsigned long long)req_id);
                         if (ui_command(cmd_p, line) == 0) {
                             searched = 1;
                             tgc_log('I', "analog", "search live %s requested", what);
-                            const int lr = run_live_spectrum(ui, dir, cmd_p, conf_p, &c, &sc, &list, &v, &searched);
-                            if (lr > 0) {
+                            const int lr = run_live_spectrum(ui, dir, status_p, cmd_p, conf_p, req_id, &status_before,
+                                                             &c, &sc, &list, &v, &searched);
+                            if (lr == 1) {
                                 tg_ui_close(ui);
                                 return 0;
                             }
+                            if (lr == 2) continue;
                             break;
                         } else {
                             v.note = "Not sent";

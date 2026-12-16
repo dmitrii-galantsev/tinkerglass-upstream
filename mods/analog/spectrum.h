@@ -23,7 +23,7 @@
 #include "tg_contract.h"
 
 #define SPEC_MAGIC      0x43455053u /* "SPEC" */
-#define SPEC_VERSION    2u
+#define SPEC_VERSION    3u
 #define SPEC_REL        "analog/spectrum.live"
 
 #define SPEC_MAX        64          /* 39 unique common (A B E F R), 63 unique all tunable */
@@ -52,6 +52,7 @@ typedef struct {
     uint32_t version;
     uint32_t seq;               /* odd while writing, even when stable */
     uint32_t sweeps;            /* completed full sweeps */
+    uint64_t req_id;            /* request token binding snapshot to active Search session */
     int64_t  ts_ms;             /* CLOCK_MONOTONIC ms of last update */
     int32_t  common;            /* 1 = common bands (A B E F R), 0 = all tunable */
     int32_t  count;             /* number of frequency-sorted slots in [0..SPEC_MAX] */
@@ -148,7 +149,39 @@ typedef struct {
     char path[256];
 } analog_spec_writer_t;
 
-static inline int analog_spec_writer_open(analog_spec_writer_t *w, const char *path, int common)
+static inline void analog_spec_write(analog_spec_writer_t *w, const analog_spec_t *in)
+{
+    if (!w || !w->map) return;
+    analog_spec_t *m = w->map;
+    uint32_t seq = __atomic_load_n(&m->seq, __ATOMIC_RELAXED);
+    if (seq & 1u) seq++;
+    uint32_t odd = seq + 1u;
+    if (odd == 0) odd = 1u;
+    __atomic_store_n(&m->seq, odd, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+
+    m->magic = SPEC_MAGIC;
+    m->version = SPEC_VERSION;
+    m->sweeps = in->sweeps;
+    m->req_id = in->req_id;
+    m->ts_ms = in->ts_ms;
+    m->common = in->common;
+    m->count = in->count;
+    m->cursor = in->cursor;
+    memcpy(m->freq, in->freq, sizeof m->freq);
+    memcpy(m->band, in->band, sizeof m->band);
+    memcpy(m->ch, in->ch, sizeof m->ch);
+    memcpy(m->dbm, in->dbm, sizeof m->dbm);
+    memcpy(m->peak, in->peak, sizeof m->peak);
+    memcpy(m->valid, in->valid, sizeof m->valid);
+    memcpy(m->hit, in->hit, sizeof m->hit);
+
+    uint32_t next = odd + 1u;
+    if (next == 0) next = 2u;
+    __atomic_store_n(&m->seq, next, __ATOMIC_RELEASE);
+}
+
+static inline int analog_spec_writer_open(analog_spec_writer_t *w, const char *path, int common, uint64_t req_id)
 {
     memset(w, 0, sizeof *w);
     if (path && *path) snprintf(w->path, sizeof w->path, "%s", path);
@@ -166,38 +199,13 @@ static inline int analog_spec_writer_open(analog_spec_writer_t *w, const char *p
     analog_spec_t *m = mmap(NULL, sizeof(analog_spec_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return -1;
-    spec_build_table(m, common);
+    /* Preserve any existing m->seq across reopens and publish initial table through the seqlock. */
     w->map = m;
+    analog_spec_t init;
+    spec_build_table(&init, common);
+    init.req_id = req_id;
+    analog_spec_write(w, &init);
     return 0;
-}
-
-static inline void analog_spec_write(analog_spec_writer_t *w, const analog_spec_t *in)
-{
-    if (!w || !w->map) return;
-    analog_spec_t *m = w->map;
-    uint32_t seq = __atomic_load_n(&m->seq, __ATOMIC_RELAXED);
-    if (seq & 1u) seq++;
-    __atomic_store_n(&m->seq, seq + 1u, __ATOMIC_RELAXED);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-
-    m->magic = SPEC_MAGIC;
-    m->version = SPEC_VERSION;
-    m->sweeps = in->sweeps;
-    m->ts_ms = in->ts_ms;
-    m->common = in->common;
-    m->count = in->count;
-    m->cursor = in->cursor;
-    memcpy(m->freq, in->freq, sizeof m->freq);
-    memcpy(m->band, in->band, sizeof m->band);
-    memcpy(m->ch, in->ch, sizeof m->ch);
-    memcpy(m->dbm, in->dbm, sizeof m->dbm);
-    memcpy(m->peak, in->peak, sizeof m->peak);
-    memcpy(m->valid, in->valid, sizeof m->valid);
-    memcpy(m->hit, in->hit, sizeof m->hit);
-
-    uint32_t next = seq + 2u;
-    if (next == 0) next = 2u;
-    __atomic_store_n(&m->seq, next, __ATOMIC_RELEASE);
 }
 
 static inline void analog_spec_writer_close(analog_spec_writer_t *w)

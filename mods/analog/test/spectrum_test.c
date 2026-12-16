@@ -46,17 +46,18 @@ int main(void)
     s.dbm[20] = -92; s.peak[20] = -89; s.valid[20] = 1;
     CHECK(spec_cleanest(&s) == 20);
 
-    /* 4. Seqlocked mmap round-trip */
+    /* 4. Seqlocked mmap round-trip + sequence preservation across writer reopen */
     char path[] = "/tmp/tg-spec-XXXXXX";
     int fd = mkstemp(path);
     CHECK(fd >= 0);
     close(fd);
     analog_spec_writer_t w;
     analog_spec_reader_t r;
-    CHECK(analog_spec_writer_open(&w, path, 1) == 0);
+    CHECK(analog_spec_writer_open(&w, path, 1, 0x1111ull) == 0);
     analog_spec_reader_init(&r, path);
 
     spec_build_table(&s, 1);
+    s.req_id = 0x1111ull;
     s.sweeps = 2;
     s.cursor = 7;
     s.dbm[7] = -64;
@@ -66,9 +67,15 @@ int main(void)
 
     analog_spec_t out = { 0 };
     CHECK(analog_spec_read(&r, &out) == 1);
-    CHECK(out.common == 1 && out.count == 39 && out.sweeps == 2 && out.cursor == 7);
+    CHECK(out.common == 1 && out.count == 39 && out.sweeps == 2 && out.cursor == 7 && out.req_id == 0x1111ull);
     CHECK(out.valid[7] == 1 && out.dbm[7] == -64 && out.peak[7] == -60);
+    const uint32_t prev_seq = out.seq;
+    analog_spec_writer_close(&w);
 
+    /* Reopening the same file must preserve and advance seq (no reset to 0 / ABA tear) */
+    CHECK(analog_spec_writer_open(&w, path, 0, 0x2222ull) == 0);
+    CHECK(analog_spec_read(&r, &out) == 1);
+    CHECK(out.seq > prev_seq && out.req_id == 0x2222ull && out.common == 0 && out.count == 63);
     analog_spec_writer_close(&w);
     analog_spec_reader_close(&r);
     unlink(path);

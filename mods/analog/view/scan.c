@@ -7,6 +7,7 @@
 #include <time.h>
 #include "fm_cvbs_demod.h"
 #include "radio.h"
+#include "../files_lock.h"
 #include "../spectrum.h"
 
 /* As in channels.c */
@@ -159,19 +160,17 @@ static int64_t scan_mono_ms(void) {
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-int scan_live(int common, const volatile int *stop) {
-    if (radio_open() < 0) return -1;
+int scan_live(const char *status_path, int common, uint64_t req_id, const volatile int *stop) {
     analog_spec_writer_t w;
-    if (analog_spec_writer_open(&w, NULL, common) < 0) {
-        radio_close();
+    if (analog_spec_writer_open(&w, NULL, common, req_id) < 0) return -3;
+    if (radio_open() < 0) {
+        analog_spec_writer_close(&w);
         return -1;
     }
     analog_spec_t st;
     spec_build_table(&st, common);
-    st.ts_ms = scan_mono_ms();
-    analog_spec_write(&w, &st);
-
-    int deaf = 0;
+    st.req_id = req_id;
+    int deaf = 0, announced = 0;
     while (!*stop) {
         int measured = 0, tried = 0;
         int last_mhz = 0, last_dbm = SPEC_DBM_NONE;
@@ -188,7 +187,7 @@ int scan_live(int common, const volatile int *stop) {
                 if (lvl >= 0) {
                     measured++;
                 } else {
-                    if (st.sweeps == 0 && tried >= 2 && !measured) { deaf = 1; break; }
+                    if (tried >= 2 && !measured) { deaf = 1; break; }
                     continue;
                 }
                 if (lvl < 1) lvl = 1;
@@ -205,7 +204,12 @@ int scan_live(int common, const volatile int *stop) {
             st.cursor = i;
             st.ts_ms = scan_mono_ms();
             analog_spec_write(&w, &st);
+            if (!announced && status_path && *status_path) {
+                (void)files_replace(status_path, "state=live\nlink=0\n", 18);
+                announced = 1;
+            }
         }
+        if (!*stop && !measured) deaf = 1;
         if (deaf) break;
         if (!*stop) {
             st.sweeps++;

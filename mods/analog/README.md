@@ -374,7 +374,7 @@ In the mod's data folder (`path.analog_dir` in [contract.json](contract.json), g
 
 | File | Who writes | What |
 |---|---|---|
-| `analog.cmd` | UI, channel list, a holding mod | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search [live] all\|common`, `hold freq 5695 bw 10\|20 holder <mod id>` (further words ignored) |
+| `analog.cmd` | UI, channel list, a holding mod | appended commands: `set-mode analog band R ch 5 freq 5806`, `set-mode digital`, `search [live] all\|common [id]`, `hold freq 5695 bw 10\|20 holder <mod id>` (further words ignored) |
 | `analog.conf` | UI, channel list, service | `key=value`, atomic: `mode`, the remembered channel, `scan_bands` (1: a first search only of the common bands) |
 | `analog.status` | service, picture, hold | `state`, `link`, `video`, `noise`, `sync`, `lines` (% of lines whose sync came on time; from 50 there is a `link`, and after two seconds `video`, also where the transmitter measures as noisy), `signal_db`, `channel`, `freq_mhz`, `standard`, `hud_battery`, `recording_s` (negative when not recording fields); a hold: `state=holding`, `link`, `holder`, `freq_mhz`, `bw_mhz`, `gain`, `signal_db`, `ant`, and for a moment `refused=<command>` |
 | `levels` | hold | FIFO of 48-byte `ANL1` records, one per millisecond while held (`view/hold_levels.h`): magic, seq, `t_mono_us`, `p[4]` mean per-antenna power (16-bit sample squared), `gain` dB, `mhz`, flags (1 CP prelude, 2 raw fallback), `bw`, version 1. Non-blocking on both ends; full pipe records are dropped, no flash content writes. Left in place for the next hold |
