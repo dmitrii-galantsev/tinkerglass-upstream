@@ -15,6 +15,7 @@
 #define TG_PATH_BOOT_RC "/vendor/tinkerglass/boot.rc"
 #define TG_PATH_CACHE_DIR "/cache/upgrade_test"
 #define TG_PATH_BOOTMODE "/sys/devices/platform/soc/soc:bootmode/bootmode"
+#define TG_PATH_BOOT_ID "/proc/sys/kernel/random/boot_id"
 #define TG_PATH_AGING_STATE "/data/dji/amt/state"
 #define TG_PATH_BLACKBOX_LOG "/blackbox/system/system.log"
 #define TG_PATH_DATA_ROOT "/data/tinkerglass"
@@ -82,6 +83,7 @@
 #define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
+#define TG_FILE_SCREENCAST_REQ "req-"
 #define TG_FILE_LAUNCH "menu/launch-"
 #define TG_FILE_LAUNCH_AFTER "launch.after-"
 #define TG_FILE_SETTINGS_REMEMBER "settings.remember"
@@ -174,6 +176,7 @@
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
 #define TG_LIMIT_SETTINGS_STRINGS 6
+#define TG_LIMIT_SETTINGS_PIN_DIGITS 4
 #define TG_LIMIT_POPUP_SLIDE_MS 220
 #define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 
@@ -190,6 +193,7 @@
 #define TG_KEY_RIGHT_DEV "event3"
 #define TG_KEY_RIGHT_CODE 105
 #define TG_BYPASS_KEY_CODE 158
+#define TG_KEY_HOLD_MS 100
 
 
 /* usb: DJI's ids and modes, and the tinkerglass USB mode */
@@ -221,8 +225,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 10
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_GLYPHS_COUNT 11
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500
@@ -277,7 +281,6 @@
 #define TG_CAST_NET_DISCOVERY_PORT 47801
 #define TG_CAST_NET_HELLO_S 5
 #define TG_CAST_NET_IDLE_S 1800
-#define TG_CAST_NET_CLIENT_SLOTS 4
 #define TG_CAST_NET_LISTEN_BACKLOG 16
 #define TG_CAST_NET_STOP_MS 2000
 #define TG_CAST_NET_SENDBUF_BYTES 262144
@@ -288,9 +291,22 @@
 #define TG_CAST_NET_DISCOVERY_BATCH 32
 #define TG_CAST_NET_LOG_LINES_PER_MIN 60
 #define TG_NETWORK_MOD "network"
+#define TG_NETWORK_ID_FILE "device_id"
 #define TG_NETWORK_BIN "mods/network/bin/network"
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
 #define TG_NETWORK_UP_MS 90000
+#define TG_TEMPERATURE_LOG_LOG_TAIL 262144
+#define TG_TEMPERATURE_LOG_VALUE_WINDOW 200
+#define TG_TEMPERATURE_LOG_MAX_C 150
+#define TG_TEMPERATURE_LOG_CPU "e3t_temperature_group,"
+#define TG_TEMPERATURE_LOG_RADIO "s2_temperature_group,"
+#define TG_TEMPERATURE_LOG_RF "rf_temperature_group,"
+#define TG_TEMPERATURE_LOG_GROUP_KEY "<->"
+#define TG_TEMPERATURE_LOG_PANEL "panel_temperature: left:"
+#define TG_TEMPERATURE_LOG_PANEL_LEFT "left:"
+#define TG_TEMPERATURE_LOG_PANEL_RIGHT "right:"
+#define TG_TEMPERATURE_LOG_PACK "real_soc:"
+#define TG_TEMPERATURE_LOG_PACK_KEY "temperature:"
 
 #endif /* TG_CONTRACT_H */

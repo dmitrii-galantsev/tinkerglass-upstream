@@ -54,6 +54,41 @@ interface (`ff/42/01`) to its own `winusb.inf` by class: no second driver step. 
 program at a time open an interface: the browser cannot use ADB while an `adb` server holds it
 (`adb kill-server`), and the other way round.
 
+## Choosing goggles
+
+Two pairs can report the same ADB serial. `./tg goggles` (or `./tg goggles --json`) lists
+online goggles, their Network names, current ADB transport IDs, installed versions and firmware.
+It uses one read-only shell per online transport, without opening a TinkerGlass session.
+
+```sh
+./tg status --goggles tinkerglass-a431
+./tg logs --goggles=13b7
+TG_GOGGLES=tinkerglass-13b7 ./tg ui state
+./tg status --goggles t:21
+```
+
+Use the Network name, not the hotspot name: if `tinkerglass-13b7` advertises the `tg2`
+hotspot, select it with `13b7`, not `tg2`.
+
+Explicit `--goggles` or `--serial=S` wins over the environment. Otherwise `TG_GOGGLES` takes
+precedence over `ANDROID_SERIAL`. A serial must be unique. If a name matches twice or is
+unavailable, use the `t:` value shown by `./tg goggles`. It identifies only the current ADB
+connection: list again after unplugging, switching USB mode or restarting the ADB server.
+
+Network saves the last four hex digits of the Wi-Fi MAC in `data/network/device_id`
+when it first brings up a link with a readable address, even with the portal off. `tg` and
+Network use that file first, so the name survives Wi-Fi shutdown and reinstalls that keep
+mod data. After upgrading, bring up Network once to save the name. `tg` never writes it.
+
+Without a saved id, both use the lowest-numbered wireless `wlan` interface's MAC, then the
+install receipt. The receipt name is temporary: it can change when Wi-Fi starts or after
+installation. With none of these available, use the transport or a unique serial.
+
+Names and transport IDs require ADB already enabled. For the first `./tg adb`, plug in one
+pair at a time. USB `screencast` matches the ADB transport to the physical port when `adb
+devices -l` reports one (Linux); otherwise use a single pair without `--goggles`. Network
+casts use `--host` or `--discover` instead of USB selectors.
+
 ## Commands
 
 `./tg help` lists them all. Every command takes `--json`. The ones for developing tinkerglass
@@ -64,7 +99,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 |---|---|
 | `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds) |
 | `./tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
-| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; local checkouts are included when building with the NDK |
+| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental] [--full-bundle]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; local checkouts are included when building with the NDK. A static site takes a core-only bundle unless `--full-bundle` is passed (the stack preview site) |
 | `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); the PR site uses a core-only bundle |
@@ -76,7 +111,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg mod apply` | `mod plan` arguments: shows the plan and asks `[y/N]` before installing; `--yes` skips the question, `--confirm=<digest>` (from `mod plan`) installs only that exact plan, for scripts |
 | `./tg mod attest <repository URL> [--id=<id> --tag=<tag> --sha256=<digest>] [--out=<bundle.json>] [--no-upload] [--url=<proxy>]` | sign a release with your own identity: opens the browser to sign in through Sigstore (GitHub, Google or Microsoft; `--oidc-provider=` picks one), then uploads the attestation bundle to the mod proxy (default the public one, no token needed) and/or writes it (`--out`; `--no-upload`: only that). `--identity-token=<jwt>` or `SIGSTORE_ID_TOKEN` skips the sign-in; `--no-browser` only prints the sign-in URL |
 | `./tg dev panel --dir=<mod checkout>` | build a standalone web panel into `out/panels/<id>` |
-| `./tg dev push [mod or repository URL ...] [--experimental] [--mod-proxy=<url>] [--preview\|--confirm=<hash>] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push [mod or repository URL ...] [--remove=<id,...>] [--experimental] [--mod-proxy=<url>] [--preview\|--confirm=<hash>] [--pr=<n>] [--quick] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. `--quick` returns when the mods run (the loader's early report, about 20 s sooner); tgd's health check still runs on the goggles, `./tg status` shows its result. Only a RAM try can skip the wait: a real install settles, arms and rolls back on the check. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the temporary install now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
@@ -90,7 +125,8 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2] [--ui]` / `./tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI), the display controller's planes (video, both UI layers) read from `/dev/mem` and blended on the PC from its register state (`/proc/display/regcfg`: addresses, strides, crop, alpha, colour matrix). The output names display effects the blend cannot draw (dimming, peaking, zebra, …); read-only, no session needed, at the panel's mode (1920x1080 or 1280x720); a moving video may tear. `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
-| `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `./tg ui <command>` | drive the console, or an app's own screens (`open <app>`), by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect screen=<screen> field:<key>=<value>`, `run script.txt` (below, "Driving the UI") |
+| `./tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
@@ -162,8 +198,9 @@ For example:
 ```
 
 Installed ZIP mods are read from the goggles. Missing releases and unselected
-legacy mods block the try. Configuration and data stay on the goggles. Restart or
-`tg dev push --undo` restores the persistent install.
+legacy mods block the try; `--remove=<id,...>` lists installed mods (legacy
+or not) to leave out of the temporary install only. Configuration and data stay
+on the goggles. Restart or `tg dev push --undo` restores the persistent install.
 
 Extracted mods run their own tests; `pnpm test` and `./tg dev test` here test
 the platform only. See each checkout's README for its test command and
@@ -175,11 +212,9 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
   or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
-  `needclick`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
-  playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
-  Run `./tg web --experimental` and put a `tg screencast --out` recording at
-  `host/web/static/demo-liveview.h264`. Append `-untested` for the firmware warning, `#logs`/`#more`
-  for a tab.
+  `needclick`, `disconnected`). Append `-untested` for the firmware warning, `#logs`/`#more`
+  for a tab. Network and Screen Cast are standalone web panels from their mods (see
+  [mods.md](mods.md#web-panels)).
 - Someone's PR, no checkout: `./tg web --pr=<n>` serves the site CI built for it (Connect, then
   "Try"), or `./tg dev push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
   the goggles brings back the previous state. Each PR gets its own localhost port, so it never
@@ -349,11 +384,11 @@ With a session running (`./tg dev push`):
 - **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
   `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
 - **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,
-  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
-  `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
-  `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
-  matches `1`). Terms are separate arguments, or one argument with quoted values inside
-  (`'path="Mods/Button sounds" row:Volume=30'`). A failure prints what is on screen.
+  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value`, `key<number`, `key<=`, `key>` and
+  `key>=` with the keys `path`, `screen` (an app's own screen), `title`, `note`, `focus` (rail or
+  content), `sel` (the selected row's label), `modal` (its kind), `option`, `rail`, `app`, `view`,
+  `row:<label>` (that row's value; `40` matches `40%`, `on` matches `1`) and `field:<key>` (an
+  app's live value; `level_db<-40`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
@@ -363,6 +398,19 @@ With a session running (`./tg dev push`):
 - **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
   key count back after the reconnect and is never sent again: unless all its keys were counted, the
   command fails (the count may lag, or hold a key someone else pressed).
+- **MCP**: `tg mcp` serves the same commands (`ui_state`, `ui_go`, `ui_set`, `ui_press`,
+  `ui_expect`, `ui_wait`, `ui_run`, …) plus `snap` (an image), `status`, `logs`, `config_get` and
+  `config_set` to an agent over stdio. What the agent may do beyond the console is fixed when the
+  server starts: `--allow=<label>,...` for dangerous rows, `--allow-config` for `config_set`
+  (refused otherwise); no tool argument widens it. It keeps one connection, reconnects after the
+  goggles re-enumerate, and withdraws the state request when its input ends. `ui_open` takes an
+  `app` (a menu entry's program), as `tg ui open <app>` does.
+- **Apps that draw their own screens** report them in the same
+  format through `tg_ui_report_screen`/`tg_ui_report_fields` (docs/mods.md): `tg ui open <app>`
+  starts such a program as a menu tap does, `tg ui state` then shows `view app`, its `screen`,
+  rows and `field` values instead of a rail, and `select`, `set`, `ok`, `back` and the predicates
+  work on them as on a pane. An app has no rail or path: `tab` refuses it, `go <row>` selects
+  that row, and `close` presses back until it leaves.
 
 The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
 request's token: a host trusts only its own), `pid`, `app`,
@@ -371,9 +419,13 @@ request's token: a host trusts only its own), `pid`, `app`,
 and `item <i> <kind> <flags> <label> <value> <detail> <tag>` (flags: `s` selectable, `d`
 dangerous); for a message `view message`, `title`, `text`; an open dropdown, dialog or detail
 adds `modal <kind>`, `mtitle`, `mtext`, `msel`, `mcurrent`, `mdanger`, `mlines` and
-`option <i> <label>`. Tabs and line breaks in text become spaces; a field is cut at 240 bytes.
+`option <i> <label>`. An app's own screen is `view app`, `screen <name>`, the same `title`,
+`note`, `sel` and `item` lines, `opt <row> <i> <label>` and `range <row> <min> <max>` for a
+row's choices and a slider's ends, and `field <key> <value>` for its live values. Tabs and line
+breaks in text become spaces; a field is cut at 240 bytes.
 It is not synced to flash: it describes the screen, nothing survives a power cut. Writes happen
-only on a change while requested, at most one per key or frame drawn.
+only on a change while requested, at most one per key or frame drawn; an app's live fields
+alone, at most four times a second.
 
 Raw keys, for DJI's own UI or a screen `tg ui` cannot read:
 

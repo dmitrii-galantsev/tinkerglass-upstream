@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1416">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tinkerglass">
+<link rel="manifest" href="/gui/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/gui/icon-192.png">
+<link rel="apple-touch-icon" href="/gui/icon-192.png">
+<title>Tinkerglass</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1416; --panel: #112023; --line: #24383b; --line-2: #34565a;
+    --text: #e8f1f1; --muted: #9fb2b4; --accent: #5fd4c4; --accent-dark: #234045;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14.5px/1.4 system-ui, -apple-system, sans-serif; -webkit-text-size-adjust: 100%; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  main { max-width: 760px; margin: 0 auto; padding: 8px 10px 28px; }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+  .ico.lg { width: 22px; height: 22px; }
+  .ico.sm { width: 15px; height: 15px; }
+  .ico.xs { width: 13px; height: 13px; }
+  .r90 { transform: rotate(90deg); }
+  .r180 { transform: rotate(180deg); }
+  .r270 { transform: rotate(270deg); }
+  h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: 0.01em; }
+  h2 { font-size: 11px; margin: 0 0 8px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  h3 { font-size: 14px; margin: 0; font-weight: 650; }
+  .subhead { font-size: 11px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin: 10px 0 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; margin-bottom: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .between { justify-content: space-between; }
+  .grow { flex: 1 1 160px; min-width: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .hidden { display: none !important; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 3px; }
+  input, select, button { font: inherit; }
+  input[type=text], input[type=number], input[type=password], select {
+    width: 100%; min-height: 38px; font-size: 16px; padding: 7px 10px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text); -webkit-appearance: none; appearance: none;
+  }
+  select {
+    padding-right: 28px;
+    background-image: linear-gradient(45deg, transparent 50%, #9fb2b4 50%), linear-gradient(135deg, #9fb2b4 50%, transparent 50%);
+    background-position: calc(100% - 15px) 16px, calc(100% - 10px) 16px;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+  }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
+  button {
+    min-height: 38px; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line-2);
+    background: #1b3134; color: var(--text); cursor: pointer; touch-action: manipulation;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-size: 13.5px; font-weight: 550;
+  }
+  button:active { background: #264245; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #062320; font-weight: 650; }
+  button.danger { border-color: #6d3434; background: #2a1719; color: #ff9d9d; }
+  button.btn-sm { min-height: 32px; padding: 4px 9px; font-size: 12.5px; border-radius: 8px; }
+  .brand { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .loginbox { max-width: 360px; margin: 10vh auto 0; padding: 18px; }
+  .loginbox .brand { margin-bottom: 10px; }
+  .loginbox input[type=password] { text-align: center; font-size: 28px; letter-spacing: 8px; padding: 10px; }
+  .loginbox .primary { width: 100%; margin-top: 10px; min-height: 44px; }
+  header.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: #122326; border: 1px solid var(--line); font-size: 11.5px; color: #c8d9db; white-space: nowrap; }
+  .chip b { font-weight: 650; color: var(--text); }
+  .chip .ico { color: var(--muted); }
+  nav.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; background: #0e1b1e; border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 10px; }
+  nav.tabs button { min-height: 46px; border: 0; background: none; padding: 4px 2px; border-radius: 9px; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; line-height: 1.1; }
+  nav.tabs button[aria-selected=true] { background: var(--accent-dark); color: #fff; }
+  .pad { display: grid; grid-template-columns: repeat(3, 62px); gap: 6px; justify-content: center; }
+  .pad button { min-height: 46px; padding: 0; }
+  .pad .back { grid-column: 1 / -1; }
+  #sent { color: var(--accent); }
+  .pad .blank { visibility: hidden; }
+  .pad .ok { background: var(--accent-dark); font-size: 12px; font-weight: 700; gap: 3px; }
+  .apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; }
+  .apps button { width: 100%; min-height: 38px; padding: 6px 9px; justify-content: space-between; text-align: left; font-weight: 550; }
+  .apps button .ico { color: var(--muted); }
+  .frame-wrap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); margin-bottom: 8px; }
+  .frame-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+  .livebar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .livebar .detail { flex: 1 1 120px; min-width: 0; }
+  .tools, .preview .livebar, .preview.folded .frame-wrap { display: none; }
+  .preview { max-width: 420px; margin: auto; }
+  .preview .card { padding: 5px; }
+  .preview .tools { display: flex; justify-content: space-between; }
+  .preview .tools button { background: none; border: 0; color: var(--accent); }
+  .pad button:active { background: var(--accent); color: var(--bg); }
+  @media (min-width: 640px) {
+    .split .deck { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; }
+    .split .preview { position: sticky; top: env(safe-area-inset-top); align-self: start; margin: 0; }
+  }
+  .msg { min-height: 18px; font-size: 12.5px; color: #ff9d9d; margin-top: 6px; }
+  .msg.ok { color: #8fe3c8; }
+  .node { margin: 0 0 8px; font-size: 12.5px; }
+  .field { margin-top: 8px; }
+  .field:first-child { margin-top: 0; }
+  .field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+  .field-head label { margin: 0; color: #b9cbcd; }
+  .tag { font-size: 10px; color: #8fa5a7; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; line-height: 1.5; }
+  .checkline { display: flex; align-items: center; gap: 8px; min-height: 38px; }
+  .checkline label { margin: 0; color: var(--text); font-size: 13.5px; }
+  .field[data-type=bool] { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; }
+  .field[data-type=bool] .field-head { flex: 1; min-width: 0; margin: 0; }
+  .field[data-type=bool] .checkline { flex: none; min-height: 0; gap: 6px; }
+  .fields { display: grid; gap: 0; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
+  details.card { padding: 0; }
+  details.fold > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; cursor: pointer; font-size: 13.5px; font-weight: 600; min-height: 38px; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary .chev { color: var(--muted); transition: transform 0.15s; }
+  details.fold[open] > summary { border-bottom: 1px solid var(--line); }
+  details.fold[open] > summary .chev { transform: rotate(90deg); }
+  .foldbody { padding: 9px 10px 10px; }
+  .savebar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+  .defs { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; margin: 0; }
+  .defs dt { color: var(--muted); }
+  .defs dd { margin: 0; word-break: break-word; }
+  .toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 520px); background: #1d3336; border: 1px solid var(--line-2); padding: 8px 12px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px #000a; z-index: 10; }
+  .toast.bad { border-color: #6d3434; color: #ff9d9d; }
+  .toast[hidden] { display: none; }
+  @media (min-width: 760px) {
+    main { padding: 14px 16px 36px; }
+    h1 { font-size: 20px; }
+    .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+    .field { margin-top: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="card loginbox hidden" aria-label="Unlock">
+    <div class="brand"><svg class="ico lg" aria-hidden="true"><use href="#i-goggles"/></svg><h1>Tinkerglass</h1></div>
+    <p class="muted small" id="login-note">Enter the 4-digit control PIN.</p>
+    <label for="pin">Control PIN</label>
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Control PIN">
+    <button id="loginbtn" class="primary" type="button"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>Unlock</button>
+    <div id="loginmsg" class="msg" role="status"></div>
+  </section>
+
+  <section id="app" class="hidden">
+    <header class="top">
+      <div class="brand"><svg class="ico lg" aria-hidden="true"><use href="#i-goggles"/></svg><h1>Tinkerglass</h1></div>
+      <button id="logout" class="btn-sm" type="button"><svg class="ico sm" aria-hidden="true"><use href="#i-lock"/></svg>Sign out</button>
+    </header>
+    <div id="chips" class="chips"></div>
+    <nav class="tabs" role="tablist" aria-label="Goggle sections">
+      <button type="button" role="tab" data-tab="live" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="#i-cast"/></svg><span>Live</span></button>
+      <button type="button" role="tab" data-tab="control" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg><span>Control</span></button>
+      <button type="button" role="tab" data-tab="settings" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
+      <button type="button" role="tab" data-tab="info" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg><span>Info</span></button>
+    </nav>
+    <div class="deck">
+      <div id="view-live"></div>
+      <div id="view-control" class="hidden"></div>
+      <div id="view-settings" class="hidden"></div>
+      <div id="view-info" class="hidden"></div>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</main>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-goggles" viewBox="0 0 24 24"><path d="M3 9.5C3 8 4 7 5.5 7h13C20 7 21 8 21 9.5v4c0 2-1.5 3.5-3.5 3.5h-2.2c-1.2 0-2-1.6-3.3-1.6S9.9 17 8.7 17H6.5C4.5 17 3 15.5 3 13.5z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.8 16a5 5 0 0 1 6.4 0M12 19.5v.1"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M3 7V5h18v14h-7M3 11a8 8 0 0 1 8 8M3 15a4 4 0 0 1 4 4M3 19v.1"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><path d="M15.5 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12.7 11.3L4 20v-3M7.5 16.5l2 2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.6v.1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><path d="M7 7h10v10H7z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.6M4 5v4h4M4 13a8 8 0 0 0 14.5 4.6M20 19v-4h-4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-reboot" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0V6h4v4h-1.5a2 2 0 0 0 0 4H18v4h-4v-1.5a2 2 0 0 0-4 0V18H6v-4h1.5a2 2 0 0 0 0-4H6V6h4z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+<script>"use strict";(()=>{var k=e=>document.getElementById(e),de=k("login"),ne=k("app"),U=k("pin"),he=k("loginbtn"),O=k("loginmsg"),we=k("login-note"),j=k("chips"),be=k("logout"),q=k("toast"),E=k("view-live"),P=k("view-control"),L=k("view-settings"),V=k("view-info"),le=Array.from(document.querySelectorAll("nav.tabs button[data-tab]")),Z="tgctl_token",B="";try{B=sessionStorage.getItem(Z)??""}catch{B=""}var f=null,R=null,H="live",A=!1,D=!1,X=!1,x=!1,ie=0,ae="",C=null,ee=!1,te="",W="",G=new Set;function _(e){B=e;try{e?sessionStorage.setItem(Z,e):sessionStorage.removeItem(Z)}catch{}}function i(e,t="",n){let o=document.createElement(e);return t&&(o.className=t),n!==void 0&&(o.textContent=n),o}function Y(e,t="",n){let o=i("button",t,e);return o.type="button",n&&o.addEventListener("click",n),o}function F(e,t=""){let n=document.createElement("span");return n.innerHTML=`<svg class="ico${t?" "+t:""}" aria-hidden="true"><use href="#i-${e}"/></svg>`,n.firstElementChild}function b(e,t,n="",o,r=""){let l=Y(e,n,o);return t&&l.prepend(F(t,r)),l}function se(e,t=!1){q.textContent=e,q.classList.toggle("bad",t),q.hidden=!1,window.clearTimeout(ie),ie=window.setTimeout(()=>{q.hidden=!0},2800)}async function I(e,t={}){let n={};B&&(n["X-Tinkerglass-Control-Token"]=B),t.method==="POST"&&(n["Content-Type"]="application/x-www-form-urlencoded",n["X-Tinkerglass-Control"]="1");try{let o=await fetch(e,{method:t.method??"GET",headers:n,body:t.body,credentials:"same-origin",cache:"no-store"}),r=null;try{r=await o.json()}catch{r=null}let l=o.ok&&(!r||r.ok!==!1);return{status:o.status,ok:l,data:r}}catch{return{status:0,ok:!1,data:null}}}function z(e,t){let n=e.data&&typeof e.data.error=="string"?e.data.error:"";return e.status===429?"Too many attempts. Wait a moment.":e.status===401?"PIN required.":e.status===403?"Not allowed.":e.status===0?"Connection lost.":n||t}function $(e="Enter the 4-digit control PIN."){A=!1,E.replaceChildren(),C=null,we.textContent=e,O.textContent="",U.value="",ne.classList.add("hidden"),de.classList.remove("hidden")}function ke(){A=!0,de.classList.add("hidden"),ne.classList.remove("hidden")}async function M(){let e=await I("/control/api/state");return e.status===401?"auth":!e.ok||!e.data?"error":(f=e.data,A||ke(),Te(),"ok")}async function ye(){await new Promise(e=>window.setTimeout(e,500)),await M(),await new Promise(e=>window.setTimeout(e,1500)),A&&await M()}async function ce(){let e=U.value.trim();if(O.textContent="",!/^\d{4}$/.test(e)){O.textContent="Enter 4 digits.";return}_("");let t=await I("/control/api/login",{method:"POST",body:`pin=${encodeURIComponent(e)}`});if(!t.ok){U.value="",O.textContent=z(t,"Not accepted.");return}let n=await M();if(n==="auth"){let o=await I("/control/api/login",{method:"POST",body:`pin=${encodeURIComponent(e)}&token=1`}),r=o.data&&typeof o.data.token=="string"?o.data.token:"";o.ok&&r&&(_(r),n=await M())}U.value="",n!=="ok"&&(_(""),$(),O.textContent="Session unavailable. Try again.")}var re=0;function Se(){re||(re=window.setInterval(()=>{!A||x||document.visibilityState==="hidden"||(x=!0,M().then(e=>{e==="auth"&&$("Session ended. Enter the PIN again.")}).finally(()=>{x=!1}))},4e3))}async function S(e,t=""){let n=`action=${encodeURIComponent(e)}${t?`&${t}`:""}`,o=await I("/control/api/action",{method:"POST",body:n});if(o.status===401){$("Session ended. Enter the PIN again.");return}if(!o.ok){se(z(o,"Not done."),!0);return}if(e==="key"){let r=document.getElementById("sent");r&&(r.textContent=`${new URLSearchParams(t).get("key")} sent`);return}se(e==="power"?"Power request sent.":e==="screencast"?"Screen Cast request sent.":e==="reload"?"UI reload requested.":"Done."),ye()}function Q(e,t,n){let o=i("span","chip");return o.title=n,o.append(F(e,"xs"),i("b","",t)),o}function Le(){if(!f)return;j.replaceChildren();let e=f.battery,t=e?`Battery ${e.soc}%, ${(e.temp_c10/10).toFixed(1)} C${e.charging?", charging":""}`:"Battery not reported";j.append(Q("bolt",e?`${e.soc}%`:"--",t));let n=f.network,o=n.up?`${n.mode==="join"?"LAN":"Hotspot"} ${n.address}`:"off",r=n.up?n.mode==="join"?`Joined network ${n.address}`:`Hotspot ${n.address}`:"Network link off";j.append(Q("wifi",o,r));let l=f.screencast,h=l.running?l.network?n.up?"LAN live":"No link":"USB":"off";j.append(Q("cast",h,"Screen Cast"))}function pe(){let e=[["control",P],["settings",L],["info",V]];for(let[t,n]of e)n.classList.toggle("hidden",t!==H);for(let t of le)t.setAttribute("aria-selected",t.dataset.tab===H?"true":"false");fe()}function ue(e){H=e,pe(),e==="control"?ge():e==="settings"?(oe(),!X&&!D&&J()):e==="info"&&me()}function Te(){Le(),pe(),H==="control"?ge():H==="info"&&me()}function fe(){if(!f)return;let e=f.screencast,{address:t,up:n}=f.network,o=e.running&&e.network&&n&&/^\d{1,3}(?:\.\d{1,3}){3}$/.test(t),r=H!=="live";E.classList.toggle("hidden",r&&!o),E.classList.toggle("preview",r);let l=o?`http://${t}:${e.http_port}/`:`${e.running}|${e.network}|${n}`,h=l===ae&&E.firstChild;if(h||E.classList.remove("folded"),ne.classList.toggle("split",H==="control"&&o&&!E.classList.contains("folded")),h){C&&(C.textContent=e.detail||e.value||"");return}ae=l,E.replaceChildren(),C=null;let u=i("div","card");if(o){let g=i("div","frame-wrap"),p=i("iframe");p.src=l,p.title="Screen Cast live view",p.setAttribute("allow","autoplay; fullscreen"),p.setAttribute("allowfullscreen",""),p.setAttribute("referrerpolicy","no-referrer"),g.append(p),u.append(g);let s=i("div","livebar");C=i("span","muted small detail",e.detail||e.value||"Live over the network");let c=b("Stop","stop","danger btn-sm",()=>{S("screencast","state=off")});c.setAttribute("aria-label","Stop Screen Cast");let m=b("Restart","refresh","btn-sm",async()=>{await S("screencast","state=off"),await new Promise(d=>window.setTimeout(d,1800)),await S("screencast","state=on")});m.title="Stop and restart Screen Cast",s.append(C,c,m);let T=i("div","tools"),w=Y("Hide preview","",()=>{w.textContent=E.classList.toggle("folded")?"Show preview":"Hide preview",fe()});T.append(b("Expand","cast","",()=>ue("live")),w),u.append(s,T)}else if(e.running){u.append(i("p","muted small node",e.network?"Network link lost. Check Network on the goggles.":"Screen Cast is running, but not on the network link. Stop it, then start it on the network to watch here.")),C=i("p","small mono muted node",e.value||e.detail||""),u.append(C);let g=b("Stop Screen Cast","stop","danger btn-sm",()=>{S("screencast","state=off")});u.append(g)}else{u.append(i("p","muted small node",f.network.up?"Screen Cast is off. Start it on the network link to watch the goggles here.":"The network link is off. Start the Network switch on the goggles first."));let g=b("Start Screen Cast","play","primary",()=>{S("screencast","state=on")});g.disabled=!f.network.up,u.append(g)}E.append(u)}function ge(){if(!ee){ee=!0,P.replaceChildren();let e=i("div","card"),t=i("h2","row between","Buttons"),n=i("output");n.id="sent",t.append(n),e.append(t);let o=i("div","pad"),r=()=>i("span","blank"),l=(c,m,T,w)=>{let d=Y("","",()=>{S("key",`key=${w}`)});return d.append(F(c,m)),d.setAttribute("aria-label",T),d};o.append(r(),l("chevron","r270","Up","UP"),r()),o.append(l("chevron","r180","Left","LEFT"),b("OK","check","ok",()=>{S("key","key=OK")}),l("chevron","","Right","RIGHT")),o.append(r(),l("chevron","r90","Down","DOWN"),r()),o.append(b("Back","chevron","back",()=>{S("key","key=BACK")},"r180")),e.append(o),P.append(e);let h=i("div","card");h.append(i("h2","","Apps"));let u=i("div","apps");u.id="gui-apps",h.append(u),P.append(h);let g=i("div","card");g.append(i("h2","","System"));let p=i("div","row");p.append(b("Reload UI","refresh","",()=>{window.confirm("Reload the goggles' UI?")&&S("reload")}),b("Reboot","reboot","",()=>{window.confirm("Reboot the goggles?")&&S("power","mode=reboot")}),b("Power off","power","danger",()=>{window.confirm("Power off the goggles?")&&S("power","mode=off")})),g.append(p);let s=i("p","muted small node","Acts on the goggles. The network link drops on restart or power off.");s.style.margin="6px 0 0",g.append(s),P.append(g)}Ee()}function Ee(){let e=document.getElementById("gui-apps");if(!e||!f)return;let t=f.apps.map(n=>`${n.id}${n.label}`).join("");if(t!==te){if(te=t,e.replaceChildren(),!f.apps.length){e.append(i("p","muted small","No launchable apps are installed."));return}for(let n of f.apps){let o=Y(n.label,"",()=>{S("launch",`entry=${encodeURIComponent(n.id)}`)});o.append(F("chevron")),o.title=`Open ${n.label}`,e.append(o)}}}function me(){if(!f)return;V.replaceChildren();let e=f,t=i("div","card");t.append(i("h2","","Status"));let n=i("dl","defs"),o=(r,l)=>{n.append(i("dt","",r),i("dd","",l))};o("Version",e.version),o("Goggles name",e.hostname||"tinkerglass.local"),o("Battery",e.battery?`${e.battery.soc}%${e.battery.charging?", charging":""}, ${(e.battery.temp_c10/10).toFixed(1)} C`:"not reported"),o("Network",e.network.up?`${e.network.mode==="join"?"joined network":"hotspot"}, ${e.network.address}`:"off"),e.network.ssid&&o("Network name",e.network.ssid),e.network.band&&o("Band",e.network.band),e.network.country&&o("Country",e.network.country),o("Welcome page",e.network.portal?"on":"off or not running"),o("Screen Cast",e.screencast.running?`${e.screencast.value||"running"}${e.screencast.detail?", "+e.screencast.detail:""}`:"off"),o("Live view port",String(e.screencast.http_port)),o("Apps",e.apps.length?e.apps.map(r=>r.label).join(", "):"none"),t.append(n),V.append(t)}async function J(){if(D)return;D=!0;let e=await I("/control/api/config");if(D=!1,e.status===401){$("Session ended. Enter the PIN again.");return}if(!e.ok||!e.data){X=!1,Ce(z(e,"Cannot load settings."));return}R=e.data,X=!0,oe()}function Ce(e){L.replaceChildren();let t=i("div","card");t.append(i("div","msg",e)),t.append(b("Try again","refresh","btn-sm",()=>{J()})),L.append(t)}function ve(e,t){return t.type==="bool"?e.checked?"1":"0":e.value}function K(e,t){for(let n of t.fields){if(!n.when)continue;let o=e.querySelector(`.field[data-key="${CSS.escape(n.key)}"]`);if(!o)continue;let r=!0;for(let[l,h]of Object.entries(n.when)){let u=t.fields.find(c=>c.key===l);if(!u)continue;let p=e.querySelector(`.field[data-key="${CSS.escape(l)}"]`)?.querySelector("[data-control]"),s=p?ve(p,u):String(u.value??"");h.includes(s)||(r=!1)}o.hidden=!r}}function oe(){L.replaceChildren();let e=i("div","toolbar");if(e.append(i("span","muted small","Changes apply when you press Save.")),e.append(b("Refresh","refresh","btn-sm",()=>{J()})),L.append(e),W&&L.append(i("div","msg ok node",W)),D&&!R){let t=i("div","card");t.append(i("p","muted small node","Loading settings...")),L.append(t);return}if(R){if(!R.mods.length){let t=i("div","card");t.append(i("p","muted small node","No editable settings are installed.")),L.append(t);return}for(let t of R.mods){let n=i("details","card fold");n.dataset.mod=t.id,G.has(t.id)&&(n.open=!0);let o=i("summary");o.append(i("span","",t.name),F("chevron","chev")),n.append(o);let r=i("div","foldbody"),l=i("div","savebar"),h=b("Save","check","primary btn-sm");l.append(h),r.append(l);let u=i("div","fields"),g=[];for(let s of t.fields){let c=i("div","field");c.dataset.key=s.key,c.dataset.type=s.type;let m=i("div","field-head"),T=i("label","",s.label),w=`f-${t.id}-${s.key}`;T.htmlFor=w,m.append(T),m.append(i("span","tag",s.live?"Live":"Reload")),c.append(m);let d,v=s.value??"";if(s.type==="bool"){let a=i("div","checkline"),y=i("input");y.type="checkbox",y.id=w,y.dataset.control="1",y.checked=s.value==="1",v=y.checked?"1":"0";let N=i("label","",s.value==="1"?"On":"Off");N.htmlFor=w,y.addEventListener("change",()=>{N.textContent=y.checked?"On":"Off",K(n,t)}),a.append(y,N),c.append(a),d=y}else if(s.type==="enum"){let a=i("select");a.id=w,a.dataset.control="1";for(let y of s.options??[]){let N=i("option","",y);N.value=y,a.append(N)}a.value=v,a.addEventListener("change",()=>K(n,t)),c.append(a),d=a}else if(s.type==="int"){let a=i("input");a.type="number",a.id=w,a.dataset.control="1",s.min!==void 0&&(a.min=String(s.min)),s.max!==void 0&&(a.max=String(s.max)),s.step!==void 0&&(a.step=String(s.step)),a.value=v,a.inputMode="numeric",c.append(a),s.unit&&c.append(i("div","small muted",s.unit)),d=a}else if(s.type==="pin"){let a=i("input");a.type="password",a.id=w,a.dataset.control="1",a.inputMode="numeric",a.setAttribute("inputmode","numeric"),a.setAttribute("pattern","[0-9]*"),a.maxLength=s.digits??4,a.autocomplete="off",a.placeholder=`Leave empty to keep the current ${s.digits??4}-digit PIN`,c.append(a),c.append(i("div","small muted",`${s.digits??4} digits. Applies to new sign-ins.`)),d=a,v=""}else if(s.secret){let a=i("input");a.type="password",a.id=w,a.dataset.control="1",a.autocomplete="off",a.placeholder=s.set?"Set. Leave empty to keep it":"Not set. Enter a value to set it",c.append(a),d=a,v=""}else{let a=i("input");a.type="text",a.id=w,a.dataset.control="1",a.autocomplete="off",a.spellcheck=!1,a.value=v,c.append(a),d=a}c.addEventListener("change",()=>K(n,t)),u.append(c),g.push({field:s,row:c,ctrl:d,initial:v})}r.append(u);let p=i("div","msg");r.append(p),n.append(r),n.addEventListener("toggle",()=>{n.open?G.add(t.id):G.delete(t.id)}),h.addEventListener("click",async()=>{p.textContent="",p.classList.remove("ok");let s=[];for(let d of g)if(!d.row.hidden)if(d.field.secret||d.field.type==="pin"){let v=d.ctrl.value;if(!v)continue;if(d.field.type==="pin"){let a=d.field.digits??4;if(!new RegExp(`^\\d{${a}}$`).test(v)){p.textContent=`PIN must be ${a} digits.`;return}}s.push([d.field.key,v])}else{let v=ve(d.ctrl,d.field);v!==d.initial&&s.push([d.field.key,v])}if(!s.length){p.textContent="No changes.";return}h.disabled=!0;let c=["mod="+encodeURIComponent(t.id),...s.map(([d,v])=>`${encodeURIComponent(d)}=${encodeURIComponent(v)}`),"apply=1"].join("&"),m=await I("/control/api/config",{method:"POST",body:c});if(h.disabled=!1,m.status===401){$("Session ended. Enter the PIN again.");return}if(!m.ok){p.textContent=z(m,"Not saved.");return}let T=m.data&&m.data.reloading===!0,w=m.data&&m.data.reload_needed===!0;W=T?"Saved. The goggles' UI is reloading to apply the change.":w?"Saved. Reload the goggles' UI to apply the change.":"Saved.",await J(),oe()}),K(n,t),L.append(n)}}}he.addEventListener("click",()=>{ce()});U.addEventListener("keydown",e=>{e.key==="Enter"&&ce()});be.addEventListener("click",async()=>{await I("/control/api/logout",{method:"POST",body:""}),_(""),f=null,R=null,X=!1,ee=!1,te="",W="",G.clear(),P.replaceChildren(),L.replaceChildren(),V.replaceChildren(),$()});for(let e of le)e.addEventListener("click",()=>ue(e.dataset.tab));document.addEventListener("visibilitychange",()=>{document.visibilityState==="visible"&&A&&!x&&(x=!0,M().then(e=>{e==="auth"&&$("Session ended. Enter the PIN again.")}).finally(()=>{x=!1}))});(async()=>{if(Se(),B){let t=await M();if(t==="ok")return;t==="auth"&&_("")}await M()!=="ok"&&$()})();})();
+</script>
+</body>
+</html>

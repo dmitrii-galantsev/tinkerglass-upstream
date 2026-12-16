@@ -5,10 +5,9 @@ import type { Device } from "../../core/src/device.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { deviceTransport, predicateArgs, runUiCommand, runUiScript, UI_COMMANDS, UiDriver, UiError } from "../../core/src/ui.ts";
-import { connectDevice } from "./adb.ts";
+import { connectDevice, target } from "./adb.ts";
 import { register, type Args } from "./registry.ts";
 
-const serial = (a: Args) => (typeof a.flags.get("serial") === "string" ? String(a.flags.get("serial")) : undefined);
 const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
 const allowList = (v: string | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -19,13 +18,15 @@ async function snapTo(dev: Device, file: string, scale = 2) {
 
 register("ui", {
   summary: "drive the goggles' console by meaning, each step checked against the state the goggles report (no screenshots): " +
-    "state, open, close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
-    "wait <predicate> [--timeout=ms], expect <predicate>, run <script|->. OK on a row or dialog marked dangerous needs --allow=<label>. docs/dev.md \"Driving the UI\"",
+    "state, open [app], close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
+    "wait <predicate> [--timeout=ms], expect <predicate>, run <script|->. open <app> starts a menu entry's program; " +
+    "its screens are predicates like screen=hunt field:channel=5695 field:level_db<-40. OK on a row or dialog marked dangerous needs " +
+    "--allow=<label>. docs/dev.md \"Driving the UI\"",
   usage: "tg ui <command> [args] [--allow=label,...] [--snap=file.png] [--verbose]",
   run: async (a, out) => {
     const [sub, ...rest] = a.pos;
     if (!sub) throw new Error(`usage: tg ui <command> (${UI_COMMANDS} run)`);
-    const dev = await connectDevice(serial(a));
+    const dev = await connectDevice(target(a));
     const t0 = Date.now();
     const log = a.flags.has("verbose") && !a.json ? (s: string) => out(s) : undefined;
     const d = new UiDriver(deviceTransport(dev), { allow: allowList(flagStr(a, "allow")), log });

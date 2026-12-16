@@ -10,7 +10,7 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { device, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
+import { device, devPath, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#core/tgd.ts";
@@ -32,6 +32,8 @@ import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
+import { IS_STACK } from "./stack.ts";
+import { canPersistStack, stackChoices, stackMod, stackRetention } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
@@ -98,7 +100,7 @@ class App {
   finalCheck = $state(false);
   /** counts presses on controls the running operation disabled: the progress flashes */
   nudges = $state(0);
-  devMode = $state(stored("tg.dev", false));
+  devMode = $state(stored("tg.dev", IS_STACK));
   /** Allow untrusted mods for this page session only. */
   allowUntrusted = $state(false);
   needClick = $state(false);
@@ -120,8 +122,10 @@ class App {
     // WebUSB says when the cable goes: an ADB-only connection (or one whose transport died
     // silently) would otherwise look connected until the next click
     if (typeof navigator === "undefined" || !navigator.usb) return;
-    navigator.usb.addEventListener("disconnect", (e) => this.usbGone(e.device));
-    navigator.usb.addEventListener("connect", () => { if (this.lost && !this.busy) void this.restore(); });
+    navigator.usb.addEventListener("disconnect", (e) => { this.usbGone(e.device); });
+    navigator.usb.addEventListener("connect", () => {
+      if (this.lost && !this.busy) void this.restore();
+    });
   }
 
   log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; };
@@ -140,7 +144,7 @@ class App {
     if (!this.status?.installed || !this.bundle) return null;
     return this.status.mods?.some((mod) => mod.kind !== "core")
       ? platformUpdateFor(this.status, this.bundle)
-      : updateFor(this.status, this.bundle);
+      : updateFor(this.status, this.bundle, { anyBuild: IS_STACK });
   }
   /** What this site's bundle would change when it is older than what the goggles run (developer
    *  mode only: the normal install never goes back) */
@@ -457,7 +461,10 @@ class App {
   }
 
   refresh = async () => {
-    if (this.link && this.g) { this.status = await this.g.status(); return; }
+    if (this.link && this.g) {
+      this.status = await this.g.status();
+      return;
+    }
     const dev = this.dev;
     if (!dev) return;
     try { this.status = await new AdbGoggles(dev).status(); } catch (e) {
@@ -668,23 +675,25 @@ class App {
   async previewMarketplace(selections: MarketplaceModSelection[], remove: string[], files: File[] = [],
     expected?: InstalledMods | null, localIds: string[] = []): Promise<MarketplacePreview> {
     const allowUntrusted = this.allowUntrusted;
-    if (new Set(localIds).size !== localIds.length || localIds.some((id) => !localModIds.includes(id)))
-      throw new Error("local mods are only available from the local development server");
+    const stackBundle = IS_STACK ? await this.loadBundle() : null;
+    const bundleLocalIds = new Set(stackBundle ? stackChoices(stackBundle).map((mod) => mod.manifest.id) : []);
+    if (new Set(localIds).size !== localIds.length || localIds.some((id) => IS_STACK ? !bundleLocalIds.has(id) : !localModIds.includes(id)))
+      throw new Error(IS_STACK ? "local mods are only available from this site's bundle" : "local mods are only available from the local development server");
     await this.ensureGoggles();
     const goggles = this.g, link = this.link, dev = this.dev;
     if (!goggles) throw new Error("goggles disconnected");
     const snapshot = await this.previewSnapshot(goggles, link, dev);
-    if (expected !== undefined && (snapshot?.dir !== expected?.dir || !!snapshot?.ram !== !!expected?.ram))
+    if (expected !== undefined && JSON.stringify(snapshot) !== JSON.stringify(expected))
       throw new Error("installed set changed; reopen the mod catalogue");
     let bundle: Bundle;
     let bundleRevision: string | undefined;
-    if (localIds.length && import.meta.env.DEV && import.meta.env.VITE_TG_LIVE_BUNDLE) {
+    if (!IS_STACK && localIds.length && import.meta.env.DEV && import.meta.env.VITE_TG_LIVE_BUNDLE) {
       const response = await this.liveBundle();
       bundleRevision = response.headers.get("x-tg-revision") ?? undefined;
       if (!bundleRevision) throw new Error("local bundle has no revision");
       bundle = await readBundle(new Uint8Array(await response.arrayBuffer()), SOURCE);
     } else {
-      bundle = await this.loadBundle();
+      bundle = stackBundle ?? await this.loadBundle();
     }
     const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
     const downgrade = this.previewDowngrade(snapshot, platform);
@@ -716,10 +725,13 @@ class App {
     }
     const readLocal = (mod: InstalledMod) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
+      if (!allowUntrusted && stackBundle) return stackRetention(stackBundle, mod);
       if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
       return this.localRelease(snapshot, mod);
     };
     const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+    if (IS_STACK && prepared.changes.some(({ id, action }) => !stackMod(id) && action !== "remove" && action !== "keep"))
+      throw new Error("Test mods are not available in this site's installer.");
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
@@ -752,13 +764,15 @@ class App {
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
       let snapshot = await readInstalledMods(this.dev!);
       const confirmed = opts.marketplace;
+      if (IS_STACK && !opts.ram && !canPersistStack(snapshot))
+        throw new Error("End the temporary install first, then review the permanent set of mods.");
       // a persistent install made from a reviewed plan ends the temporary install as its first step
       const endsTry = !opts.ram && !!snapshot?.ram;
       if (endsTry && !confirmed?.snapshot?.ram)
         throw new Error("preview the plan first: installing persistently ends the temporary install");
       if (confirmed?.downgrade && (!this.devMode || !opts.downgrade))
         throw new Error("platform downgrades require Developer mode and an explicit downgrade confirmation");
-      if (confirmed?.localBuild && (!opts.ram || !localModIds.length)) throw new Error("local previews are only valid for temporary installs");
+      if (confirmed?.localBuild && (!opts.ram || !localModIds.length) && !IS_STACK) throw new Error("local previews are only valid for temporary installs");
       if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
       if (confirmed) {
         if (JSON.stringify(snapshot) !== JSON.stringify(confirmed.snapshot))

@@ -57,7 +57,9 @@ See [Writing a mod](docs/mods.md).
 | [OSD Fonts](mods/osd_fonts) | Choose the typeface and the symbols of a Betaflight or INAV OSD overlay, and the typeface of the goggles' own readouts (voltage, battery, timer, bitrate; spacing and icons stay DJI's): INAV's and Betaflight's own sets, Atkinson Hyperlegible, or your own font converted in the app. |
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(experimental)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
-| [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(experimental)*. |
+| [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC. |
+| [Network](mods/network) | Wi-Fi hotspot or join, a captive portal and a PIN-guarded web GUI on the goggles. |
+| [Screen Cast](mods/screencast) | The goggles' liveview to a PC or phone, over USB or the Network mod's link. |
 | [template](mods/template) | Minimal starter template for authoring new mods. |
 | Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, the console on joystick left from the home screen, UI-hide lease, and health monitoring. |
 
@@ -97,7 +99,7 @@ bundle on your goggles without installing anything.
 
 ```text
 contract/        Single source of truth for device paths, labels, limits, and firmware matrix
-device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
+device/sdk/      Mod SDK (tg.h), shared hardware hub interface (tg_hub.h)
 device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub
 host/core/       Shared TypeScript core used by both the web app and CLI

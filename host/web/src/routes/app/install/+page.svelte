@@ -18,7 +18,7 @@
   });
 </script>
 
-<svelte:head><title>tinkerglass — install mods</title></svelte:head>
+<svelte:head><title>tinkerglass: install mods</title></svelte:head>
 
 <svelte:document onpointerdowncapture={blockedPress} />
 

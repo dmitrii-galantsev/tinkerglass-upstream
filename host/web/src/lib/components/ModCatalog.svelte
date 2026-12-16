@@ -2,6 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
+  import { stackMod } from "#web/stack-install.ts";
   import { device } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
@@ -47,6 +48,7 @@
     removed = [],
     onselectInstalled,
     recommended = [],
+    stackInstall = false,
   }: {
     onselect?: (mod: KnownMod, selected: boolean) => void;
     onversion?: (mod: KnownMod) => void;
@@ -63,6 +65,7 @@
     removed?: string[];
     onselectInstalled?: (id: string, selected: boolean) => void;
     recommended?: string[];
+    stackInstall?: boolean;
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
@@ -258,7 +261,7 @@
   // a legacy or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
-    if (!onselect || loading || error) return;
+    if (stackInstall || !onselect || loading || error) return;
     for (const item of available) {
       if (
         item.kind !== "remote" ||
@@ -293,6 +296,7 @@
   ): "migrate" | "remove" | "unlisted" | "local-untrusted" | undefined {
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
+    if (stackInstall) return undefined;
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
     if (localUntrustedIds.has(id))
@@ -368,7 +372,7 @@
     error = "";
     try {
       const result = await listKnownMods();
-      if (current === loadRevision) mods = result;
+      if (current === loadRevision) mods = stackInstall ? result.filter((mod) => stackMod(mod.id)) : result;
     } catch (e) {
       if (current === loadRevision)
         error = e instanceof Error ? e.message : String(e);
@@ -487,7 +491,7 @@
           <Icon name="refresh" size={16} /> Reset filters
         </button>
       {/if}
-      {#if toggleable.length && !allSelected}
+      {#if !stackInstall && toggleable.length && !allSelected}
         <button
           type="button"
           class="tool"
@@ -497,7 +501,7 @@
           <Icon name="checks" size={16} /> Select all
         </button>
       {/if}
-      {#if anySelected}
+      {#if !stackInstall && anySelected}
         <button
           type="button"
           class="tool"
@@ -529,12 +533,12 @@
             versions={versionOptions([], () => false, item.mod)}
             versionValue={LOCAL_VERSION}
             migration={migration(item, localActive(item.mod.id))}
-            detailHref={resolve(
-              "/mod/local/[[dir]]",
-              item.mod.directory
-                ? { dir: encodeURIComponent(item.mod.directory) }
-                : {},
-            )}
+            detailHref={item.mod.directory
+              ? resolve(
+                  "/mod/local/[[dir]]",
+                  { dir: encodeURIComponent(item.mod.directory) },
+                )
+              : undefined}
             {disabled}
             onselect={onselectLocal
               ? () => toggleLocalItem(item.mod.id)

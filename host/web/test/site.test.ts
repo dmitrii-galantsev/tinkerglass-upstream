@@ -70,11 +70,12 @@ test("built site: app, worker and bundle are one pair", { skip }, async () => {
   await assert.rejects(w.install(), /not the bundle this version was built with/);
 });
 
-test("built site: bundle contains only core modules", {
+test("built site: the bundle has its expected modules (official builds carry core only)", {
   skip: skip || (process.env.TG_SITE_TEST !== "1" && !process.env.TG_SITE && "site validation not requested"),
 }, async () => {
   const bundle = await readBundle(read("bundle/tinkerglass.zip"), "local");
-  assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)));
+  assert.ok(bundle.meta.mods.some(({ manifest }) => isCore(manifest.id)), "core modules are present");
+  if (process.env.TG_SITE_KIND !== "preview") assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)));
 });
 
 test("built site: installable manifest with existing icons, linked from every page", { skip }, () => {

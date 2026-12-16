@@ -397,11 +397,12 @@ static int prune_versions(const char *keep1, const char *keep2, int flags, int *
 /* Earlier versions kept the data tree in /data/vendor. On some units init relabels it to
  * vendor_data_file early in the boot (seen on one 01.00.1600 unit, not on another), and `tgd
  * boot` in dji_services then cannot open it; /data/tinkerglass doesn't depend on that.
- * The tree a version before this one left there moves over once: config, data, state and log
- * (run and stage are rebuilt). An entry the new tree already has stays where it is and goes
- * with the old tree. */
-static void move_legacy_data(void) {
-    char old[TGC_PATH_MAX], from[TGC_PATH_MAX], to[TGC_PATH_MAX];
+ * That tree exists only while the version on /vendor is one up to 0.3.0, so it is that version's
+ * data: config, data, state and log replace what the new tree has (run and stage are rebuilt).
+ * A /vendor commit moves them and removes the old tree. A RAM try copies them and leaves the old
+ * tree, which that version reads again after a restart. */
+static void move_legacy_data(int ram) {
+    char old[TGC_PATH_MAX], from[TGC_PATH_MAX], to[TGC_PATH_MAX], tmp[TGC_PATH_MAX], aside[TGC_PATH_MAX];
     tgc_path(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT);
     if (!tgc_is_dir(old)) return;
     static const char *const keep[][2] = {
@@ -411,11 +412,30 @@ static void move_legacy_data(void) {
     for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) {
         tgc_join(from, sizeof from, old, keep[i][0]);
         tgc_path(to, sizeof to, keep[i][1]);
-        if (!tgc_is_dir(from) || tgc_exists(to)) continue;
-        if (rename(from, to) < 0)
+        if (!tgc_is_dir(from)) continue;
+        /* the old tree still has this entry: an interrupted run's leftovers can go */
+        snprintf(tmp, sizeof tmp, "%s.legacy-new", to);
+        snprintf(aside, sizeof aside, "%s.legacy-old", to);
+        tgc_rm_rf(tmp);
+        tgc_rm_rf(aside);
+        if (ram && tgc_copy_tree(from, tmp) < 0) {
+            tgc_log('W', "tgd", "copy %s to %s: %s", from, to, strerror(errno));
+            tgc_rm_rf(tmp);
+            continue;
+        }
+        int had = tgc_exists(to);
+        if (had && rename(to, aside) < 0) {
+            tgc_log('W', "tgd", "set aside %s: %s", to, strerror(errno));
+        } else if (rename(ram ? tmp : from, to) < 0) {
             tgc_log('W', "tgd", "move %s to %s: %s", from, to, strerror(errno));
+            if (had && rename(aside, to) < 0) tgc_log('W', "tgd", "restore %s: %s", to, strerror(errno));
+        } else if (had) {
+            tgc_rm_rf(aside);
+        }
+        if (ram) tgc_rm_rf(tmp);
     }
-    if (tgc_rm_rf(old) < 0) tgc_log('W', "tgd", "cannot remove the old data tree %s", old);
+    if (ram) tgc_log('I', "tgd", "data tree copied from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
+    else if (tgc_rm_rf(old) < 0) tgc_log('W', "tgd", "cannot remove the old data tree %s", old);
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
@@ -508,7 +528,7 @@ int cmd_commit(const char *stage_arg, int ram) {
         if (rc_ready < 0) { fail = 1; what = "prepare boot rc"; }
     }
     /* before the receipt creates the new state directory, or the old state would stay behind */
-    if (!fail) move_legacy_data();
+    if (!fail) move_legacy_data(ram);
     char id[33] = "";
     int receipt = fail ? -1 : new_install_id(id, dirname, prev);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }

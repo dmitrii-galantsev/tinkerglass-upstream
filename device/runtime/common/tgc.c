@@ -177,6 +177,29 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
     return rc;
 }
 
+int tgc_copy_tree(const char *src, const char *dst) {
+    struct stat st;
+    if (lstat(src, &st) < 0) return -1;
+    mode_t mode = st.st_mode & 07777;
+    if (S_ISREG(st.st_mode)) return tgc_copy_file(src, dst, mode);
+    if (!S_ISDIR(st.st_mode)) return 0;
+    if (mkdir(dst, 0700) < 0) return -1;
+    DIR *d = opendir(src);
+    if (!d) return -1;
+    struct dirent *e;
+    int rc = 0;
+    while (rc == 0 && (e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char s[TGC_PATH_MAX], t[TGC_PATH_MAX];
+        if ((size_t)snprintf(s, sizeof s, "%s/%s", src, e->d_name) >= sizeof s ||
+            (size_t)snprintf(t, sizeof t, "%s/%s", dst, e->d_name) >= sizeof t) { errno = ENAMETOOLONG; rc = -1; break; }
+        rc = tgc_copy_tree(s, t);
+    }
+    closedir(d);
+    if (rc == 0 && chmod(dst, mode) < 0) rc = -1;
+    return rc;
+}
+
 int tgc_session_running(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, "session.lock");
@@ -467,7 +490,7 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
             s = tab ? tab + 1 : NULL;
         }
         int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
-                                !strcmp(t[0], "string"));
+                                !strcmp(t[0], "string") || !strcmp(t[0], "pin"));
         if (field && (!mod || !strcmp(t[1], mod))) {
             tgc_cfg_field f;
             memset(&f, 0, sizeof f);
@@ -569,6 +592,10 @@ int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n
     } else if (!strcmp(f->type, "enum")) {
         for (int i = 0; cfg_opt(f->opts, i, tmp, sizeof tmp); i++)
             if (!strcmp(tmp, v)) { snprintf(out, n, "%s", v); return 0; }
+    } else if (!strcmp(f->type, "pin")) {
+        int ok = (int)strlen(v) == TG_LIMIT_SETTINGS_PIN_DIGITS;
+        for (const char *s = v; ok && *s; s++) ok = *s >= '0' && *s <= '9';
+        if (ok) { snprintf(out, n, "%s", v); return 0; }
     } else {
         size_t k = 0;
         for (const char *s = v; *s && k + 1 < n; s++) out[k++] = *s == '\n' || *s == '\r' ? ' ' : *s;

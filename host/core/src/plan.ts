@@ -142,6 +142,8 @@ export function menuText(mods: BundleMod[]): string {
  *                           while that setting holds one of the values (bool as 1|0)
  *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
  *   secret <id> <key>      after its string: a password, shown only as set or not
+ *   pin    <id> <key> <default> <label>   a PIN of limits.settings_pin_digits digits, edited on the goggles
+ *                          with an on-screen keypad; shown only as ****
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -172,6 +174,7 @@ export function settingsText(mods: BundleMod[]): string {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
       else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
+      else if (f.type === "pin") lines.push(["pin", id, k, clean(f.default), clean(f.label)].join("\t"));
       else lines.push(["int", id, k, String(f.default), f.label,
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
@@ -320,13 +323,16 @@ function diffInstalled(
  * directory, verified and switched as a whole), so it never leaves a half-updated mix behind.
  * Besides tinkerglass' version, every installed mod's version counts: a mod may change in a build
  * that keeps tinkerglass' version. A bundle with an older tinkerglass version, or with the same
- * version and an older mod or core module, is not offered: that would be a downgrade. */
+ * version and an older mod or core module, is not offered: that would be a downgrade.
+ * `anyBuild` (the stack site, whose bundle's version ends in its commit) offers every build that
+ * differs, also one that sorts below the installed version: a pre-release over the same release. */
 export function updateFor(
   installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
   bundle: Bundle,
+  opts: { anyBuild?: boolean } = {},
 ): Update | null {
   const d = diffInstalled(installed, bundle);
-  return d && !d.older ? d.change : null;
+  return d && (opts.anyBuild || !d.older) ? d.change : null;
 }
 
 /** What installing `bundle` would change when that goes back to an older version (the opposite of

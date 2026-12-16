@@ -113,6 +113,11 @@ test("shown when there is a pill to show, no app lease and the UI not busy", () 
   assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=0", "shown=1", "shown=0", "shown=0", "shown=0", "shown=1"]);
 });
 
+test("a lease that keeps the GUI visible keeps the pills; one that hides it, a busy UI or a popup does not", () => {
+  const r = run([net(JOINED), "shown 1 0 255", "shown 1 0 128", "shown 1 0 0", "shown 1 1 255", "shown 0 0 0 1"]);
+  assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=1", "shown=0", "shown=0", "shown=0"]);
+});
+
 test("a status counts while its writer lives: pid and start time, not a zombie or a reused pid", () => {
   const alive = (status: string, st: string) => run([`alive ${status}\t${st}`]).at(-1);
   assert.equal(alive("tone=green", "absent"), "alive=1", "no pid: always");
@@ -123,7 +128,8 @@ test("a status counts while its writer lives: pid and start time, not a zombie o
   assert.equal(alive("pid=77", "absent"), "alive=0", "gone");
 });
 
-test("tg_status_self pins the writer: alive as written, not with another start time", () => {
+// tg_status_self and the liveness check read /proc, which only Linux has
+test("tg_status_self pins the writer: alive as written, not with another start time", { skip: process.platform !== "linux" && "needs Linux /proc" }, () => {
   const [, len, pid, alive, later] = run(["self"]).at(-1)!.match(/^self=(\d):(\d+):(\d):(\d)$/)!;
   assert.equal(len, "1", "returns the length like snprintf");
   assert.ok(+pid > 1);
@@ -169,4 +175,14 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   const path = join(TMP, "fifo");
   execFileSync("mkfifo", [path]);
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
+});
+
+test("a film pill, and a pill its mod leaves out takes no place", () => {
+  const rec = (status = "-") => `mod picture|film ${status}`;
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).glyph, ["picture", "film"]);
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).count, [-1, 42]);
+  const s = slots([rec("pill=picture green -|pill=- grey -"), cast()]);
+  assert.deepEqual(s.glyph, ["picture", CAST]);
+  assert.deepEqual(s.x, slots([net("pill=signal green -|pill=- grey -"), cast()]).x, "the same places as any two pills");
+  assert.deepEqual(slots([rec()]).glyph, ["picture", "film"], "without a status: both declared pills, idle");
 });

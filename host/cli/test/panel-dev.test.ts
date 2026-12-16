@@ -25,21 +25,11 @@ test("in-tree mod panels build as standalone releases", async () => {
   }
 });
 
-test("legacy first-party mods package without standalone panels", async () => {
+test("first-party mods declare standalone panels", () => {
   for (const id of ["network", "screencast"]) {
     const dir = join(root, "mods", id);
     const manifest = validateManifest(JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")), dir);
-    const bytes = new Uint8Array([1]);
-    const paths = Object.keys(manifest.build?.bins ?? {}).map((bin) => `mods/${id}/bin/${bin}`);
-    const files: FileEntry[] = await Promise.all(paths.map(async (path) => ({
-      path, sha256: await sha256Hex(bytes), size: bytes.length, mode: "0755", label: "exec",
-    })));
-    const release = await readModRelease(writeModRelease(
-      { schema: 1, sdk: device.sdk, manifest, files },
-      new Map(paths.map((path) => [path, bytes])),
-    ));
-    assert.equal(release.meta.panel, undefined);
-    assert.equal(release.meta.manifest.web?.panel, undefined);
+    assert.equal(manifest.web?.panel, "web/Panel.svelte", id);
   }
 });
 

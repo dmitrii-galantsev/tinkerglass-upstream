@@ -6,12 +6,47 @@ Newest first.
 
 ## Unreleased
 
+### Added
+
+- Network 0.5.5: a PIN-guarded goggle web GUI at `/gui` (also `/control`) on the captive portal, usable
+  from iOS Safari, the captive-portal webview and PC browsers: live Screen Cast view via the existing
+  viewer, installed mod settings through the shared schema, battery/link status, buttons, app launches,
+  Screen Cast start/stop, UI reload and power off/reboot. A web-app manifest, 192/512/maskable icons
+  and Apple home-screen tags give it home-screen metadata. The portal root opens the GUI (so a phone's
+  captive portal lands on it), answers mDNS for `tinkerglass.local` and a per-goggles
+  `tinkerglass-<id>.local` name, and lets the hosted web app find and control goggles on the local
+  network through `/api/services` and `/control/api`.
+- `pin` config settings: fixed-length numeric secrets, masked on the goggles with an on-screen keypad,
+  a password field in the web app, hidden by `tg config` unless `--show-secrets`, never usable in
+  `when`. Network's `control_pin` uses it (default `0000`); `tg network` shows it only as default or set.
+- `core.settings`: the goggles' temperatures from DJI's log appear on Home.
+- Screen Cast 0.5.1: several viewers from one source subscription (threaded fan-out), a browser viewer
+  and HTTP stream on port 47802 (`/cast/stream`, `/cast/live.h264`, `/`), request files so `tg screencast`
+  and the panel can join or ask a running bridge, and standalone panels for Network and Screen Cast.
+- Web app: local-network discovery of goggles and Remote control (keys, app launch, status) over the
+  goggle control API; the preview site can install the mods in its own bundle.
+- `tg ui` and `tg mcp`: drive apps that draw their own screens through their reported `ui.state`
+  screens and live fields; `tg mcp` serves the same commands plus `snap`, `status`, `logs` and config
+  on stdio; `tg goggles` lists pairs by Network name and ADB transport (`--goggles`, `TG_GOGGLES`);
+  `tg dev push --quick` returns when the mods run and `--remove=` drops mods from a local try.
+- `tg dev gui` bundles the self-contained goggle GUI page from `web/gui/` into `assets/gui.html`.
+
+### Changed
+
+- Platform contract: mod-only analog paths, file names and limits moved to the mods' own
+  `contract.json`; shared Screen Cast listener defaults stay in `contract/device.json` and the rest
+  are in `mods/screencast/contract.json`.
+- `device/sdk/tg_contract.h` and `tg_network_contract.h` regenerate from the contracts; pin settings
+  and temperature limits are in `contract/device.json` and the mod schema.
+
 ### Fixed
 
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 
-### SDK 1.4.0
+### SDK and core modules
+
+#### SDK 1.4.0
 
 - `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the
   shapes that `tg_ui` draws, not only its colors: squarer corners, bevelled edges, a band behind
@@ -20,12 +55,12 @@ Newest first.
   `tg_ui_load_palette` reads both versions. A style of zeros is the toolkit's own look. A file without a
   style, or its removal, takes back only a style that came from a file, not one from `tg_ui_set_style`.
 
-### SDK 1.3.0
+#### SDK 1.3.0
 
 - `tg_ui_open_canvas` in [tg_ui.h](device/lib/ui/tg_ui.h): the fonts and a canvas without the
   screen or the buttons, e.g. for an overlay card.
 
-### SDK 1.2.0
+#### SDK 1.2.0
 
 - `cfg_get_many` on `tg_host` reads multiple config keys from one config-file revision atomically.
 - Added [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_palette`, and `tg_ui_load_palette` with
@@ -34,14 +69,25 @@ Newest first.
 - Restyled warning/error log rows, Home alerts, and diagnostic detail modals onto a protected dark
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
+- [tg_ui.h](device/lib/ui/tg_ui.h): `tg_ui_open_overlay`, `tg_ui_present_rects` (changed rectangles
+  only), `tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_item.dim`, and
+  `tg_ui_report_screen`/`tg_ui_report_fields`/`tg_ui_report_wanted` for apps that draw their own
+  screens so `tg ui` and `tg mcp` can drive them.
+- [tg_popup.h](device/sdk/tg_popup.h): `tg_popup_write_px` and `tg_popup_write_area` publish only a
+  changed rectangle of the card.
+- [tg_status.h](device/sdk/tg_status.h): a `pill` line with glyph `-` leaves that pill out.
+- Home: the `film` glyph in `home.glyphs`, the UI toolkit icon set and core.display's pills.
+- Platform contract: `files.screencast_req`, `network.id_file`, `adb_identity`, `temperature_log`
+  and `limits.settings_pin_digits`.
+- Panel client: `writeRunFile`, `launch(..., { replace })`, `switchUsb()` and the `usb` status mark.
 
-### core.settings 1.6.0
+#### core.settings 1.6.0
 
 - The Home header shows the build version first (`v0.5.0-dev-f4b441e  ·  Up 17m  ·  Data 10% used`).
 - `tg_ui`'s header status may use the space a short title leaves free, not only half the pane width,
   so the storage text is no longer cut off.
 
-### core.settings 1.5.0
+#### core.settings 1.5.0
 
 - Follows the style of a version 2 palette file, as it follows the palette.
 - An `enum` setting can have 16 options (12 before); the list scrolls after 8. The control
@@ -50,10 +96,12 @@ Newest first.
 - A danger question (reboot, power-off, permanent disable) gets no title band: its title keeps
   the palette's text color.
 
-### core.settings 1.4.0
+#### core.settings 1.4.0
 
 - Syncs `<run>/ui/palette` via `tg_ui_load_palette`, coloring the console live and restoring the
   original palette when removed.
+- `pin` config fields: masked on the goggles with a keypad editor, marked secret, hidden in
+  `tg config` unless `--show-secrets`, and never usable in `when`.
 
 ## 0.4.0 - 2026-12-14
 

@@ -372,7 +372,10 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
-    if (ui->popup) {
+    if (ui->overlay) {
+        memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
+        tg_ui_rect(ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff000000u);
+    } else if (ui->popup) {
         memset(ui->px, 0, (size_t)TG_UI_W * TG_UI_H * 4);
         tg_ui_rect(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, C_CARD);
         edge(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h, 40, 2, C_CARD_EDGE, 0);
@@ -489,7 +492,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 typedef struct { int x, y, w, h; } pb;
 
 static pb cbox(tg_ui *ui) {
-    return ui->popup ? (pb){ ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
+    return ui->popup && !ui->overlay ? (pb){ ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
 }
 
 static void tg_icon(tg_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {
@@ -571,8 +574,10 @@ static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
         int spare = tend - px - (s->head.title ? tg_ui_text_width(ui, TG_FONT_TITLE, s->head.title) : 0) - 2 * inset - 22;
         if (spare > max) max = spare;
         if (sw > max) sw = max;
-        text_fit(ui, TG_FONT_SMALL, tend - sw, y + 54, s->head.status, sw, C_MUTED);
-        tend -= sw + 22;
+        if (sw > 0) {
+            text_fit(ui, TG_FONT_SMALL, tend - sw, y + 54, s->head.status, sw, C_MUTED);
+            tend -= sw + 22;
+        }
     }
     uint32_t tc = title_band(ui, px, y + 30, tend - px, 80, C_TEXT);
     text_fit(ui, TG_FONT_TITLE, px + inset, y + 34, s->head.title, tend - px - 2 * inset, tc);
@@ -765,9 +770,9 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int maxw = rx - vw - 24 - lx;
     int tagw = it->tag ? tg_ui_text_width(ui, TG_FONT_SMALL, it->tag) + 34 : 0;
     int lw = text_fit(ui, focused ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
-                      it->danger ? C_DANGER : C_TEXT);
+                      it->danger ? C_DANGER : it->dim ? C_MUTED : C_TEXT);
     if (it->tag) chip(ui, lx + lw + 14, ty + (lh - 34) / 2, tagw - 12, it->tag, C_MUTED, C_PANE_CHIP);
-    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, C_MUTED);
+    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, it->dim ? C_OFF : C_MUTED);
 }
 
 static void draw_bar(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
