@@ -66,6 +66,7 @@ function pullFrom(value: unknown, source: ExtraSource): Discovery["pulls"][numbe
   return {
     repository: source.repository, number: value.number, title: value.title.slice(0, 300),
     author: value.user.login, url, draft: value.draft === true, updatedAt: value.updated_at,
+    ...(record(value.head) && typeof value.head.sha === "string" && /^[a-f0-9]{40}$/.test(value.head.sha) ? { commit: value.head.sha } : {}),
     kind: source.kind as BuildKind, source: source.repository, trusted: false,
   };
 }
@@ -91,7 +92,7 @@ async function getJson(fetchImpl: typeof fetch, url: string): Promise<
   { ok: true; value: unknown } | { ok: false; rateLimited: boolean; message: string }> {
   let response: Response;
   try {
-    response = await fetchImpl(url, { headers: { accept: "application/vnd.github+json" } });
+    response = await fetchImpl(url, { signal: AbortSignal.timeout(12000), credentials: "omit", headers: { accept: "application/vnd.github+json" } });
   } catch (e) {
     return { ok: false, rateLimited: false, message: e instanceof Error ? e.message : String(e) };
   }
@@ -147,6 +148,7 @@ export async function fetchExtraDiscovery(
 }
 
 export function mergeDiscovery(base: Discovery, extra: ExtraDiscovery, notes: string[] = []): Discovery {
+  if (base.notice) notes = [base.notice, ...notes];
   const pullKeys = new Set(base.pulls.map((pull) => `${pull.repository}#${pull.number}`));
   const pullKeysExtra = new Set<string>();
   const pulls = [...base.pulls];

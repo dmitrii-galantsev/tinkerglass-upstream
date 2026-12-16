@@ -30,7 +30,9 @@ test("parseGitHubTarget accepts repository, release, pull, commit and tree URLs"
     { kind: "ref", source: SOURCE, ref: "abcdef1" });
   assert.deepEqual(parseGitHubTarget("https://github.com/owner/example/tree/feature/a.b_c/d"),
     { kind: "ref", source: SOURCE, ref: "feature/a.b_c/d" });
-  for (const bad of ["http://github.com/owner/example", "https://gitlab.com/owner/example",
+  assert.deepEqual(parseGitHubTarget("github.com/owner/example/actions/runs/42/job/123"),
+    { kind: "run", source: SOURCE, run: 42 });
+  for (const bad of ["github.com/owner/example/actions/runs/0", "http://github.com/owner/example", "https://gitlab.com/owner/example",
     "https://user@github.com/owner/example", "https://github.com:444/owner/example",
     "https://github.com/owner", "https://github.com/owner/example/pull/0",
     "https://github.com/owner/example/commit/xyz", "https://github.com/owner/example/tree/a//b",
