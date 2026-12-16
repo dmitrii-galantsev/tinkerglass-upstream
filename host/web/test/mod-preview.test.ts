@@ -198,6 +198,18 @@ test("previewMarketplace makes a platform build RAM-only with in-tree mods", asy
   const platform = platformDescriptor("0.5.0-pr-2-ca94d2f", device.sdk, ["alpha"], full);
   prepareApp(app, bundle, { [`${REPO}@${SHA}`]: full });
   const preview = await app.previewMarketplace([], [], [], undefined, [], [selection(platform, ["alpha"])]);
+  const { readInstalledModsFrom } = await import("#core/mod/installed.ts");
+  const plan = preview.prepared.plan;
+  const status = { installed: true, version: plan.version, dir: plan.dir, ram: true,
+    mods: [{ id: "alpha", version: "1.0.0", kind: "mod" }] };
+  const installed = await readInstalledModsFrom(async () => status as never, async (path) => {
+    if (path.endsWith(`/${device.files.index}`)) return plan.index;
+    const file = plan.files.find(f => path.endsWith(`/${plan.dir}/${f.path}`));
+    assert.ok(file);
+    return new TextDecoder().decode(file.data);
+  });
+  assert.equal(installed?.origins?.platform?.commit, SHA);
+  assert.equal(installed?.origins?.mods.alpha?.run, 3);
   assert.equal(preview.ramOnly, true);
   assert.equal(preview.downgrade, null);
   assert.equal(preview.prepared.plan.version, "0.5.0-pr-2-ca94d2f");

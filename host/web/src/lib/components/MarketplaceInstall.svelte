@@ -498,6 +498,8 @@
       {/if}
       <ModReview
         prepared={preview.prepared}
+        origins={preview.origins}
+        currentOrigins={preview.snapshot?.origins}
         localIds={requested}
         trustedIds={preview.trustedIds}
         {buildLabels}

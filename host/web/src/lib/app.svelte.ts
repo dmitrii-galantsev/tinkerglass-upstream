@@ -17,6 +17,8 @@ import { tgd, isHealthy, status as tgdStatus, suspect, type TgdStatus } from "#c
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
+import { withOrigins, type Origins } from "#core/mod/origins.ts";
+import { installOrigins, siteOrigin } from "./provenance.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import type { BuildDescriptor, PullInfo } from "#core/mod/builds.ts";
 import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, stableJson, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
@@ -46,7 +48,7 @@ export type PreviewBuild = { modId: string | null; label: string; repository: st
   sha256: string; runUrl: string };
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
   downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string;
-  builds: PreviewBuild[]; ramOnly: boolean;
+  origins: Origins; builds: PreviewBuild[]; ramOnly: boolean;
   platformTrial?: { build: BuildDescriptor; pull?: PullInfo; mods: string[] } };
 export const localMods: { id: string; directory: string }[] =
   import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
@@ -839,7 +841,10 @@ class App {
       if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
+    const origins = installOrigins(bundle, snapshot, builds, localIds, [
+      ...remove, ...selections.map(m => m.id), ...local.map(m => m.mod.meta.manifest.id),
+    ]);
+    const prepared = await planMarketplace(await withOrigins(platform, origins), snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal);
     if (IS_STACK && prepared.changes.some(({ id, action }) => !stackMod(id) && action !== "remove" && action !== "keep"))
       throw new Error("Test mods are not available in this site's installer.");
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
@@ -863,7 +868,7 @@ class App {
       });
     }
     return {
-      snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
+      snapshot, prepared, origins, bootStart, downgrade, localBuild: localIds.length > 0,
       trustedIds: [...trustedIds], bundleRevision, builds: previewBuilds, ramOnly,
       ...(platformTrial ? { platformTrial } : {}),
     };
@@ -915,7 +920,10 @@ class App {
       } else if (snapshot?.mods.length) {
         throw new Error("installed mods require an explicit marketplace preview; open Add or remove mods");
       }
-      const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
+      const source = confirmed?.prepared.bundle ?? await this.loadBundle();
+      const bundle = confirmed ? source : await withOrigins(source, {
+        platform: siteOrigin(source), mods: Object.fromEntries(mods.map(id => [id, siteOrigin(source)])),
+      });
       if (endsTry) {
         this.log("ending the temporary install");
         const left = await tgd(this.dev!, "leave-ram");
