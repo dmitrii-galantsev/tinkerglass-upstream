@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /* The portal's mDNS answer for the link's hostname (TG_NETWORK_PORTAL_MDNS_NAME): one A record.
- * Queries are ordinary DNS questions (no compression pointers); malformed packets get no answer. */
+ * Names in questions may be compressed: Avahi sends A and AAAA in one packet, the second name a
+ * pointer to the first. Malformed packets, pointers forward or into the header, and loops get no answer. */
 #include <stddef.h>
 #include <string.h>
 #include <strings.h>
@@ -9,18 +10,36 @@
 #include "tg_network_contract.h"
 
 #define MDNS_TTL 120
+#define MDNS_MAX_JUMPS 16
 #define MDNS_TYPE_A 1
 #define MDNS_TYPE_ANY 255
 #define MDNS_CLASS_IN 1
 #define MDNS_CLASS_CACHE_FLUSH 0x8000
 
+/* Decode the name at off, lower-cased without its trailing dot; *next is the offset after it in the
+ * packet (after a pointer's two bytes, not after the name it points to). Pointers must go backward
+ * past the header and the jump count is bounded, so a loop ends. 0 when it does not parse. */
 static int decode_name(const unsigned char *msg, size_t n, size_t off, char *name, size_t cap, size_t *next) {
-    size_t nl = 0, p = off;
-    int done = 0;
-    while (p < n) {
-        unsigned c = msg[p++];
+    size_t nl = 0, p = off, jumps = 0;
+    int jumped = 0;
+    for (;;) {
+        if (p >= n) return 0;
+        unsigned c = msg[p];
+        if ((c & 0xc0) == 0xc0) {
+            if (p + 1 >= n || ++jumps > MDNS_MAX_JUMPS) return 0;
+            size_t to = ((size_t)(c & 0x3f) << 8) | msg[p + 1];
+            if (to < 12 || to >= p) return 0;
+            if (!jumped) *next = p + 2;
+            jumped = 1;
+            p = to;
+            continue;
+        }
         if (c & 0xc0) return 0;
-        if (c == 0) { done = 1; break; }
+        p++;
+        if (c == 0) {
+            if (!jumped) *next = p;
+            break;
+        }
         if (c > 63 || p + c > n) return 0;
         if (nl) {
             if (nl + 1 >= cap) return 0;
@@ -29,13 +48,13 @@ static int decode_name(const unsigned char *msg, size_t n, size_t off, char *nam
         if (nl + c >= cap) return 0;
         for (size_t i = 0; i < c; i++) {
             unsigned char ch = msg[p + i];
+            if (ch == 0 || ch == '.') return 0;
             name[nl++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + ('a' - 'A')) : (char)ch;
         }
         p += c;
     }
-    if (!done || nl >= cap) return 0;
+    if (nl >= cap) return 0;
     name[nl] = 0;
-    *next = p;
     return 1;
 }
 
@@ -82,23 +101,31 @@ int mdns_handle_name(const unsigned char *in, size_t n, const unsigned char ip[4
     }
     if (!found || cap < 12) return 0;
     memset(out, 0, 12);
-    out[0] = in[0];
-    out[1] = in[1];
+    if (legacy) {
+        out[0] = in[0];
+        out[1] = in[1];
+        out[5] = 1;
+    }
     out[2] = 0x84;
     out[3] = 0x00;
-    out[5] = 1;
     out[7] = 1;
     size_t at = 12;
     size_t nl = encode_name(out + at, cap - at, hostname);
     if (!nl) return 0;
     at += nl;
-    if (at + 4 + 2 + 2 + 2 + 4 + 2 + 4 > cap) return 0;
-    out[at++] = 0;
-    out[at++] = MDNS_TYPE_A;
-    out[at++] = 0;
-    out[at++] = MDNS_CLASS_IN;
-    out[at++] = 0xc0;
-    out[at++] = 0x0c;
+    if (legacy) {
+        if (at + 4 > cap) return 0;
+        out[at++] = 0;
+        out[at++] = MDNS_TYPE_A;
+        out[at++] = 0;
+        out[at++] = MDNS_CLASS_IN;
+    }
+    size_t need = (legacy ? 2 : 0) + 2 + 2 + 4 + 2 + 4;
+    if (at + need > cap) return 0;
+    if (legacy) {
+        out[at++] = 0xc0;
+        out[at++] = 0x0c;
+    }
     out[at++] = 0;
     out[at++] = MDNS_TYPE_A;
     unsigned cls = MDNS_CLASS_IN | (legacy ? 0 : MDNS_CLASS_CACHE_FLUSH);
