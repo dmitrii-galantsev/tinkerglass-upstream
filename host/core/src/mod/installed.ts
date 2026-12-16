@@ -1,3 +1,4 @@
+import { parseOrigins, type Origins } from "./origins.ts";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device } from "../contract.ts";
 import { shq, shOk, type Device } from "../device.ts";
@@ -23,6 +24,7 @@ export interface InstalledMods {
   version: string;
   ram?: boolean;
   mods: InstalledMod[];
+  origins?: Origins;
 }
 
 function sameInstall(a: TgdStatus | null, b: TgdStatus | null): boolean {
@@ -224,8 +226,18 @@ export async function readInstalledModsFrom(
       throw new Error(`unlisted installed file for ${mod.id}`);
     mods.push({ id: mod.id, version: mod.version, release: { identity, manifest, files: releaseFiles, ...(panel ? { panel } : {}) } });
   }
+  const record = files.get(device.files.mod_release);
+  let origins: Origins | undefined;
+  if (record) {
+    if (record.mode !== "0644" || record.label !== "file" || record.size > device.limits.ram_bytes)
+      throw new Error("invalid install source entry");
+    const text = await bounded(`${root}/${device.files.mod_release}`, record.size);
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length !== record.size || await sha256Hex(bytes) !== record.hash) throw new Error("install source hash mismatch");
+    origins = parseOrigins(text);
+  }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, ram: !!current.ram, mods };
+  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(origins ? { origins } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OriginLinks from "./OriginLinks.svelte";
   import { untrack, type Component } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
@@ -108,6 +109,8 @@
 <AvailableMod {id} {manifest} {version} {source} tag={installed?.release?.identity.tag}
   detailHref={resolve("/mod/installed/[id]", { id })}
   local={!!installed?.local}>
+  {#if installed}<OriginLinks origin={snapshot?.origins?.mods[id]} release={installed.release?.identity}
+    fallback={installed.local ? "Local archive, source not recorded" : "Older install or dev push, source not recorded"} />{/if}
   {#if manifest?.links?.companions?.length}
     <p class="small">Works with: {#each manifest.links.companions as c, i (c.url)}{i ? ", " : ""}{#if safeModLink(c.url)}<a href={safeModLink(c.url) ?? undefined}>{c.label}</a>{:else}{c.label}{/if}{/each}</p>
   {/if}

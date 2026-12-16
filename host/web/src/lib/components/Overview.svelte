@@ -11,6 +11,7 @@
   import Icon, { type IconName } from "./Icon.svelte";
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
+  import OriginLinks from "./OriginLinks.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
   import type { Manifest } from "#core/mod/manifest.ts";
@@ -160,6 +161,10 @@
         <span class="chip warn" title="This update changed the USB layout; the goggles still run the previous USB rules until they restart."><Icon name="alert" size={15} /> Restart the goggles once to use the new USB mode</span>
       {/if}
     </div>
+    {#if marketplace}
+      <div class="row small"><strong>Platform</strong><OriginLinks origin={marketplace.origins?.platform}
+        fallback={marketplace.ram ? "Temporary build, source not recorded" : "Source not recorded"} /></div>
+    {/if}
     <BootStart />
   </div>
 

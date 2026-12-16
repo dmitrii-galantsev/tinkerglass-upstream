@@ -11,6 +11,7 @@ export type SelectedBuild = {
   key: string;
   build: BuildDescriptor;
   pull?: PullInfo;
+  ref?: string;
   label: string;
   /** platform build: the in-tree mod ids chosen for the trial; mod build: empty */
   mods: string[];
