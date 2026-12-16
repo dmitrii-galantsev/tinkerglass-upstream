@@ -194,7 +194,8 @@ static inline int analog_spec_writer_open(analog_spec_writer_t *w, const char *p
     int fd = open(w->path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     if (posix_fallocate(fd, 0, (off_t)sizeof(analog_spec_t)) != 0) {
-        if (ftruncate(fd, (off_t)sizeof(analog_spec_t)) < 0) { close(fd); return -1; }
+        close(fd);
+        return -1;
     }
     analog_spec_t *m = mmap(NULL, sizeof(analog_spec_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);

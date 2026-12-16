@@ -204,8 +204,8 @@ int scan_live(const char *status_path, int common, uint64_t req_id, const volati
             st.cursor = i;
             st.ts_ms = scan_mono_ms();
             analog_spec_write(&w, &st);
-            if (!announced && status_path && *status_path) {
-                (void)files_replace(status_path, "state=live\nlink=0\n", 18);
+            if (!announced && status_path && *status_path &&
+                files_replace(status_path, "state=live\nlink=0\n", 18) == 0) {
                 announced = 1;
             }
         }
