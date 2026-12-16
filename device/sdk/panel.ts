@@ -8,21 +8,34 @@ export interface PanelManifest {
   data?: Record<string, { label: string; accept: string; max_kb: number }>;
 }
 
+export interface PanelStatus {
+  installed: boolean;
+  version: string;
+  running: boolean;
+  /** the goggles' USB mode mark (tgd's status): null when the app does not know it */
+  usb?: { enabled: boolean; active: boolean } | null;
+}
+
 export interface PanelClient {
   manifest: PanelManifest;
   asset(path: string): Promise<Uint8Array>;
-  status(): Promise<{ installed: boolean; version: string; running: boolean }>;
+  status(): Promise<PanelStatus>;
   getConfig(): Promise<Record<string, string>>;
   setConfig(values: Record<string, string>): Promise<void>;
   readData(slot: string): Promise<Uint8Array | null>;
   writeData(slot: string, bytes: Uint8Array): Promise<void>;
   removeData(slot: string): Promise<void>;
   readFile(path: string): Promise<Uint8Array>;
+  /** Write a small file into the mod's own run directory (`run/<mod>/<name>`), atomically. */
+  writeRunFile(name: string, bytes: Uint8Array): Promise<void>;
   getPreference(key: string): Promise<string | null>;
   setPreference(key: string, value: string): Promise<void>;
   restart(): Promise<void>;
   requestRestart(): Promise<boolean>;
-  launch(index: number, args?: string[]): Promise<void>;
+  /** Start one of the mod's menu entries. replace defaults to true; false starts nothing when it already runs. */
+  launch(index: number, args?: string[], options?: { replace?: boolean }): Promise<{ alreadyRunning: boolean }>;
+  /** Enter the tinkerglass USB mode now (as tgd usb switch), when the app can. */
+  switchUsb(): Promise<void>;
   video: {
     open(): Promise<void>;
     send(bytes: Uint8Array): Promise<void>;
@@ -130,7 +143,13 @@ export function connectPanel(): Promise<PanelClient> {
           if (!record(value) || typeof value.installed !== "boolean" ||
               typeof value.version !== "string" || typeof value.running !== "boolean")
             throw new Error("invalid panel status response");
-          return { installed: value.installed, version: value.version, running: value.running };
+          let usb: PanelStatus["usb"] = null;
+          if (value.usb !== undefined && value.usb !== null) {
+            if (!record(value.usb) || typeof value.usb.enabled !== "boolean" || typeof value.usb.active !== "boolean")
+              throw new Error("invalid panel status response");
+            usb = { enabled: value.usb.enabled, active: value.usb.active };
+          }
+          return { installed: value.installed, version: value.version, running: value.running, usb };
         },
         getConfig: async () => {
           const value = await request("config.get");
@@ -147,6 +166,7 @@ export function connectPanel(): Promise<PanelClient> {
         writeData: (slot, data) => sendBytes("data.set", data, { slot }),
         removeData: (slot) => done("data.remove", { slot }),
         readFile: (path) => bytes("file.get", { path }),
+        writeRunFile: (name, data) => sendBytes("runfile.set", data, { name }),
         getPreference: async (key) => {
           const value = await request("preference.get", { key });
           if (value !== null && typeof value !== "string") throw new Error("invalid panel preference response");
@@ -159,7 +179,13 @@ export function connectPanel(): Promise<PanelClient> {
           if (typeof value !== "boolean") throw new Error("app does not report restart confirmation; update the app");
           return value;
         },
-        launch: (index, args = []) => done("launch", { index, args }),
+        launch: async (index, args = [], options = {}) => {
+          const value = await request("launch", { index, args, replace: options.replace ?? true });
+          if (!record(value) || typeof value.alreadyRunning !== "boolean")
+            throw new Error("invalid panel launch response");
+          return { alreadyRunning: value.alreadyRunning };
+        },
+        switchUsb: () => done("usb.switch"),
         video: {
           open: () => done("video.open"),
           send: (data) => sendBytes("video.send", data),

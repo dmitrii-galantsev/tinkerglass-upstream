@@ -247,11 +247,11 @@
     },
     "configText": { "type": "string", "pattern": "^[^\\t\\r\\n|\\u0000]{1,60}$" },
     "configField": {
-      "description": "Runtime checks integer min < max, default within bounds, and enum String(default) membership.",
+      "description": "Runtime checks integer min < max, default within bounds, enum String(default) membership, and pin defaults of limits.settings_pin_digits digits.",
       "type": "object",
       "required": ["type", "label", "default"],
       "properties": {
-        "type": { "enum": ["bool", "string", "enum", "int"] },
+        "type": { "enum": ["bool", "string", "enum", "int", "pin"] },
         "label": { "$ref": "#/$defs/configText" },
         "default": { "type": ["boolean", "string", "number"] },
         "options": {
@@ -288,6 +288,7 @@
       "allOf": [
         { "if": { "properties": { "type": { "const": "bool" } } }, "then": { "properties": { "default": { "type": "boolean" } } } },
         { "if": { "properties": { "type": { "const": "string" } } }, "then": { "properties": { "default": { "type": "string" } } } },
+        { "if": { "properties": { "type": { "const": "pin" } } }, "then": { "properties": { "default": { "type": "string" } } } },
         { "if": { "properties": { "type": { "const": "int" } } }, "then": { "properties": { "default": { "type": "integer" } } } },
         { "if": { "properties": { "type": { "const": "enum" } } }, "then": { "required": ["options"] } }
       ]

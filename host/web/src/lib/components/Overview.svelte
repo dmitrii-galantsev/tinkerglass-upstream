@@ -7,6 +7,7 @@
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
+  import Remote from "./Remote.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
@@ -16,6 +17,7 @@
   import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
+  import { IS_STACK } from "#web/stack.ts";
 
   const s = $derived(app.status);
   const installedDir = $derived(app.status?.dir);
@@ -58,9 +60,8 @@
   });
   const modIcon = (id: string, m?: Manifest): IconName =>
     (m?.id ?? id) === "pcdisplay" ? "monitor" : (m?.id ?? id) === "background" ? "image" : (m?.id ?? id) === "sounds" ? "bolt" : "puzzle";
-  // #logs / #more open that tab (links, screenshots)
   const hash = typeof location !== "undefined" ? location.hash.slice(1) : "";
-  let tab = $state<"mods" | "logs" | "more">(hash === "logs" || hash === "more" ? hash : "mods");
+  let tab = $state<"mods" | "remote" | "logs" | "more">(hash === "logs" || hash === "more" || hash === "remote" ? hash : "mods");
   let confirmRemove = $state(false);
   const fwOk = $derived(app.fw?.status === "supported");
 
@@ -183,7 +184,8 @@
       <Icon name="sparkle" />
       <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between">
         <div style="display: grid; gap: 4px">
-          <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+          <strong>{IS_STACK ? "Different stack build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+          {#if IS_STACK}<span>This build can be older than the installed platform or mods.</span>{/if}
           {#if installedMods.length}<span>Review the update and choose a permanent install or a try.</span>{/if}
         </div>
         {#if installedMods.length}
@@ -235,6 +237,7 @@
 
   <div class="tabs" role="tablist">
     <button role="tab" aria-selected={tab === "mods"} class:active={tab === "mods"} onclick={() => (tab = "mods")}><Icon name="puzzle" size={17} /> Mods</button>
+    <button role="tab" aria-selected={tab === "remote"} class:active={tab === "remote"} onclick={() => (tab = "remote")}><Icon name="cast" size={17} /> Remote</button>
     <button role="tab" aria-selected={tab === "logs"} class:active={tab === "logs"} onclick={() => (tab = "logs")}><Icon name="log" size={17} /> Logs</button>
     <button role="tab" aria-selected={tab === "more"} class:active={tab === "more"} onclick={() => (tab = "more")}><Icon name="settings" size={17} /> More</button>
   </div>
@@ -282,6 +285,22 @@
       </div>
       <div><button onclick={() => openInstall("install")} disabled={!!app.busy}><Icon name="puzzle" size={18} /> Add or remove mods</button></div>
     {/if}
+  {:else if tab === "remote"}
+    {#if app.lost}
+      <p role="status">Reconnect the USB cable to use Remote.</p>
+    {:else if !app.devMode}
+      <div class="card">
+        <h3>Remote and Screen Cast</h3>
+        <p>Remote needs USB and Developer mode for screenshots and buttons. Connecting over ADB makes SELinux permissive until reboot.</p>
+        <div><button onclick={() => (tab = "more")}>Open Developer mode settings</button></div>
+      </div>
+    {:else if !app.dev}
+      <p role="status">Waiting for USB debugging (ADB). If it does not connect, reconnect the goggles.</p>
+    {:else}
+      {#key app.dev}
+        <Remote snapshot={marketplace} metadataError={marketplaceError} />
+      {/key}
+    {/if}
   {:else if tab === "logs"}
     <Logs />
   {:else}
@@ -290,7 +309,7 @@
         <div class="row between">
           <div class="stack tight">
             <h3>Developer mode</h3>
-            <p class="muted small">A root terminal, the goggles' screen with remote buttons, raw status, experimental mods.</p>
+            <p class="muted small">Enables the Remote tab, root terminal, raw status and experimental mods.</p>
           </div>
           <label class="switch"><input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} /> <span class="small">{app.devMode ? "On" : "Off"}</span></label>
         </div>
@@ -369,6 +388,10 @@
   .tabs button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
   .tabs button.active { color: var(--accent); }
   .tabs button.active::after { transform: scaleX(1); }
+  @media (max-width: 480px) {
+    .tabs button { flex: 1; padding-inline: 4px; font-size: 14px; }
+    .tabs button :global(svg) { display: none; }
+  }
   .empty { justify-items: center; text-align: center; padding: 32px; }
   .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-2); color: var(--muted); }
   .upd ul, .down ul { margin: 0; padding-left: 20px; }

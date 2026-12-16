@@ -10,17 +10,19 @@ export interface PanelVideo {
 
 export interface PanelOperations {
   readAsset(path: string): Promise<Uint8Array>;
-  getStatus(): Promise<{ installed: boolean; version: string; running: boolean }>;
+  getStatus(): Promise<{ installed: boolean; version: string; running: boolean; usb?: { enabled: boolean; active: boolean } | null }>;
   getConfig(): Promise<Record<string, string>>;
   setConfig(values: Record<string, string>): Promise<void>;
   readData(slot: string, limit: number): Promise<Uint8Array | null>;
   writeData(slot: string, bytes: Uint8Array): Promise<void>;
   removeData(slot: string): Promise<void>;
   readFile(path: string, limit: number): Promise<Uint8Array>;
+  writeRunFile(name: string, bytes: Uint8Array): Promise<void>;
   getPreference(key: string): Promise<string | null>;
   setPreference(key: string, value: string): Promise<void>;
   requestRestart(): Promise<boolean>;
-  launch(index: number, args: string[]): Promise<void>;
+  launch(index: number, args: string[], replace: boolean): Promise<{ alreadyRunning: boolean }>;
+  switchUsb(): Promise<void>;
   openVideo(): Promise<PanelVideo>;
 }
 
@@ -31,6 +33,8 @@ const MAX_PENDING = 8;
 const MAX_VIDEO_BYTES = 4 * 1024 * 1024;
 const MAX_PREFERENCES_LENGTH = 4096;
 const PREFERENCE_KEY = /^[a-zA-Z0-9_-]{1,64}$/;
+const RUN_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+const MAX_RUN_FILE = 4096;
 
 export class PanelPreferences {
   private readonly storageKey: string;
@@ -161,6 +165,14 @@ export class PanelSession {
           throw new Error("file exceeds size limit");
         return bytes;
       }
+      case "runfile.set": {
+        if (typeof params.name !== "string" || !RUN_FILE.test(params.name))
+          throw new Error("invalid run file name");
+        if (!(params.bytes instanceof Uint8Array) || params.bytes.byteLength > MAX_RUN_FILE)
+          throw new Error("invalid run file payload");
+        await this.ops.writeRunFile(params.name, params.bytes);
+        return null;
+      }
       case "preference.get":
         if (typeof params.key !== "string" || !PREFERENCE_KEY.test(params.key))
           throw new Error("invalid preference key");
@@ -177,11 +189,17 @@ export class PanelSession {
         if (!Number.isSafeInteger(params.index) || typeof params.index !== "number" ||
             params.index < 0 || params.index >= (this.manifest.menu?.length ?? 0) ||
             !Array.isArray(params.args) || params.args.length > 8 ||
-            params.args.some((arg) => typeof arg !== "string" || !/^[A-Za-z0-9._,:=/+-]{1,64}$/.test(arg)))
+            params.args.some((arg) => typeof arg !== "string" || !/^[A-Za-z0-9._,:=/+-]{1,64}$/.test(arg)) ||
+            (params.replace !== undefined && typeof params.replace !== "boolean"))
           throw new Error("invalid launch request");
-        await this.ops.launch(params.index, params.args);
-        return null;
+        const result = await this.ops.launch(params.index, params.args, params.replace ?? true);
+        if (!isRecord(result) || typeof result.alreadyRunning !== "boolean")
+          throw new Error("invalid launch result");
+        return { alreadyRunning: result.alreadyRunning };
       }
+      case "usb.switch":
+        await this.ops.switchUsb();
+        return null;
       case "video.open": {
         if (this.video || this.videoOpening || this.videoStop) throw new Error("video already open");
         this.videoOpening = true;

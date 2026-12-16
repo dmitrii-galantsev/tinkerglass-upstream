@@ -32,26 +32,32 @@ typedef struct { int x0, y0, x1, y1; } tg_popup_rect;
 static inline uint32_t *tg_popup_pixels(tg_popup_hdr *h) { return (uint32_t *)(h + 1); }
 
 /* Writer: publish the card from `card`, its first pixel, `stride` pixels per line; straight alpha
- * is premultiplied here, `premultiplied` pixels are taken as they are. Only pixels that differ
- * from the previous frame are written; a frame without changes is not published. Returns 1
- * published, 0 nothing changed. */
-static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int stride, int premultiplied) {
+ * is premultiplied here, `premultiplied` pixels are taken as they are. Only pixels in `r` (card
+ * coordinates, x1/y1 exclusive; the whole card on the first frame) that differ from the previous
+ * frame are written; a frame without changes is not published. Returns 1 published, 0 nothing. */
+static inline int tg_popup_write_px(tg_popup_hdr *h, const uint32_t *card, int stride, tg_popup_rect r, int premultiplied) {
     uint32_t seq = __atomic_load_n(&h->seq, __ATOMIC_RELAXED);
     int first = seq == 0;
+    if (first) r = (tg_popup_rect){ 0, 0, h->w, h->h };
+    if (r.x0 < 0) r.x0 = 0;
+    if (r.y0 < 0) r.y0 = 0;
+    if (r.x1 > h->w) r.x1 = h->w;
+    if (r.y1 > h->h) r.y1 = h->h;
+    if (r.x1 <= r.x0 || r.y1 <= r.y0) return 0;
     __atomic_store_n(&h->seq, seq + 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
     int x0 = h->w, y0 = h->h, x1 = 0, y1 = 0;
     uint32_t *o = tg_popup_pixels(h);
-    for (int y = 0; y < h->h; y++) {
+    for (int y = r.y0; y < r.y1; y++) {
         const uint32_t *s = card + (size_t)y * stride;
         uint32_t *d = o + (size_t)y * h->w;
         int lo = -1, hi = -1;
-        for (int x = 0; x < h->w; x++) {
-            uint32_t p = s[x], a = p >> 24;
-            if (a != 255 && !premultiplied) {
-                uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255,
-                         b = ((p & 255) * a + 127) / 255;
-                p = a << 24 | r << 16 | g << 8 | b;
+        for (int x = r.x0; x < r.x1; x++) {
+            uint32_t p = s[x], al = p >> 24;
+            if (al != 255 && !premultiplied) {
+                uint32_t rr = (((p >> 16) & 255) * al + 127) / 255, g = (((p >> 8) & 255) * al + 127) / 255,
+                         b = ((p & 255) * al + 127) / 255;
+                p = al << 24 | rr << 16 | g << 8 | b;
             }
             if (!first && d[x] == p) continue;
             d[x] = p;
@@ -75,9 +81,19 @@ static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int
     return 1;
 }
 
-/* Writer: the card (w x h at the header's place) out of a canvas of the screen, straight alpha */
+/* Writer: publish the card from `card`, its first pixel, `stride` pixels per line; straight alpha
+ * is premultiplied here, `premultiplied` pixels are taken as they are. */
+static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int stride, int premultiplied) {
+    return tg_popup_write_px(h, card, stride, (tg_popup_rect){ 0, 0, h->w, h->h }, premultiplied);
+}
+
+/* Writer: copy the part `a` of the card out of the screen canvas (premultiplied pixels) and publish it. */
+static inline int tg_popup_write_area(tg_popup_hdr *h, const uint32_t *canvas, int stride, tg_popup_rect a) {
+    return tg_popup_write_px(h, canvas + (size_t)h->y * stride + h->x, stride, a, 0);
+}
+
 static inline int tg_popup_write(tg_popup_hdr *h, const uint32_t *canvas, int stride) {
-    return tg_popup_write_card(h, canvas + (size_t)h->y * stride + h->x, stride, 0);
+    return tg_popup_write_area(h, canvas, stride, (tg_popup_rect){ 0, 0, h->w, h->h });
 }
 
 /* Reader, before copying: the frame's sequence number if a complete one is there (0 if not). */

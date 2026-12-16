@@ -6,6 +6,7 @@ import { build, packMod } from "./build.ts";
 import "./commands.ts";
 import "./mod-attest.ts";
 import "./devtest.ts";
+import "./mcp.ts";
 import "./mod-fetch.ts";
 import "./mod-proxy.ts";
 import "./mod-proxy-admin.ts";
@@ -28,6 +29,8 @@ export function parseArgs(argv: string[]): Args {
         const key = a.slice(2, eq), value = a.slice(eq + 1);
         flags.set(key, value);
         if (key === "remove") modRemovals.push(value);
+      } else if (a === "--goggles" && argv[i + 1] && !argv[i + 1].startsWith("-")) {
+        flags.set("goggles", argv[++i]);
       } else {
         flags.set(a.slice(2), true);
         if (a === "--remove") modRemovals.push(true);
@@ -149,7 +152,8 @@ function wrap(text: string, width: number): string[] {
 function help(out: Out) {
   const lines = [
     "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
-    "Device commands use the system adb; --serial=S picks a device.",
+    "Device commands: ./tg goggles lists names and ADB transports. Pick one with --goggles NAME",
+    "(tinkerglass-a431, 13b7 or t:21) or TG_GOGGLES. For unique serials: --serial=S or ANDROID_SERIAL.",
     "",
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);

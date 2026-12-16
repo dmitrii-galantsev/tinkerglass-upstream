@@ -1,20 +1,16 @@
 // The network mod's settings (mod.json `config`), checked as the program checks them
-// (src/net_config.c). Shared by the panel and `tg network`.
+// (src/net_config.c). Used by the standalone panel.
 import contract from "../contract.json" with { type: "json" };
 import manifest from "../mod.json" with { type: "json" };
 
-/** Which link the switch brings up; there is no off: the switch is the only on/off. */
-export type Mode = "hotspot" | "join";
-export const MODES: readonly Mode[] = ["hotspot", "join"];
+type Mode = "hotspot" | "join";
+const MODES: readonly Mode[] = ["hotspot", "join"];
 /** Where the radio may scan, join and host (src/wifi_band.c). `5low` is the setting for flying a DJI O3. */
 export type Band = "both" | "5low" | "5" | "24";
 export const BANDS: readonly Band[] = ["both", "5low", "5", "24"];
-/** What stored values and flags said before the rename: `auto` is `both`, as the program reads it. */
-export const bandOf = (v: string): Band | undefined => (v === "auto" ? "both" : BANDS.includes(v as Band) ? (v as Band) : undefined);
+const bandOf = (v: string): Band | undefined => (v === "auto" ? "both" : BANDS.includes(v as Band) ? (v as Band) : undefined);
 
-/** The settings, named as their config keys. */
-export const FIELDS = ["mode", "ssid", "psk", "ap_ssid", "ap_psk", "hotspot_5g", "channel", "channel_5g", "band", "country"] as const;
-export type Field = (typeof FIELDS)[number];
+export type Field = keyof Network;
 
 export interface Network {
   mode: Mode;
@@ -27,6 +23,8 @@ export interface Network {
   channel_5g: string;
   band: Band;
   country: string;
+  portal: boolean;
+  control_pin: string;
 }
 
 const c = manifest.config;
@@ -34,7 +32,8 @@ export const CHANNELS_5G: readonly string[] = c.channel_5g.options;
 export const DEFAULTS: Network = {
   hotspot_5g: c.hotspot_5g.default,
   mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default,
-  channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default,
+  channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default, portal: c.portal.default,
+  control_pin: c.control_pin.default,
 };
 /** The goggles' address on their own hotspot. */
 export const AP_ADDRESS = contract.wifi.ap_address;
@@ -43,10 +42,8 @@ const countries = new Set(contract.wifi.iso_countries.split(" "));
 export const LIMITS = {
   ssidMax: contract.wifi.ssid_max, pskMin: contract.wifi.psk_min, pskMax: contract.wifi.psk_max,
   channelMin: contract.wifi.channel_min, channelMax: contract.wifi.channel_max,
+  pinDigits: String(c.control_pin.default).length,
 };
-
-/** The channel the hotspot runs on, as the program picks it. */
-export const apChannel = (n: Pick<Network, "hotspot_5g" | "channel" | "channel_5g">): number => (n.hotspot_5g ? Number(n.channel_5g) : n.channel);
 
 /** The channels band allows, as the program's band_freqs (null: any). */
 export function bandChannels(band: Band): number[] | null {
@@ -99,6 +96,10 @@ export function invalid(field: Field, value: string): string | null {
       return bandOf(value) ? null : `must be ${BANDS.join(", ")}`;
     case "country":
       return value === "" || countries.has(value) ? null : "must be a two-letter country code in capitals (US, DE, JP …), or empty";
+    case "portal":
+      return ["0", "1", "false", "true", "off", "on"].includes(value) ? null : "must be on or off";
+    case "control_pin":
+      return new RegExp(`^\\d{${LIMITS.pinDigits}}$`).test(value) ? null : `must be ${LIMITS.pinDigits} digits (0 to 9)`;
   }
 }
 
@@ -113,9 +114,11 @@ export function fromConfig(cfg: Record<string, string>): Network {
     ap_ssid: cfg.ap_ssid ?? DEFAULTS.ap_ssid,
     ap_psk: cfg.ap_psk ?? DEFAULTS.ap_psk,
     channel: Math.min(Math.max(ch, LIMITS.channelMin), LIMITS.channelMax),
-    channel_5g: CHANNELS_5G.includes(cfg.channel_5g ?? "") ? cfg.channel_5g! : DEFAULTS.channel_5g,
+    channel_5g: CHANNELS_5G.includes(cfg.channel_5g ?? "") ? cfg.channel_5g : DEFAULTS.channel_5g,
     band: bandOf(cfg.band ?? "") ?? DEFAULTS.band,
     country: cfg.country || FALLBACK_COUNTRY,
+    portal: cfg.portal === undefined ? DEFAULTS.portal : !["false", "off", "0"].includes(cfg.portal),
+    control_pin: invalid("control_pin", cfg.control_pin ?? DEFAULTS.control_pin) ? DEFAULTS.control_pin : (cfg.control_pin ?? DEFAULTS.control_pin),
   };
 }
 

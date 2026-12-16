@@ -18,7 +18,7 @@ export interface MenuEntry {
 }
 
 export interface ConfigField {
-  type: "bool" | "string" | "enum" | "int";
+  type: "bool" | "string" | "enum" | "int" | "pin";
   label: string;
   default: boolean | string | number;
   options?: string[];     // enum: the values, shown as they are written
@@ -221,6 +221,11 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     const text = /^[^\t\r\n|\0]{1,60}$/;
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
+    if (f.type === "pin") {
+      const digits = device.limits.settings_pin_digits;
+      if (typeof f.default !== "string" || !new RegExp(`^\\d{${digits}}$`).test(f.default))
+        fail(`config ${k}: a pin default must be ${digits} digits, e.g. "0000"`);
+    }
     if (f.type === "enum") {
       for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
@@ -234,8 +239,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
     for (const [ref, want] of Object.entries(f.when ?? {})) {
       const r = ref !== k && Object.hasOwn(x.config!, ref) ? x.config![ref] : undefined;
-      // the goggles leave string settings out, so they could not evaluate a condition on one
-      if (!r || r.type === "string") fail(`config ${k}: when needs another bool, enum or int setting of this mod, not ${ref}`);
+      // the goggles leave string and pin settings out of the condition, so they could not evaluate one on them
+      if (!r || r.type === "string" || r.type === "pin") fail(`config ${k}: when needs another bool, enum or int setting of this mod, not ${ref}`);
       const fits = (v: ConfigValue) => r!.type === "bool" ? typeof v === "boolean"
         : r!.type === "enum" ? typeof v === "string" && r!.options!.includes(v)
         : typeof v === "number" && v >= (r!.min ?? 0) && v <= (r!.max ?? 100);
@@ -308,7 +313,7 @@ export function needsReload(m: Manifest, keys: string[]): boolean {
 export function hiddenSettings(m: Manifest | undefined, values: Record<string, unknown>): string[] {
   return Object.keys(values).filter((k) => {
     const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
-    return !f || f.secret === true;
+    return !f || f.secret === true || f.type === "pin";
   });
 }
 

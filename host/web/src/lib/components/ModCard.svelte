@@ -2,6 +2,7 @@
   import { untrack, type Component } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
+  import { device } from "#core/contract.ts";
   import { needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
   import { safeModLink } from "#web/mod-catalog.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
@@ -163,6 +164,11 @@
               <input id="{id}-{key}" type="range" min={f.min ?? 0} max={f.max ?? 100} step={f.step ?? 1}
                 value={Number(values[key] ?? f.default)} oninput={(e) => edit(key, Number(e.currentTarget.value), false)}
                 onchange={(e) => edit(key, Number(e.currentTarget.value))} /></label>
+          {:else if f.type === "pin"}
+            <label class="small">{f.label}
+              <input id="{id}-{key}" type="password" inputmode="numeric" pattern="[0-9]*" maxlength={device.limits.settings_pin_digits}
+                value={String(values[key] ?? f.default)} autocomplete="off" oninput={(e) => edit(key, e.currentTarget.value, false)}
+                onchange={(e) => edit(key, e.currentTarget.value)} /></label>
           {:else}
             <label class="small">{f.label}
               <input id="{id}-{key}" type={f.secret ? "password" : "text"} value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}

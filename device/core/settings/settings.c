@@ -32,7 +32,7 @@ typedef struct {
     const char *key, *label, *def, *unit, *opt[MAX_OPTS];
     const char *when_key[MAX_WHEN], *when_values[MAX_WHEN];   /* values: a|b|… */
     char value[TGC_CFG_VALUE], orig[TGC_CFG_VALUE];
-    int kind, nopt, min, max, step, live, secret, nwhen;      /* kind TG_ITEM_ROW: a string, set in the web app only */
+    int kind, nopt, min, max, step, live, secret, pin, nwhen;   /* kind TG_ITEM_ROW: a string, set in the web app only */
 } field_t;
 
 #define MAX_OPEN TG_LIMIT_MENU_ENTRIES
@@ -239,6 +239,51 @@ static void storage_text(char *out, size_t n) {
     snprintf(out, n, "Data %llu%% used", used * 100 / v.f_blocks);
 }
 
+/* The goggles expose no thermal sensor: DJI's programs log the temperatures, every few seconds. The last value of
+ * `key` in the log's tail, then `skip` to the number itself; 0: none */
+static float log_value(const char *tail, const char *key, const char *skip) {
+    const char *last = NULL;
+    for (const char *q = strstr(tail, key); q; q = strstr(q + 1, key)) last = q;
+    const char *v = last ? strstr(last, skip) : NULL;
+    return v && v - last < TG_TEMPERATURE_LOG_VALUE_WINDOW ? (float)atof(v + strlen(skip)) : 0;
+}
+
+static void temp_text(char *out, size_t n) {
+    static char buf[TG_TEMPERATURE_LOG_LOG_TAIL + 1];
+    char p[TGC_PATH_MAX];
+    out[0] = 0;
+    FILE *f = fopen(tgc_path(p, sizeof p, TG_PATH_BLACKBOX_LOG), "re");
+    if (!f) return;
+    size_t got = 0;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        const long size = ftell(f), take = size > TG_TEMPERATURE_LOG_LOG_TAIL ? TG_TEMPERATURE_LOG_LOG_TAIL : size;
+        if (take > 0 && fseek(f, size - take, SEEK_SET) == 0) got = fread(buf, 1, (size_t)take, f);
+    }
+    fclose(f);
+    for (size_t i = 0; i < got; i++) if (!buf[i]) buf[i] = ' ';
+    buf[got] = 0;
+    /* the groups and the pack are in tenths, the screens in degrees, one each eye */
+    const float left = log_value(buf, TG_TEMPERATURE_LOG_PANEL, TG_TEMPERATURE_LOG_PANEL_LEFT), right = log_value(buf, TG_TEMPERATURE_LOG_PANEL, TG_TEMPERATURE_LOG_PANEL_RIGHT);
+    const struct { const char *name; float deg; } t[] = {
+        { "CPU", log_value(buf, TG_TEMPERATURE_LOG_CPU, TG_TEMPERATURE_LOG_GROUP_KEY) / 10 },
+        { "Radio", log_value(buf, TG_TEMPERATURE_LOG_RADIO, TG_TEMPERATURE_LOG_GROUP_KEY) / 10 },
+        { "RF", log_value(buf, TG_TEMPERATURE_LOG_RF, TG_TEMPERATURE_LOG_GROUP_KEY) / 10 },
+        { "Screen", left },
+        { "/", right },                 /* joined to the one before */
+        { "Batt", log_value(buf, TG_TEMPERATURE_LOG_PACK, TG_TEMPERATURE_LOG_PACK_KEY) / 10 },
+    };
+    size_t used = 0;
+    int screen = 0;                     /* the left one was written */
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        if (!(t[i].deg > 0 && t[i].deg < TG_TEMPERATURE_LOG_MAX_C) || used >= n) continue;   /* "nan" too */
+        const int second = *t[i].name == '/', join = second && screen;
+        if (join) used -= 2;            /* the degree sign of the left one */
+        used += (size_t)snprintf(out + used, n - used, "%s%s%s%.0f\xc2\xb0", join || !used ? "" : "  ", second && !join ? "Screen" : t[i].name,
+                                 join ? "" : " ", (double)t[i].deg);
+        screen |= *t[i].name == 'S';
+    }
+}
+
 static void load_apps(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_CURRENT, TG_FILE_MENU);
@@ -285,6 +330,7 @@ static void add_field(modset_t *m, char **t, int n) {
     field_t f = { .key = t[2], .def = t[3], .label = t[4], .unit = "" };
     if (!strcmp(t[0], "bool")) f.kind = TG_ITEM_TOGGLE;
     else if (!strcmp(t[0], "string")) f.kind = TG_ITEM_ROW;
+    else if (!strcmp(t[0], "pin")) { f.kind = TG_ITEM_SUBMENU; f.pin = 1; }
     else if (!strcmp(t[0], "enum") && n >= 6) {
         char *opts[MAX_OPTS];
         f.nopt = split(t[5], '|', opts, MAX_OPTS);
@@ -453,7 +499,7 @@ static int save_mod(modset_t *m, int *reload) {
 }
 
 static void change(field_t *f, int dir) {
-    if (f->kind == TG_ITEM_ROW) return;
+    if (f->kind == TG_ITEM_ROW || f->pin) return;
     if (f->kind == TG_ITEM_TOGGLE) {
         strcpy(f->value, f->value[0] == '1' ? "0" : "1");
     } else if (f->nopt) {
@@ -512,6 +558,7 @@ static const char *string_value(const field_t *f) {
 }
 
 static const char *field_value(const field_t *f) {
+    if (f->pin) return "****";
     if (f->kind == TG_ITEM_TOGGLE) return f->value[0] == '1' ? "on" : "off";
     if (f->kind == TG_ITEM_ROW) return string_value(f);
     return *f->unit ? strf("%s%s%s", f->value, strcmp(f->unit, "%") ? " " : "", f->unit) : f->value;
@@ -678,7 +725,7 @@ static void build_page(frame_t *f, modset_t *m) {
         if (!shown(m, fd)) continue;
         page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind,
                                   .tag = strcmp(fd->value, fd->orig) ? "edited" : fd->live ? "live" : NULL,
-                                  .value = fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
+                                  .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
                                   .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
                  ROW_FIELD, i);
     }
@@ -859,7 +906,7 @@ typedef struct {
     line_id anchor[NTABS];
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
     const char *note;
-    char uptime[32], storage[32];
+    char uptime[32], storage[32], temp[96];
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
@@ -945,7 +992,10 @@ static int refresh(tg_ui *ui, console_t *c) {
         if (a->want < 0) continue;
         if (on == a->want || tgc_mono_ms() >= a->until) { a->want = -1; changed = 1; }
     }
-    char up[sizeof c->uptime], data[sizeof c->storage];
+    char up[sizeof c->uptime], data[sizeof c->storage], temp[sizeof c->temp];
+    temp_text(temp, sizeof temp);
+    changed |= strcmp(temp, c->temp) != 0;
+    strcpy(c->temp, temp);
     uptime_text(up, sizeof up);
     storage_text(data, sizeof data);
     changed |= strcmp(up, c->uptime) != 0 || strcmp(data, c->storage) != 0;
@@ -1037,6 +1087,7 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     case TAB_HOME:
         build_home(f);
         head.status = *c->uptime && *c->storage ? strf("%s  ·  %s", c->uptime, c->storage) : *c->uptime ? c->uptime : c->storage;
+        if (*c->temp) head.status = c->temp;          /* they take the line: its width */
         break;
     case TAB_MODS: build_mods(f); break;
     case TAB_LOGS: build_logs(f); break;
@@ -1068,8 +1119,83 @@ static int apply_page(console_t *c, modset_t *m) {
     return 0;
 }
 
+/* A PIN's on-screen keypad: a 3x4 grid of digits with Del and OK. 1 saved, 0 cancelled, -1 exited. */
+static int pin_edit(tg_ui *ui, const char *title, char out[TGC_CFG_VALUE], size_t n) {
+    const int digits = TG_LIMIT_SETTINGS_PIN_DIGITS;
+    if (digits < 1 || digits > 15 || n <= (size_t)digits) return 0;
+    static const char *const cells[12] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0", "OK" };
+    char val[16] = "";
+    int len = 0, sel = 0;
+    for (;;) {
+        tg_ui_rect(ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff050a0b);
+        int cw = 960, ch = 900, cx = (TG_UI_W - cw) / 2, cy = (TG_UI_H - ch) / 2;
+        tg_ui_rect(ui, cx, cy, cw, ch, 36, 0xff1c2d30);
+        tg_ui_outline(ui, cx, cy, cw, ch, 36, 2, 0x30ffffff);
+        tg_ui_text(ui, TG_FONT_TITLE, cx + 48, cy + 34, title, 0xffe8f1f1);
+        tg_ui_text(ui, TG_FONT_SMALL, cx + 48, cy + 102, "Enter digits, then OK", 0xffa3b5b7);
+        int bw = 112, bh = 140, gap = 28, total = digits * bw + (digits - 1) * gap;
+        int bx = cx + (cw - total) / 2, by = cy + 170;
+        for (int i = 0; i < digits; i++) {
+            int x = bx + i * (bw + gap);
+            tg_ui_rect(ui, x, by, bw, bh, 18, 0xff0c1416);
+            tg_ui_outline(ui, x, by, bw, bh, 18, 2, i == len ? 0xff5fd4c4 : 0x30ffffff);
+            if (i < len) {
+                int tw = tg_ui_text_width(ui, TG_FONT_TITLE, "*");
+                tg_ui_text(ui, TG_FONT_TITLE, x + (bw - tw) / 2, by + (bh - tg_ui_line_height(ui, TG_FONT_TITLE)) / 2, "*", 0xffe8f1f1);
+            }
+        }
+        int kw = 240, kh = 92, kgap = 22;
+        int gx = cx + (cw - (3 * kw + 2 * kgap)) / 2, gy = by + bh + 70;
+        for (int i = 0; i < 12; i++) {
+            int col = i % 3, row = i / 3, x = gx + col * (kw + kgap), y = gy + row * (kh + kgap);
+            int focused = i == sel;
+            tg_ui_rect(ui, x, y, kw, kh, 20, focused ? (i == 11 ? 0xff5fd4c4 : 0xff2a4a48) : 0xff0c1416);
+            tg_ui_outline(ui, x, y, kw, kh, 20, focused ? 2 : 1, focused ? 0xff5fd4c4 : 0x30ffffff);
+            int tw = tg_ui_text_width(ui, TG_FONT_STRONG, cells[i]);
+            uint32_t ink = focused ? (i == 11 ? 0xff062320 : 0xffe8f1f1) : 0xffe8f1f1;
+            tg_ui_text(ui, TG_FONT_STRONG, x + (kw - tw) / 2, y + (kh - tg_ui_line_height(ui, TG_FONT_STRONG)) / 2, cells[i], ink);
+        }
+        const char *hint = "OK choose  ·  BACK cancel";
+        tg_ui_text(ui, TG_FONT_SMALL, cx + (cw - tg_ui_text_width(ui, TG_FONT_SMALL, hint)) / 2, cy + ch - 50, hint, 0xffa3b5b7);
+        tg_ui_present(ui);
+        int k = tg_ui_key(ui, -1);
+        if (k == TG_UI_BACK) return 0;
+        if (k == TG_UI_EXIT) return -1;
+        int col = sel % 3, row = sel / 3;
+        if (k == TG_UI_LEFT) { col = (col + 2) % 3; sel = row * 3 + col; }
+        else if (k == TG_UI_RIGHT) { col = (col + 1) % 3; sel = row * 3 + col; }
+        else if (k == TG_UI_UP) { row = (row + 3) % 4; sel = row * 3 + col; }
+        else if (k == TG_UI_DOWN) { row = (row + 1) % 4; sel = row * 3 + col; }
+        else if (k == TG_UI_OK) {
+            if (sel == 9) {
+                if (len > 0) val[--len] = 0;
+            } else if (sel == 11) {
+                if (len == digits) { snprintf(out, n, "%s", val); return 1; }
+            } else {
+                int d = sel == 10 ? 0 : sel + 1;
+                if (len < digits) {
+                    val[len++] = (char)('0' + d);
+                    val[len] = 0;
+                    if (len == digits) sel = 11;
+                }
+            }
+        }
+    }
+}
+
 static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) {
     field_t *fd = &m->f[i];
+    if (fd->pin && (key == TG_UI_OK || key == TG_UI_RIGHT)) {
+        char out[TGC_CFG_VALUE] = "";
+        int r = pin_edit(ui, fd->label, out, sizeof out);
+        if (r < 0) return 1;
+        if (r > 0 && strcmp(out, fd->value)) {
+            snprintf(fd->value, sizeof fd->value, "%s", out);
+            if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
+        }
+        c->follow = i;
+        return 0;
+    }
     int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
     if (picker) {
         int cur = 0;

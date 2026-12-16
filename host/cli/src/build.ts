@@ -208,6 +208,18 @@ export function buildVersion(root: string): string {
   return `${base}-${suffix}`;
 }
 
+export function checkPreloadExports(path: string, symbols: string): void {
+  const exports = new Map<string, string>();
+  for (const row of symbols.split("\n")) {
+    const [, , , type, bind, visibility, section, name] = row.trim().split(/\s+/);
+    if (name && /^\d+$/.test(section) && bind === "GLOBAL" && visibility === "DEFAULT") exports.set(name, type);
+  }
+  for (const name of ["tg_mod_init", "tg_mod_id", "tg_mod_sdk_major", "tg_mod_sdk_minor", "tg_mod_sdk_patch"]) {
+    if (exports.get(name) !== (name === "tg_mod_init" ? "FUNC" : "OBJECT"))
+      throw new Error(`${path} does not export ${name}; check the symbol's visibility`);
+  }
+}
+
 export async function build(
   root: string,
   opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; externalMod?: string; coreOnly?: boolean; includeLocalReleases?: boolean; log?: (s: string) => void } = {},
@@ -264,6 +276,8 @@ export async function build(
       for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
         if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
       if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      if (kind === "lib" && relOut !== device.files.loader)
+        checkPreloadExports(relOut, execFileSync(tc.readelf, ["--dyn-syms", "--wide", dst], { encoding: "utf8" }));
       return `  ${relOut} (${statSync(dst).size} bytes)`;
     })());
     jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below
@@ -329,10 +343,10 @@ export async function build(
     for (const [name, img] of Object.entries(m.build?.images ?? {})) {
       const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
-      run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
+      runTool(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
         "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "-o", obj, join(dir, img.src)]);
-      run(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
-      run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
+      runTool(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
+      runTool(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
       const size = statSync(join(stage, rel)).size;
       if (size > img.max) throw new Error(`${rel}: ${size} bytes, ${img.max} at most`);
       files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
@@ -474,4 +488,13 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   const path = join(root, "out", MOD_RELEASE_ASSET);
   writeFileSync(path, archive);
   return { zip: relative(root, path), warnings: r.warnings };
+}
+
+function runTool(cmd: string, args: string[]) {
+  try {
+    execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    const e2 = e as { stderr?: Buffer; stdout?: Buffer };
+    throw new Error(`${basename(cmd)} failed:\n${e2.stderr?.toString() ?? ""}${e2.stdout?.toString() ?? ""}`);
+  }
 }

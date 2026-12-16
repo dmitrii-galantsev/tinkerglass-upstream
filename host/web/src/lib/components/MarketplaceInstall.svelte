@@ -3,11 +3,16 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
+  import { isCore, isExperimental, requiredIds } from "#core/mod/manifest.ts";
+  import { device } from "#core/contract.ts";
+  import { IS_STACK, tagline } from "#web/stack.ts";
+  import { canPersistStack, stackChoices, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
   import { fitsRamInstall } from "#core/plan.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import {
     DEFAULT_MODS,
+    compatibleManifest,
     isLegacyMod,
     marketplaceSelection,
     modSelectionKey,
@@ -32,15 +37,18 @@
   let snapshot = $state<InstalledMods | null>(null);
   let snapshotLoading = $state(true);
   let snapshotError = $state("");
+  let browse = $state(!IS_STACK);
   const installed = $derived(snapshot?.mods ?? []);
-  const locals = $derived(
-    localMods.map(({ id, directory }) => ({
+  const bundled = $derived(IS_STACK && app.bundle ? stackChoices(app.bundle) : []);
+  const requested = $derived(withBundleDependencies(bundled, selectedLocal, [
+    ...installed.map((mod) => mod.id), ...selectedMods.map((mod) => mod.id), ...remove,
+  ]));
+  const locals = $derived(IS_STACK ? [] : localMods.map(({ id, directory }) => ({
       id,
       directory,
       manifest: app.bundle?.meta.mods.find((mod) => mod.manifest.id === id)
         ?.manifest,
-    })),
-  );
+    })));
   const selected = $derived(selectedMods.map(modSelectionKey));
   const selectedVariants = $derived(
     Object.fromEntries(
@@ -55,6 +63,7 @@
     snapshotLoading = true;
     snapshotError = "";
     try {
+      if (IS_STACK) await app.loadBundle();
       snapshot = await app.installedSnapshot();
     } catch (e) {
       snapshotError = e instanceof Error ? e.message : String(e);
@@ -64,13 +73,17 @@
   }
   onMount(() => {
     void loadInstalled();
-    if (localMods.length) void app.loadBundle().catch(() => {});
+    if (!IS_STACK && localMods.length) void app.loadBundle().catch(() => {});
   });
   onDestroy(() => {
     void app.releaseMarketplace();
   });
 
   function toggleMod(mod: KnownMod, isSelected: boolean) {
+    if (IS_STACK && isSelected && selectedMods.some((item) => item.id === mod.id)) {
+      keepVersion(mod.id);
+      return;
+    }
     const next = marketplaceSelection(
       mod,
       isSelected,
@@ -84,6 +97,15 @@
     preview = null;
   }
   function toggleLocal(id: string) {
+    if (IS_STACK) {
+      const next = toggleBundle(id, selectedLocal, remove);
+      selectedLocal = next.selected;
+      remove = next.removed;
+      selectedMods = selectedMods.filter((item) => item.id !== id);
+      preview = null;
+      error = "";
+      return;
+    }
     const wasSelected = selectedLocal.includes(id);
     selectedLocal = wasSelected
       ? selectedLocal.filter((item) => item !== id)
@@ -133,8 +155,14 @@
   }
   function keepVersion(id: string) {
     selectedMods = selectedMods.filter((mod) => mod.id !== id);
+    selectedLocal = selectedLocal.filter((item) => item !== id);
     remove = remove.filter((item) => item !== id);
     preview = null;
+    error = "";
+  }
+  function changeInstalled(id: string, removing: boolean) {
+    keepVersion(id);
+    if (removing) remove = [...remove, id];
   }
   async function prepare() {
     busy = true;
@@ -146,7 +174,7 @@
         remove,
         files,
         snapshot,
-        selectedLocal,
+        requested,
       );
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -171,10 +199,10 @@
 <div class="install-page">
   <header class="card intro">
     <div class="heading">
-      <span class="eyebrow">Marketplace</span>
+      <span class="eyebrow">{IS_STACK ? "Preview build" : "Marketplace"}</span>
       <h2>{installed.length ? "Install or remove mods" : "Install mods"}</h2>
       <p class="muted">
-        Check mods to install or keep them, uncheck installed mods to remove them, then review the plan.
+        {IS_STACK ? "Choose the builds to add or replace. Installed mods stay unless you remove or replace them. Review the plan before installing." : "Check mods to install or keep them, uncheck installed mods to remove them, then review the plan."}
       </p>
     </div>
     {#if !app.status?.installed}<ExperimentalWarning />{/if}
@@ -197,10 +225,10 @@
     <div class="section-heading">
       <h3 id="marketplace-heading">Available mods</h3>
     </div>
-    <p class="small muted">
+    {#if !IS_STACK}<p class="small muted">
       Click on a title for details and manifest.
-    </p>
-    {#if installed.some(isLegacyMod)}
+    </p>{/if}
+    {#if !IS_STACK && installed.some(isLegacyMod)}
       <p class="note info">
         Some installed mods predate the marketplace. Each one is selected with
         the release of the same mod and will be migrated to it; unselect a mod
@@ -216,8 +244,62 @@
         onretry={loadInstalled}
       />
     {:else}
+      {#if IS_STACK}
+        <section class="card options" aria-label="Site bundle">
+          <h3>From this site</h3>
+          {#each bundled as { manifest } (manifest.id)}
+            {@const compatible = compatibleManifest(manifest, device.platform, app.fw?.version ?? "", false, app.bundle?.meta.sdk)}
+            {@const prior = installed.find((mod) => mod.id === manifest.id)}
+            {@const dependencies = requiredIds(manifest).filter((id) => !isCore(id))}
+            {@const included = requested.includes(manifest.id) && !selectedLocal.includes(manifest.id)}
+            <label class="bundle-choice">
+              <input type="checkbox" aria-label={`Use bundled ${manifest.name}`} aria-describedby={`bundle-${manifest.id}`}
+                checked={requested.includes(manifest.id)} disabled={included || !compatible || busy || adding}
+                onchange={() => toggleLocal(manifest.id)} />
+              <span class="heading" id={`bundle-${manifest.id}`}>
+                <strong>{manifest.name} {manifest.version}{isExperimental(manifest) ? " (experimental)" : ""}</strong>
+                <span class="small muted">{tagline(manifest)}{prior ? `. Replaces installed ${prior.version} if different.` : ""}</span>
+                {#if !compatible}<span class="small">Unavailable for this firmware or SDK.</span>{/if}
+                {#if included}<span class="small">Included as a dependency</span>{/if}
+                {#if dependencies.length}<span class="small">Requires: {dependencies.join(", ")}</span>{/if}
+                {#if manifest.schema === 3 && manifest.conflicts}
+                  {#each Object.entries(manifest.conflicts) as [id, range] (id)}
+                    <span class="small">Conflicts with {id}{range === "*" ? "" : ` ${range}`}{installed.some((mod) => mod.id === id) && !remove.includes(id) ? " (installed)" : ""}</span>
+                  {/each}
+                {/if}
+              </span>
+            </label>
+          {:else}
+            <p>This build has no bundled mods.</p>
+          {/each}
+        </section>
+        {#if installed.length}
+          <section class="card options" aria-label="Installed mods">
+            <h3>On the goggles</h3>
+            {#each installed as mod (mod.id)}
+              {@const replacement = selectedLocal.includes(mod.id) || selectedMods.some((item) => item.id === mod.id)}
+              {@const removing = remove.includes(mod.id)}
+              <div class="row between">
+                <span class="heading">
+                  <strong>{mod.id} {mod.version}</strong>
+                  <span class="small muted">{removing ? "Remove" : replacement ? "Replacement selected" : isLegacyMod(mod) ? "Legacy: choose a replacement or remove explicitly" : mod.local ? "Keep installed local build" : "Keep installed release"}</span>
+                </span>
+                <button disabled={busy || adding} aria-label={`${removing ? "Undo removal of" : replacement ? "Undo replacement of" : "Remove"} ${mod.id}`}
+                  onclick={() => changeInstalled(mod.id, !removing && !replacement)}>
+                  {removing ? "Undo removal" : replacement ? "Undo replacement" : "Remove"}
+                </button>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        <button aria-expanded={browse} onclick={() => (browse = !browse)} disabled={busy || adding}>
+          {browse ? "Hide marketplace" : "Browse marketplace releases"}
+        </button>
+      {/if}
+      {#if browse}
       <ModCatalog
-        recommended={app.status?.installed ? [] : DEFAULT_MODS}
+        recommended={IS_STACK || app.status?.installed ? [] : DEFAULT_MODS}
+        stackInstall={IS_STACK}
         onselect={toggleMod}
         onversion={selectVersion}
         onkeep={keepVersion}
@@ -229,16 +311,10 @@
         {selectedLocal}
         onselectLocal={toggleLocal}
         removed={remove}
-        onselectInstalled={(id, isSelected) => {
-          remove = isSelected
-            ? [...new Set([...remove, id])]
-            : remove.filter((item) => item !== id);
-          selectedMods = selectedMods.filter((item) => item.id !== id);
-          selectedLocal = selectedLocal.filter((item) => item !== id);
-          preview = null;
-        }}
+        onselectInstalled={IS_STACK ? undefined : changeInstalled}
         revision={catalogRevision}
       />
+      {/if}
     {/if}
   </section>
 
@@ -285,7 +361,7 @@
         <p class="small muted">Check the exact plan before anything is installed.</p>
       </div>
       {#if selectedLocal.length}<p class="small muted">
-          Local checkouts can only be tried until restart.
+          {IS_STACK ? "These mods come from this site's preview bundle." : "Local checkouts can only be tried until restart."}
         </p>{/if}
       <div class="row">
         <button
@@ -337,14 +413,16 @@
       {/if}
       <ModReview
         prepared={preview.prepared}
-        localIds={selectedLocal}
+        localIds={requested}
         trustedIds={preview.trustedIds}
         currentVersion={preview.snapshot?.version ?? null}
         downgrade={!!preview.downgrade}
-        endsTry={!!preview.snapshot?.ram}
+        endsTry={!IS_STACK && !!preview.snapshot?.ram}
       />
       <div class="row">
-        {#if !preview.localBuild}<button
+        {#if IS_STACK && !canPersistStack(preview.snapshot)}
+          <p class="note warn" role="alert">To install permanently, cancel this preview, end the temporary install in Overview and review the permanent mods first.</p>
+        {:else if !preview.localBuild || IS_STACK}<button
             class:primary={!preview.downgrade}
             class:danger={!!preview.downgrade}
             onclick={() => apply(false)}
@@ -396,6 +474,8 @@
 </div>
 
 <style>
+  .bundle-choice { display: flex; align-items: start; gap: 12px; cursor: pointer; overflow-wrap: anywhere; }
+  .bundle-choice:has(:disabled) { cursor: default; opacity: 0.75; }
   .install-page,
   .section {
     display: grid;

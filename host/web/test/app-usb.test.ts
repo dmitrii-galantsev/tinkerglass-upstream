@@ -134,4 +134,5 @@ test("losing a control link cannot fall back to another pair of goggles' ADB set
       assert.equal(adb.claimed, false);
     }
   });
+
 });
