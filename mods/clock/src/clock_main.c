@@ -168,7 +168,7 @@ static int acquire_lock(void) {
 static int read_config_ntp(char *out, size_t n, char *err, size_t en) {
     snprintf(out, n, "%s", TG_NTP_SERVER_DEFAULT);
     const char *path = config_path();
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
     if (fd < 0) {
         if (errno == ENOENT) return 0;
         clock_set_error(err, en, "cannot read %s: %s", path, strerror(errno));
@@ -426,10 +426,11 @@ int main(int argc, char **argv) {
     }
 
 out:
-    if (lock_fd >= 0) close(lock_fd);
     report_emit(&rep);
     /* A launch request waits for ready_pid to name a running process; keep this one alive long
-     * enough for core.link to see it, even for a status answer that took milliseconds. */
+     * enough for core.link to see it, even for a status answer that took milliseconds. The run
+     * lock stays held until exit so a waiting run cannot overwrite the result while a panel reads it. */
     if (run_dir()) usleep(TG_CLOCK_READY_HOLD_MS * 1000);
+    if (lock_fd >= 0) close(lock_fd);
     return rc;
 }

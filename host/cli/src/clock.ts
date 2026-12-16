@@ -85,8 +85,8 @@ export function parseClockCommand(flags: Map<string, string | true>, pos: string
       return { action: "set", spec: { kind: "utc", value: epoch, offsetMinutes } };
     }
     if (localText !== undefined) {
-      // Validate the shape now; the offset may still need the goggles' current one.
-      if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$/.test(localText))
+      // Validate the date too; only the offset may still need the goggles' current one.
+      if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$/.test(localText) || parseLocal(localText, 0) === null)
         throw new Error("--local needs YYYY-MM-DD HH:MM[:SS]");
       return { action: "set", spec: { kind: "local", value: localText, offsetMinutes } };
     }
@@ -199,7 +199,7 @@ function clockShell(args: string[]): string {
     `TG_DATA_DIR=${shq(`${device.paths.data}/${id}`)}`,
     `TG_CONFIG_FILE=${shq(`${device.paths.config}/${id}.conf`)}`,
   ].join(" ");
-  return `if [ ! -x ${shq(bin)} ]; then echo 'the tinkerglass on the goggles has no clock mod: install a build with it'; exit 127; fi; ${env} ${shq(bin)} ${args.map(shq).join(" ")} 2>&1`;
+  return `if [ ! -x ${shq(bin)} ]; then echo 'the tinkerglass on the goggles has no clock mod: install a build with it'; (exit 127); else ${env} ${shq(bin)} ${args.map(shq).join(" ")} 2>&1; fi`;
 }
 
 /** Run one action on the goggles and return its fields (also when ok=0). */
@@ -207,7 +207,7 @@ export async function runClock(dev: Device, args: string[]): Promise<Record<stri
   const r = await dev.sh(clockShell(args));
   const fields = parseFields(r.out);
   if (fields.ok === undefined) {
-    if (r.code === 127 && /no clock mod/.test(r.out)) throw new Error(r.out.trim().split("\n").at(-1) ?? "the tinkerglass on the goggles has no clock mod: install a build with it");
+    if (/no clock mod/.test(r.out)) throw new Error(r.out.trim().split("\n").at(-1) ?? "the tinkerglass on the goggles has no clock mod: install a build with it");
     throw new Error(`clock: no answer from the mod${r.out.trim() ? `: ${r.out.trim().slice(-300)}` : ` (exit ${r.code})`}`);
   }
   return fields;

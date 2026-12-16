@@ -2,7 +2,7 @@
 // the full program against a fake duss_shell.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { linuxC } from "../../../host/testing.ts";
@@ -40,8 +40,11 @@ test("core: payload, formatting, duss_shell response parsing and NTP", () => {
   assert.deepEqual(out.slice(9), [
     "duss_failed_count=1",
     "duss_no_route=1",
+    "duss_wrong_len=1",
+    "duss_no_len=1",
     "ntp=1797449919,2",
     "ntp_bad_server=1,the NTP server contains a space or control character",
+    "ntp_era1=2208988800,2",
   ]);
 });
 
@@ -114,4 +117,72 @@ esac
   assert.equal(badNtp.fields.ok, "0");
   assert.match(badNtp.fields.error, /space or control/);
   assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 4, "a refused NTP server never reaches duss_shell");
+});
+
+test("program: restores an existing duss_shell config on success and failure, and reports a missing shell", () => {
+  const root = join(TMP, "restore");
+  const run = join(root, "run"), tmp = join(root, "tmp");
+  mkdirSync(run, { recursive: true });
+  mkdirSync(tmp, { recursive: true });
+  const fake = join(root, "duss_shell"), conf = join(root, "duss.conf");
+  writeFileSync(fake, `#!/bin/sh
+if [ "$1" = "config" ]; then
+  rm -f "$TG_CLOCK_DUSS_CONFIG"
+  printf '0x0 0x0 0xe03 test diag\\n' > "$TG_CLOCK_DUSS_CONFIG"
+  touch "$TG_CLOCK_DUSS_TMP/dji_mb_ctrl_test.flock"
+  exit 0
+fi
+if [ "$TG_TEST_FAIL" = "1" ]; then
+  printf 'resp_msg: peer_host 0x1c01, resp_len 1, resp_data:\\n01 \\nfailed count: 0/1 v3_flag:0 \\n'
+else
+  printf 'resp_msg: peer_host 0x1c01, resp_len 1, resp_data:\\n00 \\nfailed count: 0/1 v3_flag:0 \\n'
+fi
+`, { mode: 0o755 });
+  writeFileSync(conf, "original duss config\n");
+  chmodSync(conf, 0o600);
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH, TZ: "UTC", TG_RUN_DIR: run, TG_CONFIG_FILE: join(root, "clock.conf"),
+    TG_CLOCK_DUSS_SHELL: fake, TG_CLOCK_DUSS_CONFIG: conf, TG_CLOCK_DUSS_TMP: tmp,
+  };
+
+  const set = runBin(env, ["set", "--epoch=1797449919", "--offset=-360", "--id=r1"]);
+  assert.equal(set.fields.ok, "1");
+  assert.equal(readFileSync(conf, "utf8"), "original duss config\n", "the existing config content is restored");
+  assert.equal(statSync(conf).mode & 0o777, 0o600, "the existing config mode is restored");
+  assert.equal(existsSync(join(tmp, "dji_mb_ctrl_test.flock")), false);
+
+  const failed = runBin({ ...env, TG_TEST_FAIL: "1" }, ["set", "--epoch=1797449919", "--offset=-360", "--id=r2"], 1);
+  assert.equal(failed.fields.ok, "0");
+  assert.match(failed.fields.error, /result 1/);
+  assert.equal(readFileSync(conf, "utf8"), "original duss config\n", "the config is restored after a failed set");
+  assert.equal(statSync(conf).mode & 0o777, 0o600);
+
+  const missingRoot = join(TMP, "missing");
+  mkdirSync(join(missingRoot, "run"), { recursive: true });
+  mkdirSync(join(missingRoot, "tmp"), { recursive: true });
+  const missingEnv: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH, TZ: "UTC", TG_RUN_DIR: join(missingRoot, "run"),
+    TG_CONFIG_FILE: join(missingRoot, "clock.conf"), TG_CLOCK_DUSS_SHELL: join(missingRoot, "no-such-shell"),
+    TG_CLOCK_DUSS_CONFIG: join(missingRoot, "duss.conf"), TG_CLOCK_DUSS_TMP: join(missingRoot, "tmp"),
+  };
+  const missing = runBin(missingEnv, ["set", "--epoch=1797449919", "--offset=0", "--id=m1"], 1);
+  assert.equal(missing.fields.ok, "0");
+  assert.match(missing.fields.error, /cannot configure duss_shell/);
+  assert.match(missing.fields.error, /No such file or directory/);
+});
+
+test("program: a FIFO at the config path does not block status", () => {
+  const root = join(TMP, "fifo");
+  const run = join(root, "run");
+  mkdirSync(run, { recursive: true });
+  const fifo = join(root, "clock.conf");
+  execFileSync("mkfifo", [fifo]);
+  const r = spawnSync(BIN, ["status", "--id=f1"], {
+    env: { PATH: process.env.PATH, TZ: "UTC", TG_RUN_DIR: run, TG_CONFIG_FILE: fifo },
+    encoding: "utf8", timeout: 3000,
+  });
+  assert.equal(r.error, undefined);
+  const f = fields(r.stdout);
+  assert.equal(f.ok, "0");
+  assert.match(f.error, /not a regular file/);
 });

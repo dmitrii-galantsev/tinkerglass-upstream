@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import type { Device } from "../../core/src/device.ts";
+import { parseRc, wrapRc, type Device } from "../../core/src/device.ts";
 import {
   clockCommand, clockInfo, clockJson, clockText, parseClockCommand
 } from "../src/clock.ts";
@@ -29,6 +30,8 @@ test("tg clock parses status, set and ntp flags", () => {
     () => parseClockCommand(flags({ offset: true }), ["set"]),
     () => parseClockCommand(flags({ offset: "nope" }), ["set"]),
     () => parseClockCommand(flags({ local: "2026-12-16" }), ["set"]),
+    () => parseClockCommand(flags({ local: "2026-02-30 10:00" }), ["set"]),
+    () => parseClockCommand(flags({ local: "2026-12-16 25:00" }), ["set"]),
     () => parseClockCommand(flags({ utc: "not a date" }), ["set"]),
     () => parseClockCommand(flags({ server: "bad host" }), ["ntp"]),
     () => parseClockCommand(flags(), ["sync"]),
@@ -81,4 +84,20 @@ test("tg clock runs the mod's binary with its env and resolves local time from t
   await assert.rejects(() => clockCommand(failed, parseClockCommand(flags({ epoch: "1" }), ["set"])), /the goggles refused/);
   const missing: Device = { ...dev, sh: async () => ({ out: "the tinkerglass on the goggles has no clock mod: install a build with it\n", code: 127 }) };
   await assert.rejects(() => clockCommand(missing, { action: "status" }), /no clock mod/);
+});
+
+test("the missing-clock check keeps the shell's exit code marker", { skip: process.platform === "win32" }, async () => {
+  const dev: Device = {
+    label: "shell",
+    sh: async (cmd) => {
+      const r = spawnSync("sh", ["-c", wrapRc(cmd)], { encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      const parsed = parseRc(r.stdout);
+      assert.equal(parsed.code, 127);
+      return parsed;
+    },
+    push: async () => {},
+    pull: async () => new Uint8Array(),
+  };
+  await assert.rejects(() => clockCommand(dev, { action: "status" }), /no clock mod/);
 });

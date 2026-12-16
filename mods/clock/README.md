@@ -3,6 +3,7 @@
 Set the goggles' date and time from the CLI, the web panel, or NTP on the goggles. The time is
 set through DJI's own `sys_event_set_date` DUSS call, which also writes the GFSK RTC, so it
 survives a reboot. There is no `/dev/rtc` on Goggles 3; a plain `date` command does not persist.
+What has been checked on the goggles and what has not is in [docs/safety.md](../../docs/safety.md).
 
 ## Ways to set it
 

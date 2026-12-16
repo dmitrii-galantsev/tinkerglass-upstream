@@ -3,6 +3,7 @@
  * See README.md for the payload and the duss_shell invocation. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -165,6 +166,7 @@ static int run_capture(char *const argv[], char *out, size_t outn, int timeout_m
         if (dup2(fds[1], STDOUT_FILENO) < 0 || dup2(fds[1], STDERR_FILENO) < 0) _exit(127);
         if (fds[1] != STDOUT_FILENO && fds[1] != STDERR_FILENO) close(fds[1]);
         execv(argv[0], argv);
+        dprintf(STDERR_FILENO, "%s: %s", argv[0], strerror(errno));
         _exit(127);
     }
     close(fds[1]);
@@ -205,22 +207,31 @@ static int run_capture(char *const argv[], char *out, size_t outn, int timeout_m
                 status = -1;
             }
         }
+        if (!open_pipe && !exited) usleep(5000);
     }
     if (!exited) {
         kill(pid, SIGKILL);
-        waitpid(pid, &status, 0);
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
         if (open_pipe) close(fds[0]);
         clock_set_error(err, en, "%s timed out after %d ms", argv[0], timeout_ms);
         return -1;
     }
     if (open_pipe) close(fds[0]);
     if (outn) out[used] = 0;
-    if (!spawned || !WIFEXITED(status)) {
+    if (!spawned) {
         clock_set_error(err, en, "%s could not be run", argv[0]);
         return -1;
     }
+    if (!WIFEXITED(status)) {
+        clock_set_error(err, en, "%s was ended by signal %d", argv[0], WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+        return -1;
+    }
     int rc = WEXITSTATUS(status);
-    if (rc != 0) clock_set_error(err, en, "%s exited with status %d", argv[0], rc);
+    if (rc != 0) {
+        size_t ol = outn ? strcspn(out, "\r\n") : 0;
+        if (ol) clock_set_error(err, en, "%s exited with status %d: %.*s", argv[0], rc, (int)ol, out);
+        else clock_set_error(err, en, "%s exited with status %d", argv[0], rc);
+    }
     return rc;
 }
 
@@ -294,6 +305,28 @@ int clock_duss_parse_output(const char *text, char *err, size_t en) {
         const char *p = strstr(text, "-1007");
         if (p) clock_set_error(err, en, "the DUSS call could not be routed (-1007)");
         else clock_set_error(err, en, "the DUSS call did not complete");
+        return -1;
+    }
+    const char *rl = strstr(text, "resp_len");
+    if (!rl) {
+        clock_set_error(err, en, "the DUSS call returned no response length");
+        return -1;
+    }
+    const char *r = rl + strlen("resp_len");
+    while (*r == ' ' || *r == '\t') r++;
+    if (*r == ':' || *r == '=') r++;
+    while (*r == ' ' || *r == '\t') r++;
+    if (!isdigit((unsigned char)*r)) {
+        clock_set_error(err, en, "the DUSS call returned an unreadable response length");
+        return -1;
+    }
+    long resp_len = 0;
+    while (isdigit((unsigned char)*r)) {
+        if (resp_len < 100000) resp_len = resp_len * 10 + (*r - '0');
+        r++;
+    }
+    if (resp_len != 1) {
+        clock_set_error(err, en, "sys_event_set_date returned %ld bytes, expected 1", resp_len);
         return -1;
     }
     const char *rd = strstr(text, "resp_data:");
@@ -376,8 +409,7 @@ int clock_duss_set_date(const uint8_t payload[9], char *err, size_t en) {
     int send_rc = run_capture((char *const *)send_argv, out, sizeof out, timeout, run_err, sizeof run_err);
     if (send_rc != 0) {
         if (!run_err[0]) clock_set_error(run_err, sizeof run_err, "duss_shell msg_send failed");
-        if (send_rc == 127) clock_set_error(err, en, "cannot run %s: %s", shell, strerror(errno));
-        else clock_set_error(err, en, "duss_shell msg_send failed: %s", run_err);
+        clock_set_error(err, en, "duss_shell msg_send failed: %s", run_err);
         goto done;
     }
     if (clock_duss_parse_output(out, err, en) != 0) goto done;
@@ -385,9 +417,10 @@ int clock_duss_set_date(const uint8_t payload[9], char *err, size_t en) {
 
 done:
     if (had_conf) {
-        if (write_file_raw(conf, saved, saved_len, saved_mode) < 0 && rc == 0)
+        if (write_file_raw(conf, saved, saved_len, saved_mode) < 0 && rc == 0) {
             clock_set_error(err, en, "the clock was set but %s could not be restored: %s", conf, strerror(errno));
-        if (rc == 0 && err && *err) rc = -1;
+            rc = -1;
+        }
     } else {
         unlink(conf);
     }
@@ -555,15 +588,23 @@ int clock_ntp_query(const char *server, uint64_t *epoch_out, long *rtt_ms, int *
         return -1;
     }
     int64_t unix_sec = (int64_t)sec - (int64_t)TG_NTP_UNIX_OFFSET;
-    if (unix_sec <= 0) {
+    uint64_t epoch = 0;
+    /* The 32-bit NTP seconds field wraps in 2036; the contract accepts dates through 2099. */
+    for (int era = 0; era < 2 && !epoch; era++) {
+        int64_t candidate = unix_sec + (int64_t)era * 4294967296LL;
+        uint8_t probe[9];
+        if (candidate > 0 && clock_payload((uint64_t)candidate, 0, probe, NULL, 0) == 0)
+            epoch = (uint64_t)candidate;
+    }
+    if (!epoch) {
         clock_set_error(err, en, "the NTP reply from %s:%d is outside the supported time range", host, port);
         return -1;
     }
     long long rtt_us = (long long)(t1.tv_sec - t0.tv_sec) * 1000000LL + (long long)(t1.tv_nsec - t0.tv_nsec) / 1000LL;
     if (rtt_us < 0) rtt_us = 0;
     uint64_t frac_us = ((uint64_t)frac * 1000000ULL) >> 32;
-    uint64_t total_us = (uint64_t)unix_sec * 1000000ULL + frac_us + (uint64_t)(rtt_us / 2);
-    uint64_t epoch = (total_us + 500000ULL) / 1000000ULL;
+    uint64_t total_us = epoch * 1000000ULL + frac_us + (uint64_t)(rtt_us / 2);
+    epoch = (total_us + 500000ULL) / 1000000ULL;
     if (epoch_out) *epoch_out = epoch;
     if (rtt_ms) *rtt_ms = (long)(rtt_us / 1000);
     if (stratum_out) *stratum_out = stratum;

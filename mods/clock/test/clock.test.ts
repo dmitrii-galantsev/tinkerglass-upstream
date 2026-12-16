@@ -6,7 +6,8 @@ import manifest from "../mod.json" with { type: "json" };
 import contract from "../contract.json" with { type: "json" };
 import {
   datePayloadHex, describeTime, formatLocal, formatOffset, formatOffsetLabel, formatUtc, NTP_SERVER_DEFAULT,
-  ntpServerError, PANEL_ENTRY, parseFields, parseLocal, parseNtpServer, parseOffset, parseUtc, partsOf, weekday
+  PANEL_ENTRY, PANEL_WAIT_MS, ntpServerError, parseFields, parseLocal, parseNtpServer, parseOffset, parseUtc,
+  partsOf, weekday
 } from "../web/clock.ts";
 
 test("the manifest and contract agree with the panel and the C program", () => {
@@ -20,6 +21,7 @@ test("the manifest and contract agree with the panel and the C program", () => {
   assert.equal(contract.clock.id, manifest.id);
   assert.equal(manifest.home?.status, contract.clock.home_file);
   assert.deepEqual(manifest.config, { ntp_server: { type: "string", label: "NTP server", default: "pool.ntp.org", live: true, help: manifest.config.ntp_server.help } });
+  assert.ok(PANEL_WAIT_MS > contract.duss.timeout_ms * 2 + contract.ntp.timeout_ms, "the panel waits past both DUSS timeouts and the NTP one");
 });
 
 test("the date payload is the 9-byte local time and signed UTC offset", () => {

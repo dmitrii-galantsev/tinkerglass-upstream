@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { panelPaths, type PanelClient } from "#tg/panel";
   import {
-    PANEL_ENTRY, RESULT_FILE, describeTime, formatLocal, formatOffset, formatUtc, ntpServerError,
+    PANEL_ENTRY, PANEL_WAIT_MS, RESULT_FILE, describeTime, formatLocal, formatOffset, formatUtc, ntpServerError,
     parseFields, parseLocal, parseOffset
   } from "./clock";
 
@@ -41,7 +41,7 @@
   async function request(args: string[]): Promise<Record<string, string>> {
     const id = newId();
     await client.launch(PANEL_ENTRY, [...args, `--id=${id}`]);
-    const end = Date.now() + 15000;
+    const end = Date.now() + PANEL_WAIT_MS;
     while (Date.now() < end) {
       const fields = await readResult(id);
       if (fields) {
@@ -50,7 +50,7 @@
       }
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
-    throw new Error(`the clock mod did not answer within 15 s${args[0] === "ntp" ? " (is the network up?)" : ""}`);
+    throw new Error(`the clock mod did not answer within ${Math.ceil(PANEL_WAIT_MS / 1000)} s${args[0] === "ntp" ? " (is the network up?)" : ""}`);
   }
 
   function apply(fields: Record<string, string>) {
@@ -97,8 +97,11 @@
     error = "";
     note = "";
     const offsetText = manualOffset.trim();
-    const offset = offsetText ? parseOffset(offsetText) : offsetMinutes;
-    if (offset === null) { error = "The UTC offset must be ±HH:MM, for example -06:00."; return; }
+    const offset = offsetText ? parseOffset(offsetText) : epoch === null ? null : offsetMinutes;
+    if (offset === null) {
+      error = offsetText ? "The UTC offset must be ±HH:MM, for example -06:00." : "Enter a UTC offset, or Refresh to read the goggles' one.";
+      return;
+    }
     const value = parseLocal(manualLocal.replace("T", " "), offset);
     if (value === null) { error = "Enter a real date and time."; return; }
     busy = "Setting the time…";

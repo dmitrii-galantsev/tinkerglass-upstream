@@ -10,6 +10,8 @@ export const NTP_SERVER_DEFAULT = manifest.config.ntp_server.default;
 export const YEAR_MIN = contract.time.year_min;
 export const YEAR_MAX = contract.time.year_max;
 export const OFFSET_LIMIT = contract.time.offset_limit_minutes;
+/** How long the panel waits for one request: both DUSS calls can time out, after an NTP query. */
+export const PANEL_WAIT_MS = contract.duss.timeout_ms * 2 + contract.ntp.timeout_ms + 5000;
 
 export interface DateParts {
   year: number;

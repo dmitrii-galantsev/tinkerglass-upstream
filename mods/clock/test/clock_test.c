@@ -74,6 +74,14 @@ int main(void) {
         "resp_msg: peer_host 0x1c01, resp_len 1, resp_data:\n"
         "00 \n"
         "failed count: 1/1 v3_flag:0 \n";
+    const char *wrong_len =
+        "resp_msg: peer_host 0x1c01, resp_len 2, resp_data:\n"
+        "00 00 \n"
+        "failed count: 0/1 v3_flag:0 \n";
+    const char *no_len =
+        "resp_msg: peer_host 0x1c01, resp_data:\n"
+        "00 \n"
+        "failed count: 0/1 v3_flag:0 \n";
     const char *no_route =
         "route error -1007: Can't find route table vector when find route item 0000:1c01\n"
         "failed count: 1/1 v3_flag:0 \n";
@@ -81,6 +89,8 @@ int main(void) {
     printf("duss_result_error=%d,%s\n", clock_duss_parse_output(bad_result, err, sizeof err) != 0 ? 1 : 0, err);
     printf("duss_failed_count=%d\n", clock_duss_parse_output(failed_count, err, sizeof err) != 0 ? 1 : 0);
     printf("duss_no_route=%d\n", clock_duss_parse_output(no_route, err, sizeof err) != 0 ? 1 : 0);
+    printf("duss_wrong_len=%d\n", clock_duss_parse_output(wrong_len, err, sizeof err) != 0 ? 1 : 0);
+    printf("duss_no_len=%d\n", clock_duss_parse_output(no_len, err, sizeof err) != 0 ? 1 : 0);
 
     g_server_fd = socket(AF_INET, SOCK_DGRAM, 0);
     struct sockaddr_in addr;
@@ -110,6 +120,17 @@ int main(void) {
     else printf("ntp_error=%s\n", err);
     const char *bad = "bad host";
     printf("ntp_bad_server=%d,%s\n", clock_ntp_query(bad, &epoch, &rtt, &stratum, err, sizeof err) != 0 ? 1 : 0, err);
+
+    /* NTP era 1: 2040-01-01 00:00:00 UTC wraps the 32-bit seconds field. */
+    g_server_sec = (uint32_t)(2208988800ULL + TG_NTP_UNIX_OFFSET);
+    if (pthread_create(&th, NULL, server_thread, NULL) != 0) {
+        printf("ntp_era1=0\n");
+    } else {
+        ntp_rc = clock_ntp_query(server, &epoch, &rtt, &stratum, err, sizeof err);
+        pthread_join(th, NULL);
+        if (ntp_rc == 0) printf("ntp_era1=%llu,%d\n", (unsigned long long)epoch, stratum);
+        else printf("ntp_era1_error=%s\n", err);
+    }
     close(g_server_fd);
     return 0;
 }
