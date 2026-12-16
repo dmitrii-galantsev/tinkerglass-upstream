@@ -220,8 +220,9 @@ does not point back into the question is dropped without a reply.
 In both modes the portal also answers mDNS on UDP 5353 for `tinkerglass.local` (contract
 `network.portal_mdns_name`) and for `tinkerglass-<id>.local`, an A record with the link's address
 and TTL 120, to multicast `224.0.0.251` or back to the sender when the query sets the QU bit. A
-multicast reply has no question section (Avahi drops replies that carry one) and ID 0; a legacy
-query from another port gets its ID and question echoed, with TTL 10. Names in a query may be
+non-legacy reply (multicast, or unicast for a QU query) has no question section (Avahi drops
+replies that carry one) and ID 0; a legacy query from another port gets its ID and question
+echoed, with TTL 10. Names in a query may be
 compressed (Avahi sends A and AAAA in one packet, the second name a pointer); pointers that go
 forward, into the header or in a loop are dropped. The
 short `id` comes from the last two bytes of the Wi-Fi interface's MAC address. Network saves it

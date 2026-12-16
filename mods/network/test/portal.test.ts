@@ -485,35 +485,47 @@ function mdnsQuery(name: string, qtype = 1, qclass = 1): Buffer {
   return Buffer.from(parts);
 }
 
+function encodeDnsName(name: string): Buffer {
+  const parts: number[] = [];
+  for (const l of name.split(".").filter(Boolean)) parts.push(l.length, ...Buffer.from(l, "ascii"));
+  parts.push(0);
+  return Buffer.from(parts);
+}
+
+function checkMdnsReply(r: { status: number | null; stderr: Buffer; stdout: Buffer }, host = "tinkerglass.local", ttl = 120, cls = 0x8001, legacy = false) {
+  assert.equal(r.status, 0, r.stderr?.toString());
+  const out = r.stdout;
+  assert.ok(out.length > 12);
+  assert.equal(out[0] << 8 | out[1], legacy ? 0x1234 : 0, legacy ? "query ID echoed" : "ID 0 in a multicast reply");
+  assert.equal(out[2] & 0xf0, 0x80);
+  assert.equal(out[4] << 8 | out[5], legacy ? 1 : 0, legacy ? "one question echoed" : "no question section");
+  assert.equal(out[6] << 8 | out[7], 1, "one answer");
+  assert.equal(out[8] << 8 | out[9] | out[10] << 8 | out[11], 0);
+  const enc = encodeDnsName(host);
+  const prefix = legacy ? Buffer.concat([enc, Buffer.from([0, 1, 0, 1, 0xc0, 0x0c])]) : enc;
+  assert.equal(out.length, 12 + prefix.length + 14, "reply length");
+  assert.ok(out.subarray(12, 12 + prefix.length).equals(prefix), JSON.stringify(out));
+  assert.ok(out.subarray(out.length - 4).equals(Buffer.from([192, 168, 4, 1])), JSON.stringify(out));
+  assert.equal(out.readUInt16BE(out.length - 14), 1, "type A");
+  assert.equal(out.readUInt32BE(out.length - 10), ttl, "TTL");
+  assert.equal(out.readUInt16BE(out.length - 12), cls, cls === 1 ? "IN, no cache flush" : "IN with cache flush");
+  assert.equal(out.readUInt16BE(out.length - 6), 4, "IPv4 length");
+}
+
 test("mDNS: the link hostname gets an A record; case, ANY and QU work; other names, AAAA and junk get nothing", () => {
   const ip = "192.168.4.1";
   const ask = (buf: Buffer, legacy = false) => spawnSync(BIN, legacy ? ["mdns", ip, "legacy"] : ["mdns", ip], { input: buf });
-  const checkReply = (r: ReturnType<typeof ask>, ttl = 120, cls = 0x8001, legacy = false) => {
-    assert.equal(r.status, 0, r.stderr?.toString());
-    const out = r.stdout;
-    assert.ok(out.length > 12);
-    assert.equal(out[0] << 8 | out[1], legacy ? 0x1234 : 0, legacy ? "query ID echoed" : "ID 0 in a multicast reply");
-    assert.equal(out[2] & 0xf0, 0x80);
-    assert.equal(out[4] << 8 | out[5], legacy ? 1 : 0, legacy ? "one question echoed" : "no question section");
-    assert.equal(out[6] << 8 | out[7], 1, "one answer");
-    assert.equal(out[8] << 8 | out[9] | out[10] << 8 | out[11], 0);
-    assert.ok(out.subarray(out.length - 4).equals(Buffer.from([192, 168, 4, 1])), JSON.stringify(out));
-    assert.equal(out.readUInt16BE(out.length - 14), 1, "type A");
-    assert.equal(out.readUInt32BE(out.length - 10), ttl, "TTL");
-    assert.equal(out.readUInt16BE(out.length - 12), cls, cls === 1 ? "IN, no cache flush" : "IN with cache flush");
-    assert.equal(out.readUInt16BE(out.length - 6), 4, "IPv4 length");
-  };
-  checkReply(ask(mdnsQuery("tinkerglass.local")));
-  checkReply(ask(mdnsQuery("TINkerglass.LOCAL")));
+  checkMdnsReply(ask(mdnsQuery("tinkerglass.local")));
+  checkMdnsReply(ask(mdnsQuery("TINkerglass.LOCAL")));
   const named = spawnSync(BIN, ["mdnsname", ip, "0", "tinkerglass-ab12.local"], { input: mdnsQuery("tinkerglass-ab12.local") });
-  checkReply(named);
+  checkMdnsReply(named, "tinkerglass-ab12.local");
   assert.equal(spawnSync(BIN, ["mdnsname", ip, "0", "tinkerglass-ab12.local"], { input: mdnsQuery("tinkerglass-cd34.local") }).status, 1);
-  checkReply(ask(mdnsQuery("tinkerglass.local", 255)));
+  checkMdnsReply(ask(mdnsQuery("tinkerglass.local", 255)));
   const uni = ask(mdnsQuery("tinkerglass.local", 1, 0x8001));
-  checkReply(uni);
+  checkMdnsReply(uni);
   assert.match(uni.stderr.toString(), /unicast/);
   const leg = ask(mdnsQuery("tinkerglass.local"), true);
-  checkReply(leg, 10, 1, true);
+  checkMdnsReply(leg, "tinkerglass.local", 10, 1, true);
   assert.match(leg.stderr.toString(), /unicast/);
   for (const bad of [mdnsQuery("tinkerglass.local", 28), mdnsQuery("other.local"),
     Buffer.from("not a dns packet"), Buffer.from([0, 0, 0x80, 0, 0, 1, 0, 0, 0, 0, 0, 0])])
@@ -531,29 +543,27 @@ test("mDNS: compressed names answer, as Avahi's A+AAAA query; pointers into the 
   const name = Buffer.from([11, ...Buffer.from("tinkerglass"), 5, ...Buffer.from("local"), 0]);
   // one A question for the name, then AAAA with the name as a pointer to offset 12 (Avahi's shape)
   const avahi = Buffer.from([...header, ...name, 0, 1, 0, 1, 0xc0, 0x0c, 0, 28, 0, 1]);
-  const r = ask(avahi);
-  assert.equal(r.status, 0, r.stderr?.toString());
-  assert.equal(r.stdout[4] << 8 | r.stdout[5], 0, "multicast reply carries no question");
-  assert.equal(r.stdout[0], 0);
-  assert.ok(r.stdout.subarray(r.stdout.length - 4).equals(Buffer.from([192, 168, 4, 1])));
+  checkMdnsReply(ask(avahi));
   // AAAA uncompressed first, then the matching A question through a pointer
   const aaaaFirst = Buffer.from([...header, ...name, 0, 28, 0, 1, 0xc0, 0x0c, 0, 1, 0, 1]);
-  assert.equal(ask(aaaaFirst).status, 0);
-  // pointer to a pointer: foo.tinkerglass.local at Q1 (AAAA), extra.<ptr> at Q2 (AAAA), Q3 points to Q2's pointer bytes (A)
+  checkMdnsReply(ask(aaaaFirst));
+  // pointer to a pointer: tinkerglass.local at Q1 (AAAA), extra.<ptr> at Q2 (AAAA), Q3 points to Q2's pointer bytes (A)
   const ptrptr = Buffer.from([
     ...header.slice(0, 5), 3, 0, 0, 0, 0, 0, 0,
     ...name, 0, 28, 0, 1,
     5, ...Buffer.from("extra"), 0xc0, 0x0c, 0, 28, 0, 1,
     0xc0, 0x29, 0, 1, 0, 1,
   ]);
-  assert.equal(ask(ptrptr).status, 0);
+  checkMdnsReply(ask(ptrptr));
   // suffix compression: "foo.tinkerglass.local" points after "foo" to the name at offset 12
   const suffix = Buffer.from([...header, ...name, 0, 1, 0, 1, 3, ...Buffer.from("foo"), 0xc0, 0x0c, 0, 1, 0, 1]);
   const named = spawnSync(BIN, ["mdnsname", ip, "0", "foo.tinkerglass.local"], { input: suffix });
-  assert.equal(named.status, 0, named.stderr?.toString());
+  checkMdnsReply(named, "foo.tinkerglass.local");
+  // a pointer into the header that would match hostname "a" if `to < 12` were not checked
+  const intoHeader = Buffer.from([0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 1, 0x61, 0, 0xc0, 0x09, 0, 1, 0, 1]);
+  assert.equal(spawnSync(BIN, ["mdnsname", ip, "0", "a"], { input: intoHeader }).status, 1);
   for (const bad of [
     Buffer.from([...header1, 0xc0, 0x0c, 0, 1, 0, 1]),                                // pointer to itself
-    Buffer.from([...header1, 0xc0, 0x00, 0, 1, 0, 1]),                                // pointer into the header
     Buffer.from([...header1, 0xc0, 0x12, 0, 1, 0, 1, ...name]),                       // forward pointer to a valid name at offset 18
     Buffer.from([...header1, 1, 0x61, 0xc0, 0x0c, 0, 1, 0, 1]),                       // a label then a pointer back to it: a loop
   ]) assert.equal(ask(bad).status, 1);
