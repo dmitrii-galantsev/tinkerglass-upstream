@@ -229,7 +229,8 @@ data and video payloads have size limits. Video is exclusive to one panel. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
 Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform RAM
 limit. This exposes device files to panel code without confirmation; install panels you trust.
-`panelPaths.stockBackground` names the stock JPEG path.
+`panelPaths.stockBackground` names the stock JPEG path; `panelPaths.runRoot` is the run root
+(`<runRoot>/<mod id>/` holds a mod's run files).
 `getPreference(key)` and `setPreference(key, value)` store small browser-local preferences
 separately for each mod; they are not stored on the goggles. Keys contain 1–64 ASCII letters,
 digits, `_` or `-`; values are at most 1024 UTF-16 code units, with at most 4096 code units

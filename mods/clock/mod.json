@@ -1,0 +1,49 @@
+{
+  "schema": 3,
+  "sdk": "^1.2.0",
+  "id": "clock",
+  "name": "Clock",
+  "version": "0.1.0",
+  "summary": "Set the goggles' date and time from the CLI, the web panel, or NTP on the goggles.",
+  "description": "Sets the goggles' clock through DJI's own date service, which also writes the GFSK RTC, so the time survives a reboot. The web panel sets it to this computer's time, a chosen local time and UTC offset, or asks the goggles to read it from an NTP server; the console's Clock page has the NTP sync as an action. The CLI does the same with tg clock (tg clock set, tg clock ntp). The existing timezone offset is kept unless one is given.",
+  "authors": ["dmitrii-galantsev"],
+  "license": "AGPL-3.0-or-later",
+  "links": {
+    "source": "https://github.com/tinkerglass-org/tinkerglass/tree/main/mods/clock"
+  },
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "beta",
+  "capabilities": [
+    "calls DJI's duss_shell with a temporary config to send sys_event_set_date and updates the GFSK RTC, removing the temporary files afterwards",
+    "reads one UDP NTP response from ntp_server and uses it to set the clock",
+    "a status file in this mod's run folder for Home and its page"
+  ],
+  "build": {
+    "bins": {
+      "clock": { "src": ["src/clock_core.c", "src/clock_main.c"] }
+    }
+  },
+  "menu": [
+    {
+      "label": "Sync clock by NTP", "subtitle": "Set the time from the configured NTP server",
+      "run": "clock", "args": ["ntp"], "priority": 300, "kind": "action", "page_label": "Sync over NTP"
+    },
+    {
+      "label": "Clock", "subtitle": "Set or sync the clock",
+      "run": "clock", "args": [], "priority": 310, "kind": "hidden"
+    }
+  ],
+  "config": {
+    "ntp_server": {
+      "type": "string", "label": "NTP server", "default": "pool.ntp.org", "live": true,
+      "help": "Hostname or IPv4 address, optionally HOST:PORT. Used by Sync over NTP on the goggles, the panel and tg clock ntp."
+    }
+  },
+  "home": {
+    "order": 30, "glyph": "settings", "status": "home", "idle": "Not synced",
+    "hint": "Set the clock from its page or tg clock"
+  },
+  "page": { "status": true },
+  "web": { "panel": "web/Panel.svelte" }
+}

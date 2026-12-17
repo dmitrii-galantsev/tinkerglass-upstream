@@ -33,6 +33,7 @@ import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
+import { clockCommand, clockJson, clockText, parseClockCommand } from "./clock.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
@@ -785,6 +786,18 @@ register("doctor", {
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
     }
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
+    return 0;
+  },
+});
+
+register("clock", {
+  summary: "show or set the goggles' date and time (the Clock mod): set uses this computer's time, an epoch, UTC or a local time, or syncs over NTP on the goggles. Keeps the goggles' timezone offset unless --offset is given.",
+  usage: "tg clock [status] [--serial=S]\n       tg clock set [--now | --epoch=SECONDS | --utc=YYYY-MM-DD[THH:MM[:SS]][Z|±HH:MM] | --local=\"YYYY-MM-DD HH:MM[:SS]\"] [--offset=±HH:MM]\n       tg clock ntp [--server=HOST[:PORT]] [--offset=±HH:MM]",
+  run: async (a, out) => {
+    const command = parseClockCommand(a.flags, a.pos);
+    const dev = await connectDevice(serial(a));
+    const info = await clockCommand(dev, command);
+    out(clockText(info), clockJson(info));
     return 0;
   },
 });
