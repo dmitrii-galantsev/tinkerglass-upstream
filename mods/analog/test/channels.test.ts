@@ -42,22 +42,37 @@ int main(int argc, char **argv) {
   uint64_t sock_req = (uint64_t)strtoull(argv[3], NULL, 16);
   int64_t age_ms = atoll(argv[4]);
   uint64_t body_req = argc > 5 ? (uint64_t)strtoull(argv[5], NULL, 16) : sock_req;
+  int sweeps = argc > 6 ? atoi(argv[6]) : 1;
+  int worst = argc > 7 ? atoi(argv[7]) : 0;
   analog_spec_tx_t tx;
   if (analog_spec_tx_open(&tx, scope, sock_req) < 0) return 1;
   analog_spec_t s;
   spec_build_table(&s, common);
   s.req_id = body_req;
-  s.sweeps = 1;
+  s.sweeps = (uint32_t)(sweeps > 0 ? sweeps : 1);
   s.cursor = 0;
   s.ts_ms = mono_ms() + (INT64_C(1) << 32) - age_ms;
   for (int i = 0; i < s.count; i++) {
-    int dbm = -78;
-    if (s.freq[i] == 5705) dbm = -92;
-    else if (abs((int)s.freq[i] - 5705) <= 20) dbm = -91;
-    else if (s.freq[i] == 5806) dbm = -30;
-    else if (s.freq[i] == 5820) dbm = -93; /* 14 MHz from 5806 VTX: must lose to E1 (5705) */
+    int dbm = worst ? -84 : -78;
+    if (worst) {
+      int clean_f = common ? 5725 : 5600; /* A8 (Boscam A) in Common, O8 (Band O) in All */
+      if ((!common && s.band[i] == 8 && s.ch[i] == 7) || (common && s.band[i] == 0 && s.ch[i] == 7)) dbm = -100;
+      else if (abs((int)s.freq[i] - clean_f) <= 20) dbm = -99;
+      else if (s.freq[i] == 5843) dbm = -100; /* R6 (Raceband): worst -100 dB + Video */
+      else if (s.freq[i] == 5840) dbm = -41;  /* F6: second Video hit */
+    } else {
+      if (s.freq[i] == 5705) dbm = -92;
+      else if (abs((int)s.freq[i] - 5705) <= 20) dbm = -91;
+      else if (s.freq[i] == 5806) dbm = -30;
+      else if (s.freq[i] == 5820) dbm = -93; /* 14 MHz from 5806 VTX: must lose to E1 (5705) */
+    }
     spec_update_slot(&s, i, dbm);
-    if (s.freq[i] == 5806) s.hit[i] = 1;
+    if (worst) {
+      if (s.freq[i] == 5843) { s.hit[i] = 1; s.peak[i] = -100; }
+      if (s.freq[i] == 5840) s.hit[i] = 1;
+    } else if (s.freq[i] == 5806) {
+      s.hit[i] = 1;
+    }
   }
   int rc = analog_spec_tx_send(&tx, &s) == 1 ? 0 : 1;
   analog_spec_tx_close(&tx);
@@ -72,6 +87,8 @@ before(() => {
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
     "-I", join(DIR, "../gen"),
     "-Wl,--wrap=tgc_mono_ms", join(MOD, "test/late_clock.c"),
+    "-Wl,--wrap=tg_ui_pane", "-Wl,--wrap=tg_ui_present", "-Wl,--wrap=tg_ui_rect", "-Wl,--wrap=tg_ui_text",
+    join(MOD, "test/draw_log.c"),
     "-o", BIN, join(MOD, "channels.c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
   ], { stdio: "inherit" });
@@ -494,4 +511,204 @@ test("Search tab Live spectrum respects Common scope, on-air confirmation, armed
   writeFileSync(join(r3, DATA, "flying"), "");
   run(r3, `${TO_SEARCH_FROM_R5},DOWN,OK,EXIT`);
   assert.equal(cmd(r3), "");
+});
+
+type DrawRect = { x: number; y: number; w: number; h: number; col: string };
+type DrawText = { font: number; x: number; y: number; w: number; text: string };
+
+function parseDrawLog(file: string): { seq: number; rects: DrawRect[]; texts: DrawText[] } {
+  let seq = 0;
+  const rects: DrawRect[] = [];
+  const texts: DrawText[] = [];
+  if (!existsSync(file)) return { seq, rects, texts };
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line) continue;
+    const f = line.split("\t");
+    if (f[0] === "frame") seq = +f[1];
+    else if (f[0] === "rect") rects.push({ x: +f[1], y: +f[2], w: +f[3], h: +f[4], col: f[5] });
+    else if (f[0] === "text") texts.push({ font: +f[1], x: +f[2], y: +f[3], w: +f[4], text: f.slice(5).join("\t") });
+  }
+  return { seq, rects, texts };
+}
+
+async function waitDrawFrame(file: string, afterSeq: number, mustContain: string): Promise<number> {
+  for (let i = 0; i < 150; i++) {
+    const d = parseDrawLog(file);
+    if (d.seq > afterSeq && d.texts.some((t) => t.text === mustContain)) return d.seq;
+    await new Promise((f) => setTimeout(f, 20));
+  }
+  const d = parseDrawLog(file);
+  assert.fail(`timed out waiting for frame > ${afterSeq} containing "${mustContain}" (last seq=${d.seq})`);
+}
+
+function assertSpectrumLayout(
+  drawLog: string,
+  expected: {
+    sweep: string;
+    cleanCh: string;
+    cleanRest: string;
+    sub: string;
+    selCh: string;
+    selBand: string;
+    selTag: "Video" | "Cleanest";
+    sig: string;
+  },
+): void {
+  const { rects, texts } = parseDrawLog(drawLog);
+  const topCards = rects.filter((r) => r.h === 62).sort((a, b) => a.x - b.x);
+  assert.equal(topCards.length, 2, "expected 2 top header cards");
+  const [card1, card2] = topCards;
+  const chart = rects.find((r) => r.h === 544);
+  assert.ok(chart, "expected chart card");
+  const strip = rects.find((r) => r.h === 52);
+  assert.ok(strip, "expected selected channel strip");
+
+  // 1. Left status header: title and sweep counter do not overlap and stay inside card1
+  const title = texts.find((t) => t.text === "Live spectrum");
+  const sweep = texts.find((t) => t.text === expected.sweep);
+  assert.ok(title && sweep, `expected Live spectrum and ${expected.sweep}`);
+  assert.ok(title.x >= card1.x + 20, "title inside card1");
+  assert.ok(title.x + title.w + 8 <= sweep.x, `title (${title.x + title.w}) overlaps sweep (${sweep.x})`);
+  assert.ok(sweep.x + sweep.w <= card1.x + card1.w - 8, `sweep overflows card1 (${sweep.x + sweep.w} > ${card1.x + card1.w - 8})`);
+
+  // 2. Right cleanest header: "cleanest" fits inside chip and value fits inside card2 with "MHz"
+  const cleanChip = rects.find((r) => r.h === 30 && r.x >= card2.x && r.x + r.w <= card2.x + card2.w);
+  const cleanLbl = texts.find((t) => t.text === "cleanest");
+  const cleanCh = texts.find((t) => t.x >= card2.x && t.y >= card2.y && t.y < card2.y + card2.h && t.text === expected.cleanCh);
+  const cleanRest = texts.find((t) => t.x >= card2.x && t.y >= card2.y && t.y < card2.y + card2.h && t.text === expected.cleanRest);
+  assert.ok(cleanChip && cleanLbl, "expected cleanest chip and label");
+  assert.ok(cleanLbl.x >= cleanChip.x + 4 && cleanLbl.x + cleanLbl.w <= cleanChip.x + cleanChip.w - 4,
+    `"cleanest" (${cleanLbl.w}px) overflows chip (${cleanChip.w}px)`);
+  assert.ok(cleanCh && cleanRest, `expected cleanest ${expected.cleanCh}${expected.cleanRest}`);
+  assert.ok(cleanCh.x >= cleanChip.x + cleanChip.w + 6, "cleanest channel runs into chip");
+  assert.ok(cleanRest.x >= cleanCh.x + cleanCh.w, "cleanest detail overlaps channel");
+  assert.ok(cleanRest.x + cleanRest.w <= card2.x + card2.w - 8,
+    `cleanest detail overflows card2 (${cleanRest.x + cleanRest.w} > ${card2.x + card2.w - 8})`);
+
+  // 3. Chart subtitle stays cleanly left of the legend
+  const sub = texts.find((t) => t.text === expected.sub);
+  const legendDots = rects.filter((r) => r.w === 10 && r.h === 10 && r.y >= chart.y && r.y < chart.y + 40);
+  assert.ok(sub, `expected chart subtitle "${expected.sub}"`);
+  assert.equal(legendDots.length, 4, "expected 4 legend dots");
+  const legendLeft = Math.min(...legendDots.map((d) => d.x));
+  assert.ok(sub.x >= chart.x + 12, "subtitle inside chart");
+  assert.ok(sub.x + sub.w + 12 <= legendLeft,
+    `subtitle "${sub.text}" (${sub.x + sub.w}) runs into legend (${legendLeft})`);
+
+  // 4. Selected channel strip: channel + full band + pill tag never collide with right-aligned Now/Peak dB
+  const stripTexts = texts.filter((t) => t.y >= strip.y && t.y < strip.y + strip.h);
+  const selCh = stripTexts.find((t) => t.text === expected.selCh);
+  const selRest = stripTexts.find((t) => t.text.includes(expected.selBand));
+  const tagLbl = stripTexts.find((t) => t.text === expected.selTag);
+  const sig = stripTexts.find((t) => t.text === expected.sig);
+  const tagChip = rects.find((r) => r.h === 30 && r.y >= strip.y && r.y + r.h <= strip.y + strip.h);
+  assert.ok(selCh && selRest && tagLbl && tagChip && sig,
+    `expected full selected strip (${expected.selCh}, ${expected.selBand}, ${expected.selTag}, ${expected.sig})`);
+  assert.ok(selRest.x >= selCh.x + selCh.w, "channel rest overlaps channel code");
+  assert.ok(tagChip.x >= selRest.x + selRest.w + 6, "tag chip overlaps band name");
+  assert.ok(tagLbl.x >= tagChip.x + 4 && tagLbl.x + tagLbl.w <= tagChip.x + tagChip.w - 4,
+    `tag "${tagLbl.text}" (${tagLbl.w}px) overflows its chip (${tagChip.w}px)`);
+  assert.ok(tagChip.x + tagChip.w + 12 <= sig.x,
+    `selected strip tag (${tagChip.x + tagChip.w}) overlaps "${sig.text}" (${sig.x})`);
+  assert.ok(sig.x + sig.w <= strip.x + strip.w - 8,
+    `signal readout overflows strip (${sig.x + sig.w} > ${strip.x + strip.w - 8})`);
+}
+
+test("Live spectrum layout has zero text overlap or right-edge overflow in All and Common worst cases", async () => {
+  // Run both All (63 ch, O8 cleanest -100 dB, R6 Raceband + Video -100 dB, Sweep #120 -> #120)
+  // and Common (39 ch, A8 Boscam A cleanest -100 dB, R6 Raceband + Video -> UP -> A8 Boscam A + Cleanest, Sweep #99)
+  const cases = [
+    {
+      common: 0,
+      sweeps: 120,
+      sweepText: "#120",
+      cleanCh: "O8",
+      cleanRest: " · 5600 MHz (-100 dB)",
+      sub: "5473–5953 · 63 ch · Video: F6 R6",
+      upBand: "Band O",
+    },
+    {
+      common: 1,
+      sweeps: 99,
+      sweepText: "Sweep #99",
+      cleanCh: "A8",
+      cleanRest: " · 5725 MHz (-100 dB)",
+      sub: "5645–5945 · 39 ch · Video: F6 R6",
+      upBand: "Boscam A",
+    },
+  ] as const;
+
+  for (const tc of cases) {
+    const r = root({
+      conf: `mode=0\nband=R\nchannel=5\nfreq_mhz=5843\nscan_bands=${tc.common}\n`,
+      status: STATUS(),
+      scan: SCAN,
+    });
+    const dataDir = join(r, DATA);
+    const text = join(r, "ui.txt");
+    const drawLog = join(r, "draw.log");
+    const p = spawn(BIN, [], {
+      env: {
+        ...process.env,
+        TG_ROOT: r,
+        TG_RUN_ROOT: join(r, RUN),
+        TG_UI_KEYS: "-",
+        TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+        TG_UI_TEXT: text,
+        TG_TEST_DRAW_LOG: drawLog,
+      },
+      stdio: ["pipe", "ignore", "pipe"],
+    });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d.toString(); });
+    try {
+      // From R6 (col 5): 6x LEFT -> rail, 2x DOWN -> Search, OK -> content, DOWN -> Live spectrum, OK -> start
+      for (const k of ["LEFT", "LEFT", "LEFT", "LEFT", "LEFT", "LEFT", "DOWN", "DOWN", "OK", "DOWN", "OK"])
+        p.stdin.write(`${k}\n`);
+      let reqId = "";
+      for (let i = 0; i < 200; i++) {
+        const m = cmd(r).match(/^search live (?:all|common) ([0-9a-f]+)$/m);
+        if (m) { reqId = m[1]; break; }
+        await new Promise((f) => setTimeout(f, 20));
+      }
+      assert.ok(reqId, `expected search live request (common=${tc.common})`);
+      const startSeq = await waitDrawFrame(drawLog, 0, "Starting…");
+
+      assert.equal(spawnSync(PUB, [dataDir, String(tc.common), reqId, "0", reqId, String(tc.sweeps), "1"]).status, 0);
+      const liveSeq = await waitDrawFrame(drawLog, startSeq, tc.sweepText);
+
+      // Verify selected R6 (Raceband) + Video chip + -100 dB
+      assertSpectrumLayout(drawLog, {
+        sweep: tc.sweepText,
+        cleanCh: tc.cleanCh,
+        cleanRest: tc.cleanRest,
+        sub: tc.sub,
+        selCh: "R6",
+        selBand: "Raceband",
+        selTag: "Video",
+        sig: "Now -100 dB · Peak -100 dB",
+      });
+
+      // Press UP to jump to cleanest channel (Boscam A in Common, Band O in All) + Cleanest chip + -100 dB
+      p.stdin.write("UP\n");
+      await waitDrawFrame(drawLog, liveSeq, "Cleanest");
+
+      assertSpectrumLayout(drawLog, {
+        sweep: tc.sweepText,
+        cleanCh: tc.cleanCh,
+        cleanRest: tc.cleanRest,
+        sub: tc.sub,
+        selCh: tc.cleanCh,
+        selBand: tc.upBand,
+        selTag: "Cleanest",
+        sig: "Now -100 dB · Peak -100 dB",
+      });
+
+      const exited = waitExit(p, `layout exit common=${tc.common}`);
+      p.stdin.write("EXIT\n");
+      assert.equal(await exited, 0, `channels failed (common=${tc.common}): ${err}`);
+    } finally {
+      if (p.exitCode === null) p.kill();
+    }
+  }
 });

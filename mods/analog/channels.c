@@ -505,40 +505,52 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
 
     /* 1. Top status & cleanest-channel highlight strip */
     const int ay = TOP, ah = 62, gap = 14;
-    const int w1 = 416, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
+    const int w1 = 396, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
     tg_ui_rect(ui, PX, ay, w1, ah, 14, C_PANE_ROW);
     tg_ui_outline(ui, PX, ay, w1, ah, 14, 1, C_LINE);
     const uint32_t st_dot = is_live ? TG_UI_DOT_GREEN
                           : v->spec_state == SPEC_STATE_STARTING ? TG_UI_DOT_AMBER : C_SPEC_HOT;
     const char *st_title = is_live ? "Live spectrum"
                          : v->spec_state == SPEC_STATE_STARTING ? "Starting…"
-                         : v->spec_state == SPEC_STATE_STALE ? "Sweep stopped" : "Sweep error";
-    tg_ui_rect(ui, PX + 16, ay + 25, 12, 12, 6, st_dot);
-    tg_ui_text(ui, TG_FONT_STRONG, PX + 38, ay + 10, st_title, is_live ? C_TEXT : st_dot);
+                         : v->spec_state == SPEC_STATE_STALE ? "Stopped" : "Sweep error";
+    tg_ui_rect(ui, PX + 12, ay + 25, 12, 12, 6, st_dot);
+    const int stw = tg_ui_text(ui, TG_FONT_BODY, PX + 32, ay + 10, st_title, is_live ? C_TEXT : st_dot);
     char sw_s[32];
-    if (is_live && sp->sweeps > 0) snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
-    else if (is_live) snprintf(sw_s, sizeof sw_s, "Sweeping...");
-    else if (v->spec_state == SPEC_STATE_STARTING) snprintf(sw_s, sizeof sw_s, "Waiting...");
-    else snprintf(sw_s, sizeof sw_s, "BACK to stop");
+    if (is_live && sp->sweeps > 0) {
+        snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
+        if (32 + stw + 10 + tg_ui_text_width(ui, TG_FONT_SMALL, sw_s) + 12 > w1)
+            snprintf(sw_s, sizeof sw_s, "#%u", sp->sweeps);
+    } else if (is_live) {
+        snprintf(sw_s, sizeof sw_s, "Sweeping...");
+    } else if (v->spec_state == SPEC_STATE_STARTING) {
+        snprintf(sw_s, sizeof sw_s, "Waiting...");
+    } else {
+        snprintf(sw_s, sizeof sw_s, "BACK to stop");
+    }
     int sww = tg_ui_text_width(ui, TG_FONT_SMALL, sw_s);
-    tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 16, ay + 13, sw_s, is_live ? C_ACCENT : C_MUTED);
+    tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 12, ay + 15, sw_s, is_live ? C_ACCENT : C_MUTED);
 
     tg_ui_rect(ui, x2, ay, w2, ah, 14, best >= 0 ? C_HIT_BG : C_PANE_ROW);
     tg_ui_outline(ui, x2, ay, w2, ah, 14, best >= 0 ? 2 : 1, best >= 0 ? C_HIT_EDGE : C_LINE);
-    tg_ui_rect(ui, x2 + 14, ay + 16, 92, 30, 8, best >= 0 ? C_SPEC_BEST : C_PANE_CHIP);
-    int clw = tg_ui_text_width(ui, TG_FONT_SMALL, "cleanest");
-    tg_ui_text(ui, TG_FONT_SMALL, x2 + 14 + (92 - clw) / 2, ay + 13, "cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
-    char best_s[48];
+    const int clw = tg_ui_text_width(ui, TG_FONT_SMALL, "cleanest");
+    const int cl_w = clw + 18;
+    const int cl_x = x2 + 12;
+    tg_ui_rect(ui, cl_x, ay + 16, cl_w, 30, 8, best >= 0 ? C_SPEC_BEST : C_PANE_CHIP);
+    tg_ui_text(ui, TG_FONT_SMALL, cl_x + (cl_w - clw) / 2, ay + 13, "cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
+    const int bx = cl_x + cl_w + 10;
+    const int bmax = x2 + w2 - 12 - bx;
     if (best >= 0) {
-        snprintf(best_s, sizeof best_s, "%c%d  ·  %u MHz  (%d dB)",
-                 ANALOG_BAND_LETTER[sp->band[best]], sp->ch[best] + 1,
-                 sp->freq[best], spec_slot_avg_dbm(sp, best));
-    } else if (v->spec_state == SPEC_STATE_STARTING || is_live) {
-        snprintf(best_s, sizeof best_s, "Scanning...");
+        char best_ch[8], best_rest[40];
+        snprintf(best_ch, sizeof best_ch, "%c%d", ANALOG_BAND_LETTER[sp->band[best]], sp->ch[best] + 1);
+        const int ch_w = tg_ui_text(ui, TG_FONT_STRONG, bx, ay + 10, best_ch, C_SPEC_BEST);
+        snprintf(best_rest, sizeof best_rest, " · %u MHz (%d dB)", sp->freq[best], spec_slot_avg_dbm(sp, best));
+        if (ch_w + tg_ui_text_width(ui, TG_FONT_SMALL, best_rest) > bmax)
+            snprintf(best_rest, sizeof best_rest, " · %u (%d dB)", sp->freq[best], spec_slot_avg_dbm(sp, best));
+        tg_ui_text(ui, TG_FONT_SMALL, bx + ch_w, ay + 15, best_rest, C_SPEC_BEST);
     } else {
-        snprintf(best_s, sizeof best_s, "Unavailable");
+        const char *best_s = (v->spec_state == SPEC_STATE_STARTING || is_live) ? "Scanning..." : "Unavailable";
+        tg_ui_text(ui, TG_FONT_BODY, bx, ay + 10, best_s, C_MUTED);
     }
-    tg_ui_text(ui, TG_FONT_STRONG, x2 + 118, ay + 10, best_s, best >= 0 ? C_SPEC_BEST : C_MUTED);
 
     /* 2. Frequency-sorted histogram card */
     const int cy = ay + ah + 14;
@@ -546,30 +558,7 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     tg_ui_rect(ui, PX, cy, PW, ch_h, 14, C_PANE_ROW);
     tg_ui_outline(ui, PX, cy, PW, ch_h, 14, 1, C_LINE);
 
-    char sub[96];
-    if (n > 0) {
-        int o = snprintf(sub, sizeof sub, "%u–%u MHz  ·  %s (%d ch)",
-                         sp->freq[0], sp->freq[n - 1],
-                         sp->common ? "Common" : "All", n);
-        if (nhits > 0 && o > 0 && (size_t)o < sizeof sub) {
-            o += snprintf(sub + o, sizeof sub - (size_t)o, "  ·  Video:");
-            int shown = 0;
-            for (int i = 0; i < n && shown < 2 && o > 0 && (size_t)o < sizeof sub; i++) {
-                if (!sp->hit[i]) continue;
-                o += snprintf(sub + o, sizeof sub - (size_t)o, " %c%d",
-                              ANALOG_BAND_LETTER[sp->band[i]], sp->ch[i] + 1);
-                shown++;
-            }
-        } else if (cluster_ch >= 0 && o > 0 && (size_t)o < sizeof sub) {
-            snprintf(sub + o, sizeof sub - (size_t)o, "  ·  Peak: %c%d",
-                     ANALOG_BAND_LETTER[sp->band[cluster_ch]], sp->ch[cluster_ch] + 1);
-        }
-    } else {
-        snprintf(sub, sizeof sub, "%d–%d MHz", ANALOG_RADIO_MIN, ANALOG_RADIO_MAX);
-    }
-    tg_ui_text(ui, TG_FONT_SMALL, PX + 18, cy + 8, sub, C_MUTED);
-
-    /* Compact legend on top-right of chart */
+    /* Compact legend on top-right of chart (drawn first so subtitle knows exact available width) */
     static const struct { const char *lbl; uint32_t col; } LEG[] = {
         { "Clean", C_SPEC_BEST }, { "Quiet", C_ACCENT }, { "Busy", TG_UI_DOT_AMBER }, { "Strong", C_SPEC_HOT },
     };
@@ -580,8 +569,42 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
         tg_ui_text(ui, TG_FONT_SMALL, lx, cy + 8, LEG[i].lbl, C_MUTED);
         lx -= 16;
         tg_ui_rect(ui, lx, cy + 20, 10, 10, 3, LEG[i].col);
-        lx -= 14;
+        if (i > 0) lx -= 14;
     }
+    const int sub_max = lx - 16 - (PX + 18);
+
+    char sub[96];
+    if (n > 0) {
+        int o = snprintf(sub, sizeof sub, "%u–%u · %d ch",
+                         sp->freq[0], sp->freq[n - 1], n);
+        if (nhits > 0 && o > 0 && (size_t)o < sizeof sub) {
+            int shown = 0;
+            for (int i = 0; i < n && shown < 2; i++) {
+                if (!sp->hit[i]) continue;
+                char cand[96];
+                int cn = snprintf(cand, sizeof cand, "%s%s%c%d",
+                                  sub, shown == 0 ? " · Video: " : " ",
+                                  ANALOG_BAND_LETTER[sp->band[i]], sp->ch[i] + 1);
+                if (cn > 0 && (size_t)cn < sizeof cand &&
+                    tg_ui_text_width(ui, TG_FONT_SMALL, cand) <= sub_max) {
+                    memcpy(sub, cand, (size_t)cn + 1);
+                    shown++;
+                } else {
+                    break;
+                }
+            }
+        } else if (cluster_ch >= 0 && o > 0 && (size_t)o < sizeof sub) {
+            char cand[96];
+            int cn = snprintf(cand, sizeof cand, "%s · Peak: %c%d", sub,
+                              ANALOG_BAND_LETTER[sp->band[cluster_ch]], sp->ch[cluster_ch] + 1);
+            if (cn > 0 && (size_t)cn < sizeof cand &&
+                tg_ui_text_width(ui, TG_FONT_SMALL, cand) <= sub_max)
+                memcpy(sub, cand, (size_t)cn + 1);
+        }
+    } else {
+        snprintf(sub, sizeof sub, "%d–%d MHz", ANALOG_RADIO_MIN, ANALOG_RADIO_MAX);
+    }
+    tg_ui_text(ui, TG_FONT_SMALL, PX + 18, cy + 8, sub, C_MUTED);
 
     const int px0 = PX + 62, px1 = PX + PW - 18;
     const int py0 = cy + 56, py1 = cy + ch_h - 52;
@@ -678,16 +701,35 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
                            : sel_hit ? TG_UI_DOT_GREEN
                            : sp->valid[sel] ? spec_bar_color(sp->dbm[sel], 0) : TG_UI_DOT_GREY;
         tg_ui_rect(ui, PX + 16, fy + 20, 12, 12, 6, dot);
-        const char *tag = sel_hit ? "  [Video]" : sel == best ? "  [Cleanest]" : "";
-        char info[96];
-        snprintf(info, sizeof info, "%c%d  ·  %d MHz  ·  %s%s",
-                 ANALOG_BAND_LETTER[sb], sch + 1, sf, analog_band_name(sb), tag);
-        tg_ui_text(ui, TG_FONT_BODY, PX + 38, fy + 4, info, sel == best ? C_SPEC_BEST : sel_hit ? TG_UI_DOT_GREEN : C_TEXT);
+
         char sig[48];
-        if (sp->valid[sel]) snprintf(sig, sizeof sig, "Now %d dB  ·  Peak %d dB", sp->dbm[sel], sp->peak[sel]);
+        if (sp->valid[sel]) snprintf(sig, sizeof sig, "Now %d dB · Peak %d dB", sp->dbm[sel], sp->peak[sel]);
         else snprintf(sig, sizeof sig, "Waiting for sweep");
-        int sigw = tg_ui_text_width(ui, TG_FONT_SMALL, sig);
-        tg_ui_text(ui, TG_FONT_SMALL, PX + PW - sigw - 18, fy + 8, sig, sp->valid[sel] ? C_TEXT : C_MUTED);
+        const int sigw = tg_ui_text_width(ui, TG_FONT_SMALL, sig);
+        const int sig_x = PX + PW - sigw - 18;
+        tg_ui_text(ui, TG_FONT_SMALL, sig_x, fy + 9, sig, sp->valid[sel] ? C_TEXT : C_MUTED);
+
+        const uint32_t col = sel == best ? C_SPEC_BEST : sel_hit ? TG_UI_DOT_GREEN : C_TEXT;
+        char ch_s[8], rest[64];
+        snprintf(ch_s, sizeof ch_s, "%c%d", ANALOG_BAND_LETTER[sb], sch + 1);
+        const int ch_w = tg_ui_text(ui, TG_FONT_STRONG, PX + 38, fy + 4, ch_s, col);
+        const char *tag_txt = sel_hit ? "Video" : sel == best ? "Cleanest" : NULL;
+        const int tag_tw = tag_txt ? tg_ui_text_width(ui, TG_FONT_SMALL, tag_txt) : 0;
+        const int tag_w = tag_txt ? tag_tw + 16 : 0;
+        const int tag_need = tag_txt ? 10 + tag_w : 0;
+        const int rest_max = (sig_x - 16) - (PX + 38 + ch_w) - tag_need;
+        snprintf(rest, sizeof rest, " · %d MHz · %s", sf, analog_band_name(sb));
+        if (tg_ui_text_width(ui, TG_FONT_SMALL, rest) > rest_max)
+            snprintf(rest, sizeof rest, " · %d MHz", sf);
+        const int rest_w = tg_ui_text(ui, TG_FONT_SMALL, PX + 38 + ch_w, fy + 9, rest, col);
+        if (tag_txt) {
+            const int tx = PX + 38 + ch_w + rest_w + 10;
+            if (tx + tag_w <= sig_x - 12) {
+                const uint32_t tcol = sel_hit ? TG_UI_DOT_GREEN : C_SPEC_BEST;
+                tg_ui_rect(ui, tx, fy + 11, tag_w, 30, 8, tcol);
+                tg_ui_text(ui, TG_FONT_SMALL, tx + (tag_w - tag_tw) / 2, fy + 8, tag_txt, C_ACCENT_INK);
+            }
+        }
     }
 }
 
