@@ -198,7 +198,7 @@
     "link_launch_take_ms": 2000,
     "link_ready_max_ms": 30000,
     "menu_entries": 32,
-    "settings_fields": 32,
+    "settings_fields": 33,
     "settings_strings": 6,
     "settings_pin_digits": 4,
     "popup_slide_ms": 220,

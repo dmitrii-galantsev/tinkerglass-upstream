@@ -1,0 +1,4 @@
+Fox Hunt's Phase log tool copies from Analog FPV's mods/analog/tools/iqcap (AGPL-3.0-or-later):
+  cov4.c, cov4_dsp.h, cov4_fmt.h, cov4_live.h   from tools/iqcap/cov4.c and its headers
+MacieGx, github.com/MacieGx, iq-capture commit 6d7fe2cad5f4e2859d2fccf31d2b5e462a7539dc.
+Keep these files out of public releases pending MacieGx's agreement (../README.md, "Source and notices").

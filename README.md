@@ -58,6 +58,7 @@ See [Writing a mod](docs/mods.md).
 | [Sounds](mods/sounds) | Customize the button clicks (soft clicks, chimes, bubbles, wood, tick, or off) and the buzzer volume, for the clicks only or for every sound including warnings *(experimental)*. |
 | [Aircraft List](mods/aircraft_list) | Hide aircraft you don't fly from the goggles' Select Aircraft list; pairing and switching stay as they are. |
 | [Analog FPV](mods/analog) | Analog 5.8 GHz video, received by the goggles' own radio: no receiver module, no PC *(experimental; needs Radio Manager)*. |
+| [Fox Hunt](mods/foxhunt) | Find a 5.8 GHz transmitter from the four antenna levels and the head tracker; records hunts and Phase logs to the SD card *(experimental; needs Radio Manager)*. |
 | [Radio Manager](mods/radiomanager) | Loads the receive program into the goggles' radio for Analog FPV or Fox Hunt, one app at a time, and checks DJI's receiver came back ([radio coordination](docs/radio-coordination.md)). |
 | [Network](mods/network) | Wi-Fi hotspot or join, a captive portal and a PIN-guarded web GUI on the goggles. |
 | [Screen Cast](mods/screencast) | The goggles' liveview to a PC or phone, over USB or the Network mod's link. |

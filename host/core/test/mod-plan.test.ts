@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { satisfies } from "semver";
 import { sha256Hex, type Bundle } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import type { GitHubRelease } from "../src/github-mod.ts";
@@ -61,6 +63,47 @@ function snapshot(releases: GitHubRelease[], legacy: string[] = []): InstalledMo
     ...legacy.map((id) => ({ id, version: "1.0.0", release: null })),
   ] };
 }
+
+for (const [id, abi] of Object.entries(device.radio_abi)) test(`in-tree ${id} matches radio ABI ${abi}.x`, () => {
+  const manifest = new URL(`../../../mods/${id}/mod.json`, import.meta.url);
+  const { version } = JSON.parse(readFileSync(manifest, "utf8"));
+  assert.ok(satisfies(version, `${abi}.x`), `${id} ${version} does not match radio ABI ${abi}.x`);
+});
+
+test("standalone radio releases compose explicitly, migrate together and retain just one provider", async () => {
+  const platform = await platformFixture();
+  const sdk = "^1.5.0";
+  const requires = { radiomanager: "^1.0.0" };
+  const analog = await fixture("analog", "owner", "0.6.0", { sdk, requires });
+  const fox = await fixture("foxhunt", "owner", "0.6.0", { sdk, requires });
+  const old = await fixture("analog", "owner", "0.4.0");
+  const files = new Map(["bin/radiomanager", "assets/radio_hook.bin", "assets/cp_hook.bin"].map((path) =>
+    [`mods/radiomanager/${path}`, new TextEncoder().encode(path)]));
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: device.sdk,
+    manifest: validateManifest({ schema: 3, id: "radiomanager", name: "Radio", summary: "manager", version: "1.0.0", sdk,
+      platforms: { zv902: "1.0.1600" }, conflicts: { analog: "<0.5.0", foxhunt: "<0.4.0" },
+      assets: ["*.bin"], build: { bins: { radiomanager: { src: ["main.c"] } } } }),
+    files: await Promise.all([...files].map(async ([path, data]) => ({ path, size: data.length, sha256: await sha256Hex(data),
+      ...path.includes("/bin/") ? { mode: "0755" as const, label: "exec" as const } : { mode: "0644" as const, label: "file" as const } }))),
+  };
+  const archive = writeModRelease(meta, files);
+  const manager = { source: githubModSource("https://github.com/owner/tinkerglass-mod-radiomanager"),
+    archive, tag: "v1.0.0", releaseId: 1, assetId: 2, digest: await sha256Hex(archive), mod: await readModRelease(archive) };
+  const plan = (selected: GitHubRelease[], retained: GitHubRelease[] = [], remove: string[] = []) =>
+    planMarketplace(platform, snapshot(retained), selected.map((m) => m.source), remove, "01.00.1600",
+      async (src) => retained.find((m) => m.source.url === src.url)!, async (src) => selected.find((m) => m.source.url === src.url)!);
+  await assert.rejects(plan([old]), /radio/i);
+  await assert.rejects(plan([fox]), /requires radiomanager/);
+  await assert.rejects(plan([manager, fox], [old]), /analog/);
+  await assert.rejects(plan([], [manager, analog], ["radiomanager"]), /requires radiomanager/);
+  for (const chosen of [[analog], [fox], [analog, fox], [fox, analog], []]) {
+    const { plan: result } = await plan([...chosen, manager], chosen.includes(analog) ? [old] : []);
+    assert.equal(result.files.filter((f) => f.path === `mods/${device.tools.radio_manager}`).length, 1);
+    assert.doesNotMatch(result.index, /^preload .*radiomanager/m);
+  }
+  assert.equal((await plan([], [manager, fox], ["radiomanager", "foxhunt"])).plan.mods.length, 0);
+});
 
 test("downgrade plans can remove or replace a newer SDK local mod", async () => {
   const platform = await platformFixture();

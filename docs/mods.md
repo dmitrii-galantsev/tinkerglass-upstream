@@ -490,7 +490,7 @@ device-native mod code runs with device privileges.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
-- A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
+- A mod has at most 33 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
   leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
@@ -549,7 +549,8 @@ device-native mod code runs with device privileges.
   screen drops them); a change is written at the next present or key wait, the live fields alone
   at most four times a second. While no host asks (`tg_ui_report_wanted(ui)`, check it before
   building your strings) nothing is formatted or written, so a 60 fps app pays nothing. The
-  format is `docs/dev.md` "Driving the UI".
+  format is `docs/dev.md` "Driving the UI"; Fox Hunt (`mods/foxhunt/app/fh_report.c`) is the
+  example, and its README has the host commands.
 - `tg_ui_open_overlay(app)` opens the app's screen as an opaque full-screen overlay over the video
   plane while another program holds it (falling back to `tg_ui_open`). `tg_ui_present_stats` reports
   where the last present spent its time, `tg_ui_frames_shown` reads core.display's frame clock,

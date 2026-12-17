@@ -1,0 +1,3 @@
+Fox Hunt 0.5.0, Dmitrii Galantsev. AGPL-3.0-or-later. Based on tinkerglass (Zuim), Analog FPV (MacieGx and contributors), and OpenDJI (LAP87). toolya — https://toolya.dev
+
+Four-chain capture sources: MacieGx, github.com/MacieGx, iq-capture commit 6d7fe2cad5f4e2859d2fccf31d2b5e462a7539dc, and Analog FPV tools/iqcap. See phaselog/SOURCE. Fox Hunt uses its own supervisor, guard and modified hold adapter with Analog FPV receiver code. Radio Manager supplies the receiver hook separately. The DSP's live estimator, app controls, storage bounds and worker lifecycle have been modified for Fox Hunt. See README.md and the corresponding source archive distributed alongside the binary.

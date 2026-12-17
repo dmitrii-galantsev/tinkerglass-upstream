@@ -200,14 +200,14 @@ test("live settings: validated, and only a change of a non-live key needs a relo
   assert.throws(() => validateManifest(bad), /live/);
 });
 
-test("a mod has no more settings than its page on the goggles holds: 32, of which 6 strings", () => {
+test("a mod has no more settings than its page on the goggles holds: 33, of which 6 strings", () => {
   const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
   const many = (bools: number, strings: number) => validateManifest({ ...base, config: Object.fromEntries([
     ...Array.from({ length: bools }, (_, i) => [`b${i}`, { type: "bool", label: `B ${i}`, default: false }]),
     ...Array.from({ length: strings }, (_, i) => [`s${i}`, { type: "string", label: `S ${i}`, default: "" }]),
   ]) });
-  assert.equal(Object.keys(many(26, 6).config!).length, 32, "at both limits");
-  assert.throws(() => many(27, 6), /config: 33 settings; a mod's page on the goggles holds 32/);
+  assert.equal(Object.keys(many(27, 6).config!).length, 33, "at both limits");
+  assert.throws(() => many(28, 6), /config: 34 settings; a mod's page on the goggles holds 33/);
   assert.throws(() => many(0, 7), /config: 7 string settings; a mod's page on the goggles shows 6/);
 });
 

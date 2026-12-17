@@ -33,6 +33,9 @@ Newest first.
 - Analog FPV 0.5.0 plus its weak-signal picture update (upstream PR #14): the decoder's bandwidth
   follows measured noise, click sparks are mended, black level is learnt from clean lines only, and a
   strong picture stays bit for bit the same (`weak_picture` setting, default on).
+- Fox Hunt 0.6.0: find a transmitter from the four antenna levels and the head tracker, with its
+  HUD over live video (Analog's opt-in `hunt_overlay`), Phase, Real View hunt, headband antenna
+  selection and hunts/Phase logs on the SD card (`mods/foxhunt`).
 - Radio Manager 1.0.0 (`mods/radiomanager`, SDK 1.5.0): the one program that resets the goggles'
   receiver, loading the receive hook and verifying DJI's receiver and agents came back; Analog FPV
   0.6.0 and Fox Hunt call it on demand under the radio session authority `tgd` keeps

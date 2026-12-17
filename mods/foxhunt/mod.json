@@ -1,0 +1,79 @@
+{
+  "schema": 3,
+  "sdk": "^1.5.0",
+  "id": "foxhunt",
+  "name": "Fox Hunt",
+  "version": "0.6.0",
+  "summary": "Find a transmitter with the goggles' four antennas and the head tracker.",
+  "description": "Estimate direction from four antenna levels and head attitude. Pick a channel through Radio Manager or enable Fox Hunt overlay in Analog FPV to keep the live picture. A hold interrupts O4 and is refused with an aircraft connected or armed. Back returns to the previous picture or stock. Power-cycle and verify the stock link before flight if restoration is uncertain. Experimental: Goggles 3 with firmware 01.00.1600 only.",
+  "license": "AGPL-3.0-or-later",
+  "authors": [
+    { "name": "Dmitrii Galantsev", "github": "https://github.com/dmitrii-galantsev" }
+  ],
+  "links": { "source": "https://github.com/dmitrii-galantsev/tinkerglass-mod-foxhunt" },
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "alpha",
+  "requires": { "core.display": "^1.2.0", "core.hub": "^1.0.0", "radiomanager": "^1.0.0" },
+  "capabilities": [
+    "asks Radio Manager to load the receiver hook and holds a channel while inside Fox Hunt",
+    "reads the four antenna levels from its own receiver FIFO while the radio is held, and DJI's radio log under /blackbox, read-only, otherwise",
+    "reads the head attitude through core.hub",
+    "shows its own full screen while open and gives it back on Back",
+    "can request DJI Real View during a hold and draw on the free GFX1 plane over the front cameras",
+    "can read Analog FPV's picture levels without changing the radio or recording a session",
+    "records each hunt to the SD card (tinkerglass/foxhunt), within size limits",
+    "refuses to take the radio while an aircraft is connected or armed, and requests restoration of DJI's radio on exit, guard loss or after a crash",
+    "Phase log uses the held channel to record four-chain complex covariances and live phase estimates on the SD card, without Analog FPV"
+  ],
+  "build": {
+    "bins": {
+      "foxhunt": { "src": ["app/*.c", "radio/*.c", "log/fh_log.c", "log/fh_logread.c", "engine/*.c", "hud/*.c"], "use": ["ui"], "libs": ["m", "dl"], "cflags": ["-O2", "-ffp-contract=off", "-mcpu=cortex-a55"] },
+      "foxhunt_radio": { "src": ["receiver/main.c", "phaselog/cov4.c", "receiver/service.c", "receiver/view/hold.c", "receiver/view/radio.c", "receiver/view/hold_levels.c"], "include": ["receiver/view"], "libs": ["m"], "cflags": ["-O3"] }
+    },
+    "preload": { "src": ["guard/entry.c", "guard/aircraft.c"] }
+  },
+  "assets": ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES", "receiver/view/LICENSE.OpenDJI", "ATTRIBUTION.txt"],
+  "config": {
+    "arrow": { "type": "enum", "label": "Arrow", "default": "3D", "options": ["3D", "Flat", "Off"], "live": true },
+    "minimap": { "type": "enum", "label": "Minimap", "default": "Heading up", "options": ["Heading up", "North up", "Off"], "live": true },
+    "peak_hold": { "type": "enum", "label": "Peak hold", "default": "30 s", "options": ["Off", "5 s", "30 s", "60 s"], "live": true },
+    "bars": { "type": "bool", "label": "Antenna bars", "default": true, "live": true },
+    "target": { "type": "enum", "label": "Target", "default": "Still", "options": ["Still", "Moving"], "live": true },
+    "environment": { "type": "enum", "label": "Environment", "default": "Open", "options": ["Open", "Trees", "Indoor"], "live": true },
+    "tx_power": { "type": "enum", "label": "Transmitter power (mW)", "default": "?", "options": ["?", "25", "200", "400", "800", "1600"], "live": true },
+    "units": { "type": "enum", "label": "Units", "default": "m", "options": ["m", "ft"], "live": true },
+    "profile": { "type": "enum", "label": "Antenna profile", "default": "Default", "options": ["Default", "2", "3"], "live": true },
+    "expert": { "type": "bool", "label": "Expert overlay", "default": false, "live": true },
+    "log": { "type": "bool", "label": "Record hunts", "default": true, "live": true },
+    "log_raw": { "type": "bool", "label": "Keep the raw radio log", "default": true, "live": true },
+    "log_cap_gb": { "type": "int", "label": "Recording space", "default": 8, "min": 1, "max": 32, "unit": "GB", "live": true },
+    "align_ms": { "type": "int", "label": "Radio time offset", "default": 40, "min": -3000, "max": 3000, "step": 5, "unit": "ms", "live": true },
+    "noise_dbm": { "type": "int", "label": "Receiver noise", "default": -90, "min": -110, "max": -70, "unit": "dBm", "live": true },
+    "horizon": { "type": "bool", "label": "Horizon and reticle", "default": false, "live": true },
+    "width": { "type": "enum", "label": "Receive width (MHz)", "default": "10", "options": ["10", "20"], "live": true },
+    "headband": { "type": "enum", "label": "Headband antennas", "default": "Fold-outs", "options": ["Fold-outs", "Left headband", "Right headband", "Both headband", "Time-share"], "live": true, "help": "The radio has four receivers for six antennas: the crossed pair in the middle is fixed, and the left and right receiver each switch between the fold-out and the headband antenna. Time-share alternates fold-outs and both headband every 100 ms while recording each block's switch mask, for comparing the four side antennas without a bearing; it uses the raw levels path. Applies from the next hold; changing the antennas changes their places in the head pattern, so run Map antennas and Learn antennas again (use another Antenna profile to keep the fold-out pattern)." },
+    "freq_mhz": { "type": "int", "label": "Last channel", "default": 0, "min": 0, "max": 5969, "unit": "MHz", "live": true },
+    "phase_gain": {"type": "int", "label": "Phase: Gain (41 auto)", "default": 41, "min": -40, "max": 41, "step": 1, "live": true},
+    "phase_seconds": {"type": "int", "label": "Phase: Duration (s)", "default": 120, "min": 5, "max": 600, "step": 5, "live": true},
+    "phase_window": {"type": "int", "label": "Phase: Window (ms)", "default": 1, "min": 1, "max": 10, "step": 1, "live": true},
+    "phase_smooth": {"type": "int", "label": "Phase: Smoothing (ms)", "default": 100, "min": 0, "max": 1000, "step": 25, "live": true},
+    "phase_min_coh": {"type": "int", "label": "Phase: Min coherence (%)", "default": 60, "min": 10, "max": 99, "step": 1, "live": true},
+    "phase_gate": {"type": "int", "label": "Phase: Outlier gate (deg)", "default": 35, "min": 5, "max": 180, "step": 5, "live": true},
+    "phase_ref": {"type": "int", "label": "Phase: Reference chain", "default": 0, "min": 0, "max": 3, "step": 1, "live": true},
+    "phase_a1": {"type": "int", "label": "Phase: A1 bias (0.01 deg)", "default": 0, "min": -18000, "max": 18000, "step": 1, "live": true},
+    "phase_a2": {"type": "int", "label": "Phase: A2 bias (0.01 deg)", "default": 0, "min": -18000, "max": 18000, "step": 1, "live": true},
+    "phase_a3": {"type": "int", "label": "Phase: A3 bias (0.01 deg)", "default": 0, "min": -18000, "max": 18000, "step": 1, "live": true},
+    "phase_hunt": {"type": "int", "label": "Phase: Hunt (1 raw, next hold)", "default": 1, "min": 0, "max": 1, "step": 1, "live": true},
+    "phase_auto": {"type": "int", "label": "Phase: Auto log on a new channel (s, 0 off)", "default": 0, "min": 0, "max": 60, "step": 5, "live": true},
+    "phase_mb": {"type": "int", "label": "Phase: File cap (MiB)", "default": 128, "min": 8, "max": 256, "step": 8, "live": true},
+    "fps": { "type": "enum", "label": "Frame rate", "default": "60", "options": ["30", "60"], "live": true }
+  },
+  "menu": [
+    { "label": "Fox Hunt", "subtitle": "Find a transmitter", "run": "foxhunt", "priority": 210, "page_label": "Open" }
+  ],
+  "home": {
+    "order": 30, "glyph": "signal", "idle": "Off", "hint": "More → tinkerglass → Mods, Fox Hunt",
+    "logs": [{ "label": "Fox Hunt", "file": "foxhunt.log" }]
+  }
+}

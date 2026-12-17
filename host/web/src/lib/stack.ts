@@ -13,6 +13,7 @@ const TAGLINE: Record<string, string> = {
   analog: "Analog FPV video on the goggles",
   background: "Home screen background",
   crashtest: "Crashes on purpose, for tests",
+  foxhunt: "Find a transmitter on the ground",
   network: "Wi-Fi hotspot or client",
   osd_fonts: "OSD typefaces",
   pcdisplay: "Goggles as a PC monitor",
@@ -22,7 +23,7 @@ const TAGLINE: Record<string, string> = {
   template: "Starter for new mods",
 };
 const ICON: Record<string, IconName> = {
-  aircraft_list: "filter", analog: "antenna", background: "image", crashtest: "alert", network: "wifi",
+  aircraft_list: "filter", analog: "antenna", background: "image", crashtest: "alert", foxhunt: "antenna", network: "wifi",
   osd_fonts: "log", pcdisplay: "monitor", radiomanager: "antenna", screencast: "cast", sounds: "bolt", template: "puzzle",
 };
 
