@@ -537,8 +537,8 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     tg_ui_rect(ui, x2 + cl_w - 14, ay, 14, ah, 0, cl_bg);
     tg_ui_outline(ui, x2, ay, w2, ah, 14, best >= 0 ? 2 : 1, best >= 0 ? C_HIT_EDGE : C_LINE);
     tg_ui_text(ui, TG_FONT_BODY, x2 + (cl_w - clw) / 2, ay + 10, "Cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
-    const int bx = x2 + cl_w + 14;
-    const int bmax = x2 + w2 - 12 - bx;
+    const int bx = x2 + cl_w + 10;
+    const int bmax = x2 + w2 - 8 - bx;
     if (best >= 0) {
         char best_ch[8], best_rest[40];
         snprintf(best_ch, sizeof best_ch, "%c%d", ANALOG_BAND_LETTER[sp->band[best]], sp->ch[best] + 1);
@@ -1105,7 +1105,7 @@ int main(int argc, char **argv)
     if (remember) {
         conf_load(&c, tgc_read(conf_p, text, sizeof text) >= 0 ? text : "");
         view_t v = { 0 };
-        if (!c.locked || !tunable(c.band, c.channel) || is_armed(dir)) return 1;
+        if (!c.locked || !analog_tunable(c.band, c.channel) || is_armed(dir)) return 1;
         return tune_channel(cmd_p, conf_p, c.band, c.channel, c.freq, &v) < 0;
     }
     const int live = tgc_read(status_p, text, sizeof text) >= 0 && kv_int(text, "link", 0);

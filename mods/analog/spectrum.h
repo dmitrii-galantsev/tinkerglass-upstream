@@ -22,7 +22,7 @@
 #include <unistd.h>
 
 #include "bands.h"
-#include "tg_contract.h"
+#include "gen/tg_analog_contract.h"
 
 #define SPEC_MAGIC                  0x43455053u /* "SPEC" */
 #define SPEC_VERSION                4u

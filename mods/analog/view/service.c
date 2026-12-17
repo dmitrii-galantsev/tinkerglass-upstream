@@ -499,7 +499,7 @@ int analog_service(const char *dir, const char *self, volatile int *stop, int co
             if (!locked(F.list)) {
                 if (++live_lost >= 2) {
                     say("live spectrum requester gone: stopping sweep");
-                    finish(child);
+                    if (finish(child, 0)) goto denied;
                     child = 0;
                     state("searched");
                 }
