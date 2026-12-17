@@ -8,6 +8,9 @@ Newest first.
 
 ### Added
 
+- Network 0.5.6: the hotspot and join band default to 2.4 GHz; a saved 5 GHz choice is set back
+  once by the first `up`, and Home, the panel, the log, `tg network`, `status --json` and `signal`
+  warn while 5 GHz is selected.
 - Network 0.5.5: a PIN-guarded goggle web GUI at `/gui` (also `/control`) on the captive portal, usable
   from iOS Safari, the captive-portal webview and PC browsers: live Screen Cast view via the existing
   viewer, installed mod settings through the shared schema, battery/link status, buttons, app launches,

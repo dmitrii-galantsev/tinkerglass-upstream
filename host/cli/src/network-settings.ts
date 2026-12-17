@@ -4,7 +4,7 @@
 /** Which link the switch brings up; there is no off: the switch is the only on/off. */
 export type Mode = "hotspot" | "join";
 export const MODES: readonly Mode[] = ["hotspot", "join"];
-/** Where the radio may scan, join and host (src/wifi_band.c). `5low` is the setting for flying a DJI O3. */
+/** Where the radio may scan, join and host (src/wifi_band.c). */
 export type Band = "both" | "5low" | "5" | "24";
 export const BANDS: readonly Band[] = ["both", "5low", "5", "24"];
 export const bandOf = (v: string): Band | undefined => (v === "auto" ? "both" : BANDS.includes(v as Band) ? (v as Band) : undefined);
@@ -18,7 +18,7 @@ export interface Network {
 }
 
 export const CHANNELS_5G: readonly string[] = ["36", "40", "44", "48"];
-export const DEFAULTS: Network = {"hotspot_5g": true, "mode": "hotspot", "ssid": "", "psk": "", "ap_ssid": "tinkerglass", "ap_psk": "tinkerglass", "channel": 6, "channel_5g": "36", "band": "both", "country": "US", "portal": true, "control_pin": "0000"};
+export const DEFAULTS: Network = {"hotspot_5g": false, "mode": "hotspot", "ssid": "", "psk": "", "ap_ssid": "tinkerglass", "ap_psk": "tinkerglass", "channel": 6, "channel_5g": "36", "band": "24", "country": "US", "portal": true, "control_pin": "0000"};
 export const AP_ADDRESS = "192.168.4.1";
 export const FALLBACK_COUNTRY = "US";
 const countries = new Set("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" "));
@@ -87,7 +87,7 @@ export function invalid(field: Field, value: string): string | null {
 export function fromConfig(cfg: Record<string, string>): Network {
   const ch = /^\d+$/.test(cfg.channel ?? "") ? Number(cfg.channel) : DEFAULTS.channel;
   return {
-    hotspot_5g: cfg.hotspot_5g === undefined ? cfg.channel_5g !== "off" : !["false", "off", "0"].includes(cfg.hotspot_5g),
+    hotspot_5g: ["1", "true", "on"].includes(cfg.hotspot_5g ?? ""),
     mode: MODES.includes(cfg.mode as Mode) ? (cfg.mode as Mode) : DEFAULTS.mode,
     ssid: cfg.ssid ?? DEFAULTS.ssid,
     psk: cfg.psk ?? DEFAULTS.psk,

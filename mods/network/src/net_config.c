@@ -93,6 +93,7 @@ static cfg_source_t config_text(const char *path, char *text, size_t cap) {
 static void config_load(net_cfg_t *c, int mode) {
     memset(c, 0, sizeof *c);
     c->channel = DEFAULT_CHANNEL;
+    c->band = BAND_24;
     c->portal = 1;
 
     char path[NET_PATH_MAX], text[CONFIG_MAX], v[128];
@@ -108,8 +109,8 @@ static void config_load(net_cfg_t *c, int mode) {
     if (cfg_value(text, "channel", v, sizeof v)) c->channel = channel_or(v, c->channel);
     int have = cfg_value(text, "channel_5g", v, sizeof v);
     int ch = have && is_5g((int)number(v)) ? (int)number(v) : TG_WIFI_HOTSPOT_5G_CHANNEL;
-    int five = !have || strcmp(v, "off");
-    if (cfg_value(text, "hotspot_5g", v, sizeof v)) five = strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off");
+    int five = 0;
+    if (cfg_value(text, "hotspot_5g", v, sizeof v)) five = !strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on");
     if (ap && five) c->channel = ch;
     if (cfg_value(text, "band", v, sizeof v)) band_parse(v, &c->band);
     if (cfg_value(text, "portal", v, sizeof v)) c->portal = strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off");

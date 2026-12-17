@@ -406,20 +406,20 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   // the rows that take keys: the status card and the strings set in the web app are around them
   const rows = (keys: string) => last(root(undefined, bundle(network)), keys).items
     .filter((i) => i.kind !== K.HERO && i.kind !== K.HEADER && i.kind !== K.ROW).map((i) => (i.sel ? "*" : "") + i.label);
-  assert.match(of(last(root(undefined, bundle(network)), RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot on$/);
+  assert.match(of(last(root(undefined, bundle(network)), RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot off$/);
   // a stored value that is no longer an option (the hotspot was stored as ap) reads as the default
   const old = root(undefined, bundle(network));
   writeFileSync(join(old, "data/tinkerglass/config/network.conf"), "mode=ap\n");
-  assert.match(of(last(old, RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot on$/);
-  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"]);
+  assert.match(of(last(old, RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot off$/);
+  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"]);
   assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"],
-    "the channel row's edit stays, the 5 GHz one comes back");
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"],
+    "the channel row's edit stays, the 2.4 GHz one comes back");
   const r = root(undefined, bundle(network));
   run(r, `${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,UP,RIGHT,DOWN,RIGHT,BACK,BACK`);
-  assert.equal(conf(r, "network"), "hotspot_5g=0\nchannel=7\nmode=join\nband=5low\n");
+  assert.equal(conf(r, "network"), "hotspot_5g=1\nchannel_5g=40\nmode=join\nband=both\n");
 });
 
 test("the Control PIN row shows **** and OK opens a keypad that saves four digits live; BACK cancels", () => {

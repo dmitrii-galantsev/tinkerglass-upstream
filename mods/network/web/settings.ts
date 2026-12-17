@@ -5,7 +5,7 @@ import manifest from "../mod.json" with { type: "json" };
 
 type Mode = "hotspot" | "join";
 const MODES: readonly Mode[] = ["hotspot", "join"];
-/** Where the radio may scan, join and host (src/wifi_band.c). `5low` is the setting for flying a DJI O3. */
+/** Where the radio may scan, join and host (src/wifi_band.c). */
 export type Band = "both" | "5low" | "5" | "24";
 export const BANDS: readonly Band[] = ["both", "5low", "5", "24"];
 const bandOf = (v: string): Band | undefined => (v === "auto" ? "both" : BANDS.includes(v as Band) ? (v as Band) : undefined);
@@ -107,7 +107,7 @@ export function invalid(field: Field, value: string): string | null {
 export function fromConfig(cfg: Record<string, string>): Network {
   const ch = /^\d+$/.test(cfg.channel ?? "") ? Number(cfg.channel) : DEFAULTS.channel;
   return {
-    hotspot_5g: cfg.hotspot_5g === undefined ? cfg.channel_5g !== "off" : !["false", "off", "0"].includes(cfg.hotspot_5g),
+    hotspot_5g: ["1", "true", "on"].includes(cfg.hotspot_5g ?? ""),
     mode: MODES.includes(cfg.mode as Mode) ? (cfg.mode as Mode) : DEFAULTS.mode,
     ssid: cfg.ssid ?? DEFAULTS.ssid,
     psk: cfg.psk ?? DEFAULTS.psk,
