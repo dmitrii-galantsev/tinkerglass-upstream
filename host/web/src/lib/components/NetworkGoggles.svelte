@@ -53,14 +53,12 @@
   onDestroy(() => { alive = false; });
 </script>
 
-<section id="wifi" class="net card" aria-labelledby="net-title">
-  <div class="head">
-    <span class="badge"><Icon name="wifi" size={22} /></span>
-    <div class="stack tight">
-      <h2 id="net-title">Wi-Fi remote</h2>
-      <p class="small muted">Join the goggles' hotspot or use the same Wi-Fi. Use USB to install mods.</p>
-    </div>
+<section id="wifi" class="net panel" aria-labelledby="net-title">
+  <div class="ph">
+    <h2 id="net-title"><Icon name="wifi" size={16} /> Network</h2>
+    <span class="m">hotspot or the same Wi-Fi, remote control; install over USB</span>
   </div>
+  <div class="pb body">
 
   <form class="row host" onsubmit={(e) => { e.preventDefault(); void search(); }}>
     <input type="text" aria-label="Optional goggles IP address or name" bind:value={hostInput}
@@ -115,18 +113,17 @@
     <a href={`${NETWORK_CANDIDATES[1]}/gui`} target="_blank" rel="noopener noreferrer">tinkerglass.local</a>
     {#if remembered.length}<button class="link" onclick={() => saveRemembered([])}>Forget saved addresses</button>{/if}
   </div>
+  </div>
 </section>
 
 <style>
-  .net { max-width: 620px; margin: 0 auto 24px; width: 100%; padding: 20px; gap: 14px; scroll-margin-top: 80px; }
+  .net { scroll-margin-top: 100px; min-width: 0; }
   .net:has(.chosen) .host { display: none; }
-  .head { display: flex; gap: 14px; align-items: center; }
-  .badge { display: inline-grid; place-items: center; width: 46px; height: 46px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); flex: none; }
-  .tight { gap: 2px; }
-  h2 { margin: 0; }
-  .found { display: grid; gap: 8px; }
-  .item { gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
-  .gname { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; }
+  .ph h2 { gap: 8px; }
+  .body { display: grid; gap: 12px; }
+  .found { display: grid; gap: 0; border-top: 1px solid var(--line); }
+  .item { gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .gname { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; color: var(--tx1); }
   .item .mono { margin-right: auto; overflow-wrap: anywhere; }
   .host { gap: 8px; flex-wrap: nowrap; }
   .host input { flex: 1; min-width: 0; }
@@ -134,7 +131,6 @@
   .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (max-width: 600px) {
-    .net { padding: 16px; }
     .item .btn { width: 100%; }
     .host { flex-wrap: wrap; }
     .host button { width: 100%; }

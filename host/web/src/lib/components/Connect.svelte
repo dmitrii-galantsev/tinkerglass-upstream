@@ -39,16 +39,13 @@
   });
 </script>
 
-<div class="connect card">
-  <div class="head">
-    <span class="badge"><Icon name="goggles" size={30} /></span>
-    <div class="stack tight">
-
-      <h2>{app.needClick ? "One more click" : connecting ? "Connecting…" : "Connect over USB"}</h2>
-      {#if !connecting && !app.needClick}<a class="small" href="#wifi">Remote control over Wi-Fi</a>{/if}
-    </div>
+<div class="lanes">
+<section class="connect panel" aria-labelledby="usb-title">
+  <div class="ph">
+    <h2 id="usb-title"><Icon name="usb" size={16} /> {app.needClick ? "One more click" : connecting ? "Connecting" : "USB"}</h2>
+    <span class="m">WebUSB, Chrome or Edge</span>
   </div>
-
+  <div class="pb body">
   {#if app.disconnected && !connecting && !app.needClick}
     <div class="note info" role="status">
       <Icon name="unlink" />
@@ -65,9 +62,7 @@
   {:else if connecting}
     <ol class="stages" aria-live="polite">
       {#each stages as [key, label], i (key)}
-        <li class:done={i < at} class:now={i === at}>
-          <span class="mark">{#if i < at}<Icon name="check" size={14} />{/if}</span>{label}
-        </li>
+        <li class:done={i < at} class:now={i === at}>{label}<span>{i < at ? "done" : i === at ? "now" : "next"}</span></li>
       {/each}
     </ol>
   {:else}
@@ -142,32 +137,36 @@ sudo udevadm control --reload</pre>
   {#if app.lines.length && (app.needClick || app.error)}
     <details><summary>Details</summary><pre class="log">{app.lines.join("\n")}</pre></details>
   {/if}
-</div>
+  </div>
+</section>
 
 {#if !connecting && !app.needClick}<NetworkGoggles />{/if}
+</div>
 
 <style>
-  .connect { max-width: 620px; margin-inline: auto; width: 100%; padding: 28px; gap: 18px; }
-  .head { display: flex; gap: 16px; align-items: center; }
-  .badge { display: inline-grid; place-items: center; width: 58px; height: 58px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); flex: none; }
-  .tight { gap: 4px; }
-  fieldset { display: grid; min-width: 0; border: none; padding: 0; margin: 0; gap: 8px; }
-  legend { margin-bottom: 6px; }
-  label { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); cursor: pointer; }
+  .lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
+  .lanes:has(> :only-child) { grid-template-columns: minmax(0, 720px); }
+  .ph h2 { gap: 8px; }
+  .body { display: grid; gap: 12px; }
+  fieldset { display: grid; min-width: 0; border: none; padding: 0; margin: 0; gap: 0; border-top: 1px solid var(--line); }
+  legend { margin-bottom: 6px; font: 400 var(--f-xs) var(--f-mono); }
+  label { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
   label > span { display: grid; overflow-wrap: anywhere; }
-  label.chosen { background: var(--accent-soft); border-color: var(--accent); }
-  input { accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+  label strong { color: var(--tx1); font-family: var(--f-mono); font-size: var(--f-s); }
+  label.chosen { background: var(--acc-wash); box-shadow: inset 2px 0 var(--acc); }
+  input { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
   .adb-hint { display: flex; gap: 8px; align-items: center; margin: 0; color: var(--muted); }
-  .stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; color: var(--muted); }
-  .stages li { display: flex; gap: 12px; align-items: center; }
-  .mark { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-strong); display: inline-grid; place-items: center; flex: none; }
-  .done { color: var(--ink); }
-  .done .mark { background: var(--ok); border-color: var(--ok); color: var(--surface); }
-  .now { color: var(--ink); font-weight: 620; }
-  .now .mark { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .help { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); }
+  .stages li { padding: 8px 10px; border-right: 1px solid var(--line); font-size: var(--f-s); color: var(--tx3); }
+  .stages li:last-child { border-right: 0; }
+  .stages li span { display: block; font: 400 var(--f-xs) var(--f-mono); color: var(--tx4); }
+  .stages .done { color: var(--tx1); }
+  .stages .done span { color: var(--ok); }
+  .stages .now { color: var(--tx1); box-shadow: inset 0 -2px var(--acc); }
+  .stages .now span { color: var(--acc); }
+  .help { display: grid; gap: 4px; border-top: 1px solid var(--line); padding-top: 10px; }
   .help p { padding: 6px 0 4px; }
-  .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
-  @media (max-width: 600px) { .connect { padding: 20px; } .connect .big { width: 100%; } }
+  .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); background: var(--sunk); font-size: var(--f-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  @media (max-width: 900px) { .lanes { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 600px) { .connect .big { width: 100%; } .stages { grid-template-columns: 1fr; } .stages li { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>

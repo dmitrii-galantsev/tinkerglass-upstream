@@ -10,6 +10,7 @@ import { defineConfig } from "vite";
 import { buildVersion } from "../cli/src/build.ts";
 import { livePanels } from "../cli/src/panel-dev.ts";
 import { modProxy } from "../cli/src/proxy-dev.ts";
+import { buildFacts } from "./facts.ts";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 // the mod bundle `tg web` / CI copied in: the app and the service worker accept only this one
@@ -19,8 +20,16 @@ const bundleSha256 = existsSync(bundle) ? createHash("sha256").update(readFileSy
 const base = (process.env.TG_BASE ?? "") as "" | `/${string}`;
 const staticAdapter = adapter({ strict: true, fallback: "fallback.html" });
 
+const factsId = "virtual:tg-facts";
+const facts = {
+  name: "tg-facts",
+  resolveId: (id: string) => (id === factsId ? `\0${factsId}` : undefined),
+  load: (id: string) => (id === `\0${factsId}` ? `export default ${JSON.stringify(buildFacts(repo, bundle))};` : undefined),
+};
+
 export default defineConfig({
   plugins: [
+    facts,
     modProxy(),
     livePanels(repo, JSON.parse(process.env.TG_LIVE_PANEL_MODS ?? "[]"), process.env.TG_LIVE_BUNDLE_DIR),
     sveltekit({
