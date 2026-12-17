@@ -240,7 +240,7 @@ input[type="file"]::file-selector-button { font: 600 var(--f-m)/1 var(--f-ui); p
 .switch input:disabled { opacity: 0.45; cursor: default; }
 
 /* tables: mono heads on the sunk tone, hairline rows, sortable heads, a selected row in the wash */
-.tw { overflow-x: auto; }
+.tw { overflow-x: auto; position: relative; }
 table.t { width: 100%; border-collapse: collapse; font-size: var(--f-m); }
 .t th { text-align: left; font: 400 var(--f-xs) var(--f-mono); color: var(--tx3); padding: 7px 10px; border-bottom: 1px solid var(--line2); background: var(--sunk); white-space: nowrap; }
 .t th button { all: unset; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
