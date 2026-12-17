@@ -30,9 +30,9 @@
 
 <style>
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: relative; z-index: 2; }
-  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; background: var(--surface-2);
-    color: var(--muted); font-size: 12px; font-weight: 600; }
-  .fact.warn { background: var(--warn-soft); color: var(--warn); }
-  .link { color: var(--accent); text-decoration: none; }
+  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--line2);
+    color: var(--tx2); font: 500 var(--f-xs)/1.5 var(--f-mono); }
+  .fact.warn { border-color: #6a4626; color: var(--warn); }
+  .link { color: var(--tx1); text-decoration: none; }
   .link:hover { text-decoration: underline; }
 </style>

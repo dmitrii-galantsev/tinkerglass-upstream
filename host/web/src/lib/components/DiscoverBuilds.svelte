@@ -74,7 +74,7 @@
   </form>
   {#if context}<p class="small muted">Paste a repository, release, PR, branch, commit or Actions run. Try lasts until restart.</p>{/if}
   <div class="row tools"><GitHubSources onchange={load} />{@render zip?.()}</div>
-  <div class="row channels" role="group" aria-label="Browse by source">
+  <div class="seg channels" role="group" aria-label="Browse by source">
     {#each channels as name}
       {#if name !== "This site" || hasLocal}
         <button type="button" aria-pressed={channel === name} onclick={() => { channel = name; error = ""; }}>{name}</button>
@@ -145,15 +145,18 @@
   .search { gap: 12px; }
   .search :global(details) { max-width: 100%; min-width: 0; }
   .tools { align-items: start; }
-  form input { flex: 1 1 200px; min-width: 0; font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 10px; }
-  .channels { gap: 5px; }
-  .channels button { padding: 8px 13px; border-radius: 99px; font-size: 14px; }
-  .channels button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-  article { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0; border-bottom: 1px solid var(--line-strong); }
+  form input { flex: 1 1 200px; min-width: 0; min-height: 36px; }
+  .channels { justify-self: start; max-width: 100%; overflow-x: auto; }
+  section { border: 1px solid var(--line); background: var(--s1); }
+  section > h3 { padding: 8px 12px; background: var(--sunk); border-bottom: 1px solid var(--line2); font: 400 var(--f-xs) var(--f-mono); color: var(--tx3); }
+  article { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  article:last-child { border-bottom: 0; }
+  article:hover { background: var(--s2); }
+  .body h3 { font-size: var(--f-m); }
   .body h3 a { color: inherit; text-decoration: none; }
   .body h3 a:hover { text-decoration: underline; }
   .author { display: inline-flex; align-items: center; gap: 6px; }
   img { border-radius: 50%; }
-  .state { font-weight: 650; color: var(--ink); }
+  .state { font-weight: 600; color: var(--tx1); }
   @media (max-width: 560px) { article { display: grid; } }
 </style>

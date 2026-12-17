@@ -64,9 +64,9 @@
     {#if compatible !== undefined}
       <div class="small muted">
         <strong>{site ? "This site" : local ? "Local" : trust?.org ? "tinkerglass-org" : trust?.maintainer ? "Trusted maintainer" : "Not reviewed"}</strong>
-        {#if site || local} · Not reviewed{/if}
-        {#if app.fw?.version} · {compatible ? "Compatible" : "Incompatible firmware or SDK"}{/if}
-        {#if previous} · Installed v{previous}{/if}
+        {#if site || local}, not reviewed{/if}
+        {#if app.fw?.version}, {compatible ? "Compatible" : "Incompatible firmware or SDK"}{/if}
+        {#if previous}, installed v{previous}{/if}
       </div>
       {#if site && app.bundle}
         <OriginLinks origin={siteOrigin(app.bundle)} />
@@ -74,7 +74,7 @@
         <details class="small"><summary>Details</summary>
           <p>{plain(manifest.summary)}</p>
           {#if manifest.description}<p>{plain(manifest.description)}</p>{/if}
-          {#if manifest.capabilities?.length}<p>{plain(manifest.capabilities.join(" · "))}</p>{/if}
+          {#if manifest.capabilities?.length}<p>{plain(manifest.capabilities.join(", "))}</p>{/if}
           {#each manifest.links?.companions ?? [] as c}<a href={c.url}>{c.label}</a>{/each}
         </details>
         {@const deps = requiredIds(manifest).filter(id => !isCore(id))}
@@ -112,34 +112,38 @@
 </article>
 
 <style>
-  .available { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; height: 100%; padding: 18px;
-    border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
-    overflow-wrap: anywhere; transition: border-color 0.15s, box-shadow 0.15s; }
-  .available:hover { border-color: var(--line-strong); }
-  .badge { padding: 1px 6px; line-height: 1.2; border-radius: 5px; background: #f28c28; color: #1f1100; font-size: 11px; font-weight: 700; }
-  .available.selected { border-color: color-mix(in srgb, var(--accent) 70%, var(--line)); }
-  .available.update { border-color: color-mix(in srgb, #f28c28 70%, var(--line)); background: color-mix(in srgb, #f28c28 7%, var(--surface)); }
-  .top { display: flex; align-items: flex-start; gap: 12px; }
-  .mod-icon { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 12px;
-    color: var(--accent); background: var(--accent-soft); }
-  .heading { display: grid; gap: 4px; flex: 1; min-width: 0; }
-  .try { flex: none; min-width: 66px; color: var(--accent); }
-  .try[aria-pressed="true"] { background: var(--accent-soft); }
+  /* one row per mod in a dense list: name, summary, version and facts, action; details wrap below */
+  .available { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 9px 12px;
+    border-bottom: 1px solid var(--line); background: var(--s1); overflow-wrap: anywhere; font-size: var(--f-m); }
+  .available:hover { background: var(--s2); }
+  .badge { padding: 0 5px; line-height: 1.5; border: 1px solid var(--acc); color: var(--acc); font: 500 var(--f-xs) var(--f-mono); }
+  .available.selected { background: var(--acc-wash); box-shadow: inset 2px 0 var(--acc); }
+  .available.update { box-shadow: inset 2px 0 var(--warn); }
+  .top { display: flex; align-items: flex-start; gap: 10px; }
+  .mod-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--acc); }
+  .heading { display: grid; gap: 1px; flex: 1; min-width: 0; }
+  .try { flex: none; min-width: 64px; }
+  .try[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); background: transparent; }
   summary { cursor: pointer; }
-  h3 { font-size: 17px; }
+  h3 { font-size: var(--f-m); font-weight: 700; }
   h3 a { color: inherit; text-decoration: none; }
-  h3 a:hover { color: var(--accent); text-decoration: underline; }
-  .summary { color: var(--muted); line-height: 1.5; }
-  .byline { color: var(--muted); font-size: 13px; }
-  .meta { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: auto; }
+  h3 a:hover { text-decoration: underline; text-decoration-color: var(--acc); }
+  .summary { color: var(--tx2); line-height: 1.4; font-size: var(--f-s); }
+  .byline { color: var(--tx3); font: 400 var(--f-xs) var(--f-mono); }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .fact { padding: 4px 9px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
-  .migration { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
-  .migration.warn { background: var(--warn-soft); color: var(--warn); }
-  .yanked { padding: 10px 12px; border-radius: var(--r-sm); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
-  @media (max-width: 600px) {
-    .available { padding: 14px; }
-    .top { flex-wrap: wrap; }
-    .heading { flex-basis: 110px; }
+  .fact { padding: 1px 6px; border: 1px solid var(--line2); color: var(--tx2); font: 500 var(--f-xs) var(--f-mono); }
+  .migration { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--sunk); border-left: 2px solid var(--acc); color: var(--tx1); font-size: var(--f-s); }
+  .migration.warn { border-left-color: var(--warn); color: var(--warn); }
+  .yanked { padding: 5px 8px; background: var(--sunk); border-left: 2px solid var(--bad); color: var(--bad); font-size: var(--f-s); }
+  @media (min-width: 900px) {
+    .available { display: grid; grid-template-columns: 26px minmax(150px, 1.1fr) minmax(0, 1.7fr) minmax(190px, 1fr) auto; column-gap: 12px; row-gap: 4px; align-items: center; }
+    .top { display: contents; }
+    .mod-icon { grid-column: 1; grid-row: 1; }
+    .heading { grid-column: 2; grid-row: 1; }
+    .summary { grid-column: 3; grid-row: 1; }
+    .meta { grid-column: 4; grid-row: 1; }
+    .try { grid-column: 5; grid-row: 1; }
+    .available > :global(:not(.top):not(.summary):not(.meta)) { grid-column: 2 / 6; }
   }
 </style>
