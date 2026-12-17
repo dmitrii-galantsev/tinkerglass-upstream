@@ -687,10 +687,10 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    padding: 9px 11px;
-    border-radius: 10px;
+    padding: 0 8px;
+    border-radius: var(--r);
     border: 1px solid var(--line-strong);
-    background: var(--surface);
+    background: var(--sunk);
     font: inherit;
     font-weight: 400;
   }
@@ -710,31 +710,34 @@
   }
   .tool,
   .chip {
-    min-height: 34px;
-    padding: 6px 12px;
-    border-radius: 10px;
-    font: 620 13px/1 var(--f-ui);
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r);
+    font: 600 var(--f-s)/1 var(--f-ui);
     gap: 6px;
   }
   .chip {
     display: inline-flex;
     align-items: center;
     border: 1px solid var(--line);
-    background: var(--surface-2);
-    color: var(--muted);
+    background: var(--sunk);
+    color: var(--tx3);
+    font-family: var(--f-mono);
+    font-weight: 400;
   }
   .chip.accent {
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-    background: var(--accent-soft);
-    color: var(--accent);
+    border-color: var(--acc);
+    background: transparent;
+    color: var(--acc);
   }
   .mods {
     list-style: none;
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 14px;
-    grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+    gap: 0;
+    border: 1px solid var(--line);
+    border-bottom: 0;
   }
   .mods li { min-width: 0;
   }
@@ -745,21 +748,21 @@
     padding: 18px;
     border: 1px dashed var(--line-strong);
     border-radius: var(--r);
-    background: var(--surface);
+    background: var(--sunk);
   }
   .update {
     display: grid;
     gap: 8px;
   }
   .orange {
-    background: #f28c28;
-    border-color: transparent;
-    color: #1f1100;
+    background: var(--acc);
+    border-color: var(--acc);
+    color: var(--accent-ink);
     font-weight: 700;
   }
   .orange:hover:not(:disabled) {
-    background: #f59b45;
-    border-color: transparent;
-    color: #1f1100;
+    background: var(--acc-hi);
+    border-color: var(--acc-hi);
+    color: var(--accent-ink);
   }
 </style>

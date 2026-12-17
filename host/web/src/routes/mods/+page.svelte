@@ -7,6 +7,13 @@
   import { stackLocalMods } from "#web/stack-install.ts";
   import { isExperimental } from "#core/mod/manifest.ts";
   import { IS_STACK } from "#web/stack.ts";
+  import { connection } from "#web/connection.svelte.ts";
+  import { loadPreferences, sourceList } from "#web/github-feed.ts";
+  import { shortName } from "#web/osd.ts";
+  import facts from "virtual:tg-facts";
+  let sources = $state(0);
+  onMount(() => { sources = sourceList(loadPreferences()).length; });
+  const live = $derived(connection.connected && !app.lost);
 
   let localError = $state("");
   const locals = $derived(
@@ -34,9 +41,17 @@
 <svelte:head><title>tinkerglass: mods</title></svelte:head>
 
 <section class="wrap stack page">
-  <h1>Mods</h1>
-  <div class="row between"><p class="muted">Connect over USB to check compatibility and try mods until restart.</p>
-    <a class="btn primary" href={resolve("/app")}>Open app</a></div>
+  <div class="pagehead">
+    <div class="t"><h1>Get mods</h1>
+      <p class="sub"><span>Site mods, releases and anyone's PR builds.</span><span class="m">Try runs from RAM until reboot; Install replaces the persistent version</span></p></div>
+    <div class="acts">{#if live}<a class="btn" href={resolve("/app")}>Open {shortName(app.pairName || "goggles")}</a>{:else}<a class="btn primary" href={resolve("/connect")}>Connect goggles</a>{/if}</div>
+  </div>
+  <section class="plate" aria-label="Sources and target">
+    <div class="ro"><span>this site</span><b>{facts.mods.filter((m) => !m.core).length}</b><i>mods in the bundle</i></div>
+    <div class="ro"><span>GitHub sources</span><b>{sources}</b><i>saved in this browser</i></div>
+    <div class="ro" class:ok={live}><span>target</span><b>{live ? shortName(app.pairName || "goggles") : "none"}</b><i>{live ? `${app.status?.version ?? ""}, USB` : "connect to try or install"}</i></div>
+    <div class="ro"><span>firmware</span><b>{live ? app.fw?.version ?? "--" : "--"}</b><i>{live ? (app.fw?.status === "supported" ? "supported" : "untested") : "checked on connect"}</i></div>
+  </section>
   {#if localError}<div><p role="alert">Local mod details: {localError}</p><button onclick={loadLocalMods}>Retry</button></div>{/if}
   <DiscoverBuilds hasLocal={!!locals.length}>
     {#snippet children(query, channel)}
@@ -47,6 +62,8 @@
 
 <style>
   .page {
-    padding-block: 32px 40px;
+    padding-block: 0 40px;
+    gap: 12px;
   }
+  .plate { margin-bottom: 0; }
 </style>

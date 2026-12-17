@@ -26,9 +26,9 @@
 {/if}
 
 <style>
-  .stat { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px;
-    background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
+  .stat { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--line2);
+    color: var(--tx2); font: 500 var(--f-xs)/1.5 var(--f-mono); }
   .trust { display: inline-flex; color: var(--muted); }
   .trust.ok { color: var(--ok); }
-  .star { display: inline-flex; color: #df7a14; }
+  .star { display: inline-flex; color: var(--acc); }
 </style>
