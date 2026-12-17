@@ -81,6 +81,8 @@ pnpm install
         manage and set up mods. Details: <a href="https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/dev.md">docs/dev.md</a>.</p>
     </div>
   {:else if app.screen === "start" || app.screen === "connecting"}
+    <div class="pagehead"><div class="t"><h1>Goggles</h1>
+      <p class="sub"><span class="st idle">no pair connected</span><span class="m">connect one over USB or find it on the network</span></p></div></div>
     <Connect />
   {:else if app.screen === "working"}
     <Working />
@@ -96,12 +98,12 @@ pnpm install
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
-  .page { padding-block: 28px 40px; }
+  .page { padding-block: 0 40px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }
   .unsupported p { margin: 0; }
-  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
-  .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; }
+  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); background: var(--sunk); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
+  .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; }
   .ico.bad { background: var(--bad-soft); color: var(--bad); }
 </style>

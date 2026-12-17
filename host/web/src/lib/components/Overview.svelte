@@ -18,6 +18,8 @@
   import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
+  import { modules } from "#web/osd.ts";
+  import { untrack } from "svelte";
   import { IS_STACK } from "#web/stack.ts";
 
   const s = $derived(app.status);
@@ -97,75 +99,94 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
+  const health = $derived(modules(app.status));
+  // a time series of the goggles' free memory, sampled with every status read while this page is open
+  let memory = $state<{ t: number; avail: number; total: number }[]>([]);
+  $effect(() => {
+    const m = info?.memory;
+    if (m) memory = [...untrack(() => memory).slice(-239), { t: Date.now(), avail: m.availableKb, total: m.totalKb }];
+  });
   const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
-  <div class="card status {phase}">
-    <div class="row between">
-      <div class="lead">
-        <span class="state"><span class="dot" class:live={phase === "running"}></span></span>
-        <div class="stack tight">
-          <h2>{titles[phase]}</h2>
-          <p class="muted">
-            {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
-            or another program took them over). The mods keep running on them, and this page picks
-            them up again by itself once they are back.
-            {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
-            {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
-            {:else}The goggles show their normal menu. Start the mods to use them.{/if}
-          </p>
-        </div>
-      </div>
-      <div class="row acts">
-        {#if phase === "lost"}
-          <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
-        {:else if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
-        {:else if phase === "stopped"}
-          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
-        {:else}
-          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
-          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
-        {/if}
-      </div>
+  <div class="pagehead">
+    <div class="t">
+      <h1>{app.pairName || "Goggles"}</h1>
+      <p class="sub" aria-live="polite">
+        <span class="st {phase === 'running' ? 'ok' : phase === 'starting' ? 'live' : phase === 'lost' || phase === 'paused' ? 'warn' : 'idle'}">{titles[phase]}</span>
+        <span class="m">
+          {#if phase === "lost"}the page lost the goggles; the mods keep running, and the page picks them up when they are back
+          {:else if phase === "running"}in the goggles' menu{s?.ram ? " until they restart (a try)" : app.bootState === "on" ? ", now and after every power-on" : " until power-off"}
+          {:else if phase === "starting"}the goggles' menu is restarting with the mods
+          {:else if phase === "paused"}start at power-on is set to never (tg boot never)
+          {:else}the goggles show their normal menu{/if}
+        </span>
+        <span class="m">{app.lost ? "USB, no answer" : app.link ? "USB control link" : app.dev ? "USB, ADB" : "USB"}</span>
+      </p>
     </div>
-    {#if app.finalCheck && app.progress}<Working slim />{/if}
-    <div class="chips">
-      <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
-      <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}{#if s?.ram}
-          <button class="link" onclick={app.endTry} disabled={!!app.busy}
-            title="Ends the temporary install now, as a restart would: the stock UI comes back and the installed version on the goggles is current again.">End try</button>{/if}</span>
-      {#if s?.battery}
-        {@const b = s.battery}
-        {@const temp = (b.temp_c10 / 10).toFixed(1)}
-        <span class="chip" class:warn={b.soc <= 15 && !b.charging}
-          title="The goggles' own battery: {b.soc} %{b.charging ? ", charging" : ""}, {temp} °C (the pack's MCU report)"><Icon name={b.charging ? "bolt" : "goggles"} size={15} /> {b.soc} %{b.charging ? " · charging" : ""}</span>
+    <div class="acts">
+      {#if phase === "lost"}
+        <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={16} /> Reconnect</button>
+      {:else if phase === "paused"}
+        <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={16} /> Resume mods</button>
+      {:else if phase === "stopped"}
+        <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={16} /> Start mods</button>
+      {:else}
+        <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={16} /> Restart</button>
+        <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={16} /> Stop mods</button>
       {/if}
-      {#if sd}
-        {@const low = sd.freeKb < sd.totalKb * 0.05}
-        <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
-      {/if}
-      <span class="chip conn" class:warn={app.lost}
-        title={app.lost ? "No answer right now: the cable, this computer's USB port or another program on it. Nothing on the goggles changes."
-          : app.link ? "Over the control link: no ADB in use" : "Over ADB"}>
-        <Icon name={app.lost ? "unlink" : "plug"} size={15} /> USB{app.lost ? " · no answer" : app.dev ? " · ADB" : ""}
-        <button class="link" onclick={app.disconnect} disabled={!!app.busy}
-          title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
-      <button class="chip" onclick={app.disconnect} disabled={!!app.busy}><Icon name="goggles" size={16} /> {app.pairName} Switch goggles</button>
-      {#if app.usbStock}
-        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
-          <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
-      {:else if app.usbRestart}
-        <span class="chip warn" title="This update changed the USB layout; the goggles still run the previous USB rules until they restart."><Icon name="alert" size={15} /> Restart the goggles once to use the new USB mode</span>
-      {/if}
+      <a class="btn" href={resolve("/mods")}><Icon name="puzzle" size={16} /> Get mods</a>
+      <button onclick={app.disconnect} disabled={!!app.busy}
+        title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes."><Icon name="unlink" size={16} /> Disconnect</button>
     </div>
-    {#if marketplace}
-      <div class="row small"><strong>Platform</strong><OriginLinks origin={marketplace.origins?.platform}
-        fallback={marketplace.ram ? "Temporary build, source not recorded" : "Source not recorded"} /></div>
-    {/if}
-    <BootStart />
+  </div>
+
+  <section class="plate" aria-label="This pair">
+    <div class="ro"><span>TinkerGlass</span><b>{(s?.version ?? "--").replace(/-[0-9a-f]{7,}$/, "")}</b><i>{s?.version?.match(/-([0-9a-f]{7,})$/)?.[1] ?? ""}{s?.ram ? " until reboot" : " persistent"}</i></div>
+    <div class="ro" class:warn={!fwOk}><span>DJI firmware</span><b>{app.fw?.version ?? "--"}</b><i>{fwOk ? "supported" : "untested"}</i></div>
+    <div class="ro" class:ok={app.running} class:warn={!!health && health.loaded < health.expected}><span>health</span><b>{health ? `${health.loaded} / ${health.expected}` : "--"}</b><i>{health ? "modules loaded" : "no report yet"}</i></div>
+    <div class="ro"><span>boot start</span><b>{({ on: "On", off: "Off", paused: "Paused", unavailable: "None", unknown: "--" })[app.bootState]}</b><i>{s?.last_boot ? s.last_boot.slice(5, 16).replace("T", " ") : "at power-on"}</i></div>
+    <div class="ro" class:warn={app.usbStock}><span>link</span><b>{app.usbStock ? "DJI USB" : s?.usb?.active || app.link ? "USB mode" : "ADB"}</b><i>{app.usbRestart ? "new layout after restart" : app.usbStock ? "PC apps need a switch" : "control interfaces"}</i></div>
+    {#if sd}<div class="ro" class:warn={sd.freeKb < sd.totalKb * 0.05}><span>SD card</span><b>{formatKb(sd.freeKb).split(" ")[0]}<small>{formatKb(sd.freeKb).split(" ")[1] ?? ""} free</small></b><i>of {formatKb(sd.totalKb)}</i></div>{/if}
+    {#if s?.battery}<div class="ro" class:warn={s.battery.soc <= 15 && !s.battery.charging}><span>battery</span><b>{s.battery.soc}<small>%</small></b><i>{s.battery.charging ? "charging, " : ""}{(s.battery.temp_c10 / 10).toFixed(1)} C</i></div>{/if}
+  </section>
+
+  <div class="g12">
+    <section class="c8 panel" aria-labelledby="h-state">
+      <div class="ph"><h2 id="h-state">This pair</h2><span class="m">tgd status, read every few seconds</span></div>
+      {#if app.finalCheck && app.progress}<div class="pb"><Working slim /></div>{/if}
+      <table class="t tight"><tbody>
+        <tr><td>platform</td><td class="hi">{s?.version ?? "--"}{#if s?.ram} <button class="link" onclick={app.endTry} disabled={!!app.busy}
+          title="Ends the temporary install now, as a restart would: the stock UI comes back and the installed version on the goggles is current again.">End try</button>{/if}</td></tr>
+        {#if marketplace}<tr><td>from</td><td><OriginLinks origin={marketplace.origins?.platform}
+          fallback={marketplace.ram ? "Temporary build, source not recorded" : "Source not recorded"} /></td></tr>{/if}
+        <tr><td>mods</td><td class="hi">{installedMods.length ? installedMods.map((m) => `${m.manifest?.name ?? m.id} ${m.version}`).join(", ") : "core only"}</td></tr>
+        {#if app.usbStock}<tr><td>USB</td><td><span class="st warn">DJI USB mode</span> <button class="link" onclick={app.switchUsb} disabled={!!app.busy}
+          title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart.">Switch for PC apps</button></td></tr>
+        {:else if app.usbRestart}<tr><td>USB</td><td><span class="st warn">restart the goggles once to use the new USB mode</span></td></tr>{/if}
+        {#if s?.last_crash}<tr><td>last crash</td><td class="mn">{s.last_crash}</td></tr>{/if}
+      </tbody></table>
+      <div class="pb"><BootStart /></div>
+    </section>
+    <section class="c4 panel corner" aria-labelledby="h-mem">
+      <div class="ph"><h2 id="h-mem">Memory available</h2><span class="m">sampled by this page</span></div>
+      <div class="pb">
+        {#if memory.length > 1}
+          {@const max = Math.max(...memory.map((p) => p.total))}
+          {@const t0 = memory[0].t}
+          {@const span = Math.max(1, memory[memory.length - 1].t - t0)}
+          <svg class="ch" viewBox="0 0 300 110" role="img" aria-label="Free memory on the goggles over this session, last {formatKb(memory[memory.length - 1].avail)}">
+            <line class="gl" x1="0" x2="300" y1="10" y2="10" /><line class="gl" x1="0" x2="300" y1="55" y2="55" /><line class="ax" x1="0" x2="300" y1="100" y2="100" />
+            <polyline fill="none" stroke="var(--acc)" stroke-width="1.6" points={memory.map((p) => `${((p.t - t0) / span) * 300},${100 - (p.avail / max) * 90}`).join(" ")} />
+            <text x="2" y="8">{formatKb(max)}</text><text x="2" y="96">0</text><text x="298" y="96" text-anchor="end">now</text>
+          </svg>
+          <p class="m muted">{formatKb(memory[memory.length - 1].avail)} of {formatKb(max)}, {memory.length} samples since {new Date(t0).toLocaleTimeString()}</p>
+        {:else if info?.memory}
+          <p class="m">{formatKb(info.memory.availableKb)} of {formatKb(info.memory.totalKb)}; the chart fills as the page reads again.</p>
+        {:else}<p class="m muted">No memory reading yet.</p>{/if}
+      </div>
+    </section>
   </div>
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
@@ -190,7 +211,7 @@
       <Icon name="sparkle" />
       <div style="display: flex; gap: 12px; align-items: center; justify-content: space-between">
         <div style="display: grid; gap: 4px">
-          <strong>{IS_STACK ? "Different stack build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+          <strong>{IS_STACK ? "Different stack build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} to ${upd.to}` : ""}</strong>
           {#if IS_STACK}<span>This build can be older than the installed platform or mods.</span>{/if}
           {#if installedMods.length}<span>Review the update and choose a permanent install or a try.</span>{/if}
         </div>
@@ -200,7 +221,7 @@
       </div>
       {#if upd.changed.length || upd.core}
         <ul class="small">
-          {#each upd.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
+          {#each upd.changed as c (c.id)}<li>{c.name} {c.from} to {c.to}</li>{/each}
           {#if upd.core}<li>tinkerglass' core</li>{/if}
         </ul>
       {/if}
@@ -221,10 +242,10 @@
   {#if down}
     <div class="note warn down">
       <Icon name="alert" />
-      <strong>This site has an older version: {down.from} → {down.to}</strong>
+      <strong>This site has an older version: {down.from} to {down.to}</strong>
       {#if down.changed.length || down.core}
         <ul class="small">
-          {#each down.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
+          {#each down.changed as c (c.id)}<li>{c.name} {c.from} to {c.to}</li>{/each}
           {#if down.core}<li>tinkerglass' core</li>{/if}
         </ul>
       {/if}
@@ -340,44 +361,20 @@
 </div>
 
 <style>
-  /* the phase's colour: a stripe on the left and a wash from the top left corner */
-  .status { --tone: var(--line-strong); padding: 24px 24px 24px 29px; gap: 18px; position: relative; overflow: hidden; box-shadow: var(--shadow-lg);
-    background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), var(--surface); }
-  .status::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--tone); }
-  .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
-  .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
-  .status.starting::before { background: var(--grad); }
-  .status.paused, .status.lost { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
-  .lost .state { background: var(--warn-soft); color: var(--warn); }
-  .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
-  .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
-  .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 24px color-mix(in srgb, var(--ok) 30%, transparent); }
-  .starting .state { background: var(--accent-soft); color: var(--accent); }
-  .paused .state { background: var(--warn-soft); color: var(--warn); }
-  .state .dot { width: 14px; height: 14px; }
-  .starting .dot { animation: blink 1.2s ease-in-out infinite; }
-  @keyframes blink { 50% { opacity: 0.35; } }
-  .tight { gap: 4px; }
-  .acts { gap: 8px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  button.chip { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
-  .conn .link { font-size: inherit; margin-left: 2px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
-  .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .mods-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
   .mods-rail { display: grid; gap: 10px; }
-  .mods-list { display: grid; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 6px; border-radius: var(--r);
-    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .mods-list { display: grid; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 0; gap: 0; border-radius: var(--r);
+    background: var(--surface); border: 1px solid var(--line); }
   .mod-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px;
-    border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--ink); min-height: 44px; justify-content: flex-start; }
+    border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); min-height: 44px; justify-content: flex-start; }
   .mod-item:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; color: var(--ink); }
-  .mod-item.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent); }
-  .mod-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; flex: none;
+  .mod-item.active { background: var(--acc-wash); box-shadow: inset 2px 0 var(--acc); color: var(--tx1); }
+  .mod-ico { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r); flex: none;
     background: var(--surface-2); color: var(--muted); }
-  .mod-item.active .mod-ico { background: var(--surface); color: var(--accent); }
+  .mod-item.active .mod-ico { background: var(--surface); color: var(--acc); }
   .mod-meta { display: grid; min-width: 0; flex: 1; gap: 1px; }
   .mod-name { font-weight: 640; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .mod-ver { font-size: 12px; font-weight: 500; }
+  .mod-ver { font: 400 var(--f-xs) var(--f-mono); }
   .unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
   .add-mods { width: 100%; }
   .mods-detail { min-width: 0; }
@@ -389,25 +386,18 @@
   /* scrolls sideways if it must, never up and down: the line is a shadow, the indicator and the
      focus ring stay inside the bar (overflow-x: auto makes the y axis scroll on any overhang) */
   .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--line); margin-top: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .tabs button { background: none; border: none; border-radius: 10px 10px 0 0; padding: 12px 16px; color: var(--muted); min-height: 46px; position: relative; flex: none; }
+  .tabs button { background: none; border: none; border-radius: 0; padding: 10px 14px; color: var(--muted); min-height: 42px; position: relative; flex: none; }
   .tabs button:focus-visible { outline-offset: -2px; }
-  .tabs button::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--grad); transform: scaleX(0); transition: transform 0.2s; }
-  .tabs button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
-  .tabs button.active { color: var(--accent); }
+  .tabs button::after { content: ""; position: absolute; inset: auto 0 0; height: 2px; background: var(--acc); transform: scaleX(0); transition: transform 0.2s; }
+  .tabs button:hover:not(:disabled) { color: var(--ink); background: none; }
+  .tabs button.active { color: var(--tx1); }
   .tabs button.active::after { transform: scaleX(1); }
   @media (max-width: 480px) {
     .tabs button { flex: 1; padding-inline: 4px; font-size: 14px; }
     .tabs button :global(svg) { display: none; }
   }
   .empty { justify-items: center; text-align: center; padding: 32px; }
-  .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-2); color: var(--muted); }
+  .empty .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r); background: var(--surface-2); color: var(--muted); }
   .upd ul, .down ul { margin: 0; padding-left: 20px; }
   .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-  @media (max-width: 600px) {
-    .state { width: 36px; height: 36px; }
-    .lead { gap: 12px; align-items: flex-start; }
-    .acts { width: 100%; }
-    .acts button { flex: 1; }
-    .status { padding: 18px 18px 18px 23px; }
-  }
 </style>
