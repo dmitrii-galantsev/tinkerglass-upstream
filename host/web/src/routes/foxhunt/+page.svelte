@@ -4,6 +4,7 @@
   import HudCapture from "#web/components/HudCapture.svelte";
   import Icon from "#web/components/Icon.svelte";
   import ModCard from "#web/components/ModCard.svelte";
+  import CommitRef from "#web/components/CommitRef.svelte";
   import { connection } from "#web/connection.svelte.ts";
   import { readInstalledMods, readInstalledModsFrom, type InstalledMods } from "#core/mod/installed.ts";
   import { ago, kb, shortName, stamp } from "#web/osd.ts";
@@ -12,7 +13,7 @@
   import facts from "virtual:tg-facts";
 
   const ID = "foxhunt";
-  const repo = SOURCE_URL ?? REPO_URL;
+  const repo = facts.repo ?? SOURCE_URL ?? REPO_URL;
   const built = facts.mods.find((m) => m.id === ID);
   const rm = facts.mods.find((m) => m.id === "radiomanager");
   const live = $derived(connection.connected && !app.lost);
@@ -135,6 +136,7 @@
       <dl class="kv pb">
         <dt>in this build</dt><dd>{built ? `${built.version}, ${built.maturity}` : "no"}</dd>
         <dt>on the pair</dt><dd>{onPair ? onPair.version : live ? "not installed" : "--"}</dd>
+        <dt>last commit</dt><dd><CommitRef c={built?.last} /></dd>
         <dt>radio</dt><dd>{rm ? `${rm.name} ${rm.version}` : "Radio Manager"}</dd>
         <dt>source</dt><dd>{#if built?.path}<a class="m" href="{repo}/tree/{facts.head ?? 'HEAD'}/{built.path}">{built.path}</a>{:else}<a class="m" href={repo}>{repo.replace("https://github.com/", "")}</a>{/if}</dd>
       </dl>

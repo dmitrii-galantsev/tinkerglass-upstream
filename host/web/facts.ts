@@ -12,11 +12,34 @@ export interface ModFact {
   id: string; name: string; version: string; summary: string; maturity: string; core: boolean;
   size: number; files: number; path: string | null; updated: string | null; commits: number | null;
   settings: { key: string; label: string; type: string; def: string }[];
+  last: CommitFact | null;
 }
-export interface CommitFact { sha: string; date: string; subject: string }
+export interface CommitFact {
+  sha: string; short: string; date: string; author: string; subject: string; pr: number | null;
+  /** the repository the commit (and its PR number) belongs to; null when git cannot tell */
+  repo: string | null;
+}
 export interface Facts {
   version: string | null; sdk: string | null; git: string | null; built: string | null;
   bundleSize: number | null; mods: ModFact[]; commits: CommitFact[]; head: string | null;
+  /** the repository the build comes from, https://github.com/owner/name, or null */
+  repo: string | null;
+}
+
+const UPSTREAM = "https://github.com/tinkerglass-org/tinkerglass";
+const FORMAT = "--format=%H%x09%h%x09%cI%x09%an%x09%s";
+const commit = (line: string): CommitFact | null => {
+  const [sha, short, date, author, ...rest] = line.split("\t");
+  if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return null;
+  const subject = rest.join("\t");
+  const pr = /\(#(\d+)\)$/.exec(subject)?.[1] ?? /^Merge pull request #(\d+)/.exec(subject)?.[1];
+  return { sha, short, date, author, subject, pr: pr ? Number(pr) : null, repo: null };
+};
+
+/** https://github.com/owner/name from a git remote URL (https or ssh), else null */
+export function githubUrl(remote: string | null | undefined): string | null {
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remote?.trim() ?? "");
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
 }
 
 export function buildFacts(repo: string, bundlePath: string): Facts {
@@ -44,15 +67,25 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
       size: files.reduce((n, f) => n + f.size, 0), files: files.length, path,
       updated: (path && git("log", "-1", "--format=%cI", "--", path)) || null,
       commits: count && /^\d+$/.test(count) ? Number(count) : null,
+      last: path ? commit(git("log", "-1", FORMAT, "--", path) ?? "") : null,
       settings: Object.entries(manifest.config ?? {}).map(([key, f]) => ({ key, label: f.label, type: f.type, def: String(f.default) })),
     };
   });
-  const commits = (git("log", "-12", "--format=%H%x09%cI%x09%s") ?? "").split("\n").filter(Boolean).map((line) => {
-    const [sha, date, ...subject] = line.split("\t");
-    return { sha, date, subject: subject.join("\t") };
-  });
+  const remotes = (git("remote") ?? "").split("\n").filter(Boolean).map((name) => ({ name, url: githubUrl(git("remote", "get-url", name)) }));
+  const repoUrl = githubUrl(process.env.VITE_TG_REPO) ?? remotes.find((r) => r.name === "upstream-fork")?.url ?? remotes.find((r) => r.name === "origin")?.url ?? null;
+  // a commit on the upstream project's main is upstream's (its PR numbers too); one that is not is the build's own,
+  // and without an upstream remote (a CI clone) git cannot tell, so the repository stays unknown
+  const upstream = remotes.find((r) => r.url === UPSTREAM && r.url !== repoUrl && git("rev-parse", "--verify", "-q", `${r.name}/main`));
+  const place = (c: CommitFact | null): CommitFact | null => {
+    if (!c) return c;
+    if (!upstream) return { ...c, repo: repoUrl && repoUrl !== UPSTREAM ? null : repoUrl };
+    const inUpstream = git("merge-base", "--is-ancestor", c.sha, `${upstream.name}/main`) !== null;
+    return { ...c, repo: inUpstream ? UPSTREAM : repoUrl };
+  };
+  for (const m of mods) m.last = place(m.last);
+  const commits = (git("log", "-12", FORMAT) ?? "").split("\n").map((l) => place(commit(l))).filter((c) => !!c);
   return {
     version: meta?.version ?? null, sdk: meta?.sdk ?? null, git: meta?.git ?? null, built: meta?.built ?? null,
-    bundleSize, mods, commits, head: git("rev-parse", "HEAD"),
+    bundleSize, mods, commits, head: git("rev-parse", "HEAD"), repo: repoUrl,
   };
 }
