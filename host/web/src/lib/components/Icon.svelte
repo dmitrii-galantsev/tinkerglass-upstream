@@ -43,6 +43,11 @@
     lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
     globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z",
     mail: "M3.5 6h17v12h-17zM4 7l8 6.5L20 7",
+    usb: "M12 21V4M9 6.5l3-3 3 3M12 15l-4.5-2.5V10M12 13l4.5-2.5V8M6.2 10h2.6M15.5 6h2v2h-2z",
+    plus: "M12 5v14M5 12h14",
+    external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+    branch: "M7 4v16M7 8a4 4 0 0 0 4 4h2a4 4 0 0 1 4 4v4M17 4v4",
+    pr: "M6 4.5v15M6 4.5a1.5 1.5 0 1 0 0 .1M18 19.5v-9a4 4 0 0 0-4-4h-3M13 4l-2.5 2.5L13 9",
   } as const;
   // Brand marks, filled, 24 px grid (Simple Icons, CC0): only to link to the brand's own site.
   const BRANDS = {
