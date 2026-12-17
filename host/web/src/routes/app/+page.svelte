@@ -98,7 +98,7 @@ pnpm install
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
-  .page { padding-block: 0 40px; }
+  .page { padding-block: 12px 40px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }
