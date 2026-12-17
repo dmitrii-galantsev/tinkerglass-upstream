@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 #include "portal.h"
+#include "fox.h"
 #include "tg_contract.h"
 #include "tg_network_contract.h"
 
@@ -30,6 +31,7 @@ typedef struct {
     int nsessions;
     control_attempt_t attempts[TG_NETWORK_CONTROL_ATTEMPTS_MAX];
     int nattempts, next_attempt;
+    fox_state_t fox;
 } control_state_t;
 
 typedef struct {
@@ -52,6 +54,8 @@ typedef struct {
 
 void control_init(control_state_t *s);
 void control_handle(control_state_t *s, const control_request_t *req, control_reply_t *out);
+/* Idle expiry of the Fox Hunt UI state request (called from the portal poll loop). */
+void control_tick(control_state_t *s, const portal_opts_t *o, long long now);
 /* One EV_KEY tap with SYN_REPORT, as tg dev key writes it. 0 or -1. */
 int control_press_key(const portal_opts_t *o, const char *name);
 

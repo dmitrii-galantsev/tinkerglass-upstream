@@ -261,7 +261,8 @@ The portal serves a single self-contained web page built from `web/gui/` with
 `test/gui-asset.test.ts`). It is a plain HTTP web app for iOS Safari, the captive-portal webview and
 PC browsers, with a compact responsive touch layout whose inline icons follow the repo's icon set,
 and home-screen metadata: a web-app manifest plus 192/512/maskable PNG icons served next to the
-page, and Apple mobile-web-app meta/link tags. Settings mods and controls fold into collapsible sections.
+page, and Apple mobile-web-app meta/link tags. Settings mods and Fox Hunt setup, live state and
+raw keys fold into collapsible sections.
 The portal is plain HTTP, so on Android Chrome/Vanadium it is not a secure origin: the browser
 offers only a home-screen shortcut that opens in the browser, not a standalone app install.
 
@@ -272,7 +273,7 @@ addresses you entered. Use a device-specific `.local` name or IP for multiple go
 origin gets control preflights and CORS responses on `/control/api/{login,state,action,logout}`.
 The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted actions are
 limited to keys and launching apps. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
-encrypted. For live video with buttons, older portals or a browser that blocks local HTTP,
+encrypted. For live video with buttons, Fox Hunt, older portals or a browser that blocks local HTTP,
 open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
 does not accept for network streams; USB Remote uses its separate video interface instead.
 
@@ -315,6 +316,46 @@ does not accept for network streams; USB Remote uses its separate video interfac
 - **Hardware status**: host-tested only; key injection from `network_portal`, live view inside the
   iOS captive-portal sheet, Screen Cast launch requests and power requests have not been tried on
   goggles (docs/safety.md).
+
+### Fox Hunt companion (Fox tab)
+
+The same GUI page embeds a companion for Fox Hunt on the phone and PC (`mods/network/web/gui/foxhunt.ts`
+draws the arrow, antenna bars, bearing ring and 24-sector Learn antennas ring from the measured
+constants of `mods/foxhunt/hud/proto`, in a responsive 16:9 canvas). It talks to
+`/control/api/fox`:
+
+- `GET /control/api/fox` (session required) writes/touches `run/ui.state.req` with a portal token
+  (`web-<16 hex>`, refreshed on every call and removed after 30 s idle or logout), waits for the app
+  to answer that token, and parses `run/ui.state`: `screen`, `title`, `note`, `sel`, `rows` with
+  options and selected state, `fields` (`state`, `channel`, `bw`, `level_db`, `ant`, `conf`, `az`,
+  `el`, `range`, `dist_m`, `cal`, `radio`, `fps`, `marks`; `cal_*`; `plog.*`; `map.*`; `axes.*`) and
+  `modal`. It also reads `run/foxhunt/status`, saved `data/foxhunt/cal-<profile>.txt` metadata
+  (header and checksum; unreadable files say why) and the Fox Hunt config setup keys (`width`,
+  `profile`, `freq_mhz`).
+- `POST /control/api/fox` (session and CSRF header) takes `op=launch` (core.menu launch request
+  `foxhunt`, unless Fox Hunt already has the screen), `op=key&key=…` or `op=seq&keys=UP,DOWN,OK`
+  (1 to 12 keys from `UP DOWN LEFT RIGHT OK BACK`, with the expected `pid`, `keycount` and
+  `dropped`). Every key is sent only when the app is `foxhunt`, open, alive and its key count still
+  matches, then the portal waits until `keys` advances (20 ms polls, 1.2 s timeout), retries once if
+  `dropped` advances without a key, and never resends after a timeout; a moved screen, closed app,
+  lost request token or input failure stops the sequence with a JSON error. Keys are the same
+  evdev events as `tg dev key` on `/dev/input/event0|event3`.
+- **Learn antennas**: the cal card and canvas show the live instruction (`Now`/hint/`Next`),
+  progress ring and bar, mode (Quick/Full), level, verdict quality (Rough/Usable/Good/Failed), the
+  result scores (Repeat/Spread/Front-back/Scatter), and Start/Stop/Retry/Use-and-hunt buttons
+  mapped to OK/LEFT/RIGHT/BACK as the app's mode expects. Saved profiles list the three
+  `data/foxhunt/cal-*.txt` files with mode, grade, frequency, cover and errors.
+- **Phase log, Map antennas, Axes check**: the `phase` screen lists its drawn rows as tappable
+  buttons (same acked key path) and shows all `plog.*`, `map.*` and `axes.*` fields: state, step,
+  phase, progress, verdict, result, hit/place/steps for Map, axes/yaw/pitch/roll/drift/scale/steps
+  for Axes. The phone does not run the measurement itself; it mirrors and drives the goggles.
+- **Hunt setup**: quick width/profile/last-channel controls save through the shared config API
+  (`mod=foxhunt`), and "Toggle width on goggles" drives the Width row through the panel or picker
+  keys. Fox Hunt's full settings are also in the Settings tab. The head tracker stays on the
+  goggles; the phone shows `az`/`el` reported against the head.
+- **Hardware gaps**: the companion has only host and headless browser tests against a fake app
+  state; evdev key injection from `network_portal`, real Fox Hunt state reporting, Learn antennas
+  and the saved-profile/phase screens on goggles are still to be validated.
 
 ### State file `$TG_RUN_ROOT/network/network.state`
 
@@ -441,7 +482,8 @@ compiler has them), its policy table row by row, DNS on loopback sockets and a s
 of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its
 bound, the sockets bound to the link's address only, no file written for ordinary requests, the real
 program's detach and failed binds, PIN sessions and the token fallback, bounded key/launch/Screen
-Cast/reload/power actions, state and settings API
+Cast/reload/power actions, Fox Hunt state parsing/token upkeep, key sequence acknowledgement/drop
+retry/timeout guards, calibration file metadata and launch requests, state and settings API
 masking/validation/atomic saves, and the GUI page headers. `test/gui-asset.test.ts` checks the committed `assets/gui.html` equals a fresh esbuild
 bundle and fits the contract. Screen Cast's `test/net_ask.test.ts` runs its side against this
 program.

@@ -2,7 +2,9 @@
 // for iOS Safari, the captive-portal webview and PC browsers: cookie sessions with a token
 // fallback for webviews that drop cookies, a responsive touch layout, the existing Screen Cast
 // viewer in an iframe for live video (its own WebCodecs or fMP4/ManagedMediaSource path), the
-// shared settings schema for every installed mod and bounded control actions.
+// shared settings schema for every installed mod, bounded control actions, and the Fox Hunt
+// companion (its reported UI state, HUD/calibration views, key sequences and saved calibrations).
+import { drawFoxCanvas, type FoxSnapshot } from "./foxhud.ts";
 
 interface BatteryState { soc: number; charging: boolean; temp_c10: number }
 interface NetworkState { up: boolean; mode: string; address: string; ssid: string; portal: string; band: string; country: string }
@@ -20,7 +22,7 @@ interface ConfigField {
 interface ModConfig { id: string; name: string; fields: ConfigField[] }
 interface ConfigData { ok: boolean; pin_digits: number; mods: ModConfig[] }
 interface ApiResult { status: number; ok: boolean; data: Record<string, unknown> | null }
-type Tab = "live" | "control" | "settings" | "info";
+type Tab = "live" | "fox" | "control" | "settings" | "info";
 type LoadResult = "ok" | "auth" | "error";
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -34,6 +36,7 @@ const chipsEl = byId<HTMLDivElement>("chips");
 const logoutBtn = byId<HTMLButtonElement>("logout");
 const toastEl = byId<HTMLDivElement>("toast");
 const viewLive = byId<HTMLDivElement>("view-live");
+const viewFox = byId<HTMLDivElement>("view-fox");
 const viewControl = byId<HTMLDivElement>("view-control");
 const viewSettings = byId<HTMLDivElement>("view-settings");
 const viewInfo = byId<HTMLDivElement>("view-info");
@@ -57,6 +60,23 @@ let controlBuilt = false;
 let controlAppsSig = "";
 let settingsNotice = "";
 const openMods = new Set<string>();
+let foxData: FoxSnapshot | null = null;
+let foxInstalled = false;
+let foxError = "";
+let foxBusy = false;
+let foxPollBusy = false;
+let foxTimer = 0;
+interface FoxShell {
+  canvas: HTMLCanvasElement; statusTitle: HTMLElement; statusNote: HTMLElement; actions: HTMLElement;
+  rowsCard: HTMLElement; rowsTitle: HTMLElement; rowsList: HTMLElement;
+  calCard: HTMLElement; calActions: HTMLElement; calInfo: HTMLElement;
+  modalCard: HTMLElement; modalTitle: HTMLElement; modalText: HTMLElement; modalActions: HTMLElement;
+  fieldsCard: HTMLElement; fieldsTitle: HTMLElement; fieldsList: HTMLElement;
+  setupWidth: HTMLSelectElement; setupProfile: HTMLSelectElement; setupFreq: HTMLInputElement; setupMsg: HTMLElement;
+  savedList: HTMLElement; keys: HTMLElement;
+}
+let foxShell: FoxShell | null = null;
+
 function setToken(v: string): void {
   token = v;
   try {
@@ -242,7 +262,7 @@ function renderChips(): void {
 }
 
 function updateTabs(): void {
-  const sections: [Tab, HTMLElement][] = [["control", viewControl], ["settings", viewSettings], ["info", viewInfo]];
+  const sections: [Tab, HTMLElement][] = [["fox", viewFox], ["control", viewControl], ["settings", viewSettings], ["info", viewInfo]];
   for (const [name, node] of sections) node.classList.toggle("hidden", name !== activeTab);
   for (const b of tabButtons) b.setAttribute("aria-selected", b.dataset.tab === activeTab ? "true" : "false");
   renderLive();
@@ -251,7 +271,8 @@ function updateTabs(): void {
 function selectTab(t: Tab): void {
   activeTab = t;
   updateTabs();
-  if (t === "control") renderControl();
+  if (t === "fox") { ensureFoxShell(); renderFoxView(); void pollFox(); }
+  else if (t === "control") renderControl();
   else if (t === "settings") { renderSettings(); if (!configLoaded && !configLoading) void loadConfig(); }
   else if (t === "info") renderInfo();
 }
@@ -259,7 +280,8 @@ function selectTab(t: Tab): void {
 function renderShell(): void {
   renderChips();
   updateTabs();
-  if (activeTab === "control") renderControl();
+  if (activeTab === "fox") { if (foxShell) renderFoxView(); }
+  else if (activeTab === "control") renderControl();
   else if (activeTab === "info") renderInfo();
 }
 
@@ -418,6 +440,537 @@ function renderInfo(): void {
   add("Apps", s.apps.length ? s.apps.map((a) => a.label).join(", ") : "none");
   card.append(dl);
   viewInfo.append(card);
+}
+
+const FOX_KEY_NAMES = ["UP", "DOWN", "LEFT", "RIGHT", "OK", "BACK"] as const;
+const FOX_LABEL: Record<string, string> = {
+  state: "State", channel: "Channel", bw: "Width", level_db: "Level dBm", ant: "Antennas", conf: "Confidence",
+  az: "Azimuth", el: "Elevation", range: "Range", dist_m: "Distance m", cal: "Calibration", radio: "Radio",
+  fps: "HUD fps", marks: "Marks", cal_mode: "Mode", cal_step: "Step", cal_progress: "Progress %",
+  cal_hint: "Hint", cal_why: "Why", cal_kept: "Saved kept",
+  "plog.state": "Phase log state", "plog.why": "Phase log reason", "plog.step": "Step", "plog.t_s": "Time s",
+  "plog.seg": "Segments", "plog.restarts": "Restarts", "plog.pauses": "Pauses", "plog.flips": "Flips",
+  "plog.lost": "Lost", "plog.gain": "Gain", "plog.marks": "Marks", "plog.dir": "Direction", "plog.imu_hz": "IMU Hz",
+  "plog.level": "Antenna levels", "plog.unit": "Unit", "plog.phase": "Phase", "plog.coh": "Coherence",
+  "plog.find": "Find", "plog.drop": "Drop", "plog.find_chain": "Find chain", "plog.yaw": "Yaw", "plog.pitch": "Pitch", "plog.roll": "Roll",
+  "map.on": "Map antennas", "map.step": "Map step", "map.n": "Map position", "map.phase": "Map phase", "map.bar": "Map progress %",
+  "map.src": "Map source", "map.base": "Map baseline", "map.drop": "Map drop", "map.roll": "Map roll", "map.verdict": "Map verdict",
+  "map.result": "Map result", "map.hit": "Map hit", "map.place": "Map places", "map.conf": "Map confidence", "map.placed": "Map placed",
+  "map.saved": "Map saved", "map.steps": "Map steps", "map.last": "Map last",
+  "axes.on": "Axes check", "axes.step": "Axes step", "axes.phase": "Axes phase", "axes.bar": "Axes progress %", "axes.yaw": "Axes yaw",
+  "axes.pitch": "Axes pitch", "axes.roll": "Axes roll", "axes.verdict": "Axes verdict", "axes.result": "Axes result",
+  "axes.rest_drift": "Axes rest drift", "axes.drift": "Axes drift", "axes.scale": "Axes scale", "axes.passed": "Axes passed",
+  "axes.saved": "Axes saved", "axes.axes": "Axes verdicts", "axes.steps": "Axes steps", "axes.mark": "Axes mark",
+};
+const foxLabel = (k: string) => FOX_LABEL[k] ?? k.replace(/_/g, " ").replace(/\./g, " ");
+
+function ensureFoxShell(): void {
+  if (foxShell) return;
+  viewFox.replaceChildren();
+  const c1 = el("div", "card");
+  const h = el("div", "foxhead");
+  h.append(icon("antenna", "sm"), el("span", "", "Fox Hunt companion"));
+  c1.append(h);
+  const canvas = el("canvas", "foxcanvas");
+  canvas.id = "fox-canvas";
+  canvas.width = 800; canvas.height = 450;
+  c1.append(canvas);
+  const statusTitle = el("h3", "fox-status", "");
+  statusTitle.id = "fox-status";
+  const statusNote = el("p", "foxnote", "");
+  statusNote.id = "fox-note";
+  const actions = el("div", "row");
+  actions.id = "fox-actions";
+  actions.style.marginTop = "8px";
+  c1.append(statusTitle, statusNote, actions);
+  viewFox.append(c1);
+
+  const rowsCard = el("div", "card hidden");
+  rowsCard.id = "fox-rows-card";
+  const rowsTitle = el("h2", "", "Rows");
+  const rowsList = el("div", "foxgrid");
+  rowsList.id = "fox-rows";
+  rowsCard.append(rowsTitle, rowsList);
+  viewFox.append(rowsCard);
+
+  const calCard = el("div", "card hidden");
+  calCard.id = "fox-cal-card";
+  calCard.append(el("h2", "", "Learn antennas"));
+  const calActions = el("div", "row");
+  calActions.id = "fox-cal-actions";
+  calActions.style.marginBottom = "8px";
+  const calInfo = el("dl", "defs");
+  calInfo.id = "fox-cal-info";
+  calCard.append(calActions, calInfo);
+  viewFox.append(calCard);
+
+  const modalCard = el("div", "card hidden");
+  modalCard.id = "fox-modal-card";
+  const modalTitle = el("h3", "", "");
+  const modalText = el("p", "muted small", "");
+  const modalActions = el("div", "row");
+  modalCard.append(modalTitle, modalText, modalActions);
+  viewFox.append(modalCard);
+
+  const fieldsCard = el("details", "card fold hidden");
+  fieldsCard.id = "fox-fields-card";
+  const fieldsSum = el("summary");
+  const fieldsTitle = el("span", "", "Live state");
+  fieldsSum.append(fieldsTitle, icon("chevron", "chev"));
+  const fieldsBody = el("div", "foldbody");
+  const fieldsList = el("dl", "defs");
+  fieldsList.id = "fox-fields";
+  fieldsBody.append(fieldsList);
+  fieldsCard.append(fieldsSum, fieldsBody);
+  viewFox.append(fieldsCard);
+
+  const setupCard = el("details", "card fold");
+  setupCard.id = "fox-setup-card";
+  const setupSum = el("summary");
+  setupSum.append(el("span", "", "Hunt setup"), icon("chevron", "chev"));
+  setupCard.append(setupSum);
+  const setupBody = el("div", "foldbody");
+  const grid = el("div", "setupgrid");
+  const labW = el("label", "", "Receive width (MHz)");
+  const setupWidth = el("select");
+  setupWidth.id = "fox-setup-width";
+  for (const w of ["10", "20"]) { const o = el("option", "", w + " MHz"); o.value = w; setupWidth.append(o); }
+  labW.append(setupWidth);
+  const labP = el("label", "", "Antenna profile");
+  const setupProfile = el("select");
+  setupProfile.id = "fox-setup-profile";
+  for (const p of ["Default", "2", "3"]) { const o = el("option", "", p); o.value = p; setupProfile.append(o); }
+  labP.append(setupProfile);
+  const labF = el("label", "", "Last channel (MHz)");
+  const setupFreq = el("input");
+  setupFreq.id = "fox-setup-freq";
+  setupFreq.type = "number";
+  setupFreq.min = "0"; setupFreq.max = "5969"; setupFreq.step = "1";
+  setupFreq.inputMode = "numeric";
+  labF.append(setupFreq);
+  grid.append(labW, labP, labF);
+  setupBody.append(grid);
+  const setupRow = el("div", "row");
+  setupRow.style.marginTop = "8px";
+  const saveBtn = labelButton("Save setup", "check", "primary btn-sm", () => void saveFoxSetup());
+  saveBtn.id = "fox-setup-save";
+  const toggleW = button("Toggle width", "", () => void foxToggleWidth());
+  toggleW.id = "fox-toggle-width";
+  setupRow.append(saveBtn, toggleW);
+  setupBody.append(setupRow);
+  const setupMsg = el("div", "msg");
+  setupMsg.id = "fox-setup-msg";
+  setupBody.append(setupMsg);
+  setupBody.append(el("h3", "subhead", "Saved calibration profiles"));
+  const savedList = el("div", "saved");
+  savedList.id = "fox-saved";
+  setupBody.append(savedList);
+  setupCard.append(setupBody);
+  viewFox.append(setupCard);
+
+  const keysCard = el("details", "card fold");
+  const keysSum = el("summary");
+  keysSum.append(el("span", "", "Raw keys"), icon("chevron", "chev"));
+  const keysBody = el("div", "foldbody");
+  const keys = el("div", "keys6");
+  const keyIcons: Record<string, [string, string]> = {
+    UP: ["chevron", "r270"], DOWN: ["chevron", "r90"], LEFT: ["chevron", "r180"],
+    RIGHT: ["chevron", ""], OK: ["check", ""], BACK: ["chevron", "r180"],
+  };
+  for (const k of FOX_KEY_NAMES) {
+    const b = button("", "", () => void foxSeq([k]));
+    b.append(icon(keyIcons[k][0], keyIcons[k][1]));
+    b.setAttribute("aria-label", k);
+    b.title = k;
+    b.dataset.foxkey = k;
+    keys.append(b);
+  }
+  keysBody.append(keys);
+  keysCard.append(keysSum, keysBody);
+  viewFox.append(keysCard);
+
+  foxShell = { canvas, statusTitle, statusNote, actions, rowsCard, rowsTitle, rowsList, calCard, calActions, calInfo, modalCard, modalTitle, modalText, modalActions, fieldsCard, fieldsTitle, fieldsList, setupWidth, setupProfile, setupFreq, setupMsg, savedList, keys };
+}
+
+function setDisabled(root: HTMLElement, disabled: boolean): void {
+  root.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select").forEach((b) => { b.disabled = disabled; });
+}
+
+function foxActionButton(label: string, keys: string[], cls = "", confirmMsg = "", iconName = "", iconCls = ""): HTMLButtonElement {
+  const b = button(label, cls, () => {
+    if (foxBusy) return;
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    void foxSeq(keys);
+  });
+  if (iconName) b.prepend(icon(iconName, iconCls));
+  b.disabled = foxBusy;
+  return b;
+}
+
+async function foxSeq(keys: string[]): Promise<boolean> {
+  if (!foxData || !foxData.active) { toast("Open Fox Hunt first.", true); return false; }
+  if (foxBusy) return false;
+  if (!keys.length || keys.length > 12) { toast("Too many keys.", true); return false; }
+  for (const k of keys) if (!(FOX_KEY_NAMES as readonly string[]).includes(k)) { toast("Bad key.", true); return false; }
+  foxBusy = true;
+  renderFoxView();
+  const body = `op=seq&keys=${encodeURIComponent(keys.join(","))}&pid=${foxData.pid}&keycount=${foxData.keys}&dropped=${foxData.dropped}`;
+  const r = await api("/control/api/fox", { method: "POST", body });
+  foxBusy = false;
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return false; }
+  const data = r.data as unknown as { fox?: FoxSnapshot; error?: string; stop?: string; installed?: boolean; done?: number } | null;
+  if (data) {
+    if (data.fox) foxData = data.fox;
+    if (typeof data.installed === "boolean") foxInstalled = data.installed;
+  }
+  if (!r.ok) {
+    const why = data && typeof data.error === "string" ? data.error : "Fox Hunt did not take the key.";
+    const stop = data && typeof data.stop === "string" ? data.stop : "";
+    toast(why + (stop && stop !== "closed" ? ` (${stop})` : ""), true);
+    renderFoxView();
+    scheduleFoxPoll();
+    return false;
+  }
+  renderFoxView();
+  scheduleFoxPoll();
+  return true;
+}
+
+async function foxLaunch(): Promise<void> {
+  if (foxBusy) return;
+  foxBusy = true;
+  renderFoxView();
+  const r = await api("/control/api/fox", { method: "POST", body: "op=launch" });
+  foxBusy = false;
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return; }
+  const data = r.data as unknown as { fox?: FoxSnapshot; installed?: boolean; error?: string; already?: boolean } | null;
+  if (data) {
+    if (data.fox) foxData = data.fox;
+    if (typeof data.installed === "boolean") foxInstalled = data.installed;
+  }
+  if (!r.ok) { toast(errorText(r, "Cannot start Fox Hunt."), true); renderFoxView(); return; }
+  toast(data && data.already ? "Fox Hunt is already open." : "Starting Fox Hunt...");
+  renderFoxView();
+  window.setTimeout(() => void pollFox(), 700);
+  window.setTimeout(() => void pollFox(), 1800);
+  window.setTimeout(() => void pollFox(), 3500);
+}
+
+function scheduleFoxPoll(): void {
+  window.setTimeout(() => void pollFox(), 150);
+  window.setTimeout(() => void pollFox(), 700);
+}
+
+async function pollFox(): Promise<void> {
+  if (foxPollBusy || foxBusy || !appShown) return;
+  foxPollBusy = true;
+  const r = await api("/control/api/fox");
+  foxPollBusy = false;
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return; }
+  if (!r.ok || !r.data) {
+    foxError = errorText(r, "Fox Hunt state unavailable.");
+    if (activeTab === "fox") renderFoxView();
+    return;
+  }
+  foxError = "";
+  const data = r.data as unknown as { installed?: boolean; fox?: FoxSnapshot };
+  if (typeof data.installed === "boolean") foxInstalled = data.installed;
+  if (data.fox) foxData = data.fox;
+  if (activeTab === "fox") renderFoxView();
+}
+
+function startFoxPolling(): void {
+  if (foxTimer) return;
+  foxTimer = window.setInterval(() => {
+    if (!appShown || activeTab !== "fox" || foxPollBusy || foxBusy || document.visibilityState === "hidden") return;
+    void pollFox();
+  }, 1200);
+}
+
+function rowKeysTo(pos: number, f: FoxSnapshot): string[] {
+  const n = f.rows.length;
+  if (pos < 0 || pos >= n) return [];
+  let cur = f.rows.findIndex((r) => r.selected);
+  if (cur < 0) cur = clampIndex(f.sel, 0, n - 1);
+  const down = (pos - cur + n) % n, up = (cur - pos + n) % n;
+  return down <= up ? Array.from({ length: down }, () => "DOWN") : Array.from({ length: up }, () => "UP");
+}
+function clampIndex(x: number, a: number, b: number): number { return x < a ? a : x > b ? b : x; }
+
+async function foxTapRow(rowIndex: number): Promise<boolean> {
+  if (!foxData || !foxData.active) return false;
+  const pos = foxData.rows.findIndex((r) => r.index === rowIndex);
+  if (pos < 0) return false;
+  const keys = [...rowKeysTo(pos, foxData), "OK"];
+  return foxSeq(keys);
+}
+
+async function foxPanelRow(label: string, thenKey: string): Promise<boolean> {
+  if (!foxData || !foxData.active) return false;
+  if (foxData.screen === "hunt") {
+    if (!(await foxSeq(["OK"]))) return false;
+  }
+  if (!foxData || !foxData.active) return false;
+  if (foxData.screen !== "panel" && foxData.screen !== "pick") {
+    toast("Open the panel or channel picker first.", true);
+    return false;
+  }
+  const pos = foxData.rows.findIndex((r) => r.label.toLowerCase() === label.toLowerCase());
+  if (pos < 0) { toast(`${label} is not on this screen.`, true); return false; }
+  return foxSeq([...rowKeysTo(pos, foxData), thenKey]);
+}
+
+async function foxLearn(): Promise<void> {
+  if (!foxData || !foxData.active) return;
+  if (foxData.screen === "cal") { toast("Learn antennas is already open."); return; }
+  if (foxData.screen === "pick") { toast("Pick a channel and take it, then learn antennas from the hunt."); return; }
+  if (foxData.screen === "hunt") {
+    if (!(await foxSeq(["OK"]))) return;
+  }
+  if (foxData?.screen === "panel") await foxPanelRow("Learn antennas", "OK");
+  else if (foxData?.screen !== "cal") toast("Open Fox Hunt's panel first.", true);
+}
+
+async function foxToggleWidth(): Promise<void> {
+  if (!foxData || !foxData.active) return;
+  if (foxData.screen === "cal" || foxData.screen === "phase") { toast("Leave this screen first."); return; }
+  if (foxData.screen === "panel" || foxData.screen === "pick") await foxPanelRow("Width", "OK");
+  else if (foxData.screen === "hunt") {
+    if (!(await foxSeq(["OK"]))) return;
+    if ((foxData as FoxSnapshot | null)?.screen === "panel") await foxPanelRow("Width", "OK");
+  } else toast("Open Fox Hunt first.", true);
+}
+
+async function saveFoxSetup(): Promise<void> {
+  if (!foxShell) return;
+  const msg = foxShell.setupMsg;
+  msg.textContent = "";
+  msg.classList.remove("ok");
+  const width = foxShell.setupWidth.value;
+  const profile = foxShell.setupProfile.value;
+  const fraw = foxShell.setupFreq.value.trim();
+  const freq = fraw === "" ? 0 : Number(fraw);
+  if (!Number.isInteger(freq) || (freq !== 0 && (freq < 5470 || freq > 5969))) {
+    msg.textContent = "Last channel must be 0 or 5470 to 5969 MHz.";
+    return;
+  }
+  const body = `mod=foxhunt&width=${encodeURIComponent(width)}&profile=${encodeURIComponent(profile)}&freq_mhz=${encodeURIComponent(String(freq))}&apply=1`;
+  const r = await api("/control/api/config", { method: "POST", body });
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return; }
+  if (!r.ok) { msg.textContent = errorText(r, "Setup not saved."); return; }
+  msg.textContent = "Saved. Fox Hunt reads its config while running.";
+  msg.classList.add("ok");
+  if (foxData) { foxData.setup = { profile, width: Number(width), freq_mhz: freq }; }
+  toast("Fox Hunt setup saved.");
+  scheduleFoxPoll();
+  window.setTimeout(() => void pollFox(), 900);
+}
+
+function foxRowsView(): void {
+  if (!foxShell) return;
+  const f = foxData;
+  const shell = foxShell;
+  const showRows = !!f && f.active && f.screen !== "cal" && f.rows.length > 0;
+  shell.rowsCard.classList.toggle("hidden", !showRows);
+  if (!f || !showRows) return;
+  const titles: Record<string, string> = { pick: "Channels", panel: "Fox Hunt panel", phase: f.title || "Phase log", take: "Radio", note: "Note", hunt: "Hunt" };
+  shell.rowsTitle.textContent = titles[f.screen] ?? "Rows";
+  shell.rowsList.replaceChildren();
+  for (const row of f.rows) {
+    const item = row.selectable ? button("", "foxrow") : el("div", "foxrow");
+    item.dataset.selected = row.selected ? "true" : "false";
+    item.dataset.label = row.label;
+    const left = el("div", "grow");
+    left.append(el("div", "lbl", row.label));
+    if (row.value) left.append(el("div", "val", row.value));
+    item.append(left);
+    if (row.selectable && item instanceof HTMLButtonElement) {
+      const act = row.kind === "choice" ? "Change" : row.kind === "action" ? "Open" : "Select";
+      item.dataset.foxRow = String(row.index);
+      item.disabled = foxBusy;
+      item.setAttribute("aria-label", `${act} ${row.label}${row.value ? ": " + row.value : ""}`);
+      item.append(icon("chevron"));
+      item.addEventListener("click", () => void foxTapRow(row.index));
+    }
+    shell.rowsList.append(item);
+  }
+}
+
+function foxCalView(): void {
+  if (!foxShell) return;
+  const f = foxData;
+  const shell = foxShell;
+  const isCal = !!f && f.active && f.screen === "cal";
+  shell.calCard.classList.toggle("hidden", !isCal);
+  if (!f || !isCal) return;
+  const fl = f.fields;
+  const phase = fl.cal || "";
+  const mode = fl.cal_mode || "Quick";
+  const done = ["Rough", "Usable", "Good", "Failed"].includes(phase);
+  const failed = phase === "Failed" || (!!fl.cal_why && fl.cal_why !== "none");
+  const row = (label: string) => f.rows.find((r) => r.label.toLowerCase() === label.toLowerCase())?.value ?? "";
+  shell.calActions.replaceChildren();
+  const add = (label: string, keys: string[], cls = "", iconName = "", iconCls = "") => {
+    const b = foxActionButton(label, keys, cls, "", iconName, iconCls);
+    b.dataset.foxCal = keys.join(",");
+    shell.calActions.append(b);
+  };
+  if (phase === "Ready") {
+    add(`Quick${mode === "Quick" ? " (selected)" : ""}`, ["LEFT"]);
+    add(`Full${mode === "Full" ? " (selected)" : ""}`, ["RIGHT"]);
+    add("Start aiming", ["OK"], "primary", "play");
+    add("Cancel", ["BACK"], "danger", "x");
+  } else if (phase === "Turning") {
+    add("Finish now", ["OK"], "primary", "check");
+    add("Cancel", ["BACK"], "danger", "x");
+  } else if (done) {
+    if (failed) {
+      add("Retry", ["OK"], "primary", "refresh");
+      add("Close", ["BACK"], "", "x");
+    } else {
+      add("Use and hunt", ["OK"], "primary", "check");
+      add("Close", ["BACK"], "", "x");
+    }
+  } else {
+    add("Back", ["BACK"], "", "chevron", "r180");
+  }
+  shell.calInfo.replaceChildren();
+  const addDef = (k: string, v: string) => {
+    if (!v) return;
+    shell.calInfo.append(el("dt", "", k), el("dd", "", v));
+  };
+  addDef("Mode", mode);
+  addDef("Phase", phase + (failed && fl.cal_why && fl.cal_why !== "none" ? `: ${fl.cal_why}` : ""));
+  addDef("Now", row("Now") || (fl.cal_hint && fl.cal_hint !== "none" ? fl.cal_hint : ""));
+  addDef("Next", row("Next") || "");
+  addDef("Progress", row("Progress") || `${fl.cal_progress || "0"}%`);
+  addDef("Verdict", row("Verdict") || phase);
+  addDef("Level", fl.level_db && fl.level_db !== "--" ? `${fl.level_db} dBm` : "--");
+  addDef("Saved better kept", fl.cal_kept === "1" ? "yes, the saved calibration stays" : "");
+  for (const k of ["Repeat", "Spread", "Front/back", "Scatter"]) {
+    const v = row(k);
+    if (v) addDef(k, v);
+  }
+  const hint = fl.cal_hint && fl.cal_hint !== "none" ? fl.cal_hint : "";
+  if (hint && hint !== row("Now")) addDef("Hint", hint);
+}
+
+function foxSetupView(): void {
+  if (!foxShell) return;
+  const shell = foxShell;
+  const f = foxData;
+  const setup = f?.setup ?? { profile: "Default", width: 10, freq_mhz: 0 };
+  if (document.activeElement !== shell.setupWidth) shell.setupWidth.value = String(setup.width || 10);
+  if (document.activeElement !== shell.setupProfile) shell.setupProfile.value = setup.profile || "Default";
+  if (document.activeElement !== shell.setupFreq) shell.setupFreq.value = String(setup.freq_mhz ?? 0);
+  shell.savedList.replaceChildren();
+  const cals = f?.cal_files ?? [];
+  const currentProfile = setup.profile === "2" ? 2 : setup.profile === "3" ? 3 : 1;
+  for (const c of cals) {
+    const item = el("div", "item" + (c.profile === currentProfile ? " current" : ""));
+    const name = c.profile === 1 ? "Profile 1 (Default)" : `Profile ${c.profile}`;
+    const title = el("b", "", `${name}${c.profile === currentProfile ? " (current)" : ""}`);
+    item.append(title);
+    if (!c.exists) item.append(el("div", "muted", "Not learned yet."));
+    else if (!c.ok) item.append(el("div", "msg", `Unreadable: ${c.error || "bad file"}`));
+    else item.append(el("div", "small", `${c.mode_label}, ${c.grade_label} | ${c.freq_mhz} MHz | cover ${c.cover.toFixed(0)}% | repeat err ${c.xerr.toFixed(1)} deg | split ${c.split.toFixed(1)} dB | spread ${c.discr.toFixed(1)} dB | front/back ${c.fb.toFixed(1)} dB`));
+    shell.savedList.append(item);
+  }
+  const toggle = document.getElementById("fox-toggle-width") as HTMLButtonElement | null;
+  if (toggle) toggle.disabled = foxBusy || !(f && f.active) || f.screen === "cal" || f.screen === "phase";
+}
+
+function renderFoxView(): void {
+  if (!foxShell) return;
+  const shell = foxShell;
+  const f = foxData;
+  const active = !!f && f.active;
+  drawFoxCanvas(shell.canvas, f, foxInstalled, foxError);
+  shell.statusTitle.textContent = !foxInstalled ? "Fox Hunt is not installed" : !f ? "Checking Fox Hunt" : !f.active ? "Fox Hunt is not open" :
+    `${f.title || f.screen || "Fox Hunt"}`;
+  const notes: string[] = [];
+  if (foxError) notes.push(foxError);
+  if (f && f.note) notes.push(f.note);
+  if (f && f.valid && !f.req_match) notes.push("Waiting for the goggles to answer the state request.");
+  if (f && !f.active && f.valid && f.open && f.app !== "foxhunt") notes.push(`Another app has the screen: ${f.app}`);
+  shell.statusNote.textContent = notes.join(" ");
+  shell.statusNote.classList.toggle("bad", !!(foxError || (f && f.note_failed)));
+  shell.actions.replaceChildren();
+  if (!foxInstalled) {
+    shell.actions.append(el("p", "muted small node", "Fox Hunt is not installed on the goggles. Install it from the web app or marketplace."));
+  } else if (!active) {
+    const b = labelButton("Open Fox Hunt", "play", "primary", () => void foxLaunch());
+    b.id = "fox-launch";
+    b.disabled = foxBusy;
+    shell.actions.append(b);
+  } else if (f) {
+    const add = (label: string, keys: string[], cls = "", confirmMsg = "", iconName = "", iconCls = "") => {
+      const b = foxActionButton(label, keys, cls, confirmMsg, iconName, iconCls);
+      b.dataset.foxAction = keys.join(",");
+      shell.actions.append(b);
+    };
+    if (f.screen === "hunt") {
+      add("Mark", ["UP"], "", "", "chevron", "r270");
+      add("Re-zero", ["DOWN"], "", "", "chevron", "r90");
+      add("Panel", ["OK"], "", "", "check");
+      const lb = foxActionButton("Learn antennas", ["OK", "DOWN", "DOWN", "OK"], "primary", "", "antenna");
+      lb.id = "fox-learn";
+      lb.disabled = foxBusy;
+      shell.actions.append(lb);
+      const close = foxActionButton("Close", ["BACK"], "danger", "Close Fox Hunt on the goggles? The radio goes back.", "x");
+      close.title = "Close Fox Hunt on the goggles";
+      shell.actions.append(close);
+    } else if (f.screen === "pick") {
+      add("Back", ["BACK"], "", "", "chevron", "r180");
+    } else if (f.screen === "panel") {
+      const b = labelButton("Learn antennas", "antenna", "primary", () => void foxLearn());
+      b.disabled = foxBusy;
+      b.id = "fox-learn";
+      shell.actions.append(b);
+      add("Close panel", ["BACK"], "", "", "chevron", "r180");
+    } else if (f.screen === "cal") {
+      add("Back / cancel", ["BACK"], "", "", "chevron", "r180");
+    } else if (f.screen === "take" || f.screen === "note") {
+      add("OK", ["OK"], "primary", "", "check");
+      add("Back", ["BACK"], "", "", "chevron", "r180");
+    } else if (f.screen === "phase") {
+      add("Back", ["BACK"], "", "", "chevron", "r180");
+    } else {
+      add("Back", ["BACK"], "", "", "chevron", "r180");
+    }
+    if (f.modal) {
+      add("OK", ["OK"], "primary", "", "check");
+      add("Back", ["BACK"], "", "", "chevron", "r180");
+    }
+  }
+  setDisabled(shell.actions, foxBusy);
+  // modal
+  if (f && f.active && f.modal) {
+    shell.modalCard.classList.remove("hidden");
+    shell.modalTitle.textContent = f.modal.title || f.modal.kind;
+    shell.modalText.textContent = f.modal.text || "";
+    shell.modalActions.replaceChildren(
+      foxActionButton("OK", ["OK"], "primary", "", "check"),
+      foxActionButton("Back", ["BACK"], "", "", "chevron", "r180"),
+    );
+  } else shell.modalCard.classList.add("hidden");
+  foxRowsView();
+  foxCalView();
+  foxSetupView();
+  // live fields
+  if (f && f.valid) {
+    shell.fieldsCard.classList.remove("hidden");
+    const all = Object.entries(f.fields);
+    shell.fieldsTitle.textContent = "Live state";
+    shell.fieldsList.replaceChildren();
+    if (!all.length) shell.fieldsList.append(el("dt", "", "No fields"), el("dd", "", "Wait for the next report."));
+    for (const [k, v] of all) {
+      shell.fieldsList.append(el("dt", "", foxLabel(k)), el("dd", "mono", v || "--"));
+    }
+  } else {
+    shell.fieldsCard.classList.add("hidden");
+  }
+  setDisabled(shell.keys, foxBusy || !active);
 }
 
 async function loadConfig(): Promise<void> {
@@ -665,6 +1218,11 @@ logoutBtn.addEventListener("click", async () => {
   viewControl.replaceChildren();
   viewSettings.replaceChildren();
   viewInfo.replaceChildren();
+  foxData = null;
+  foxError = "";
+  foxBusy = false;
+  foxShell = null;
+  viewFox.replaceChildren();
   showLogin();
 });
 for (const b of tabButtons) b.addEventListener("click", () => selectTab(b.dataset.tab as Tab));
@@ -679,6 +1237,7 @@ document.addEventListener("visibilitychange", () => {
 
 void (async () => {
   startPolling();
+  startFoxPolling();
   if (token) {
     const r = await loadState();
     if (r === "ok") return;

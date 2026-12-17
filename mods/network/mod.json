@@ -17,7 +17,7 @@
   "default": false,
   "maturity": "beta",
   "assets": ["assets/gui.html", "assets/icon-192.png", "assets/icon-512.png", "assets/maskable-512.png"],
-  "capabilities": ["the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)", "port 80 on the link's address and, in hotspot mode, DNS for the OS connectivity probes (the captive portal)", "a PIN-guarded goggle web GUI at /gui on the portal: live Screen Cast view, installed mod settings through the shared config schema, battery/link status, keys, app launches, Screen Cast start/stop, UI reload and power", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],
+  "capabilities": ["the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)", "port 80 on the link's address and, in hotspot mode, DNS for the OS connectivity probes (the captive portal)", "a PIN-guarded goggle web GUI at /gui on the portal: live Screen Cast view, Fox Hunt companion (HUD and Learn antennas/phase/map/axes views, acked key sequences, saved calibrations), installed mod settings through the shared config schema, battery/link status, keys, app launches, Screen Cast start/stop, UI reload and power", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],
   "build": {
     "bins": {
       "network": {

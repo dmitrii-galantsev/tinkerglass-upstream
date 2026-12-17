@@ -27,7 +27,7 @@ test("the GUI page fits network.gui_max_bytes and is a self-contained HTTP page"
   assert.match(html, /<title>Tinkerglass<\/title>/);
   assert.match(html, /role="tablist"/);
   assert.match(html, /<svg class="sprite"/);
-  for (const name of ["goggles", "lock", "cast", "key", "settings", "info"])
+  for (const name of ["goggles", "lock", "cast", "antenna", "key", "settings", "info"])
     assert.ok(html.includes(`id="i-${name}"`), name);
   assert.match(html, /<use href="#i-cast"\/>/);
   assert.match(html, /inputmode="numeric"/);
@@ -48,8 +48,12 @@ test("the GUI page fits network.gui_max_bytes and is a self-contained HTTP page"
   assert.ok(!html.includes("\u2013"), "no en dash");
   assert.ok(!/0000|control_pin/.test(html), "no default PIN or secret key name in the page");
   // The player is inherited by embedding the existing viewer; the page only points at the link host and configured port.
-  for (const api of ["/control/api/login", "/control/api/state", "/control/api/config", "/control/api/action", "/control/api/logout"])
+  for (const api of ["/control/api/login", "/control/api/state", "/control/api/config", "/control/api/action", "/control/api/logout", "/control/api/fox"])
     assert.ok(html.includes(api), api);
+  assert.match(html, /Fox Hunt companion/);
+  assert.match(html, /Learn antennas/);
+  assert.match(html, /Saved calibration profiles/);
+  assert.match(html, /Map antennas|map\.step|axes\.step/);
   assert.match(html, /iframe|ManagedMediaSource|frame-wrap/);
   assert.match(html, /X-Tinkerglass-Control-Token/);
   assert.match(html, /sessionStorage/);

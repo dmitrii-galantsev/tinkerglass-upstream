@@ -772,6 +772,7 @@ int portal_run(const portal_opts_t *o) {
             idx[n] = i;
             fds[n++] = (struct pollfd){ .fd = conns[i].fd, .events = POLLIN };
         }
+        control_tick(&control, o, now);
         int wait = soonest > now ? (int)(soonest - now) : 0;
         int r = poll(fds, (nfds_t)n, wait);
         if (r < 0 && errno != EINTR) break;
@@ -784,6 +785,7 @@ int portal_run(const portal_opts_t *o) {
                 else conn_read(&conns[idx[i]], o, &released, &control);
             }
         now = now_ms();
+        control_tick(&control, o, now);
         for (int i = 0; i < PORTAL_CONNS_MAX; i++)
             if (conns[i].fd >= 0 && conns[i].deadline <= now) conn_close(&conns[i]);
     }
@@ -813,6 +815,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     copy_to(o->settings, sizeof o->settings, TG_PATH_CURRENT "/" TG_FILE_SETTINGS);
     copy_to(o->system_log, sizeof o->system_log, TG_PATH_BLACKBOX_LOG);
     copy_to(o->gui, sizeof o->gui, TG_PATH_CURRENT "/" TG_NETWORK_GUI_ASSET);
+    copy_to(o->data, sizeof o->data, TG_PATH_DATA);
     copy_to(o->hostname, sizeof o->hostname, TG_NETWORK_PORTAL_MDNS_NAME);
     if (read_file(path, text, sizeof text) < 0) return -1;
     if (cfg_value(text, "address", v, sizeof v) && strlen(v) < sizeof o->address) copy_to(o->address, sizeof o->address, v);
@@ -844,6 +847,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     if (cfg_value(text, "settings", v, sizeof v) && *v) copy_to(o->settings, sizeof o->settings, v);
     if (cfg_value(text, "system_log", v, sizeof v) && *v) copy_to(o->system_log, sizeof o->system_log, v);
     if (cfg_value(text, "gui", v, sizeof v) && *v) copy_to(o->gui, sizeof o->gui, v);
+    if (cfg_value(text, "data", v, sizeof v) && *v) copy_to(o->data, sizeof o->data, v);
     if (cfg_value(text, "id", v, sizeof v) && *v) {
         size_t n = strlen(v);
         int ok = n >= 1 && n <= 16;

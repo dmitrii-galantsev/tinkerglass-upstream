@@ -21,6 +21,7 @@ typedef struct {
     char settings[256];             /* the installed settings schema for the GUI */
     char system_log[256];           /* /blackbox/system/system.log: the battery reading */
     char gui[256];                  /* the built GUI page */
+    char data[256];                 /* the data root: Fox Hunt calibration files live under <data>/foxhunt */
     int detach;                     /* fork into the background once the sockets are bound */
 } portal_opts_t;
 

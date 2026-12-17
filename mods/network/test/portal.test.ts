@@ -27,7 +27,7 @@ const KIND: Record<string, number> = {
 };
 
 const REAL = join(TMP, "network_portal");
-const SOURCES = ["policy.c", "dns.c", "mdns.c", "portal.c", "control.c", "gui.c"].map((f) => join(MOD, "portal", f));
+const SOURCES = ["policy.c", "dns.c", "mdns.c", "portal.c", "control.c", "gui.c", "fox.c"].map((f) => join(MOD, "portal", f));
 let sanitized = false;
 
 before(() => {
@@ -114,7 +114,7 @@ test("policy: the link's own address opens the GUI, and carries /api/services, /
 
 // ---- a running portal on loopback -----------------------------------------------------------
 
-interface Server { child: ChildProcess; http: number; dns: number; run: string; err: () => string; dir: string; config: string; menu: string; input: string; settings: string; systemLog: string; gui: string }
+interface Server { child: ChildProcess; http: number; dns: number; run: string; err: () => string; dir: string; config: string; menu: string; input: string; settings: string; systemLog: string; gui: string; data: string }
 
 function freePort(kind: "tcp" | "udp"): Promise<number> {
   if (kind === "tcp") return new Promise((ok) => {
@@ -167,15 +167,17 @@ async function startServer(opts: { id?: string; pin?: string; menu?: string; inp
   const systemLog = join(dir, "system.log");
   writeFileSync(systemLog, opts.systemLog ?? "");
   const gui = join(MOD, "assets/gui.html");
+  const data = join(dir, "data");
+  mkdirSync(join(data, "foxhunt"), { recursive: true });
   const http = await freePort("tcp");
   const dnsPort = await freePort("udp");
-  const child = spawn(BIN, ["serve", ADDRESS, String(http), String(dnsPort), run, "/", "1", config, menu, input, settings, systemLog, gui],
+  const child = spawn(BIN, ["serve", ADDRESS, String(http), String(dnsPort), run, "/", "1", config, menu, input, settings, systemLog, gui, data],
     { env: { ...process.env, ...(opts.id ? { TG_PORTAL_ID: opts.id } : {}) }, stdio: ["ignore", "ignore", "pipe"] });
   let err = "";
   child.stderr!.on("data", (d) => (err += d));
   for (let i = 0; i < 100 && !err.includes("portal: ready"); i++) await sleep(50);
   assert.match(err, /portal: ready/, err);
-  return { child, http, dns: dnsPort, run, err: () => err, dir, config, menu, input, settings, systemLog, gui };
+  return { child, http, dns: dnsPort, run, err: () => err, dir, config, menu, input, settings, systemLog, gui, data };
 }
 
 /** SIGTERM is a clean stop: exit 0, and nothing the sanitizers print on the way */
@@ -184,6 +186,91 @@ async function stopServer(s: Server) {
   s.child.kill("SIGTERM");
   assert.equal(await exited, 0, s.err());
   assert.doesNotMatch(s.err(), /Sanitizer|runtime error/);
+}
+
+interface FakeFoxRow { kind?: string; flags?: string; label: string; value?: string; detail?: string; tag?: string; options?: string[] }
+interface FakeFoxState {
+  req: string; seq: number; pid: number; app: string; open: number; keys: number; dropped: number;
+  screen: string; title: string; note: string; note_failed: number; sel: number;
+  rows: FakeFoxRow[]; fields: Record<string, string>; modal: string | null;
+  onKey?: (key: string, st: FakeFoxState) => void;
+}
+/** A fake Fox Hunt app: writes run/ui.state for the portal's request token and acknowledges keys from evdev. */
+function fakeFox(s: Server, init: Partial<FakeFoxState> = {}) {
+  const statePath = join(s.run, "ui.state");
+  const reqPath = join(s.run, "ui.state.req");
+  const state: FakeFoxState = {
+    req: "", seq: 0, pid: process.pid, app: "foxhunt", open: 1, keys: 0, dropped: 0,
+    screen: "hunt", title: "Fix", note: "", note_failed: 0, sel: -1, rows: [], fields: { state: "Fix", channel: "5806", bw: "10", level_db: "-54", ant: "-50 -60 -70 -80", conf: "82", az: "4", el: "-2", range: "~30 m", dist_m: "30" }, modal: null,
+    ...init,
+  };
+  const taps: string[] = [];
+  const off = [0, 0];
+  let stopped = false;
+  let ackKeys = true;
+  let ackDelayMs = 0;
+  let dropNext = 0;
+  const deviceKey = (dev: 0 | 1, code: number): string => dev === 0 ? (code === 158 ? "BACK" : "OK") : code === 108 ? "UP" : code === 103 ? "DOWN" : code === 106 ? "LEFT" : "RIGHT";
+  const reqToken = () => { try { return readFileSync(reqPath, "utf8").trim(); } catch { return state.req; } };
+  const render = () => {
+    const lines = ["tgui\t1", `seq\t${++state.seq}`, `req\t${state.req}`, `pid\t${state.pid}`, `app\t${state.app}`, `open\t${state.open}`, `keys\t${state.keys}`, `dropped\t${state.dropped}`,
+      "view\tapp", `screen\t${state.screen}`, `title\t${state.title}`, `note\t${state.note}\t${state.note_failed}`, `sel\t${state.sel}`];
+    state.rows.forEach((r, i) => {
+      lines.push(`item\t${i}\t${r.kind ?? "action"}\t${r.flags ?? "s"}\t${r.label}\t${r.value ?? ""}\t${r.detail ?? ""}\t${r.tag ?? ""}`);
+      (r.options ?? []).forEach((o, k) => lines.push(`opt\t${i}\t${k}\t${o}`));
+    });
+    for (const [k, v] of Object.entries(state.fields)) lines.push(`field\t${k}\t${v}`);
+    if (state.modal) lines.push(`modal\t${state.modal}`);
+    const tmp = `${statePath}.fake`;
+    mkdirSync(s.run, { recursive: true });
+    writeFileSync(tmp, lines.join("\n") + "\n");
+    renameSync(tmp, statePath);
+  };
+  const onTap = (key: string) => {
+    taps.push(key);
+    if (ackKeys === false) return;
+    if (dropNext > 0) { dropNext--; state.dropped++; render(); return; }
+    const apply = () => {
+      state.keys++;
+      state.onKey?.(key, state);
+      render();
+    };
+    if (ackDelayMs > 0) setTimeout(apply, ackDelayMs); else apply();
+  };
+  const scan = () => {
+    const req = reqToken();
+    if (req && req !== state.req) { state.req = req; render(); }
+    [join(s.input, "event0"), join(s.input, "event3")].forEach((file, d) => {
+      let buf: Buffer;
+      try { buf = readFileSync(file); } catch { return; }
+      while (buf.length - off[d] >= 96) {
+        const code = buf.readUInt16LE(off[d] + 18);
+        off[d] += 96;
+        onTap(deviceKey(d as 0 | 1, code));
+      }
+    });
+  };
+  render();
+  const timer = setInterval(scan, 10);
+  return {
+    state, taps, render,
+    stop() { stopped = true; if (stopped) clearInterval(timer); },
+    setAck(v: boolean) { ackKeys = v; },
+    setDelay(ms: number) { ackDelayMs = ms; },
+    dropNext(n = 1) { dropNext = n; },
+    resetTaps() { taps.length = 0; off[0] = readFileSync(join(s.input, "event0")).length; off[1] = readFileSync(join(s.input, "event3")).length; },
+    wait(ms: number) { return sleep(ms); },
+  };
+}
+
+function calText(crc = true, header: Record<string, string | number> = {}): string {
+  const fields: Record<string, string | number> = { v: 3, fw: "test", made: 1764937000, freq: 5806, pol: "x", order: 5, looks: 120, mode: 1, grade: 2, cover: 92, xerr: 850, resid: 380, split: 140, discr: 250, fb: 520, ...header };
+  let body = "";
+  for (const [k, v] of Object.entries(fields)) body += `${k}=${v}\n`;
+  if (!crc) return body;
+  const crc32 = (b: Buffer) => { let c = 0xffffffff; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c & 1) ? (c >>> 1) ^ 0xedb88320 : c >>> 1; } return (c ^ 0xffffffff) >>> 0; };
+  const hex = crc32(Buffer.from(body, "utf8")).toString(16).padStart(8, "0");
+  return `${body}crc=${hex}\n`;
 }
 
 const startTime = (pid: number) => Number(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\) /, "").split(" ")[19]);
@@ -867,6 +954,7 @@ const MENU = [
   "action.0\t230\tDo Thing\tRuns once\t\tmods/action/bin/a\t\taction",
   "quoted.0\t240\tThe \"App\"\t\t\tmods/q/bin/q\t\tapp",
   "screencast.0\t250\tScreen Cast\tStream\t\tmods/screencast/bin/screencast_bridge\t\ttoggle\tscreencast/status",
+  "foxhunt.0\t205\tFox Hunt\tFind a transmitter\t\tmods/foxhunt/bin/foxhunt\t\tapp",
 ].join("\n") + "\n";
 
 test("control: the GUI page is served at /gui and /control on the link's address, no CORS, with a locked-down CSP and no PIN in it", async () => {
@@ -979,6 +1067,7 @@ test("control API: wrong PIN is generic, the default 0000 logs in with an HttpOn
       { id: "demo.0", label: "Demo App" },
       { id: "action.0", label: "Do Thing" },
       { id: "quoted.0", label: 'The "App"' },
+      { id: "foxhunt.0", label: "Fox Hunt" },
     ], "hidden and toggle entries are left out");
     assert.doesNotMatch(bodyOf(state), /0000/);
     // a cookie is bound to the client address that logged in
@@ -1162,7 +1251,7 @@ test("state: battery, network, Screen Cast status and launchable apps are report
     assert.equal(state.screencast.network, true);
     assert.equal(state.screencast.value, "LAN");
     assert.equal(state.screencast.http_port, 47899);
-    assert.deepEqual(state.apps.map((a) => a.id), ["core.settings.0", "demo.0", "action.0", "quoted.0"]);
+    assert.deepEqual(state.apps.map((a) => a.id), ["core.settings.0", "demo.0", "action.0", "quoted.0", "foxhunt.0"]);
     const page = await get(s.http, "/gui");
     assert.match(headerOf(page, "Content-Security-Policy"), /frame-src http:\/\/127\.0\.0\.1:47899/);
     // a status file whose writer is gone reports Screen Cast off
@@ -1273,6 +1362,195 @@ test("control actions: Screen Cast start/stop and power requests use the bounded
   } finally { await stopServer(s); }
 });
 
+test("Fox Hunt companion: state parsing, request token upkeep, saved calibrations and launch request", async () => {
+  const s = await startServer({ menu: MENU });
+  writeFileSync(join(s.dir, "foxhunt.conf"), "profile=2\nwidth=20\nfreq_mhz=5806\n");
+  writeFileSync(join(s.data, "foxhunt/cal-2.txt"), calText(true));
+  writeFileSync(join(s.data, "foxhunt/cal-1.txt"), calText(false));
+  const app = fakeFox(s, {
+    screen: "cal", title: "Learn antennas",
+    fields: { state: "Learning antennas", cal: "Turning", cal_mode: "Full", cal_progress: "60", cal_hint: "Too fast: slow down", cal_why: "none", cal_kept: "1", level_db: "-61" },
+    rows: [
+      { kind: "choice", label: "Mode", value: "Full", options: ["Quick", "Full"] },
+      { kind: "row", flags: "", label: "Now", value: "Too fast · slow down" },
+      { kind: "row", flags: "", label: "Progress", value: "60%" },
+      { kind: "row", flags: "", label: "Verdict", value: "Turning" },
+    ],
+    sel: 0, note: "Turn slowly · keep", note_failed: 0,
+  });
+  try {
+    const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const auth = `${CTL}Cookie: ${cookieOf(login)}\r\n`;
+    assert.equal(statusOf(await get(s.http, "/control/api/fox")), 401, "fox state needs a session");
+    const r = await get(s.http, "/control/api/fox", ADDRESS, `Cookie: ${cookieOf(login)}\r\n`);
+    assert.equal(statusOf(r), 200);
+    const reqToken = readFileSync(join(s.run, "ui.state.req"), "utf8").trim();
+    assert.match(reqToken, /^web-[0-9a-f]{16}$/);
+    const fox = JSON.parse(bodyOf(r));
+    assert.equal(fox.ok, true);
+    assert.equal(fox.installed, true);
+    assert.equal(fox.fox.valid, true);
+    assert.equal(fox.fox.req_match, true);
+    assert.equal(fox.fox.active, true);
+    assert.equal(fox.fox.screen, "cal");
+    assert.equal(fox.fox.title, "Learn antennas");
+    assert.equal(fox.fox.note, "Turn slowly · keep");
+    assert.equal(fox.fox.rows.find((x: { label: string }) => x.label === "Now").value, "Too fast · slow down");
+    assert.match(bodyOf(r), /Turn slowly · keep/, "UTF-8 text is passed through, not double-encoded");
+    assert.equal(fox.fox.fields.state, "Learning antennas");
+    assert.equal(fox.fox.fields.cal_progress, "60");
+    assert.equal(fox.fox.fields.ant, undefined);
+    assert.equal(fox.fox.rows.find((x: { label: string }) => x.label === "Mode").selected, true);
+    assert.deepEqual(fox.fox.rows.find((x: { label: string }) => x.label === "Mode").options, ["Quick", "Full"]);
+    assert.equal(fox.fox.rows.find((x: { label: string }) => x.label === "Progress").value, "60%");
+    assert.equal(fox.fox.cal_files.length, 3);
+    const c1 = fox.fox.cal_files[0], c2 = fox.fox.cal_files[1], c3 = fox.fox.cal_files[2];
+    assert.equal(c1.exists, true);
+    assert.equal(c1.ok, false);
+    assert.match(c1.error, /checksum/);
+    assert.equal(c2.exists, true);
+    assert.equal(c2.ok, true);
+    assert.equal(c2.mode_label, "Full");
+    assert.equal(c2.grade_label, "Usable");
+    assert.equal(c2.freq_mhz, 5806);
+    assert.equal(c2.xerr, 8.5);
+    assert.equal(c3.exists, false);
+    assert.equal(c3.ok, false);
+    assert.deepEqual(fox.fox.setup, { profile: "2", width: 20, freq_mhz: 5806 });
+    // the token stays the same and the request file's mtime is refreshed on every call
+    const st0 = statSync(join(s.run, "ui.state.req"));
+    await sleep(20);
+    await get(s.http, "/control/api/fox", ADDRESS, `Cookie: ${cookieOf(login)}\r\n`);
+    assert.equal(readFileSync(join(s.run, "ui.state.req"), "utf8").trim(), reqToken);
+    assert.ok(statSync(join(s.run, "ui.state.req")).mtimeMs >= st0.mtimeMs);
+    // launch: when the app is already open with the screen, no request is written
+    const l1 = await post(s.http, "/control/api/fox", "op=launch", ADDRESS, auth);
+    assert.equal(statusOf(l1), 200);
+    assert.equal(JSON.parse(bodyOf(l1)).already, true);
+    assert.equal(JSON.parse(bodyOf(l1)).launched, false);
+    assert.ok(!existsSync(join(s.run, "menu")) || readdirSync(join(s.run, "menu")).filter((f) => f.startsWith("launch-control-")).length === 0);
+    // close the app state and launch it: a core.menu request for foxhunt is written
+    app.stop();
+    writeFileSync(join(s.run, "ui.state"), "tgui\t1\nreq\told\npid\t1\napp\tfoxhunt\nopen\t0\nkeys\t0\ndropped\t0\n");
+    const l2 = await post(s.http, "/control/api/fox", "op=launch", ADDRESS, auth);
+    assert.equal(statusOf(l2), 200);
+    const launched = JSON.parse(bodyOf(l2));
+    assert.equal(launched.launched, true);
+    assert.equal(launched.already, false);
+    const reqs = readdirSync(join(s.run, "menu")).filter((f) => f.startsWith("launch-control-"));
+    assert.equal(reqs.length, 1);
+    assert.equal(readFileSync(join(s.run, "menu", reqs[0]), "utf8"), "foxhunt\n");
+  } finally { app.stop(); await stopServer(s); }
+});
+
+test("Fox Hunt companion: key sequences wait for each key count, guard stale state, retry a dropped key and never double-send", async () => {
+  const s = await startServer({ menu: MENU });
+  const app = fakeFox(s, {
+    onKey(key, st) {
+      if (st.screen === "hunt" && key === "OK") {
+        st.screen = "panel"; st.sel = 0;
+        st.rows = ["Channel", "Width", "Learn antennas", "Phase log", "Lag check", "Arrow", "Minimap", "Target", "Logging", "Close"].map((label) => ({ label, value: "" }));
+      } else if (st.screen === "panel") {
+        if (key === "DOWN") st.sel = (st.sel + 1) % st.rows.length;
+        else if (key === "UP") st.sel = (st.sel + st.rows.length - 1) % st.rows.length;
+        else if (key === "OK") {
+          const label = st.rows[st.sel]?.label;
+          if (label === "Learn antennas") {
+            st.screen = "cal"; st.title = "Learn antennas"; st.sel = 0;
+            st.fields = { state: "Learning antennas", cal: "Ready", cal_mode: "Quick", cal_progress: "0", cal_hint: "none", cal_why: "none", cal_kept: "0", level_db: "-55" };
+            st.rows = [{ kind: "choice", label: "Mode", value: "Quick", options: ["Quick", "Full"] }, { kind: "row", flags: "", label: "Now", value: "Face the drone, press OK" }, { kind: "row", flags: "", label: "Verdict", value: "Ready" }];
+          }
+        }
+      } else if (st.screen === "cal") {
+        if (key === "RIGHT") { st.fields.cal_mode = "Full"; st.rows[0].value = "Full"; }
+        else if (key === "OK" && st.fields.cal === "Ready") { st.fields.cal = "Turning"; st.rows[2].value = "Turning"; }
+      }
+    },
+  });
+  try {
+    const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const cookie = cookieOf(login);
+    const auth = `${CTL}Cookie: ${cookie}\r\n`;
+    const getFox = async () => JSON.parse(bodyOf(await get(s.http, "/control/api/fox", ADDRESS, `Cookie: ${cookie}\r\n`))).fox;
+    const act = async (body: string) => post(s.http, "/control/api/fox", body, ADDRESS, auth);
+    const f0 = await getFox();
+    assert.equal(f0.screen, "hunt");
+    // guard: wrong key count is refused and nothing is sent
+    const stale = await act(`op=key&key=OK&pid=${f0.pid}&keycount=${f0.keys + 1}&dropped=${f0.dropped}`);
+    assert.equal(statusOf(stale), 409);
+    assert.equal(JSON.parse(bodyOf(stale)).stop, "moved");
+    assert.equal(app.taps.length, 0);
+    // missing expected state is refused
+    assert.equal(statusOf(await act("op=key&key=OK")), 400);
+    // sequence with a delayed acknowledgement: OK opens the panel, DOWN moves to Width, then cal flow
+    app.setDelay(40);
+    const seq = await act(`op=seq&keys=OK,DOWN,DOWN,OK&pid=${f0.pid}&keycount=${f0.keys}&dropped=${f0.dropped}`);
+    assert.equal(statusOf(seq), 200, bodyOf(seq));
+    assert.deepEqual(app.taps, ["OK", "DOWN", "DOWN", "OK"]);
+    const f1 = JSON.parse(bodyOf(seq)).fox;
+    assert.equal(f1.screen, "cal");
+    assert.equal(f1.fields.cal, "Ready");
+    assert.equal(f1.keys, f0.keys + 4);
+    // guard against CSRF header and invalid keys
+    assert.equal(statusOf(await post(s.http, "/control/api/fox", `op=seq&keys=BACK&pid=${f1.pid}&keycount=${f1.keys}&dropped=${f1.dropped}`, ADDRESS, `Cookie: ${cookie}\r\n`)), 403);
+    for (const bad of ["HOME", "", "UP,,OK", "UP,HOME"]) {
+      const r = await act(`op=seq&keys=${encodeURIComponent(bad)}&pid=${f1.pid}&keycount=${f1.keys}&dropped=${f1.dropped}`);
+      assert.equal(statusOf(r), 400, bad);
+    }
+    assert.equal(statusOf(await act(`op=seq&keys=${Array(13).fill("UP").join(",")}&pid=${f1.pid}&keycount=${f1.keys}&dropped=${f1.dropped}`)), 400, "more than 12 keys is refused");
+    // calibration: Full, then OK starts turning
+    app.setDelay(0);
+    const full = await act(`op=seq&keys=RIGHT,OK&pid=${f1.pid}&keycount=${f1.keys}&dropped=${f1.dropped}`);
+    assert.equal(statusOf(full), 200, bodyOf(full));
+    const f2 = JSON.parse(bodyOf(full)).fox;
+    assert.equal(f2.fields.cal_mode, "Full");
+    assert.equal(f2.fields.cal, "Turning");
+    // a dropped key is retried once and acknowledged
+    app.dropNext(1);
+    app.resetTaps();
+    const retry = await act(`op=key&key=OK&pid=${f2.pid}&keycount=${f2.keys}&dropped=${f2.dropped}`);
+    assert.equal(statusOf(retry), 200, bodyOf(retry));
+    assert.deepEqual(app.taps, ["OK", "OK"], "one retry after dropped");
+    const f3 = JSON.parse(bodyOf(retry)).fox;
+    assert.equal(f3.keys, f2.keys + 1);
+    assert.equal(f3.dropped, f2.dropped + 1);
+    // a key the app never acknowledges times out and is sent exactly once (no duplicate)
+    app.setAck(false);
+    app.resetTaps();
+    const lost = await act(`op=key&key=OK&pid=${f3.pid}&keycount=${f3.keys}&dropped=${f3.dropped}`);
+    assert.equal(statusOf(lost), 409);
+    assert.equal(JSON.parse(bodyOf(lost)).stop, "timeout");
+    assert.deepEqual(app.taps, ["OK"], "no duplicate press on timeout");
+    // cancellation is Back while turning; an app that closed makes the next press fail without input
+    app.setAck(true);
+    app.state.open = 0; app.render();
+    const closed = await act(`op=key&key=BACK&pid=${f3.pid}&keycount=${f3.keys}&dropped=${f3.dropped}`);
+    assert.equal(statusOf(closed), 409);
+    assert.equal(JSON.parse(bodyOf(closed)).stop, "closed");
+    assert.deepEqual(app.taps, ["OK"]);
+  } finally { app.stop(); await stopServer(s); }
+});
+
+test("Fox Hunt companion: an app other than Fox Hunt is never sent keys, and logout releases the UI state request", async () => {
+  const s = await startServer({ menu: MENU });
+  const app = fakeFox(s, { app: "other" });
+  try {
+    const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const cookie = cookieOf(login);
+    const auth = `${CTL}Cookie: ${cookie}\r\n`;
+    const fox = JSON.parse(bodyOf(await get(s.http, "/control/api/fox", ADDRESS, `Cookie: ${cookie}\r\n`))).fox;
+    assert.equal(fox.active, false);
+    const r = await post(s.http, "/control/api/fox", `op=key&key=OK&pid=${fox.pid}&keycount=${fox.keys}&dropped=${fox.dropped}`, ADDRESS, auth);
+    assert.equal(statusOf(r), 409);
+    assert.equal(JSON.parse(bodyOf(r)).stop, "closed");
+    assert.deepEqual(app.taps, []);
+    assert.ok(existsSync(join(s.run, "ui.state.req")));
+    assert.equal(statusOf(await post(s.http, "/control/api/logout", "", ADDRESS, auth)), 200);
+    assert.ok(!existsSync(join(s.run, "ui.state.req")), "logout removes our request");
+    assert.ok(!existsSync(join(s.run, "ui.state")), "logout removes the state written for us");
+  } finally { app.stop(); await stopServer(s); }
+});
+
 test("the portal writes no file for ordinary requests: the run root is the same after a session of every kind of request", async () => {
   const s = await startServer();
   try {
@@ -1297,7 +1575,7 @@ test("the portal writes no file for ordinary requests: the run root is the same 
   // and by reading: the portal core opens nothing for writing, removes nothing, signals nothing, and nothing
   // runs a program; only control.c has the bounded launch/reload request files and input writes
   const toText = (fs: string[]) => fs.map((f) => readFileSync(f, "utf8")).join("\n");
-  const core = toText(SOURCES.filter((f) => !f.endsWith("control.c") && !f.endsWith("gui.c")));
+  const core = toText(SOURCES.filter((f) => !f.endsWith("control.c") && !f.endsWith("gui.c") && !f.endsWith("fox.c")));
   assert.doesNotMatch(core, /O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND|\bfopen\b|\bcreat\s*\(|\bunlink|\brename\s*\(|\bmkdir|\btruncate|\bchmod|\bchown|\bsyslog|\bsystem\s*\(|\bexec[lv]|\bpopen|\bkill\s*\(|\bkillpg|\bsetuid|\bsetgid/);
   const all = toText(SOURCES);
   assert.doesNotMatch(all, /\bsyslog|\bsystem\s*\(|\bexec[lv]|\bpopen|\bkill\s*\(|\bkillpg|\bsetuid|\bsetgid/);

@@ -76,7 +76,7 @@
   .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; background: #122326; border: 1px solid var(--line); font-size: 11.5px; color: #c8d9db; white-space: nowrap; }
   .chip b { font-weight: 650; color: var(--text); }
   .chip .ico { color: var(--muted); }
-  nav.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; background: #0e1b1e; border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 10px; }
+  nav.tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; background: #0e1b1e; border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 10px; }
   nav.tabs button { min-height: 46px; border: 0; background: none; padding: 4px 2px; border-radius: 9px; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; flex-direction: column; gap: 2px; line-height: 1.1; }
   nav.tabs button[aria-selected=true] { background: var(--accent-dark); color: #fff; }
   .pad { display: grid; grid-template-columns: repeat(3, 62px); gap: 6px; justify-content: center; }
@@ -131,6 +131,26 @@
   .toast { pointer-events: none; position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: min(92vw, 520px); background: #1d3336; border: 1px solid var(--line-2); padding: 8px 12px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 24px #000a; z-index: 10; }
   .toast.bad { border-color: #6d3434; color: #ff9d9d; }
   .toast[hidden] { display: none; }
+  .foxhead { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--muted); font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.08em; }
+  .foxcanvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 10px; border: 1px solid var(--line); background: #03060b; }
+  .fox-status { font-size: 13.5px; margin: 8px 0 0; }
+  .foxnote { font-size: 12px; color: #ffcf80; margin: 4px 0 0; }
+  .foxnote.bad { color: #ff8a8a; }
+  .foxgrid { display: grid; gap: 5px; }
+  .foxrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; min-height: 40px; padding: 6px 9px; border-radius: 10px; border: 1px solid var(--line); background: #0f1e21; width: 100%; text-align: left; color: var(--text); font: inherit; }
+  button.foxrow { justify-content: space-between; }
+  button.foxrow:active { background: #163035; }
+  .foxrow[data-selected=true] { border-color: var(--accent); background: #183034; }
+  .foxrow .lbl { font-weight: 600; font-size: 13px; }
+  .foxrow .val { color: #b9cbcd; font-size: 12px; overflow-wrap: anywhere; }
+  .foxrow .ico { color: var(--muted); }
+  .keys6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
+  .keys6 button { padding: 4px 0; min-width: 0; min-height: 36px; }
+  .saved { display: grid; gap: 4px; }
+  .saved .item { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #0f1e21; font-size: 12px; }
+  .saved .item.current { border-color: var(--accent); }
+  .saved .item b { color: var(--text); }
+  .setupgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; align-items: end; }
   @media (min-width: 760px) {
     main { padding: 14px 16px 36px; }
     h1 { font-size: 20px; }
@@ -158,12 +178,14 @@
     <div id="chips" class="chips"></div>
     <nav class="tabs" role="tablist" aria-label="Goggle sections">
       <button type="button" role="tab" data-tab="live" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="#i-cast"/></svg><span>Live</span></button>
+      <button type="button" role="tab" data-tab="fox" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg><span>Fox</span></button>
       <button type="button" role="tab" data-tab="control" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-key"/></svg><span>Control</span></button>
       <button type="button" role="tab" data-tab="settings" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span>Settings</span></button>
       <button type="button" role="tab" data-tab="info" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="#i-info"/></svg><span>Info</span></button>
     </nav>
     <div class="deck">
       <div id="view-live"></div>
+      <div id="view-fox" class="hidden"></div>
       <div id="view-control" class="hidden"></div>
       <div id="view-settings" class="hidden"></div>
       <div id="view-info" class="hidden"></div>
@@ -177,6 +199,7 @@
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></symbol>
   <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.8 16a5 5 0 0 1 6.4 0M12 19.5v.1"/></symbol>
   <symbol id="i-cast" viewBox="0 0 24 24"><path d="M3 7V5h18v14h-7M3 11a8 8 0 0 1 8 8M3 15a4 4 0 0 1 4 4M3 19v.1"/></symbol>
+  <symbol id="i-antenna" viewBox="0 0 24 24"><path d="M12 11.5v9.5M8 21h8M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 5a10 10 0 0 0 0 14M19.1 5a10 10 0 0 1 0 14M12 11.5v.1"/></symbol>
   <symbol id="i-key" viewBox="0 0 24 24"><path d="M15.5 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM12.7 11.3L4 20v-3M7.5 16.5l2 2"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4"/></symbol>
   <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.6v.1"/></symbol>
