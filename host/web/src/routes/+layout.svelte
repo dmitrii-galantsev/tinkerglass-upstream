@@ -191,7 +191,9 @@
   nav a { display: flex; align-items: center; padding: 0 11px; color: var(--tx3); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; font-weight: 600; }
   nav a:hover { color: var(--tx1); }
   nav a[aria-current="page"] { color: var(--tx1); border-bottom-color: var(--acc); }
-  .pairs { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .pairs { margin-left: auto; display: flex; gap: 6px; align-items: center; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .pair { flex: none; }
+  .brand { flex: none; }
   .pair { display: grid; grid-template-columns: auto auto; column-gap: 7px; align-items: center; padding: 3px 10px; border: 1px solid var(--line2); border-radius: var(--r);
     background: var(--s1); color: var(--tx2); text-decoration: none; font: 600 var(--f-s) var(--f-ui); line-height: 1.2; min-height: 36px; }
   .pair:hover { border-color: var(--tx4); }
