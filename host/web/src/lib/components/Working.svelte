@@ -106,7 +106,7 @@
   .ring svg { transform: rotate(-90deg); display: block; overflow: visible; }
   .track { fill: none; stroke: var(--surface-2); stroke-width: 9; }
   .bar { fill: none; stroke: var(--accent); stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset 0.6s cubic-bezier(.3, .7, .4, 1);
-    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
+    }
   /* a light that circles the track: the work goes on even when a step takes a while */
   .sheen { fill: none; stroke: var(--accent); stroke-opacity: 0.35; stroke-width: 9; stroke-linecap: round; transform-origin: 60px 60px; animation: orbit 2.6s linear infinite; }
   @keyframes orbit { to { transform: rotate(360deg); } }
