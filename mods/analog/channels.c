@@ -505,23 +505,21 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
 
     /* 1. Top status & cleanest-channel highlight strip */
     const int ay = TOP, ah = 62, gap = 14;
-    const int w1 = 396, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
+    const int w1 = 350, w2 = PW - w1 - gap, x2 = PX + w1 + gap;
     tg_ui_rect(ui, PX, ay, w1, ah, 14, C_PANE_ROW);
     tg_ui_outline(ui, PX, ay, w1, ah, 14, 1, C_LINE);
     const uint32_t st_dot = is_live ? TG_UI_DOT_GREEN
                           : v->spec_state == SPEC_STATE_STARTING ? TG_UI_DOT_AMBER : C_SPEC_HOT;
-    const char *st_title = is_live ? "Live spectrum"
+    const char *st_title = is_live ? "Live Spectrum"
                          : v->spec_state == SPEC_STATE_STARTING ? "Starting…"
                          : v->spec_state == SPEC_STATE_STALE ? "Stopped" : "Sweep error";
-    tg_ui_rect(ui, PX + 12, ay + 25, 12, 12, 6, st_dot);
-    const int stw = tg_ui_text(ui, TG_FONT_BODY, PX + 32, ay + 10, st_title, is_live ? C_TEXT : st_dot);
+    const int dot_pad = (ah - 12) / 2;
+    tg_ui_rect(ui, PX + dot_pad, ay + dot_pad, 12, 12, 6, st_dot);
+    tg_ui_text(ui, TG_FONT_BODY, PX + dot_pad + 12 + 12, ay + 10, st_title, is_live ? C_TEXT : st_dot);
     char sw_s[32];
-    if (is_live && sp->sweeps > 0) {
-        snprintf(sw_s, sizeof sw_s, "Sweep #%u", sp->sweeps);
-        if (32 + stw + 10 + tg_ui_text_width(ui, TG_FONT_SMALL, sw_s) + 12 > w1)
-            snprintf(sw_s, sizeof sw_s, "#%u", sp->sweeps);
-    } else if (is_live) {
-        snprintf(sw_s, sizeof sw_s, "Sweeping...");
+    if (is_live) {
+        if (sp->sweeps > 0) snprintf(sw_s, sizeof sw_s, "#%u", sp->sweeps);
+        else sw_s[0] = 0;
     } else if (v->spec_state == SPEC_STATE_STARTING) {
         snprintf(sw_s, sizeof sw_s, "Waiting...");
     } else {
@@ -531,13 +529,15 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     tg_ui_text(ui, TG_FONT_SMALL, PX + w1 - sww - 12, ay + 15, sw_s, is_live ? C_ACCENT : C_MUTED);
 
     tg_ui_rect(ui, x2, ay, w2, ah, 14, best >= 0 ? C_HIT_BG : C_PANE_ROW);
+    /* The label is a left segment of the card: rounded on the left, square on the right. */
+    const int clw = tg_ui_text_width(ui, TG_FONT_BODY, "Cleanest");
+    const int cl_w = clw + 40;
+    const uint32_t cl_bg = best >= 0 ? C_SPEC_BEST : C_PANE_CHIP;
+    tg_ui_rect(ui, x2, ay, cl_w, ah, 14, cl_bg);
+    tg_ui_rect(ui, x2 + cl_w - 14, ay, 14, ah, 0, cl_bg);
     tg_ui_outline(ui, x2, ay, w2, ah, 14, best >= 0 ? 2 : 1, best >= 0 ? C_HIT_EDGE : C_LINE);
-    const int clw = tg_ui_text_width(ui, TG_FONT_SMALL, "cleanest");
-    const int cl_w = clw + 18;
-    const int cl_x = x2 + 12;
-    tg_ui_rect(ui, cl_x, ay + 16, cl_w, 30, 8, best >= 0 ? C_SPEC_BEST : C_PANE_CHIP);
-    tg_ui_text(ui, TG_FONT_SMALL, cl_x + (cl_w - clw) / 2, ay + 13, "cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
-    const int bx = cl_x + cl_w + 10;
+    tg_ui_text(ui, TG_FONT_BODY, x2 + (cl_w - clw) / 2, ay + 10, "Cleanest", best >= 0 ? C_ACCENT_INK : C_MUTED);
+    const int bx = x2 + cl_w + 14;
     const int bmax = x2 + w2 - 12 - bx;
     if (best >= 0) {
         char best_ch[8], best_rest[40];
@@ -609,6 +609,14 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     const int px0 = PX + 62, px1 = PX + PW - 18;
     const int py0 = cy + 56, py1 = cy + ch_h - 52;
 
+    const int plot_w = px1 - px0;
+    const int slot_w = n > 0 ? plot_w / n : 0;
+    const int gap_x = slot_w >= 16 ? 4 : 3;
+    const int bar_w = slot_w > gap_x ? slot_w - gap_x : 1;
+    const int start_x = px0 + (plot_w - slot_w * n) / 2;
+    for (int i = 0; i < n; i++)
+        tg_ui_rect(ui, start_x + i * slot_w + gap_x / 2, py0 + 8, bar_w, (py1 - 6) - (py0 + 8), 3, C_PANE_DIM);
+
     static const int GRIDS[] = { -30, -50, -70, -90 };
     for (unsigned g = 0; g < sizeof GRIDS / sizeof GRIDS[0]; g++) {
         const int gy = spec_db_to_y(GRIDS[g], py0 + 8, py1 - 6);
@@ -620,11 +628,6 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
     }
 
     if (n > 0) {
-        const int plot_w = px1 - px0;
-        const int slot_w = plot_w / n;
-        const int gap_x = slot_w >= 16 ? 4 : 3;
-        const int bar_w = slot_w > gap_x ? slot_w - gap_x : 1;
-        const int start_x = px0 + (plot_w - slot_w * n) / 2;
         int last_tick_x = -1000;
 
         for (int i = 0; i < n; i++) {
@@ -639,8 +642,8 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
                 if (bh < 5) bh = 5;
                 tg_ui_rect(ui, x, py1 - 6 - bh, bar_w, bh, 3, is_live ? spec_bar_color(sp->dbm[i], i == best) : C_DIM);
                 const int py = spec_db_to_y(sp->peak[i], py0 + 8, py1 - 6);
-                tg_ui_rect(ui, x, py, bar_w, 2, 1, is_live ? C_SPEC_PEAK : C_MUTED);
-                if (i == best) tg_ui_rect(ui, x + (bar_w > 6 ? 2 : 0), py0 + 4, bar_w > 6 ? bar_w - 4 : bar_w, 6, 3, C_SPEC_BEST);
+                if (py <= y - 5) tg_ui_rect(ui, x, py, bar_w, 2, 1, is_live ? C_SPEC_PEAK : C_MUTED);
+                if (i == best) tg_ui_rect(ui, x + bar_w / 2 - 1, py0 + 44, 2, y - (py0 + 44) - 4, 1, 0x7034f5a4u);
             } else {
                 tg_ui_rect(ui, x, py1 - 10, bar_w, 4, 2, C_DIM);
             }
@@ -668,10 +671,11 @@ static void draw_spectrum_content(tg_ui *ui, const view_t *v)
         int last_tag_x = -1000;
         for (int i = 0; i < n && is_live; i++) {
             const int mark_hit = sp->hit[i] != 0;
-            const int mark_cl = !mark_hit && sp->valid[i] && i == cluster_ch;
-            if (!mark_hit && !mark_cl) continue;
+            const int mark_best = !mark_hit && i == best;
+            const int mark_cl = !mark_hit && !mark_best && sp->valid[i] && i == cluster_ch;
+            if (!mark_hit && !mark_best && !mark_cl) continue;
             const int x = start_x + i * slot_w + gap_x / 2;
-            const uint32_t mcol = mark_hit ? TG_UI_DOT_GREEN : TG_UI_DOT_AMBER;
+            const uint32_t mcol = mark_hit ? TG_UI_DOT_GREEN : mark_best ? C_SPEC_BEST : TG_UI_DOT_AMBER;
             tg_ui_rect(ui, x + (bar_w > 6 ? 2 : 0), py0 + 4, bar_w > 6 ? bar_w - 4 : bar_w, 6, 3, mcol);
             char tl[8];
             snprintf(tl, sizeof tl, "%c%d", ANALOG_BAND_LETTER[sp->band[i]], sp->ch[i] + 1);
@@ -751,8 +755,8 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
                             : v->spec_state == SPEC_STATE_LIVE ? TG_UI_DOT_GREEN
                             : v->spec_state == SPEC_STATE_STARTING ? TG_UI_DOT_AMBER : C_SPEC_HOT;
     const char *srch_val = !v->live_spec ? "~13 s"
-                         : v->spec_state == SPEC_STATE_LIVE ? "live"
-                         : v->spec_state == SPEC_STATE_STARTING ? "start" : "stop";
+                         : v->spec_state == SPEC_STATE_LIVE ? "Live"
+                         : v->spec_state == SPEC_STATE_STARTING ? "Start" : "Stop";
     const tg_ui_tab tabs[NTABS] = {
         { .label = "Matrix",   .icon = TG_ICON_PICTURE, .dot = c->mode ? TG_UI_DOT_GREEN : 0 },
         { .label = "Detected", .icon = TG_ICON_SIGNAL,  .value = hits_val[0] ? hits_val : NULL },
@@ -805,7 +809,7 @@ static void draw(tg_ui *ui, const conf_t *c, const scan_t *sc, const list_t *l, 
             snprintf(live_detail, sizeof live_detail, "%s  ·  highlights cleanest", v->picture ? "Stops the picture" : "Continuous frequency sweep");
             items[n++] = (tg_ui_item){ .label = sc->n ? "Search again" : "Search band",
                                        .detail = search_detail, .kind = TG_ITEM_ACTION };
-            items[n++] = (tg_ui_item){ .label = "Live spectrum",
+            items[n++] = (tg_ui_item){ .label = "Live Spectrum",
                                        .detail = live_detail, .kind = TG_ITEM_ACTION };
             items[n++] = (tg_ui_item){ .label = "Scan scope", .value = scope, .kind = TG_ITEM_CHOICE,
                                        .detail = "Common bands (R F E B A) or all tunable channels" };
@@ -1037,7 +1041,7 @@ static int run_live_spectrum(tg_ui *ui, analog_spec_rx_t *rx, const char *dir, c
         const int sf = status_live_failed(status_p, status_before, v->spec_state == SPEC_STATE_LIVE);
         if (sf && v->spec_state != SPEC_STATE_FAILED) {
             v->spec_state = SPEC_STATE_FAILED;
-            v->note = sf == 1 ? "Live spectrum unavailable" : "Live sweep stopped";
+            v->note = sf == 1 ? "Live Spectrum unavailable" : "Live sweep stopped";
             v->failed = 1;
             dirty = 1;
         } else if (v->spec_state == SPEC_STATE_LIVE) {
@@ -1322,7 +1326,7 @@ int main(int argc, char **argv)
                         if (!req_id) req_id = 1;
                         analog_spec_rx_t rx;
                         if (analog_spec_rx_open(&rx, dir, req_id) != 0) {
-                            v.note = "Live spectrum unavailable";
+                            v.note = "Live Spectrum unavailable";
                             v.failed = 1;
                             continue;
                         }

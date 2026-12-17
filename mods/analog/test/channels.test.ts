@@ -344,7 +344,7 @@ function waitExit(p: ReturnType<typeof spawn>, label: string, timeoutMs = 5000):
   });
 }
 
-test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id & old live_error, jumps to neighbor-cleanest (UP), and tunes on OK", async () => {
+test("Search tab Live Spectrum uses RAM socket IPC, ignores mismatched req_id & old live_error, jumps to neighbor-cleanest (UP), and tunes on OK", async () => {
   // Pre-seed an old live_error=1 from a previous request; an unchanged pre-request status must NOT fail the new live sweep.
   const r = root({ status: "state=searched\nlive_error=1\nlink=0\n", scan: SCAN });
   const dataDir = join(r, DATA);
@@ -390,7 +390,7 @@ test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id & 
     for (let i = 0; i < 100 && screens(text).length <= screensBefore; i++)
       await new Promise((f) => setTimeout(f, 20));
     assert.ok(screens(text).length > screensBefore, "matching req_id snapshot should trigger live redraw");
-    assert.doesNotMatch(readFileSync(text, "utf8"), /Live spectrum unavailable/, "old pre-request live_error must not fail new live sweep");
+    assert.doesNotMatch(readFileSync(text, "utf8"), /Live Spectrum unavailable/, "old pre-request live_error must not fail new live sweep");
 
     const exited = waitExit(p, "OK tune in live spectrum");
     send("UP");
@@ -406,7 +406,7 @@ test("Search tab Live spectrum uses RAM socket IPC, ignores mismatched req_id & 
   }
 });
 
-test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits live mode when conf save fails (tr == 1)", async () => {
+test("Search tab Live Spectrum detects stopped/unavailable/stale scan and exits live mode when conf save fails (tr == 1)", async () => {
   // 1. Service reports live_error=1 -> UI shows error note, BACK returns to Search tab & restores mode, second BACK exits
   const r1 = root({ status: STATUS(), scan: SCAN });
   const text1 = join(r1, "ui1.txt");
@@ -418,14 +418,14 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
     for (const k of [...TO_SEARCH_FROM_R5.split(","), "DOWN", "OK"]) p1.stdin.write(`${k}\n`);
     for (let i = 0; i < 100 && !cmd(r1).includes("search live all "); i++) await new Promise((f) => setTimeout(f, 20));
     writeFileSync(join(r1, DATA, "analog.status"), "state=searched\nlive_error=1\nlink=0\n");
-    for (let i = 0; i < 100 && !readFileSync(text1, "utf8").includes("Live spectrum unavailable"); i++)
+    for (let i = 0; i < 100 && !readFileSync(text1, "utf8").includes("Live Spectrum unavailable"); i++)
       await new Promise((f) => setTimeout(f, 25));
-    assert.match(readFileSync(text1, "utf8"), /screen\tAnalog channels\tLive spectrum unavailable\t1/);
+    assert.match(readFileSync(text1, "utf8"), /screen\tAnalog channels\tLive Spectrum unavailable\t1/);
     p1.stdin.write("BACK\n");
     for (let i = 0; i < 100 && !cmd(r1).includes("set-mode digital"); i++)
       await new Promise((f) => setTimeout(f, 20));
     assert.equal(p1.exitCode, null, "BACK in live mode should return to Search tab, not close the app");
-    assert.match(screens(text1).at(-1)!.join("\n"), /\tLive spectrum\t/);
+    assert.match(screens(text1).at(-1)!.join("\n"), /\tLive Spectrum\t/);
     const exited1 = waitExit(p1, "second BACK exits after live_error");
     p1.stdin.write("BACK\n");
     assert.equal(await exited1, 0);
@@ -487,17 +487,17 @@ test("Search tab Live spectrum detects stopped/unavailable/stale scan and exits 
   run(r2, `${TO_SEARCH_FROM_R5},DOWN,OK,OK,EXIT`, [], text2);
   const lastScreen = screens(text2).at(-1)!.join("\n");
   assert.match(lastScreen, /Tuned, not saved/);
-  assert.match(lastScreen, /\tLive spectrum\t/);
+  assert.match(lastScreen, /\tLive Spectrum\t/);
   assert.match(cmd(r2), /^search live all [0-9a-f]+\nset-mode analog band R ch 5 freq 5806\n$/);
 });
 
-test("Search tab Live spectrum respects Common scope, on-air confirmation, armed gate, and BACK returns to Search tab restoring mode immediately", () => {
+test("Search tab Live Spectrum respects Common scope, on-air confirmation, armed gate, and BACK returns to Search tab restoring mode immediately", () => {
   // Common scope: first BACK stops sweep, immediately restores digital, returns to Search tab; second BACK closes app without duplicate restore
   const r1 = root({ conf: "mode=0\nband=R\nchannel=4\nfreq_mhz=5806\nscan_bands=1\n", status: STATUS(), scan: SCAN });
   const text1 = join(r1, "ui_back.txt");
   run(r1, `${TO_SEARCH_FROM_R5},DOWN,OK,BACK,BACK`, [], text1);
   assert.match(cmd(r1), /^search live common [0-9a-f]+\nset-mode digital\n$/);
-  assert.match(screens(text1).at(-1)!.join("\n"), /\tLive spectrum\t.*\*/);
+  assert.match(screens(text1).at(-1)!.join("\n"), /\tLive Spectrum\t.*\*/);
 
   // On air: first OK only asks for confirmation; second OK starts live sweep; BACK restores R5 & returns to Search tab; second BACK exits
   const r2 = root({ conf: ON_AIR, status: STATUS(1), scan: SCAN });
@@ -555,7 +555,7 @@ function assertSpectrumLayout(
   },
 ): void {
   const { rects, texts } = parseDrawLog(drawLog);
-  const topCards = rects.filter((r) => r.h === 62).sort((a, b) => a.x - b.x);
+  const topCards = rects.filter((r) => r.h === 62 && r.w > 300).sort((a, b) => a.x - b.x);
   assert.equal(topCards.length, 2, "expected 2 top header cards");
   const [card1, card2] = topCards;
   const chart = rects.find((r) => r.h === 544);
@@ -564,21 +564,21 @@ function assertSpectrumLayout(
   assert.ok(strip, "expected selected channel strip");
 
   // 1. Left status header: title and sweep counter do not overlap and stay inside card1
-  const title = texts.find((t) => t.text === "Live spectrum");
+  const title = texts.find((t) => t.text === "Live Spectrum");
   const sweep = texts.find((t) => t.text === expected.sweep);
-  assert.ok(title && sweep, `expected Live spectrum and ${expected.sweep}`);
+  assert.ok(title && sweep, `expected Live Spectrum and ${expected.sweep}`);
   assert.ok(title.x >= card1.x + 20, "title inside card1");
   assert.ok(title.x + title.w + 8 <= sweep.x, `title (${title.x + title.w}) overlaps sweep (${sweep.x})`);
   assert.ok(sweep.x + sweep.w <= card1.x + card1.w - 8, `sweep overflows card1 (${sweep.x + sweep.w} > ${card1.x + card1.w - 8})`);
 
-  // 2. Right cleanest header: "cleanest" fits inside chip and value fits inside card2 with "MHz"
-  const cleanChip = rects.find((r) => r.h === 30 && r.x >= card2.x && r.x + r.w <= card2.x + card2.w);
-  const cleanLbl = texts.find((t) => t.text === "cleanest");
+  // 2. Right cleanest header: "Cleanest" fits inside chip and value fits inside card2 with "MHz"
+  const cleanChip = rects.find((r) => r.h === 62 && r.x === card2.x && r.w < 300);
+  const cleanLbl = texts.find((t) => t.text === "Cleanest");
   const cleanCh = texts.find((t) => t.x >= card2.x && t.y >= card2.y && t.y < card2.y + card2.h && t.text === expected.cleanCh);
   const cleanRest = texts.find((t) => t.x >= card2.x && t.y >= card2.y && t.y < card2.y + card2.h && t.text === expected.cleanRest);
   assert.ok(cleanChip && cleanLbl, "expected cleanest chip and label");
   assert.ok(cleanLbl.x >= cleanChip.x + 4 && cleanLbl.x + cleanLbl.w <= cleanChip.x + cleanChip.w - 4,
-    `"cleanest" (${cleanLbl.w}px) overflows chip (${cleanChip.w}px)`);
+    `"Cleanest" (${cleanLbl.w}px) overflows chip (${cleanChip.w}px)`);
   assert.ok(cleanCh && cleanRest, `expected cleanest ${expected.cleanCh}${expected.cleanRest}`);
   assert.ok(cleanCh.x >= cleanChip.x + cleanChip.w + 6, "cleanest channel runs into chip");
   assert.ok(cleanRest.x >= cleanCh.x + cleanCh.w, "cleanest detail overlaps channel");
@@ -614,9 +614,9 @@ function assertSpectrumLayout(
     `signal readout overflows strip (${sig.x + sig.w} > ${strip.x + strip.w - 8})`);
 }
 
-test("Live spectrum layout has zero text overlap or right-edge overflow in All and Common worst cases", async () => {
-  // Run both All (63 ch, O8 cleanest -100 dB, R6 Raceband + Video -100 dB, Sweep #120 -> #120)
-  // and Common (39 ch, A8 Boscam A cleanest -100 dB, R6 Raceband + Video -> UP -> A8 Boscam A + Cleanest, Sweep #99)
+test("Live Spectrum layout has zero text overlap or right-edge overflow in All and Common worst cases", async () => {
+  // Run both All (63 ch, O8 cleanest -100 dB, R6 Raceband + Video -100 dB, sweep 120)
+  // and Common (39 ch, A8 Boscam A cleanest -100 dB, R6 Raceband + Video -> UP -> A8 Boscam A + Cleanest, sweep 99)
   const cases = [
     {
       common: 0,
@@ -630,7 +630,7 @@ test("Live spectrum layout has zero text overlap or right-edge overflow in All a
     {
       common: 1,
       sweeps: 99,
-      sweepText: "Sweep #99",
+      sweepText: "#99",
       cleanCh: "A8",
       cleanRest: " · 5725 MHz (-100 dB)",
       sub: "5645–5945 · 39 ch · Video: F6 R6",
@@ -662,7 +662,7 @@ test("Live spectrum layout has zero text overlap or right-edge overflow in All a
     let err = "";
     p.stderr.on("data", (d) => { err += d.toString(); });
     try {
-      // From R6 (col 5): 6x LEFT -> rail, 2x DOWN -> Search, OK -> content, DOWN -> Live spectrum, OK -> start
+      // From R6 (col 5): 6x LEFT -> rail, 2x DOWN -> Search, OK -> content, DOWN -> Live Spectrum, OK -> start
       for (const k of ["LEFT", "LEFT", "LEFT", "LEFT", "LEFT", "LEFT", "DOWN", "DOWN", "OK", "DOWN", "OK"])
         p.stdin.write(`${k}\n`);
       let reqId = "";

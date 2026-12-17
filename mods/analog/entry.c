@@ -210,7 +210,7 @@ static int home_text(char *out, size_t n, const char *self, const char *conf, co
         tone = AMBER; value = "Searching"; shortv = "Search";
         snprintf(detail, sizeof detail, "%s", c.scan_bands ? "Common bands" : "All channels");
     } else if (!strncmp(status, "state=live\n", 11)) {
-        tone = AMBER; value = "Live spectrum"; shortv = "Live";
+        tone = AMBER; value = "Live Spectrum"; shortv = "Live";
         snprintf(detail, sizeof detail, "%s", c.scan_bands ? "Common bands" : "All channels");
     } else if (!strncmp(status, "state=searched\n", 15)) {
         tone = BLUE; value = "Pick a channel"; shortv = "Pick";

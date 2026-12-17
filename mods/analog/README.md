@@ -45,7 +45,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in flight. What was 
 2. Another channel, or a new search: **More > tinkerglass > Mods > Analog FPV > Band and channel** (the page's first row).
    The left rail switches between **Matrix** (default: 5x8 Band × Channel grid starting on your last channel, with a top
    **last** quick-tune bar and a **Main 5 / More 5** band pager), **Detected** (hits from the last scan, strongest first),
-   and **Search** (optional one-shot band scan, or **Live spectrum** for a continuous frequency-sorted sweep highlighting
+   and **Search** (optional one-shot band scan, or **Live Spectrum** for a continuous frequency-sorted sweep highlighting
    the cleanest channel). OK on any channel tunes it, remembers it and closes the page. The console's Home
    shows whether analog is on, the channel and the picture's state.
 3. Back to O4: choose the aircraft in the same menu. The radio restarts with DJI's firmware.
@@ -396,7 +396,7 @@ In the mod's run folder (`run/analog/`):
 | `service.log` | service and its children | what they print, emptied at 256 KiB; the console's Logs shows it as Analog |
 | `radio.guard` | preload | atomic 0600 file, one decimal line `grant sampled safe\n`. `sampled` is the original CLOCK_BOOTTIME timestamp in ms, not the write time. `safe` is 1 only for a fresh disconnected, disarmed sample and a quiet recorder. Replaced every coordination cycle while Analog owns the foreground, including release and recovery. Cleared on restart or loss of foreground. Missing, mismatched, stale, future or unsafe samples and the separate `flying` marker veto resets. |
 
-Live spectrum snapshots travel over a RAM-only abstract-namespace `AF_UNIX` `SOCK_DGRAM` socket bound by `channels` (no files written in `run/analog/` during continuous sweeps).
+Live Spectrum snapshots travel over a RAM-only abstract-namespace `AF_UNIX` `SOCK_DGRAM` socket bound by `channels` (no files written in `run/analog/` during continuous sweeps).
 
 ## The legacy local radio lease
 
