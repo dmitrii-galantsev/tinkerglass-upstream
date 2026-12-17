@@ -131,7 +131,7 @@
       {/if}
     </div>
   {/if}
-  <p class="small muted">Shows on the goggles at once. Also chosen there: More → tinkerglass → Mods → Background.</p>
+  <p class="small muted">Shows on the goggles at once. Also chosen there: More > tinkerglass > Mods > Background.</p>
   {#if error}<p class="small" role="alert">{error}</p>{/if}
 </div>
 

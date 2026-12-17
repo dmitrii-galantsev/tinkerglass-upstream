@@ -37,7 +37,7 @@
 <style>
   .sys { gap: 10px; }
   .rows { display: grid; grid-template-columns: max-content minmax(60px, 1fr) minmax(0, max-content); gap: 6px 14px; align-items: center; }
-  .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+  .bar { height: 8px; border-radius: var(--r); background: var(--surface-2); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--accent); }
   .bar.warn span { background: var(--warn); }
   .bar.bad span { background: var(--bad); }

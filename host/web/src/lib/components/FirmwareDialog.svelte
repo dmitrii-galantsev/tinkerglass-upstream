@@ -34,5 +34,5 @@
   /* auto margins centre it and, unlike place-items, never push its top off a short screen */
   .dialog { margin: auto; max-width: 560px; box-shadow: var(--shadow-lg); border-top: 5px solid var(--warn); padding: 26px; }
   .tight { gap: 8px; }
-  .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--warn-soft); color: var(--warn); }
+  .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: var(--r); background: var(--warn-soft); color: var(--warn); }
 </style>

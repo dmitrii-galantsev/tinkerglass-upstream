@@ -83,7 +83,7 @@
     </select>
   </label>
 
-  <p class="small muted">The mode picks the link; the switch at the top of More → tinkerglass → Mods → Network on the goggles turns it on and off. Names and passwords are set here: the goggles have no keyboard.</p>
+  <p class="small muted">The mode picks the link; the switch at the top of More > tinkerglass > Mods > Network on the goggles turns it on and off. Names and passwords are set here: the goggles have no keyboard.</p>
 
   <label class="small field"><span>Welcome page</span>
     <input id="network-portal" type="checkbox" checked={n.portal} disabled={locked} onchange={(e) => save("portal", e.currentTarget.checked)} />
@@ -98,7 +98,7 @@
         onchange={(e) => typing("control_pin", e.currentTarget.value, true)} />
       {#if errorOf("control_pin")}<span class="err">Not saved: {errorOf("control_pin")}.</span>
       {:else if n.control_pin === DEFAULTS.control_pin}<span class="warn-line">The control PIN is the public default 0000. Set your own before using the goggle GUI on a shared network.</span>
-      {:else}<span class="muted">{LIMITS.pinDigits} digits. The goggle GUI is at <code>http://{n.mode === "hotspot" ? AP_ADDRESS : "<address>"}/gui</code> while Welcome page is on; change it on the goggles too (Network → Control PIN).</span>{/if}
+      {:else}<span class="muted">{LIMITS.pinDigits} digits. The goggle GUI is at <code>http://{n.mode === "hotspot" ? AP_ADDRESS : "<address>"}/gui</code> while Welcome page is on; change it on the goggles too (Network > Control PIN).</span>{/if}
     </label>
   {/if}
 
@@ -171,7 +171,7 @@
   </div>
 
   <p class="small muted">
-    Switch it on at the top of More → tinkerglass → Mods → Network on the goggles (the same switch turns it off; the page says why when it does not connect); Screen Cast then streams over it. These settings apply at once: a link that is up comes up again with them.
+    Switch it on at the top of More > tinkerglass > Mods > Network on the goggles (the same switch turns it off; the page says why when it does not connect); Screen Cast then streams over it. These settings apply at once: a link that is up comes up again with them.
     {#if n.mode === "hotspot"}The goggles' address on their hotspot is <span class="mono">{AP_ADDRESS}</span>.{:else}The goggles' address is given by your network (your router lists it).{/if}
     Watch Screen Cast with <code>tg screencast --discover</code>; its stream has no password, so anyone on this network can watch it.
   </p>

@@ -253,7 +253,7 @@
 
   <section class="stack tight" aria-labelledby="screencast-net">
     <h4 id="screencast-net">Network</h4>
-    <p class="small muted">The Network mod's link must be up (More → tinkerglass → Mods → Network). The stream has no password: anyone on that network can watch it.</p>
+    <p class="small muted">The Network mod's link must be up (More > tinkerglass > Mods > Network). The stream has no password: anyone on that network can watch it.</p>
     <div class="row small">
       <label>Address
         <input type="text" inputmode="decimal" value={address} disabled={networkBusy || !!watching}

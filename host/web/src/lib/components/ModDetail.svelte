@@ -296,7 +296,7 @@
     margin: 0;
     padding: 16px;
     overflow-x: auto;
-    border-radius: 10px;
+    border-radius: var(--r);
     background: var(--surface-2);
     font-size: 13px;
   }
