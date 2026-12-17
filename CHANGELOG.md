@@ -46,6 +46,9 @@ Newest first.
 - Analog FPV 0.6.0: uses Radio Manager under the radio lease, keeps the full-rate fields recorder,
   channel matrix picker and no-signal idle, and adds the opt-in Fox Hunt overlay and headband
   antenna levels.
+- Analog FPV 0.6.1: superset of upstream tinkerglass-mod-analog v0.5.0 (`ba4cb286`), shipping its
+  third-party notices (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES`); the 0.6.0 tree already carried
+  every upstream code change through that commit, plus the calmer weak picture and Radio Manager lease.
 - Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
   or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
   PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds

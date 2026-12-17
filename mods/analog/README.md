@@ -1,6 +1,6 @@
 # Analog FPV (`analog`)
 
-**0.6.0, experimental.** Analog 0.6 requires SDK ^1.5.0 and
+**0.6.1, experimental.** Analog 0.6 requires SDK ^1.5.0 and
 Radio Manager ^1.0.0, not Fox Hunt. The manager runs only on demand. It owns both images and
 all resets, loading, remote-agent control and local stock verification. Missing manager: no new
 lease. Unconfirmed return: the journal stays dirty and blocks handoff and removal. Do not delete
