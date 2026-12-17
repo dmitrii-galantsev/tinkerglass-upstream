@@ -625,27 +625,28 @@ static void popup_close(tg_ui *ui) {
     ui->popup = 0;
 }
 
-/* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
- * area so core.display copies and redraws only that (tg_popup.h) */
-/* Only the union of the boxes is compared and copied: a full card is about 50 ms on the goggles. */
 static int popup_present(tg_ui *ui, const tg_ui_box *boxes, int n) {
     tg_popup_hdr *h = ui->popup_map;
-    tg_popup_rect a = { 0, 0, h->w, h->h };
-    if (boxes) {
-        a = (tg_popup_rect){ h->w, h->h, 0, 0 };
+    tg_popup_rect regions[UI_DIRTY_MAX];
+    int count = 0;
+    if (!boxes || n > UI_DIRTY_MAX) {
+        regions[count++] = (tg_popup_rect){ 0, 0, h->w, h->h };
+        ui->stat.px = (uint32_t)(h->w * h->h);
+    } else {
         for (int i = 0; i < n; i++) {
             ui_rect r;
             if (!rect_norm(boxes[i], &r)) continue;
-            if (r.x0 - h->x < a.x0) a.x0 = r.x0 - h->x;
-            if (r.y0 - h->y < a.y0) a.y0 = r.y0 - h->y;
-            if (r.x1 - h->x > a.x1) a.x1 = r.x1 - h->x;
-            if (r.y1 - h->y > a.y1) a.y1 = r.y1 - h->y;
+            int x0 = r.x0 > h->x ? r.x0 - h->x : 0, y0 = r.y0 > h->y ? r.y0 - h->y : 0;
+            int x1 = r.x1 < h->x + h->w ? r.x1 - h->x : h->w, y1 = r.y1 < h->y + h->h ? r.y1 - h->y : h->h;
+            if (x0 >= x1 || y0 >= y1) continue;
+            regions[count++] = (tg_popup_rect){ x0, y0, x1, y1 };
+            ui->stat.px += (uint32_t)((x1 - x0) * (y1 - y0));
         }
     }
     const uint32_t t0 = ui_us();
-    if (tg_popup_write_area(h, ui->px, TG_UI_W, a) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    const uint32_t *card = ui->px + (size_t)h->y * TG_UI_W + h->x;
+    if (tg_popup_write_regions(h, card, TG_UI_W, regions, count, 0) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
     ui->stat.conv_us = ui_us() - t0;
-    ui->stat.px = a.x1 > a.x0 && a.y1 > a.y0 ? (uint32_t)((a.x1 - a.x0) * (a.y1 - a.y0)) : 0;
     return 0;
 }
 
@@ -736,12 +737,19 @@ static int on_pop(void *inst, int8_t plane, void *fb, void *user) {
     return 0;
 }
 
+static tg_ui_hal g_hal;
+const tg_ui_hal *tg_ui_hal_handles(void) { return g_hal.ion || g_hal.disp ? &g_hal : NULL; }
+
 static int screen_open(tg_ui *ui) {
     if (hal_load() < 0) { ui_log(ui, 'E', "display HAL not available"); return -1; }
     uint32_t zero = 0;
-    if (H.device_open("/dev/ion0", &zero, &ui->ion) != 0 || H.device_start(ui->ion, &zero) != 0) {
-        ui_log(ui, 'E', "ion0 unavailable");
-        return -1;
+    if (g_hal.ion) ui->ion = g_hal.ion;
+    else {
+        if (H.device_open("/dev/ion0", &zero, &ui->ion) != 0 || H.device_start(ui->ion, &zero) != 0) {
+            ui_log(ui, 'E', "ion0 unavailable");
+            return -1;
+        }
+        g_hal.ion = ui->ion;
     }
     for (int i = 0; i < UI_FRAMES; i++) {
         void *d = calloc(1, FRM_DESC_SZ);
@@ -766,9 +774,16 @@ static int screen_open(tg_ui *ui) {
         ui->desc[i] = d;
         ui->va[i] = va;
     }
-    if (H.device_open("/dev/dji_display", &zero, &ui->dev) != 0 || H.display_open(ui->dev, &ui->disp, 0) != 0) {
-        ui_log(ui, 'E', "display unavailable");
-        return -1;
+    if (g_hal.disp) {
+        ui->dev = g_hal.dev;
+        ui->disp = g_hal.disp;
+    } else {
+        if (H.device_open("/dev/dji_display", &zero, &ui->dev) != 0 || H.display_open(ui->dev, &ui->disp, 0) != 0) {
+            ui_log(ui, 'E', "display unavailable");
+            return -1;
+        }
+        g_hal.dev = ui->dev;
+        g_hal.disp = ui->disp;
     }
     ui->plane = 4;                               /* VIDEO0 */
     if (H.aquire_plane(ui->disp, 6, &ui->plane) != 0) {
@@ -986,6 +1001,7 @@ static int key_next(tg_ui *ui, int timeout_ms) {
 
 static int screen_open(tg_ui *ui) { (void)ui; return 0; }
 static void screen_close(tg_ui *ui) { (void)ui; }
+const tg_ui_hal *tg_ui_hal_handles(void) { return NULL; }
 static int lease_take(tg_ui *ui) { ui->lease_fd = -1; return 0; }
 static void lease_give(tg_ui *ui) { (void)ui; }
 static int keys_open(tg_ui *ui) { (void)ui; return 0; }

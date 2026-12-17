@@ -26,11 +26,15 @@ before(() => {
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
-function run(lines: string[], opts: { check?: boolean; dump?: string } = {}) {
+function run(lines: string[], opts: { popup?: boolean; check?: boolean; dump?: string } = {}) {
   const root = mkdtempSync(join(TMP, "root-"));
   mkdirSync(join(root, "data/tinkerglass/log"), { recursive: true });
   const env: Record<string, string> = { ...process.env as Record<string, string>, TG_ROOT: root,
     TG_UI_FONTS: join(REPO, "device/lib/ui/font") };
+  if (opts.popup) {
+    mkdirSync(join(root, "data/tinkerglass/run/display"), { recursive: true });
+    env.TEST_POPUP = "1";
+  }
   if (opts.check) env.TG_UI_CHECK_RECTS = "1";
   if (opts.dump) env.TG_UI_DUMP = join(opts.dump, "f-%03d.ppm");
   const p = spawnSync(BIN, [], { env, input: lines.join("\n") + "\n", encoding: "utf8", timeout: 120000 });
@@ -39,6 +43,12 @@ function run(lines: string[], opts: { check?: boolean; dump?: string } = {}) {
 
 const dumpDir = () => mkdtempSync(join(TMP, "dump-"));
 const frames = (d: string) => readdirSync(d).filter((n) => n.endsWith(".ppm")).sort();
+
+test("popup publishes distant boxes as one frame without scanning between them", () => {
+  const p = run([], { popup: true });
+  assert.equal(p.status, 0, p.stderr);
+  assert.deepEqual(p.answers, ["px 8"]);
+});
 
 test("boxes drawn and presented pass the check", () => {
   const p = run([

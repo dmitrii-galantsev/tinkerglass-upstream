@@ -65,6 +65,11 @@ tg_ui *tg_ui_open_popup_at(const char *app, int x, int y, int w, int h);
 tg_ui *tg_ui_open_canvas(const char *app);
 /* Give everything back; the stock GUI shows again. */
 void tg_ui_close(tg_ui *ui);
+/* The display HAL keeps one /dev/ion0 and /dev/dji_display handle per process and cannot open
+ * them twice, so a full-screen UI retains them across close for another screen user in the same
+ * process (Fox Hunt's GFX1 Real View HUD). NULL in host builds and before a full-screen UI opened. */
+typedef struct { void *ion, *dev, *disp; } tg_ui_hal;
+const tg_ui_hal *tg_ui_hal_handles(void);
 /* Palette must outlive ui; NULL restores the toolkit's original colors. */
 void tg_ui_set_palette(tg_ui *ui, const tg_palette *palette);
 /* Style must outlive ui; NULL restores the toolkit's own shapes. */

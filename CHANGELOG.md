@@ -75,7 +75,8 @@ Newest first.
   surface (`#0c1416`) with a colored left stripe and high-contrast text so diagnostics stay
   legible under any theme.
 - [tg_ui.h](device/lib/ui/tg_ui.h): `tg_ui_open_overlay`, `tg_ui_present_rects` (changed rectangles
-  only), `tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_item.dim`, and
+  only), `tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_item.dim`,
+  `tg_ui_hal_handles` (the full-screen UI's display HAL handles kept for reuse after close), and
   `tg_ui_report_screen`/`tg_ui_report_fields`/`tg_ui_report_wanted` for apps that draw their own
   screens so `tg ui` and `tg mcp` can drive them.
 - [tg_popup.h](device/sdk/tg_popup.h): `tg_popup_write_px` and `tg_popup_write_area` publish only a

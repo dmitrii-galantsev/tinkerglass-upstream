@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "tg_ui.h"
+#include "ui_internal.h"
 
 static uint32_t rng;
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
@@ -29,6 +30,25 @@ static void paint(tg_ui *ui, int x0, int y0, int x1, int y1, uint32_t argb) {
 }
 
 int main(void) {
+    if (getenv("TEST_POPUP")) {
+        tg_ui *popup = tg_ui_open_overlay("presenttest");
+        if (!popup) return 2;
+        tg_popup_hdr *h = popup->popup_map;
+        uint32_t seq = tg_popup_begin(h);
+        const tg_ui_box boxes[] = { { 1918, 1078, 2, 2 }, { 0, 0, 2, 2 } };
+        uint32_t *pixels = tg_ui_pixels(popup);
+        pixels[0] = 0x80ff0000;
+        pixels[TG_UI_W * TG_UI_H - 1] = 0xff112233;
+        if (tg_ui_present_rects(popup, boxes, 2)) return 3;
+        tg_ui_present_stat stat;
+        tg_ui_present_stats(popup, &stat);
+        printf("px %u\n", stat.px);
+        if (tg_popup_begin(h) != seq + 2 || h->dx0 || h->dy0 || h->dx1 != TG_UI_W || h->dy1 != TG_UI_H ||
+            tg_popup_pixels(h)[0] != 0x80800000 || tg_popup_pixels(h)[TG_UI_W * TG_UI_H - 1] != 0xff112233) return 4;
+        if (tg_ui_present_rects(popup, boxes, 2) || tg_popup_begin(h) != seq + 2) return 5;
+        tg_ui_close(popup);
+        return 0;
+    }
     tg_ui *ui = tg_ui_open("presenttest");
     if (!ui) return 2;
     char line[8192];
