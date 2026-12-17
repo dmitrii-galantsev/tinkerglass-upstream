@@ -4,9 +4,9 @@
 
 #define TG_NAME "tinkerglass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 4
+#define TG_SDK_MINOR 5
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.4.0"
+#define TG_SDK_VERSION "1.5.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -35,14 +35,6 @@
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
-#define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
-#define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
-#define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
-#define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
-#define TG_PATH_RADIO_CONSOLE "/dev/ttyS1"
-#define TG_PATH_RADIO_FIRMWARE "/vendor/modem_firmware/sparrow2"
-#define TG_PATH_RADIO_FIRMWARE_SET "/vendor/modem_firmware/sparrow2/za530_pro"
-#define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
 #define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
 #define TG_PATH_USB_NODES "/dev/bus/usb"
 
@@ -104,7 +96,21 @@
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
 #define TG_FILE_LINK "core/bin/tinkerglass_link"
 #define TG_FILE_LINK_LOCK "link/link.lock"
+#define TG_FILE_RADIO_GATE "radio.gate"
+#define TG_FILE_RADIO_MANAGER_DIR "mods/radiomanager"
+#define TG_FILE_RADIO_MANAGER_HOOK "mods/radiomanager/assets/radio_hook.bin"
+#define TG_FILE_RADIO_MANAGER_CP "mods/radiomanager/assets/cp_hook.bin"
+#define TG_FILE_RADIO_AUTHORITY "radio.authority"
+#define TG_FILE_RADIO_ANALOG_MARKER "analog/radio"
+#define TG_FILE_RADIO_FOXHUNT_MARKER "foxhunt/radio.owner"
+#define TG_FILE_RADIO_LOCK "radio.lock"
+#define TG_FILE_RADIO_JOURNAL "radio.journal"
+#define TG_FILE_RADIO_PENDING "radio.journal.new"
 #define TG_FILE_APP_READY "ready"
+#define TG_TOOL_RADIO_MANAGER "radiomanager/bin/radiomanager"
+#define TG_RADIO_ABI_ANALOG "0.6"
+#define TG_RADIO_ABI_FOXHUNT "0.6"
+#define TG_RADIO_ABI_RADIOMANAGER "1"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
 #define TG_LABEL_LIB "u:object_r:vendor_file:s0"
@@ -178,7 +184,11 @@
 #define TG_LIMIT_SETTINGS_STRINGS 6
 #define TG_LIMIT_SETTINGS_PIN_DIGITS 4
 #define TG_LIMIT_POPUP_SLIDE_MS 220
-#define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
+#define TG_LIMIT_RADIO_HANDOFF_MS 60000
+#define TG_LIMIT_RADIO_AUTHORITY_MS 3000
+#define TG_LIMIT_RADIO_DRAIN_MS 60000
+#define TG_LIMIT_RADIO_MANAGER_MS 45000
+#define TG_LIMIT_RADIO_POLL_MS 50
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158

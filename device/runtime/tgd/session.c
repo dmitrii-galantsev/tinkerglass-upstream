@@ -24,6 +24,8 @@
 
 #include "tgd.h"
 #include "tg_request.h"
+#include "tg_radio_session.h"
+#include "radio_reconcile.h"
 #include "boot.h"
 
 /* Host test builds may shorten the timers; device builds use the contract. */
@@ -36,11 +38,15 @@ static long tmo(const char *env, long dflt) {
 #define UI_SETTLE_MS tmo("TG_TEST_SETTLE_MS", TG_LIMIT_UI_SETTLE_S * 1000L)
 #define BYPASS_POLL_MS tmo("TG_TEST_BYPASS_MS", TG_LIMIT_BYPASS_POLL_MS)
 #define RESPAWN_MS tmo("TG_TEST_RESPAWN_MS", 2000)
+#define RADIO_DRAIN_MS tmo("TG_TEST_RADIO_DRAIN_MS", TG_LIMIT_RADIO_DRAIN_MS)
+#define RADIO_MANAGER_MS tmo("TG_TEST_RADIO_MANAGER_MS", TG_LIMIT_RADIO_MANAGER_MS)
 #else
 #define HEALTH_CHECK_MS (TG_LIMIT_HEALTH_CHECK_S * 1000L)
 #define UI_SETTLE_MS (TG_LIMIT_UI_SETTLE_S * 1000L)
 #define BYPASS_POLL_MS TG_LIMIT_BYPASS_POLL_MS
 #define RESPAWN_MS 2000
+#define RADIO_DRAIN_MS TG_LIMIT_RADIO_DRAIN_MS
+#define RADIO_MANAGER_MS TG_LIMIT_RADIO_MANAGER_MS
 #endif
 
 static volatile sig_atomic_t g_term;
@@ -48,6 +54,195 @@ static void on_term(int sig) { (void)sig; g_term = 1; }
 
 static void runf(char *out, size_t n, const char *name) { tgc_join(out, n, TG_PATH_RUN, name); }
 static void statef(char *out, size_t n, const char *name) { tgc_join(out, n, TG_PATH_STATE, name); }
+
+static int authority = -1;
+static int quarantine = -1;
+
+static char radio_tool[PATH_MAX];
+
+static void radio_tool_of(const idx_t *x, const char *real, char *out, size_t size) {
+    const idx_file *f = idx_find(x, "mods/" TG_TOOL_RADIO_MANAGER);
+    out[0] = 0;
+    if (f && f->mode == 0755 && !strcmp(f->label, "exec") &&
+        snprintf(out, size, "%s/mods/%s", real, TG_TOOL_RADIO_MANAGER) >= (int)size) out[0] = 0;
+}
+
+static int radio_enabled(const idx_t *x) {
+    for (int i = 0; i < x->nmods; i++)
+        if (!strcmp(x->mods[i].id, "analog") || !strcmp(x->mods[i].id, "foxhunt")) return 1;
+    return 0;
+}
+
+static int radio_dir(void) {
+    char path[TGC_PATH_MAX];
+    P(path, TG_PATH_DATA);
+    return open(path, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+}
+
+static int radio_absent(int dir, const char *name) {
+    struct stat st;
+    return fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT;
+}
+
+static int radio_legacy_clear(int dir) {
+    return radio_absent(dir, TG_FILE_RADIO_ANALOG_MARKER) && radio_absent(dir, TG_FILE_RADIO_FOXHUNT_MARKER);
+}
+
+static int radio_unused(int dir) {
+    return radio_absent(dir, TG_FILE_RADIO_JOURNAL) && radio_absent(dir, TG_FILE_RADIO_LOCK) &&
+           radio_absent(dir, TG_FILE_RADIO_GATE) && radio_absent(dir, TG_FILE_RADIO_PENDING);
+}
+
+int tgd_radio_migration_ok(void) {
+    char path[TGC_PATH_MAX];
+    PJ(path, TG_PATH_LEGACY_DATA_ROOT, "data");
+    int old = open(path, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (old < 0) return errno == ENOENT;
+    int clean = radio_unused(old) && radio_legacy_clear(old);
+    close(old);
+    if (!clean) return 0;
+    int dir = radio_dir();
+    if (dir < 0) return errno == ENOENT;
+    return tg_rc_close(dir, radio_unused(dir) && radio_legacy_clear(dir));
+}
+
+static void radio_revoke(void) {
+    if (authority >= 0) close(authority);
+    authority = -1;
+}
+
+static int radio_beat(void) {
+    if (authority < 0) return 0;
+    uint64_t now;
+    if (tg_rc_now(&now) || !now) return -1;
+    struct flock beat = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_len = (off_t)now };
+    return fcntl(authority, F_SETLK, &beat);
+}
+
+int tgd_radio_settle(const char *current) {
+    int dir = radio_dir();
+    if (dir < 0) return errno == ENOENT ? 0 : -1;
+    tg_rc_state s;
+    int ok = radio_absent(dir, TG_FILE_RADIO_PENDING) && radio_legacy_clear(dir) && (radio_unused(dir) ||
+        (!tg_rc_read(dir, &s) && !s.owner && !s.front && !s.ticket &&
+         (s.draining ? !tg_rc_update(dir, &s, TG_RC_DRAINED, TG_RC_NONE, 0)
+                     : tgd_session_healthy(current) && tg_rc_live(&s))));
+    return tg_rc_close(dir, ok ? 0 : -1);
+}
+
+int tgd_radio_drain(void) {
+    int dir = radio_dir();
+    if (dir < 0) return errno == ENOENT && authority < 0 ? 0 : -1;
+    if (authority < 0 && radio_unused(dir) && radio_legacy_clear(dir)) return tg_rc_close(dir, 0);
+    int64_t end = tgc_mono_ms() + RADIO_DRAIN_MS;
+    for (;;) {
+        if (radio_beat()) radio_revoke();
+        tg_rc_state s;
+        if (tg_rc_read(dir, &s)) break;
+        if (!radio_absent(dir, TG_FILE_RADIO_PENDING)) {
+            errno = EBUSY;
+            break;
+        }
+        if (!s.draining && tg_rc_update(dir, &s, TG_RC_DRAIN, TG_RC_NONE, 0)) {
+            if (errno != ESTALE && errno != EWOULDBLOCK) break;
+        } else if (!s.owner && !s.front && radio_legacy_clear(dir)) {
+            if (!tg_rc_update(dir, &s, TG_RC_DRAINED, TG_RC_NONE, 0)) return tg_rc_close(dir, 0);
+            if (errno != ESTALE && errno != EWOULDBLOCK) break;
+        } else if (authority < 0 && !tg_rc_live(&s)) {
+            errno = EBUSY;
+            break;
+        }
+        if (tgc_mono_ms() >= end) { errno = ETIMEDOUT; break; }
+        tgc_sleep_ms(TG_LIMIT_RADIO_POLL_MS);
+    }
+    int error = errno;
+    tgc_log('E', "tgd", "radio drain unconfirmed: %s; retaining recovery state", strerror(error));
+    errno = error;
+    return tg_rc_close(dir, -1);
+}
+
+int tgd_radio_retire(const char *tool) {
+    if (authority >= 0) return 0;
+    int dir = radio_dir();
+    if (dir < 0) return errno == ENOENT ? 0 : -1;
+    tg_rc_state s;
+    uint64_t boot = tg_rc_boot();
+    if (tg_rc_read(dir, &s) || !radio_absent(dir, TG_FILE_RADIO_PENDING) || !boot || !s.boot || s.boot == boot ||
+        tg_rc_live(&s) || (!s.owner && !s.front)) return tg_rc_close(dir, 0);
+    if (s.owner && (!tool || tgd_radio_reconcile(dir, &s, tool, RADIO_MANAGER_MS))) {
+        tgc_log('E', "tgd", "radio owner from a previous boot not reconciled; keeping recovery state");
+        return tg_rc_close(dir, -1);
+    }
+    if ((!s.draining && tg_rc_update(dir, &s, TG_RC_DRAIN, TG_RC_NONE, 0)) ||
+        (s.front && tg_rc_update(dir, &s, TG_RC_YIELD, (enum tg_rc_role)s.front, s.grant))) return tg_rc_close(dir, -1);
+    tgc_log('I', "tgd", "radio: previous boot's selection retired; local return only, air link unchecked");
+    return tg_rc_close(dir, 0);
+}
+
+static int radio_quarantine(int dir, tg_rc_state *s) {
+    if (tg_rc_live(s)) return -1;
+    if (!s->draining && radio_absent(dir, TG_FILE_RADIO_PENDING) && tg_rc_update(dir, s, TG_RC_DRAIN, TG_RC_NONE, 0)) return -1;
+    int gate = tg_rc_lock(dir, TG_FILE_RADIO_GATE, 0, &s->gate_ino);
+    if (gate < 0) return -1;
+    tg_rc_state current;
+    if (tg_rc_read(dir, &current) || current.revision != s->revision ||
+        current.gate_ino != s->gate_ino || current.lock_ino != s->lock_ino) return tg_rc_close(gate, -1);
+    quarantine = tg_rc_lock(dir, TG_FILE_RADIO_LOCK, 0, &current.lock_ino);
+    close(gate);
+    if (quarantine < 0) return -1;
+    tgc_log('E', "tgd", "radio quarantined: recovery unconfirmed; no authority issued, keep recovery files");
+    return 0;
+}
+
+static int radio_start(int enabled) {
+    radio_revoke();
+    int dir = radio_dir();
+    if (dir < 0) return -1;
+    if (!enabled && radio_unused(dir)) return tg_rc_close(dir, 0);
+    tg_rc_state s;
+    if (!tg_rc_read(dir, &s)) {
+        if (s.owner && enabled) {
+            if (tgd_radio_reconcile(dir, &s, radio_tool, RADIO_MANAGER_MS))
+                tgc_log('E', "tgd", "radio reconcile of a previous boot's owner unconfirmed; keeping recovery state");
+            else tgc_log('I', "tgd", "radio: previous boot's owner reconciled; local return only, air link unchecked");
+        }
+        if (s.owner || !radio_legacy_clear(dir) || !radio_absent(dir, TG_FILE_RADIO_PENDING))
+            return tg_rc_close(dir, radio_quarantine(dir, &s));
+        if (s.front) {
+            uint64_t boot = tg_rc_boot();
+            if (!boot || !s.boot || s.boot == boot) return tg_rc_close(dir, radio_quarantine(dir, &s));
+            if ((!s.draining && tg_rc_update(dir, &s, TG_RC_DRAIN, TG_RC_NONE, 0)) ||
+                tg_rc_update(dir, &s, TG_RC_YIELD, s.front, s.grant)) return tg_rc_close(dir, -1);
+        }
+    }
+    if (!enabled) return tg_rc_close(dir, 0);
+    if (!radio_legacy_clear(dir) || (radio_unused(dir) && tg_rc_provision(dir)) ||
+        tgd_radio_drain() || tg_rc_read(dir, &s) || tg_rc_update(dir, &s, TG_RC_START, TG_RC_NONE, tg_rc_boot()))
+        return tg_rc_close(dir, -1);
+    close(dir);
+    char path[TGC_PATH_MAX], text[96];
+    runf(path, sizeof path, TG_FILE_RADIO_AUTHORITY);
+    if (unlink(path) && errno != ENOENT) return -1;
+    authority = open(path, O_CREAT | O_EXCL | O_CLOEXEC | O_RDWR | O_NOFOLLOW, 0600);
+    if (authority < 0) return -1;
+    int n = tg_rc_authority_line(text, sizeof text, &s, getpid());
+    if (n <= 0 || n >= (int)sizeof text || write(authority, text, n) != n || radio_beat()) {
+        radio_revoke();
+        return -1;
+    }
+    return 0;
+}
+
+static int radio_restart(int enabled, const char *real) {
+    radio_revoke();
+    if (!enabled || quarantine >= 0) return 0;
+    int admission = tgd_lock_vendor(LOCK_SH | LOCK_NB);
+    if (admission < 0) return -1;
+    char current[96];
+    int ok = !tgd_current_dir(current, sizeof current) && !strcmp(current, strrchr(real, '/') + 1) && !radio_start(1);
+    close(admission);
+    return ok ? 0 : -1;
+}
 
 static void set_last_boot(const char *what) {
     char p[TGC_PATH_MAX], ts[32], line[300];
@@ -416,8 +611,8 @@ static pid_t spawn_ui(const char *preload, int expected) {
 static void write_session(const char *mode, pid_t tgd, pid_t ui, int64_t started, int healthy, const char *real) {
     char p[TGC_PATH_MAX], line[256];
     runf(p, sizeof p, TG_FILE_SESSION);
-    snprintf(line, sizeof line, "mode=%s tgd=%d ui=%d started=%lld healthy=%d dir=%s\n", mode, (int)tgd, (int)ui,
-             (long long)started, healthy, strrchr(real, '/') + 1);
+    snprintf(line, sizeof line, "mode=%s tgd=%d ui=%d started=%lld%s healthy=%d dir=%s\n", mode, (int)tgd, (int)ui,
+             (long long)started, quarantine >= 0 ? " radio=quarantined" : "", healthy, strrchr(real, '/') + 1);
     tgc_write_str(p, line);
 }
 
@@ -655,7 +850,8 @@ int cmd_session(int boot, int detach) {
     tgd_cores cores;
     int pin;
     char *preload = load_version(&x, &expected, &cores, real, &pin);
-    close(admission);
+    int radio = radio_enabled(&x);
+    if (preload) radio_tool_of(&x, real, radio_tool, sizeof radio_tool);
     idx_free(&x);
     if (!preload) {
         tgc_log('E', "tgd", "%s: cannot resolve %s", mode, TG_PATH_CURRENT);
@@ -668,10 +864,21 @@ int cmd_session(int boot, int detach) {
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
         set_last_boot("skipped: SELinux switch failed");
         free(preload);
+        close(pin);
         close(lock);
+        close(admission);
         return 0;
     }
 
+    if (radio_start(radio) < 0) {
+        tgc_log('E', "tgd", "radio admission unavailable; leaving stock UI");
+        free(preload);
+        close(pin);
+        close(lock);
+        close(admission);
+        return boot ? 0 : tgd_fail("radio admission unavailable; check recovery state");
+    }
+    close(admission);
     if (!detach && !boot) {
         /* foreground start from a shell: report before blocking */
         printf("{\"ok\":true,\"started\":true}\n");
@@ -681,6 +888,8 @@ int cmd_session(int boot, int detach) {
     clear_run();
     tgc_log('I', "tgd", "%s: starting dji_glasses with %d module(s)", mode, expected);
     if (stop_stock()) {
+        radio_revoke();
+        if (radio && quarantine < 0) tgd_radio_drain();
         /* stopped before anything was taken over: the stock UI simply stays */
         runf(p, sizeof p, TG_FILE_STOP_REQ);
         unlink(p);
@@ -693,6 +902,7 @@ int cmd_session(int boot, int detach) {
         }
         if (boot && !g_term) usb_mode_start();   /* the USB mode does not depend on the mods */
         free(preload);
+        close(pin);
         close(lock);
         return 0;
     }
@@ -705,6 +915,14 @@ int cmd_session(int boot, int detach) {
      * failure after that falls back to stock but does not count: a panic, a hang or a power cut
      * then no longer pauses boot start, but each boot runs long enough to turn tinkerglass off. */
     int attempt = boot;
+    if (radio_beat()) {
+        radio_revoke();
+        restore_stock("radio authority unavailable");
+        free(preload);
+        close(pin);
+        close(lock);
+        return 1;
+    }
     pid_t child = spawn_ui(preload, expected);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0, real);
@@ -713,6 +931,11 @@ int cmd_session(int boot, int detach) {
 
     for (;;) {
         tgc_sleep_ms(200);
+        if (radio_beat()) {
+            radio_revoke();
+            tgc_log('E', "tgd", "radio authority lost; admission disabled");
+            tgd_radio_drain();
+        }
         cores_poll(&cores);
         runf(p, sizeof p, TG_FILE_POWER_REQ);
         char action[16] = "";
@@ -729,6 +952,8 @@ int cmd_session(int boot, int detach) {
         if (g_term || power || tgc_exists(p)) {
             unlink(p);
             if (!g_term && !power) tgc_log('I', "tgd", "%s: stop requested", mode);
+            if (quarantine < 0 && tgd_radio_drain() && !g_term) continue;
+            radio_revoke();
             cores_term_link(&cores);  /* no app starts from a host from here on */
             stop_apps();       /* before the hub (they are its clients) and the UI */
             cores_term(&cores);    /* the hub stops its hardware while the UI is handed back */
@@ -757,12 +982,16 @@ int cmd_session(int boot, int detach) {
             idx_t nx;
             char nreal[PATH_MAX];
             int nexp = 0, npin;
+            int next_radio = 0;
+            char next_tool[PATH_MAX] = "";
             tgd_cores ncores;
             char *npre = NULL;
             if (tgd_load_current(&nx, err, sizeof err) == 0) {
                 char terr[300] = "";
                 if (tgd_tree_ensure(&nx, terr, sizeof terr) != 0) tgc_log('W', "tgd", "%s: %s", mode, terr);
                 npre = load_version(&nx, &nexp, &ncores, nreal, &npin);
+                next_radio = radio_enabled(&nx);
+                if (npre) radio_tool_of(&nx, nreal, next_tool, sizeof next_tool);
                 idx_free(&nx);
             }
             close(selecting);
@@ -771,6 +1000,8 @@ int cmd_session(int boot, int detach) {
                 continue;
             }
             tgc_log('I', "tgd", "%s: switching to %s (%d module(s))", mode, strrchr(nreal, '/') + 1, nexp);
+            if (tgd_radio_drain()) { free(npre); close(npin); continue; }
+            radio_revoke();
             let_ui_settle(proc_age_ms(child), "the modded UI");
             cores_term_link(&cores);
             stop_apps();
@@ -796,6 +1027,9 @@ int cmd_session(int boot, int detach) {
             strcpy(real, nreal);
             expected = nexp;
             cores = ncores;
+            radio = next_radio;
+            strcpy(radio_tool, next_tool);
+            if (radio_restart(radio, real)) { restore_stock("radio admission failed on switch"); rc = 1; break; }
             clear_child_files();
             crashes = 0;
             window_start = tgc_mono_ms();
@@ -811,11 +1045,19 @@ int cmd_session(int boot, int detach) {
         if (tgc_exists(p)) {
             unlink(p);
             tgc_log('I', "tgd", "%s: reloading the UI (settings changed)", mode);
+            if (quarantine < 0 && tgd_radio_drain()) continue;
+            radio_revoke();
             let_ui_settle(proc_age_ms(child), "the modded UI");
             stop_apps();
             kill_child(child);
             take_after(&after, mode);   /* the console hands its apps on before it asks for the reload */
             clear_child_files();
+            if (radio_restart(radio, real)) {
+                cores_term(&cores);
+                restore_stock("radio admission failed on reload");
+                rc = 1;
+                break;
+            }
             child = spawn_ui(preload, expected);
             started = tgc_mono_ms();
             healthy = 0;
@@ -828,7 +1070,16 @@ int cmd_session(int boot, int detach) {
         if (r == child) {
             char why[64];
             describe(status, why, sizeof why);
+            int unresolved = quarantine < 0 && tgd_radio_drain();
+            radio_revoke();
             stop_apps();   /* the next UI (modded or stock) needs the display back */
+            if (unresolved) {
+                cores_term(&cores);
+                restore_stock("UI exited with radio recovery unconfirmed");
+                if (attempt) boot_failed("failed: radio recovery unconfirmed");
+                rc = 1;
+                break;
+            }
             runf(p, sizeof p, TG_FILE_RESTART_REQ);
             if (tgc_exists(p)) {
                 unlink(p);
@@ -849,6 +1100,12 @@ int cmd_session(int boot, int detach) {
                 tgc_sleep_ms((int)RESPAWN_MS);
             }
             clear_child_files();
+            if (radio_restart(radio, real)) {
+                cores_term(&cores);
+                restore_stock("radio admission failed on respawn");
+                rc = 1;
+                break;
+            }
             child = spawn_ui(preload, expected);
             started = tgc_mono_ms();
             healthy = 0;
@@ -871,6 +1128,8 @@ int cmd_session(int boot, int detach) {
                 char why[400];
                 snprintf(why, sizeof why, "not healthy after %ld s (%s)", HEALTH_CHECK_MS / 1000, report);
                 record_crash(why);
+                if (quarantine < 0) tgd_radio_drain();
+                radio_revoke();
                 cores_term_link(&cores);
                 stop_apps();
                 cores_term(&cores);
@@ -882,7 +1141,9 @@ int cmd_session(int boot, int detach) {
             }
         }
     }
+    radio_revoke();
     cores_finish(&cores);  /* after the stock UI is back; bounded */
+    if (quarantine >= 0) close(quarantine);
     close(pin);
     free(preload);
     runf(p, sizeof p, TG_FILE_SESSION);

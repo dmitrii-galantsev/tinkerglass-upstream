@@ -36,9 +36,58 @@ static int is_hex(const char *s, size_t len) {
     return 1;
 }
 
+static int radio_version(const char *version, const char *abi) {
+    size_t n = strlen(abi);
+    if (strncmp(version, abi, n) || version[n] != '.') return 0;
+    const char *p = version + n + 1;
+    for (int i = strchr(abi, '.') ? 1 : 2; i; --i) {
+        size_t digits = strspn(p, "0123456789");
+        if (!digits || (digits > 1 && *p == '0')) return 0;
+        p += digits;
+        if (i > 1 && *p++ != '.') return 0;
+    }
+    return !*p;
+}
+
+static int radio_set(const idx_t *x) {
+    int manager = 0, client = 0;
+    for (int i = 0; i < x->nmods; i++) {
+        const idx_mod *m = &x->mods[i];
+        if (!strcmp(m->id, "radiomanager")) {
+            if (!radio_version(m->version, TG_RADIO_ABI_RADIOMANAGER)) return 0;
+            manager = 1;
+        } else if (!strcmp(m->id, "analog") || !strcmp(m->id, "foxhunt")) {
+            if (!radio_version(m->version, !strcmp(m->id, "analog") ? TG_RADIO_ABI_ANALOG : TG_RADIO_ABI_FOXHUNT)) return 0;
+            client = 1;
+        }
+    }
+    if (!manager) return !client;
+    const idx_file *bin = idx_find(x, "mods/" TG_TOOL_RADIO_MANAGER);
+    if (!bin || !bin->size || bin->mode != 0755 || strcmp(bin->label, "exec")) return 0;
+    const char *assets[] = { TG_FILE_RADIO_MANAGER_HOOK, TG_FILE_RADIO_MANAGER_CP };
+    for (int i = 0; i < 2; ++i) {
+        const idx_file *f = idx_find(x, assets[i]);
+        if (!f || !f->size || f->mode != 0644 || strcmp(f->label, "file")) return 0;
+    }
+    for (int i = 0; i < x->npreload; ++i)
+        if (!strncmp(x->preload[i], TG_FILE_RADIO_MANAGER_DIR "/", sizeof TG_FILE_RADIO_MANAGER_DIR)) return 0;
+    return 1;
+}
+
 #define FAIL(...) do { snprintf(err, (size_t)errlen, __VA_ARGS__); goto bad; } while (0)
 
-int idx_load(idx_t *x, const char *path, char *err, int errlen) {
+static int legacy_pair(const idx_t *x) {
+    int analog = 0, foxhunt = 0;
+    for (int i = 0; i < x->nmods; ++i) {
+        const idx_mod *m = &x->mods[i];
+        if (!strcmp(m->id, "radiomanager")) return 0;
+        if (!strcmp(m->id, "analog")) analog = !strcmp(m->version, "0.4.0") && !strcmp(m->kind, "mod");
+        if (!strcmp(m->id, "foxhunt")) foxhunt = !strcmp(m->version, "0.1.0") && !strcmp(m->kind, "mod");
+    }
+    return analog && foxhunt && !strcmp(x->rc, TG_FILE_BOOT_RC);
+}
+
+static int parse_index(idx_t *x, const char *path, char *err, int errlen, int legacy) {
     memset(x, 0, sizeof *x);
     x->files = calloc(IDX_MAX_FILES, sizeof(idx_file));
     if (!x->files) { snprintf(err, (size_t)errlen, "out of memory"); return -1; }
@@ -100,6 +149,8 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
             if (!tgc_valid_token(tok[1], IDX_TOKEN - 1) || !tgc_valid_token(tok[2], IDX_TOKEN - 1) ||
                 !tgc_valid_token(tok[3], 15))
                 FAIL("line %d: bad mod", lineno);
+            for (int i = 0; i < x->nmods; i++)
+                if (!strcmp(x->mods[i].id, tok[1])) FAIL("line %d: duplicate mod", lineno);
             idx_mod *m = &x->mods[x->nmods++];
             snprintf(m->id, sizeof m->id, "%s", tok[1]);
             snprintf(m->version, sizeof m->version, "%s", tok[2]);
@@ -120,15 +171,24 @@ int idx_load(idx_t *x, const char *path, char *err, int errlen) {
     if (!have_header) FAIL("empty index");
     if (!x->version[0] || !x->id[0]) FAIL("missing version or id");
     if (!x->sdk[0]) FAIL("missing SDK version");
-    if (strcmp(x->sdk, TG_SDK_VERSION) != 0) FAIL("index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
+    if (strcmp(x->sdk, legacy ? "1.3.0" : TG_SDK_VERSION)) FAIL("index SDK %s, runtime SDK %s", x->sdk, TG_SDK_VERSION);
     if (x->npreload < 1 || strcmp(x->preload[0], TG_FILE_LOADER)) FAIL("first preload must be the loader");
     for (int i = 0; i < x->npreload; i++)
         if (!idx_find(x, x->preload[i])) FAIL("preload %s not in files", x->preload[i]);
     if (!idx_find(x, TG_FILE_TGD)) FAIL("index lacks %s", TG_FILE_TGD);
+    if (!(legacy ? legacy_pair(x) : radio_set(x))) FAIL("incompatible radio apps or incomplete radiomanager");
     if (x->rc[0] && !idx_find(x, x->rc)) FAIL("boot_rc %s not in files", x->rc);
     return 0;
 bad:
     if (f) fclose(f);
     idx_free(x);
     return -1;
+}
+
+int idx_load(idx_t *x, const char *path, char *err, int errlen) {
+    return parse_index(x, path, err, errlen, 0);
+}
+
+int idx_load_legacy_pair(idx_t *x, const char *path, char *err, int errlen) {
+    return parse_index(x, path, err, errlen, 1);
 }

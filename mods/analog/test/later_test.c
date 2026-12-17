@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "../view/later.h"
+#include "../view/picture_meter.h"
+#include <signal.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -82,5 +84,31 @@ int main(int argc, char **argv) {
     CHECK(later_call(LATER_READ, count) == 1);
     later_stop();
     CHECK(calls == 1);
+    signal(SIGPIPE, SIG_IGN);
+    CHECK(!mkfifo(stuck, 0600));
+    meter.path = stuck;
+    meter.mhz = 5695;
+    meter.bw = 20;
+    radio_frame_t frame = { .gain = -3, .u.h = { .fmt = IQP_FMT_IQ8_MRC4, .n = 100 } };
+    frame.u.bytes[sizeof frame.u.h + 4] = 37;
+    g_later.quit = 0;
+    CHECK(!later_start());
+    int reader = open(stuck, O_RDONLY | O_NONBLOCK);
+    CHECK(reader >= 0);
+    for (int i = 0; i < 20; ++i) { frame.t_us = 1000000 + i * 500; picture_sample(&frame); }
+    later_stop();
+    hold_level_rec batch[10];
+    CHECK(read(reader, batch, sizeof batch) == sizeof batch);
+    for (int i = 0; i < 10; ++i) {
+        CHECK(batch[i].seq == (unsigned)i && batch[i].t_mono_us == 1000000u + i * 1000u);
+        CHECK(batch[i].mhz == 5695 && batch[i].bw == 20 && batch[i].gain == -3);
+        CHECK(batch[i].flags == HOLD_LEVEL_FLAG_CP && batch[i].p[1] == 148);
+    }
+    for (int i = 0; i < 1000; ++i) picture_send();
+    CHECK(meter.connected);
+    close(reader);
+    picture_send();
+    CHECK(!meter.connected && meter.fd < 0);
+    CHECK(!unlink(stuck));
     return fails != 0;
 }

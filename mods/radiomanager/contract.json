@@ -1,0 +1,38 @@
+{
+  "path": {
+    "radio_reset": "/sys/class/gpio/gpio0/value",
+    "radio_power_1": "/sys/class/gpio/gpio96/value",
+    "radio_power_2": "/sys/class/gpio/gpio99/value",
+    "radio_console": "/dev/ttyS1",
+    "radio_firmware": "/vendor/modem_firmware/sparrow2",
+    "radio_firmware_set": "/vendor/modem_firmware/sparrow2/za530_pro",
+    "radio_calibration": "/cali/sdr/nvram",
+    "rm_analog_guard": "/data/tinkerglass/run/analog/radio.guard",
+    "rm_analog_flying": "/data/tinkerglass/data/analog/flying",
+    "rm_foxhunt_guard": "/data/tinkerglass/data/foxhunt/flying"
+  },
+  "file": {
+    "rm_hook": "../assets/radio_hook.bin"
+  },
+  "rm_usb": {
+    "boot_bus": 1,
+    "boot_port": "1-1",
+    "runtime_bus": 2,
+    "runtime_port": "2-1",
+    "poll_ms": 10
+  },
+  "gfsk": {
+    "reset": "/sys/class/gpio/gpio56/value",
+    "amplifier": "/sys/class/gpio/gpio91/value",
+    "sync": "/sys/class/gpio/gpio83/value",
+    "up_ms": 60000
+  },
+  "limit": {
+    "rm_analog_guard_ms": 1500,
+    "rm_foxhunt_guard_ms": 3000,
+    "rm_rom_ms": 8000,
+    "rm_return_ms": 20000,
+    "rm_stable_ms": 1000,
+    "rm_agent_ms": 3000
+  }
+}

@@ -33,6 +33,8 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -108,7 +110,7 @@ EXPORT void DuNotificationViewToast_PopUpWithNotification(void *self, void *note
 {
     REAL(void, "DuNotificationViewToast_PopUpWithNotification", void *, void *);
     void *ours[0x100 / sizeof(void *)] = { 0 };
-    if (g_refused && *(void **)self == g_toast_class && !stock_ui_analog()) {       /* the answer to a press goes first */
+    if (g_refused && *(void **)self == g_toast_class) {
         if (g_new_str && (ours[NOTE_CAPTION / sizeof(void *)] = g_new_str(g_why))) note = ours;
     } else if (stock_ui_analog() && (CONNECT_FAILED(note) || (!note && *(void **)self == g_toast_class))) {
         note = NULL;            /* none */
@@ -177,13 +179,17 @@ EXPORT void *DuStatusMenuStatusMenuDataSource_At(void *self, int i)
 #define LIST_ITEM_ACTIVATE 0x248        /* MxBindableListItem: what OK on it signals */
 typedef struct { void *obj, *fn; } ew_slot;
 
+static uint64_t g_grant;
 static void open_channels(void *item, void *sender)
 {
     (void)item; (void)sender;
     char prefix[300], path[TG_REQUEST_PATH];
     snprintf(prefix, sizeof prefix, "%s/%s", TG_PATH_RUN, TG_FILE_LAUNCH);
-    /* the manifest's first menu entry: the channel list */
-    if (tg_request_put(prefix, "analog", "analog.0\n", 9, path, sizeof path) < 0)
+    uint64_t grant = __atomic_load_n(&g_grant, __ATOMIC_ACQUIRE);
+    if (!grant) return;
+    char line[64];
+    snprintf(line, sizeof line, "analog.0 --existing %" PRIu64 "\n", grant);
+    if (tg_request_put(prefix, "analog", line, strlen(line), path, sizeof path) < 0)
         TG_LOG(H, TG_WARN, "Status: cannot open the channel list: %s", strerror(errno));
     else TG_LOG(H, TG_INFO, "Status: channel list requested");
 }
@@ -211,13 +217,19 @@ EXPORT int DuStatusMenuUavSwitchDataSource_OnGetToSetUavType(void *self)
 static __thread int t_commit;
 static volatile int g_type_waits;
 static int g_type;
+static int g_radio_busy;
+void stock_ui_radio_state(int busy, uint64_t grant) {
+    __atomic_store_n(&g_grant, grant, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_radio_busy, busy, __ATOMIC_RELEASE);
+}
 static void *(*g_auto_object)(void *, void *);
 static void *g_product, *g_product_class;
 
 EXPORT void DeviceMiscProductType_OnSetValue(void *self, int type)
 {
     REAL(void, "DeviceMiscProductType_OnSetValue", void *, int);
-    if (t_commit && stock_ui_analog() && g_auto_object && request_digital()) {
+    if (t_commit && (stock_ui_analog() || __atomic_load_n(&g_radio_busy, __ATOMIC_ACQUIRE)) && g_auto_object) {
+        if (!request_digital()) return;
         g_type = type;
         __atomic_store_n(&g_type_waits, 1, __ATOMIC_RELEASE);
         return;
@@ -268,14 +280,16 @@ EXPORT int DuQuickBarRecordCaptureItem_configFrameNumber(void *self)
 EXPORT void DuQuickBarRecordCaptureItem_OnSetActive(void *self, unsigned char active)
 {
     REAL(void, "DuQuickBarRecordCaptureItem_OnSetActive", void *, unsigned char);
-    if (real) real(self, stock_ui_analog() ? (unsigned char)record_runs() : active);
+    if (real) real(self, stock_ui_analog() ? (unsigned char)record_requested() : active);
 }
 
 EXPORT void DuQuickBarRecordCaptureItem_onTap(void *self, void *sender)
 {
     REAL(void, "DuQuickBarRecordCaptureItem_onTap", void *, void *);
+    record_input_begin();
     if (record_press(RECORD_BY_QUICK_BAR, 0)) DuQuickBarRecordCaptureItem_OnSetActive(self, 0);
     else if (real) real(self, sender);
+    record_input_end();
 }
 
 /* ---- the OSD (UI thread) -------------------------------------------------- */
@@ -293,6 +307,7 @@ static struct {
     void *(*new_obj)(const void *, long);
     void *res_bmp;
     void (*rec_flicker)(void *, void *, unsigned char);
+    void (*push_time)(int);
     void *(*load_str)(const void *), *rec_literals;
     void *idle, *idle_class;
     void (*become_busy)(void *), (*leave_busy)(void *);
@@ -330,6 +345,32 @@ static void show_rec(void *indicators, int rec)
 }
 
 static void *vmt_of(void *o) { return o ? *(void **)o : NULL; }
+
+/* DJI's REC sign shows the seconds its recorder pushes to the UI (RecordManager::recTimeInfoChangeCb, libapp_util.so,
+ * fw 01.00.1600); the goggles' own sign follows DeviceMiscLiveviewRecordTime (seen ticking on 2026-12-09, the camera's
+ * DeviceCameraRecordTime_Push left it at 00:00). Our own takes leave that recorder idle, so a thread of ours pushes
+ * their seconds on each second after the press, on the UI thread, and 0 once they end. */
+static int64_t mono_ms(void);
+
+static void push_seconds(void *arg)
+{
+    U.push_time((int)(intptr_t)arg);
+}
+
+static void *rec_clock(void *unused)
+{
+    (void)unused;
+    int pushed = -1;
+    for (;;) {
+        long long wait;
+        const int s = record_tick(mono_ms(), &wait);
+        if (((s >= 0 && s != pushed) || (s < 0 && pushed >= 0)) && g_display->ui_post(push_seconds, (void *)(intptr_t)(s < 0 ? 0 : s)) == 0)
+            pushed = s;
+        const struct timespec t = { (time_t)(wait / 1000), (long)(wait % 1000) * 1000000 };
+        nanosleep(&t, NULL);
+    }
+    return NULL;
+}
 
 static void *child(void *group, void *vmt, int nth)     /* the nth of a class; -1: the last of several */
 {
@@ -383,11 +424,15 @@ static void gone_apply(void *root, void *osd, int on)
         else { g_gone[i] = g_gone[--g_ngone]; seen[i] = seen[g_ngone]; }
 }
 
-/* A connected aircraft keeps the goggles from going to sleep. So does analog, with a picture or without: the
- * screensaver would cover the noise of a weak signal, and the picture when the transmitter is switched on.
+/* A connected aircraft keeps the goggles from going to sleep. So does analog, with a picture or without, until
+ * the picture stops for no-signal idle: the screensaver would cover the noise of a weak signal, and the picture
+ * when the transmitter is switched on. Idle releases it, so DJI's idle manager sleeps as it does in stock.
  * Only the state, again whenever it is lost, and no reason of our own (EnterBusy): DJI's UI takes a reason it does not
  * know for a liveview and starts its own, which then keeps the video plane. */
 enum { ACTIVE = 0, SCREENSAVER = 1, BUSY = 3, AWAY = 4 };       /* MxPowerManagement::IdleManager's */
+static volatile int g_idle;
+void stock_ui_idle(int idle) { __atomic_store_n(&g_idle, idle, __ATOMIC_RELAXED); }
+
 static void stay_awake(int on)
 {
     static int held;
@@ -421,6 +466,9 @@ static void toast_again(void *root)
     if (t) U.toast_event(t, t);
 }
 
+static uint64_t g_sample;
+uint64_t stock_ui_sample(void) { return __atomic_load_n(&g_sample, __ATOMIC_ACQUIRE); }
+
 static void watch_aircraft(void *root)
 {
     static int64_t next, until;
@@ -429,7 +477,15 @@ static void watch_aircraft(void *root)
     next = now + 250;
     if (g_refused && now >= g_refused) { g_refused = 0; toast_again(root); }
     void *s = g_auto_object(A.status, A.status_class);      /* with analog on there is no aircraft, unless that failed */
-    __atomic_store_n(&g_flying, s ? stock_ui_is_flying(A.connected(s) & 0xff, A.motors(s) & 0xff, now, &until) : 0, __ATOMIC_RELAXED);
+    int connected = s ? A.connected(s) & 0xff : -1;
+    int motors = s ? A.motors(s) & 0xff : -1;
+    int flying = s && stock_ui_is_flying(connected, motors, now, &until);
+    __atomic_store_n(&g_flying, flying, __ATOMIC_RELAXED);
+    struct timespec ts;
+    uint64_t sample = 0;
+    if (!connected && !motors && !flying && !clock_gettime(CLOCK_BOOTTIME, &ts))
+        sample = (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    __atomic_store_n(&g_sample, sample, __ATOMIC_RELEASE);
 }
 
 int stock_ui_flying(void) { return __atomic_load_n(&g_flying, __ATOMIC_RELAXED); }
@@ -466,7 +522,7 @@ static void apply(void *arg)
     const int on = stock_ui_analog();
     (void)arg;
     void *osd = root ? child(root, U.osd, 0) : NULL;
-    stay_awake(on);
+    stay_awake(on && !__atomic_load_n(&g_idle, __ATOMIC_RELAXED));
     if (osd) {
         void *indicators = child(child(osd, U.record, 0), U.indicators, 0);
         const int rec = on && U.rec_flicker && record_runs();
@@ -494,11 +550,15 @@ static void apply(void *arg)
     __atomic_store_n(&g_pending, 0, __ATOMIC_RELEASE);
 }
 
+int stock_ui_closed(void) {
+    return !stock_ui_analog() && !__atomic_load_n(&g_pending, __ATOMIC_ACQUIRE) && __atomic_load_n(&g_settled, __ATOMIC_RELAXED);
+}
+
 void stock_ui_set(int analog, int connecting, int hud_battery, const char *message)
 {
     static int digital;
     if (!g_display) return;
-    digital = analog ? 0 : digital + 1;
+    digital = analog || __atomic_load_n(&g_radio_busy, __ATOMIC_ACQUIRE) ? 0 : digital + 1;
     if (digital >= RADIO_SETTLE && __atomic_load_n(&g_type_waits, __ATOMIC_ACQUIRE) && g_display->ui_post(set_type, NULL) == 0)
         __atomic_store_n(&g_type_waits, 0, __ATOMIC_RELAXED);
     if (analog != g_on) { __atomic_store_n(&g_on, analog, __ATOMIC_RELAXED); __atomic_store_n(&g_settled, 0, __ATOMIC_RELAXED); }
@@ -604,6 +664,7 @@ void stock_ui_start(const tg_host *host)
     *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
     U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
     if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
+    *(void **)&U.push_time = dlsym(RTLD_DEFAULT, "DeviceMiscLiveviewRecordTime_Push");
     for (int i = 0; i < NKEEP; i++) g_keep[i] = dlsym(RTLD_DEFAULT, KEEP[i]);
     g_group_class = dlsym(RTLD_DEFAULT, "__vmt_CoreGroup");
     g_image_class = dlsym(RTLD_DEFAULT, "__vmt_ViewsImage");
@@ -616,4 +677,6 @@ void stock_ui_start(const tg_host *host)
     icon_load();
     g_display = d;
     g_overlay = host->service_get(TG_SERVICE_DISPLAY, 3);
+    pthread_t clock;
+    if (U.push_time && pthread_create(&clock, NULL, rec_clock, NULL) == 0) pthread_detach(clock);
 }

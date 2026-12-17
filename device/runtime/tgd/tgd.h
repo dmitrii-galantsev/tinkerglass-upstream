@@ -30,6 +30,10 @@ void tgd_build_id(char *out, int n);
 int tgd_is_ram(void);
 int tgd_lock_vendor(int flags);
 int tgd_session_healthy(const char *dir);
+int tgd_radio_drain(void);
+int tgd_radio_retire(const char *tool);
+int tgd_radio_migration_ok(void);
+int tgd_radio_settle(const char *current);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */
 int tgd_session_stop(int timeout_ms);
 /* tgd_session_stop, then the stock UI back if it isn't running. 0 when stopped. */

@@ -1,11 +1,11 @@
 {
   "schema": 3,
-  "sdk": "^1.0.0",
+  "sdk": "^1.5.0",
   "id": "analog",
   "name": "Analog FPV",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "summary": "Analog 5.8 GHz video, received by the goggles' own radio.",
-  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it. All four antennas are combined on the goggles (maximum-ratio combining), so the picture holds up better on a weak link; the 20 MHz bandwidth gives more colour and less grain. A band search lists the active channels. ANALOG is one more aircraft in the stock Select Aircraft menu; recording, the Album and switching back to O4 work as usual. Push the joystick up for a quick bar with band, channel and signal. Beta: Goggles 3 with firmware 01.00.1600 only.",
+  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it. All four antennas are combined on the goggles (maximum-ratio combining), so the picture holds up better on a weak link; the 20 MHz bandwidth gives more colour and less grain. A band search lists the active channels. ANALOG is one more aircraft in the stock Select Aircraft menu; recording, the Album and switching back to O4 work as usual, and our own full-rate recording saves the fields and turns them into H.264 after the take. Push the joystick up for a quick bar with band, channel and signal. Beta: Goggles 3 with firmware 01.00.1600 only.",
   "authors": [
     {
       "name": "MacieGx",
@@ -32,6 +32,7 @@
   "platforms": {
     "zv902": "1.0.1600"
   },
+  "requires": { "core.display": "^1.2.0", "radiomanager": "^1.0.0" },
   "default": false,
   "maturity": "beta",
   "capabilities": [
@@ -41,14 +42,16 @@
     "records what the goggles show with their own recorder while analog is on",
     "sets DJI's recorder to the camera's frame rate for each analog recording and gives it back after, and rewrites the frame times of its own analog recordings on the SD card in place",
     "changes one instruction in the memory of DJI's media service during an analog recording, so that it records every field (60 or 50 a second), and puts it back after",
+    "writes raw fields alongside DJI's recording, or records the analog picture alone at the full field rate and turns it into H.264 with the goggles' encoder after the take",
     "hides the O4 link, what the OSD shows of an aircraft and the connection messages while analog is on",
     "moves the panel's pixel clock by up to 100 millionths through /dev/mem while an analog picture is shown, so that the panel follows the camera, and puts it back after",
-    "keeps the goggles awake while analog is on",
+    "keeps the goggles awake while analog is on with a signal, and enters a low-power idle mode after a configurable no-signal timeout, letting them sleep",
     "answers DJI's repeated question for the last O4 background clip from memory while analog is on, which saves CPU",
     "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
     "adds an Analog FPV page to the tinkerglass console's Mods, the channel list first, and a row on its Home",
     "takes the joystick pushed up over the analog picture for a quick bar of band, channel, frequency and signal",
-    "shows a reception HUD of antennas, signal bars and channel over the analog picture, through core.display's overlay card"
+    "shows a reception HUD of antennas, signal bars and channel over the analog picture, through core.display's overlay card",
+    "writes the four antennas' receive levels to a FIFO during a hold or, optionally, over the live picture"
   ],
   "assets": [
     "assets/icon.rgba",
@@ -98,18 +101,6 @@
           "-O3",
           "-DCVBS_OUT_YUV"
         ]
-      }
-    },
-    "images": {
-      "radio_hook.bin": {
-        "src": "hook/hook.c",
-        "ld": "hook/hook.ld",
-        "max": 24576
-      },
-      "cp_hook.bin": {
-        "src": "hook/cp_hook.c",
-        "ld": "hook/cp_hook.ld",
-        "max": 6912
       }
     }
   },
@@ -254,7 +245,12 @@
       "default": true,
       "live": true,
       "help": "All four antennas: offloads 4-antenna combining onto the radio's idle 624 MHz CP core, which leaves the goggles' own cores more idle. The picture has the same quality and comes a little later (estimated under 1 ms). Falls back automatically if unavailable. Off: the antennas in the headband are not used. The picture starts again within a second."
-    }
+    },
+    "hunt_overlay": { "type": "bool", "label": "Fox Hunt overlay", "default": false, "live": true, "help": "Experimental. Open Fox Hunt over live video with All four and CP offload. Applies from the next picture." },
+    "recording": { "type": "enum", "label": "Recording", "default": "H.264 full rate", "options": ["H.264 full rate", "DJI 30 fps", "Raw full rate"], "live": true, "help": "What Record makes while analog is on. H.264 full rate: records the fields (about 830 MB a minute) and turns them into an MP4 afterwards, about 75 MB a minute; an icon by the battery shows the progress. DJI 30 fps: DJI's clip of the screen, with the fields beside it when Full-rate recording is on. Raw full rate: the fields alone. Applies to the next recording." },
+    "record_fields": { "type": "bool", "label": "Full-rate recording", "default": true, "live": true, "help": "Save decoded fields beside DJI's clip, about 830 MB per minute. Applies to the next recording." },
+    "keep_raw": { "type": "bool", "label": "Keep raw fields", "default": false, "live": true, "help": "Keep a take's fields after its MP4 is made and checked. Off: the fields are deleted then, and the card keeps about 75 MB a minute instead of 830." },
+    "idle_timeout_s": { "type": "int", "label": "No-signal idle", "default": 60, "min": 0, "max": 3600, "step": 5, "unit": "s", "live": true, "help": "With no picture and no link for this long, Analog stops the picture and returns the radio. Select Analog again to resume. Never during a recording, a conversion, a held radio or an armed O4 aircraft. 0: off." }
   },
   "menu": [
     {
@@ -280,8 +276,7 @@
     "card": true,
     "footer": "Analog",
     "pills": [
-      "picture"
-    ],
+      "picture", "film"],
     "logs": [
       {
         "label": "Analog",

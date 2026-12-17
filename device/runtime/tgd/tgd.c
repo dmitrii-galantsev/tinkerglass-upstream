@@ -163,6 +163,7 @@ static int cmd_status(void) {
     printf("{\"ok\":true");
     first = 0;
     kv_str("tgd", TG_BUILD_VERSION, &first);
+    kv_str("sdk", TG_SDK_VERSION, &first);
 
     idx_t x;
     char err[200];
@@ -411,7 +412,9 @@ static int cmd_safe(int on) {
 }
 
 int tgd_stop_to_stock(void) {
+    if (tgd_radio_drain() < 0) return -1;
     if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) return -1;
+    if (tgd_radio_drain() < 0) return -1;
     char st[32];
     plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(TG_INIT_UI_SERVICE, 1);
@@ -419,6 +422,10 @@ int tgd_stop_to_stock(void) {
 }
 
 static int cmd_stop(void) {
+    char info[256];
+    read_trim(TG_PATH_RUN, TG_FILE_SESSION, info, sizeof info);
+    if (tgc_session_running() && strstr(info, " radio=quarantined "))
+        return tgd_session_stop(TGD_STOP_WAIT_MS) < 0 ? tgd_fail("quarantined session did not stop") : ok();
     return tgd_stop_to_stock() < 0 ? tgd_fail("session did not stop") : ok();
 }
 

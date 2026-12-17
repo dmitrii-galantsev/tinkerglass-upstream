@@ -616,6 +616,17 @@ validated on hardware):
   runs (that hub owns the stream; a stop from outside would break its clients); `-f` sends it
   anyway.
 
+### The receiver: one owner, one program that resets it
+
+Analog FPV and Fox Hunt both take the goggles' O4 radio away from DJI's firmware. Decision: neither
+touches it directly. `tgd` holds session authority and the radio journal while either is installed;
+the app that holds the foreground and the exclusive lease runs Radio Manager (`mods/radiomanager`),
+which loads the receive hook, resets the radio and confirms the local return (the boot ROM and
+bootloader on USB `1-1`, a new runtime on `2-1` on Goggles 3, both DJI agents running). An owner
+left by a previous boot is reconciled passively through the manager at session start and before an
+install; until that succeeds the recovery state stays and the install is refused. Protocol:
+[radio-coordination.md](radio-coordination.md); what was checked on hardware: [safety.md](safety.md).
+
 ### Backgrounds
 
 The stock UI loads its home screen picture (`background_disconnect.jpg` in

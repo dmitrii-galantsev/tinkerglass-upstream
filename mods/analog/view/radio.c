@@ -48,7 +48,6 @@ static struct {
     int gain_want, gain_now, gain_ok;
     uint32_t epoch, epoch_wait;         /* radio_frame_t.gain_epoch; frames until it counts the last change */
     int gain_in;                        /* radio_frame_t.gain */
-    int hasty;                          /* only looking: the stock firmware never answers */
     unsigned urb;                       /* bytes an IN transfer: the stream's frame size */
     uint32_t pos, run;                  /* radio_frame_t's, of the next frame */
     uint32_t carry;                     /* samples dropped here, owed to the next frame's `lost` */
@@ -82,8 +81,8 @@ static int command(uint32_t cmd, uint32_t a0, uint32_t *status) {
     req_t q = { MAGIC, cmd, { a0, 0, 0, 0 } };
     rsp_t r;
     uint8_t body[1024];
-    if (bulk(R.ep_out, &q, sizeof q, R.hasty ? 150 : 1000) != (int)sizeof q) return -1;
-    if (bulk(R.ep_in, body, sizeof body, R.hasty ? 150 : 3000) != (int)sizeof r) return -1;
+    if (bulk(R.ep_out, &q, sizeof q, 1000) != (int)sizeof q) return -1;
+    if (bulk(R.ep_in, body, sizeof body, 3000) != (int)sizeof r) return -1;
     memcpy(&r, body, sizeof r);
     if (r.magic != MAGIC || r.cmd != cmd || r.len > sizeof body) return -1;
     for (uint32_t got = 0; got < r.len;) {
@@ -123,7 +122,7 @@ static int endpoints(void) {
 static int gain_known(void);
 static int gain_set_idle(int db);
 
-static int attach(int quiet) {
+static int attach(void) {
     DIR *dir = opendir(TG_PATH_USB_SYSFS);
     if (!dir) return -1;
     char path[64] = "";
@@ -146,56 +145,8 @@ static int attach(int quiet) {
         close(R.fd);
         R.fd = -1;
     }
-    if (!quiet) fprintf(stderr, "radio: %s\n", why);
+    fprintf(stderr, "radio: %s\n", why);
     return -1;
-}
-
-int radio_hooked(void) {
-    R.hasty = 1;
-    const int ok = attach(1) == 0;
-    R.hasty = 0;
-    if (ok) close(R.fd);
-    R.fd = -1;
-    return ok;
-}
-
-/* The firmware fills in its search's channels about 0.3 s after the hook answers, passing through other values, and
- * starts to listen within 20 ms. An aircraft that is switched on is found in the first second; once linked, the
- * radio no longer follows these words. So they are changed the moment they are there. */
-#define SCAN_CH    0x71286ab0u
-#define SCAN_STOCK 0x00040a00u
-#define TUNED      0x71248f7cu
-int radio_park(int wait_ms, const volatile int *stop) {
-    static const struct { req_t q; uint32_t w[4][2]; } m = { { MAGIC, CMD_WRITE, { 4, 0, 0, 0 } }, {
-        { SCAN_CH, 0x00040000u | PARK }, { 0x71286ab8u, PARK << 16 | 1u }, { 0x71286ac4u, 0x00040000u | PARK }, { 0x71286ac8u, 0x00050000u | PARK } } };
-    const uint64_t end = now_us() + (uint64_t)wait_ms * 1000u;
-    int there = 0;
-    while (!there && !(stop && *stop) && now_us() < end) {
-        R.hasty = 1;
-        const int ok = attach(1) == 0;
-        R.hasty = 0;
-        if (!ok) { usleep(5000); continue; }
-        uint32_t v;
-        while (!there && !(stop && *stop) && now_us() < end && read_word(SCAN_CH, &v) == 0) {
-            rsp_t r;
-            if (v == SCAN_STOCK && (bulk(R.ep_out, (void *)&m, sizeof m, 1000) != (int)sizeof m || bulk(R.ep_in, &r, sizeof r, 3000) != (int)sizeof r)) break;
-            if (v == m.w[0][1] && read_word(TUNED, &v) == 0) there = (v & 0xffffu) == PARK;
-            usleep(200);
-        }
-        close(R.fd);
-        R.fd = -1;
-    }
-    return there ? 0 : -1;
-}
-
-int radio_ready(void) {
-    R.hasty = 1;
-    const int ok = attach(1) == 0;
-    R.hasty = 0;
-    const int ready = ok && gain_known();
-    if (ok) close(R.fd);
-    R.fd = -1;
-    return ready;
 }
 
 static void release(void) {
@@ -214,7 +165,7 @@ static void cond_init(void) {
 
 int radio_open(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;         /* for all streams of the program */
-    if (pthread_once(&once, cond_init) != 0 || attach(0) < 0) return -1;
+    if (pthread_once(&once, cond_init) != 0 || attach() < 0) return -1;
     R.buf = malloc((size_t)URBS * RADIO_FRAME_MAX);
     R.urb = RADIO_FRAME;
     R.ring = malloc(RING * sizeof *R.ring);

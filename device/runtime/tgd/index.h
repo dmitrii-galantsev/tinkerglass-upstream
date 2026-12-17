@@ -54,6 +54,7 @@ typedef struct {
 
 /* Parse; returns 0 or -1 with a message in err. */
 int idx_load(idx_t *x, const char *path, char *err, int errlen);
+int idx_load_legacy_pair(idx_t *x, const char *path, char *err, int errlen);
 void idx_free(idx_t *x);
 const idx_file *idx_find(const idx_t *x, const char *relpath);
 /* The SELinux context for a label key, or NULL */

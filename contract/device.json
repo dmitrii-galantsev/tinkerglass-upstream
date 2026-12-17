@@ -3,7 +3,9 @@
   "name": "tinkerglass",
   "platform": "zv902",
   "adb_identity": { "wifi_interfaces": "/sys/class/net/wlan[0-9]*" },
-  "sdk": "1.4.0",
+  "sdk": "1.5.0",
+  "tools": { "radio_manager": "radiomanager/bin/radiomanager" },
+  "radio_abi": { "analog": "0.6", "foxhunt": "0.6", "radiomanager": "1" },
   "index_format": 1,
   "paths": {
     "vendor_mount": "/vendor",
@@ -32,14 +34,6 @@
     "dev_mem": "/dev/mem",
     "legacy_natartos": "/vendor/natartos",
     "legacy_data_root": "/data/vendor/tinkerglass",
-    "analog_dir": "/data/tinkerglass/data/analog",
-    "radio_reset": "/sys/class/gpio/gpio0/value",
-    "radio_power_1": "/sys/class/gpio/gpio96/value",
-    "radio_power_2": "/sys/class/gpio/gpio99/value",
-    "radio_console": "/dev/ttyS1",
-    "radio_firmware": "/vendor/modem_firmware/sparrow2",
-    "radio_firmware_set": "/vendor/modem_firmware/sparrow2/za530_pro",
-    "radio_calibration": "/cali/sdr/nvram",
     "usb_sysfs": "/sys/bus/usb/devices",
     "usb_nodes": "/dev/bus/usb"
   },
@@ -105,6 +99,16 @@
     "hub_imu_on": "hub/imu_on",
     "link": "core/bin/tinkerglass_link",
     "link_lock": "link/link.lock",
+    "radio_gate": "radio.gate",
+    "radio_manager_dir": "mods/radiomanager",
+    "radio_manager_hook": "mods/radiomanager/assets/radio_hook.bin",
+    "radio_manager_cp": "mods/radiomanager/assets/cp_hook.bin",
+    "radio_authority": "radio.authority",
+    "radio_analog_marker": "analog/radio",
+    "radio_foxhunt_marker": "foxhunt/radio.owner",
+    "radio_lock": "radio.lock",
+    "radio_journal": "radio.journal",
+    "radio_pending": "radio.journal.new",
     "app_ready": "ready"
   },
   "labels": {
@@ -198,7 +202,11 @@
     "settings_strings": 6,
     "settings_pin_digits": 4,
     "popup_slide_ms": 220,
-    "analog_search_fresh_min": 10
+    "radio_handoff_ms": 60000,
+    "radio_authority_ms": 3000,
+    "radio_drain_ms": 60000,
+    "radio_manager_ms": 45000,
+    "radio_poll_ms": 50
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {

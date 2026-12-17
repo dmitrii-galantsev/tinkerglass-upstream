@@ -625,6 +625,9 @@ static struct {
     uint32_t next;              /* not before this position */
     uint32_t stale;             /* requests that may still carry positions of the ring before this one */
     hb_marks_t m;
+    uint32_t fixed, fixed_mask; /* IQP_F_HEADBAND: fixed switches requested, and which */
+    uint32_t auto_switch, auto_period, auto_cur, auto_next, auto_switched;  /* IQP_F_HB_SWITCH: alternate masks 0/3 */
+    uint32_t sw_at, sw_prev, sw_cur;        /* the last switch: stream position and masks for frame tagging */
     uint32_t looked, used; int32_t gain;    /* for the next frame's report */
 } g_hb;
 
@@ -647,7 +650,24 @@ COLD static void hb_reset(void)
     }
     g_hb.pos = g_hb.next = 0u;
     g_hb.armed = g_hb.looked = 0u;
+    g_hb.auto_cur = g_hb.auto_next = 0u;
+    g_hb.auto_switched = 0u;
+    g_hb.sw_at = g_hb.sw_prev = g_hb.sw_cur = 0u;
     g_hb.m.fresh = g_hb.m.from = g_hb.m.to = 0u;
+}
+
+/* A fixed switch for this stream: only while the search is held, when no receive window opens and moves it away */
+COLD static void hb_select(uint32_t mask)
+{
+    if (REG32(L1C_SEARCH_BR) != L1C_SEARCH_HOLD) return;
+    for (uint32_t s = 0; s < HB_SIDES; s++) {
+        const uint32_t on = mask >> s & 1u;
+        hb_switch(s, on);
+        g_hb.h.on[s] = (uint8_t)on;
+        g_hb.h.avg[s] = 0;
+        g_hb.h.n[s] = 0u;
+    }
+    g_hb.armed = 0u;
 }
 
 COLD static void pk_ring_stop(uint32_t base)
@@ -949,7 +969,7 @@ COLD static void hb_sum(hb_sum_t *s, uint32_t end, uint32_t step, int ref)
 COLD static void hb_arm(uint32_t base, uint32_t wr_pos, uint32_t now, uint32_t ms)
 {
     /* While the search runs the L1 core moves the switches itself, and after a pause not read yet `wr_pos` is short of it */
-    if (g_hb.len16 == HB_NONE || REG32(L1C_SEARCH_BR) != L1C_SEARCH_HOLD) return;
+    if (g_hb.fixed || g_hb.auto_switch || g_hb.len16 == HB_NONE || REG32(L1C_SEARCH_BR) != L1C_SEARCH_HOLD) return;
     if (g_hb.len16 == HB_HOME) {
         for (uint32_t s = 0; s < HB_SIDES; s++) {
             if (hb_pin(s)) { hb_switch(s, 0u); g_hb.m.fresh_from = wr_pos - HB_SLACK; g_hb.m.fresh = 1u; }
@@ -1007,7 +1027,7 @@ COLD static void hb_take(uint32_t t0)
 
 static inline void hb_tick(void)
 {
-    if (!g_hb.armed) return;
+    if (!g_hb.armed || g_hb.fixed || g_hb.auto_switch) return;
     const uint32_t now = REG32(DWT_CYCCNT);
     if ((int32_t)(now - g_hb.due) >= 0) hb_take(now);
 }
@@ -1139,6 +1159,8 @@ COLD static void pk_start(uint32_t base, uint32_t ant_mask, uint32_t flags)
     }
     if (flags & IQP_F_HOLD) search_hold(600u);
     hb_reset();                 /* the search may have left them on the headband */
+    if (g_hb.fixed) hb_select(g_hb.fixed_mask);
+    else if (g_hb.auto_switch) hb_select(0u);
     pk_ring_arm(base, ant_mask);
 }
 
@@ -1346,6 +1368,14 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t a0, uint32_t a1, uint3
                                       uint32_t flags)
 {
     const uint32_t base = get_live_dump_base();
+    const uint32_t hb_was = g_hb.fixed ? g_hb.fixed_mask : (g_hb.auto_switch ? 0x100u : 0u);
+    const uint32_t hb_mask = IQP_F_HEADBAND_OF(flags);
+    const uint32_t hb_auto = (flags & IQP_F_HB_SWITCH) ? 1u : 0u;
+    g_hb.fixed = !hb_auto && hb_mask != 0u;
+    g_hb.fixed_mask = hb_mask;
+    g_hb.auto_switch = hb_auto;
+    const uint32_t hb_ms = IQP_F_HB_PERIOD_OF(flags);
+    g_hb.auto_period = (hb_ms ? hb_ms : 100u) * 15360u;    /* 15360 samples a millisecond */
     g_hb.armed = 0u;            /* until the new request's numbers are in */
     uint32_t frames = a0 & 0xffffu, ant_mask = a1 & 0xffu;      /* above them: the fields (headband.h) */
     uint32_t fmt, stride, cp_on;
@@ -1390,6 +1420,11 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t a0, uint32_t a1, uint3
         g_hb.stale = 2u;        /* this one, and the one sent ahead before its answer was read */
     } else if (flags & IQP_F_HOLD) {
         search_hold(0u);        /* a tune between two chunks released it */
+    }
+    const uint32_t hb_now = g_hb.fixed ? g_hb.fixed_mask : (g_hb.auto_switch ? 0x100u : 0u);
+    if (resumed && hb_now != hb_was) {
+        if (g_hb.fixed) hb_select(g_hb.fixed_mask);
+        else if (g_hb.auto_switch) { hb_select(0u); g_hb.auto_cur = 0u; g_hb.auto_next = 0u; g_hb.auto_switched = 0u; }
     }
     g_pk_armed = 1u;
     g_hb.len16 = cp_on ? a0 >> 16 : HB_NONE;
@@ -1454,6 +1489,20 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t a0, uint32_t a1, uint3
         /* Only now: a change takes effect up to 2 ms ahead of the writer, and with all but 2 ms of the ring unread (6 ms at
          * bw=4, 2 ms at bw=5) that would be a whole lap ahead of the reader */
         if (g_pk_ant.on && avail + 2u * g_pk_sub <= PK_RING_LEN) pk_antenna_watch(wr - PK_RING_BASE, g_pk_sub, PK_RING_LEN);
+        if (g_hb.auto_switch && REG32(L1C_SEARCH_BR) == L1C_SEARCH_HOLD) {
+            const uint32_t wr_pos = g_hb.pos + avail / (4u * stride);
+            if (!g_hb.auto_next) {
+                g_hb.auto_cur = 0u;
+                hb_select(0u);
+                g_hb.auto_next = wr_pos + g_hb.auto_period;
+            } else if ((int32_t)(wr_pos - g_hb.auto_next) >= 0) {
+                const uint32_t nm = g_hb.auto_cur ^ 3u;         /* fold-outs <-> both headband: all four side antennas */
+                hb_select(nm);
+                g_hb.sw_prev = g_hb.auto_cur; g_hb.sw_cur = nm; g_hb.sw_at = wr_pos; g_hb.auto_switched = 1u;
+                g_hb.auto_cur = nm;
+                g_hb.auto_next = wr_pos + g_hb.auto_period;
+            }
+        }
         if (g_pk_gw.open || g_pk_gw.pend_ms) g_hb.armed = 0u;       /* a pause: the look would come at the wrong place */
         else if (cp_on && !g_hb.armed) hb_arm(base, g_hb.pos + avail / (4u * stride), now, g_pk_gw.cpt);
         hb_tick();
@@ -1588,7 +1637,18 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t a0, uint32_t a1, uint3
             fh->shift = (uint8_t)shift;
             pre[0] = (uint8_t)hi; pre[1] = (uint8_t)shiftb; pre[2] = a != b ? IQP_PH8X2_PAIR : 0u; pre[3] = 0u;
         } else {
-            fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_pk_ant.on ? g_pk_ant.sent << 4 : 0u));
+            uint8_t hb_bits = 0u;
+            if (fmt == IQP_FMT_IQ8X4 && (g_hb.fixed || g_hb.auto_switch)) {
+                uint32_t m, trans = 0u;
+                if (g_hb.auto_switch) {
+                    if (!g_hb.auto_switched) m = g_hb.auto_cur;
+                    else if ((int32_t)(g_hb.pos + take - g_hb.sw_at) <= 0) m = g_hb.sw_prev;
+                    else if ((int32_t)(g_hb.pos - (g_hb.sw_at + 512u)) >= 0) m = g_hb.sw_cur;
+                    else { m = g_hb.sw_cur; trans = IQP_FMT_HB_TRANS; }
+                } else m = g_hb.fixed_mask;
+                hb_bits = (uint8_t)(((m & 3u) << 4) | trans);
+            }
+            fh->fmt   = (uint8_t)(fmt | (gap ? IQP_FMT_PAUSE : 0u) | (g_pk_ant.on ? g_pk_ant.sent << 4 : 0u) | hb_bits);
             fh->shift = (uint8_t)shift;
         }
         if (fast) fh->shift = (uint8_t)fg_frame(base, rd, stride, peak, take);

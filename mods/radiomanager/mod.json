@@ -1,0 +1,29 @@
+{
+  "schema": 3,
+  "sdk": "^1.5.0",
+  "id": "radiomanager",
+  "name": "Radio Manager",
+  "version": "1.0.0",
+  "summary": "On-demand radio control for Analog FPV and Fox Hunt.",
+  "description": "Runs only on request from a selected radio app. Restarts the local receiver and checks the return of DJI's services. This does not check the aircraft or remote link. Experimental; local return bench-checked on Goggles 3.",
+  "authors": ["MacieGx", "yi5", "LAP87", "TinkerGlass contributors"],
+  "license": "AGPL-3.0-or-later",
+  "platforms": { "zv902": "1.0.1600" },
+  "conflicts": { "analog": "<0.5.0", "foxhunt": "<0.4.0" },
+  "default": false,
+  "maturity": "alpha",
+  "capabilities": [
+    "interrupts O4 and loads a receive program in radio RAM for the active app",
+    "stops the remote-control radio for Analog FPV and requests its return on exit"
+  ],
+  "assets": ["view/LICENSE.OpenDJI"],
+  "build": {
+    "bins": {
+      "radiomanager": { "src": ["manager.c", "view/*.c"], "cflags": ["-O2"] }
+    },
+    "images": {
+      "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 },
+      "cp_hook.bin": { "src": "hook/cp_hook.c", "ld": "hook/cp_hook.ld", "max": 6912 }
+    }
+  }
+}

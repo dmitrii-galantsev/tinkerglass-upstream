@@ -41,6 +41,8 @@
 #include "tg_ui.h"
 #include "files_lock.h"
 #include "tgc.h"
+#include "tg_analog_contract.h"
+#include "ui_coord.h"
 
 #define SCAN_MAX 88
 #define SEARCH_WAIT_MS 40000   /* with the radio's start, and once more if that fails */
@@ -576,7 +578,7 @@ static int wait_search(tg_ui *ui, const char *scan_p, const conf_t *c, const sca
             draw(ui, c, sc, l, v);
         }
         int k = tg_ui_key(ui, 200);
-        if (k == TG_UI_EXIT || k == TG_UI_BACK) { v->searching = -1; return -1; }
+        if (!ui_current() || k == TG_UI_EXIT || k == TG_UI_BACK) { v->searching = -1; return -1; }
         struct stat now;
         if (stat(scan_p, &now) == 0 &&
             (now.st_ino != before.st_ino || now.st_mtime != before.st_mtime ||
@@ -593,7 +595,7 @@ static int tune_channel(const char *cmd_p, const char *conf_p, int band, int ch,
 {
     char line[48];
     snprintf(line, sizeof line, "set-mode analog band %s ch %d freq %d", BANDS[band], ch + 1, freq);
-    if (cmd_append(cmd_p, line) != 0) {
+    if (ui_command(cmd_p, line) != 0) {
         v->note = "Not sent";
         v->failed = 1;
         return -1;
@@ -647,6 +649,7 @@ static void clear_the_plane(const char *dir, const char *status_p)
 int main(int argc, char **argv)
 {
     int entry_search = argc > 1 && !strcmp(argv[1], "--entry-search");
+    int remember = argc > 1 && !strcmp(argv[1], "--remember");
     char dir[TGC_PATH_MAX], conf_p[TGC_PATH_MAX], status_p[TGC_PATH_MAX], scan_p[TGC_PATH_MAX], cmd_p[TGC_PATH_MAX];
     tgc_path(dir, sizeof dir, TG_PATH_ANALOG_DIR);
     tgc_join(conf_p, sizeof conf_p, dir, "analog.conf");
@@ -656,12 +659,25 @@ int main(int argc, char **argv)
     tgc_mkdirs(dir, 0755);
 
     static char text[16384];
+    int switched = 0;
+    int passive = entry_search || (argc > 1 && !strcmp(argv[1], "--existing"));
+    uint64_t expected = passive && argc > 2 ? strtoull(argv[2], NULL, 10) : 0;
+    int aircraft = remember || (argc > 1 && !strcmp(argv[1], "--aircraft"));
+    uint64_t revision = aircraft && argc > 2 ? strtoull(argv[2], NULL, 10) : 0;
+    if ((passive && !expected) || (aircraft && !revision) || !ui_select(dir, !passive, expected, revision, &switched)) return 1;
+    conf_t c;
+    if (remember) {
+        conf_load(&c, tgc_read(conf_p, text, sizeof text) >= 0 ? text : "");
+        view_t v = { 0 };
+        if (!c.locked || !tunable(c.band, c.channel) || is_armed(dir)) return 1;
+        return tune_channel(cmd_p, conf_p, c.band, c.channel, c.freq, &v) < 0;
+    }
     const int live = tgc_read(status_p, text, sizeof text) >= 0 && kv_int(text, "link", 0);
     clear_the_plane(dir, status_p);
+    if (!ui_current()) return 1;
     tg_ui *ui = tg_ui_open_popup("analog");
     if (!ui) return 1;
 
-    conf_t c;
     long n = tgc_read(conf_p, text, sizeof text);
     conf_load(&c, n >= 0 ? text : "");
     status_t st = { .link = live, .armed = is_armed(dir) };
@@ -702,10 +718,10 @@ int main(int argc, char **argv)
     } else {
         char setting[8];
         const int enabled = tgc_cfg_get("analog", "search_on_open", setting, sizeof setting) >= 0 && setting[0] == '1';
-        if (search_on_open(enabled, &c, picture, st.armed, &sc, age)) {
+        if (!switched && search_on_open(enabled, &c, picture, st.armed, &sc, age)) {
             char line[24];
             snprintf(line, sizeof line, "search %s", c.scan_bands ? "common" : "all");
-            if (cmd_append(cmd_p, line) == 0) {
+            if (ui_command(cmd_p, line) == 0) {
                 searched = 1;
                 tgc_log('I', "analog", "search %s on open", c.scan_bands ? "common" : "all");
                 const int wr = wait_search(ui, scan_p, &c, &sc, &list, &v);
@@ -725,9 +741,11 @@ int main(int argc, char **argv)
         }
     }
 
-    while (!declined) {
+    while (!declined && ui_current()) {
         draw(ui, &c, &sc, &list, &v);
-        int k = tg_ui_key(ui, -1);
+        int k;
+        do { k = tg_ui_key(ui, 200); } while (k == TG_UI_NONE && ui_current());
+        if (!ui_current()) break;
         v.note = NULL;
         v.failed = 0;
         if (k == TG_UI_EXIT || k == TG_UI_BACK) break;
@@ -865,7 +883,7 @@ int main(int argc, char **argv)
                     const char *what = c.scan_bands ? "common" : "all";
                     char line[24];
                     snprintf(line, sizeof line, "search %s", what);
-                    if (cmd_append(cmd_p, line) == 0) {
+                    if (ui_command(cmd_p, line) == 0) {
                         searched = 1;
                         tgc_log('I', "analog", "search %s requested", what);
                         const int wr = wait_search(ui, scan_p, &c, &sc, &list, &v);
@@ -893,16 +911,16 @@ int main(int argc, char **argv)
         }
     }
 
-    if (searched) {
+    if (searched && ui_current()) {
         reload_conf(conf_p, &c, text, sizeof text);
         char line[48];
-        if (c.mode)
+        if (c.mode && !switched)
             snprintf(line, sizeof line, "set-mode analog band %s ch %d freq %d",
                      BANDS[c.band], c.channel + 1, c.freq ? c.freq : (int)MHZ[c.band][c.channel]);
         else
             snprintf(line, sizeof line, "set-mode digital");
         int sent = -1;
-        for (int i = 0; i < 3 && (sent = cmd_append(cmd_p, line)) != 0; i++) tgc_sleep_ms(100);
+        for (int i = 0; i < 3 && (sent = ui_command(cmd_p, line)) != 0; i++) tgc_sleep_ms(100);
         if (sent != 0) {
             tgc_log('E', "analog", "the radio was not restored after the search: %s", line);
             v.note = "Radio not restored";

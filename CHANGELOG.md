@@ -33,6 +33,13 @@ Newest first.
 - Analog FPV 0.5.0 plus its weak-signal picture update (upstream PR #14): the decoder's bandwidth
   follows measured noise, click sparks are mended, black level is learnt from clean lines only, and a
   strong picture stays bit for bit the same (`weak_picture` setting, default on).
+- Radio Manager 1.0.0 (`mods/radiomanager`, SDK 1.5.0): the one program that resets the goggles'
+  receiver, loading the receive hook and verifying DJI's receiver and agents came back; Analog FPV
+  0.6.0 and Fox Hunt call it on demand under the radio session authority `tgd` keeps
+  ([docs/radio-coordination.md](docs/radio-coordination.md)).
+- Analog FPV 0.6.0: uses Radio Manager under the radio lease, keeps the full-rate fields recorder,
+  channel matrix picker and no-signal idle, and adds the opt-in Fox Hunt overlay and headband
+  antenna levels.
 - Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
   or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
   PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds
@@ -50,6 +57,12 @@ Newest first.
   and temperature limits are in `contract/device.json` and the mod schema.
 
 ### SDK and core modules
+
+#### SDK 1.5.0
+
+- [tg_radio_coord.h](device/sdk/tg_radio_coord.h), [tg_radio_session.h](device/sdk/tg_radio_session.h)
+  and [tg_radio_manager.h](device/sdk/tg_radio_manager.h): the radio journal, foreground handoff,
+  exclusive lease and Radio Manager client shared by `tgd`, Analog FPV and Fox Hunt.
 
 #### SDK 1.4.0
 

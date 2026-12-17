@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Bundle, BundleMod } from "../src/bundle.ts";
 import { authorNames, isAlpha, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, resolveSelection } from "../src/plan.ts";
-import { firmwareInfo } from "../src/contract.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import { install } from "../src/install.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
@@ -76,6 +76,22 @@ test("install preflights SDK and firmware before any device operation", async ()
     }), version === null ? /known firmware version/ : /not compatible/);
   }
   assert.equal(operations, 0);
+});
+
+test("install rejects stale installers, running legacy radio and quarantined sessions before staging or stopping", async () => {
+  const opts = { firmware: firmwareInfo("01.00.1600"), target: "ram" as const, log: () => {} };
+  const selection = { mods: [], bootStart: false };
+  const unexpected = async (): Promise<never> => { throw new Error("unexpected device operation"); };
+  const dev = { label: "mock", permissive: true, sh: unexpected, push: unexpected, pull: unexpected };
+  await assert.rejects(install(dev, bundle([], "0.5.0", "1.3.0"), selection, opts), /platform SDK/);
+  for (const [info, why] of [["healthy=1", /legacy radio/], ["radio=quarantined healthy=1", /quarantined/]] as const) {
+    const sh = async (cmd: string) => {
+      if (!cmd.includes("tgd status")) return unexpected();
+      return { code: 0, out: JSON.stringify({ ok: true, installed: true, mods: [{ id: "analog", version: "0.4.0" }],
+        session: { running: true, info } }) };
+    };
+    await assert.rejects(install({ ...dev, sh }, bundle([], "0.5.0", device.sdk), selection, opts), why);
+  }
 });
 
 test("schema 3 validates structured authors and maturity while accepting legacy metadata", () => {

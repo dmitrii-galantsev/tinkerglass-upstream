@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The way in is from OpenDJI's sdr/s2_ap_bringup.py, Copyright (c) 2026 LAP87, MIT (LICENSE.OpenDJI).
-#include "load.h"
+#include "manager.h"
+#include "generation.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -17,6 +18,7 @@
 #include <unistd.h>
 #include "radio.h"
 #include "tg_contract.h"
+#include "tg_radiomanager_contract.h"
 #include "../hook/cp_offload.h"
 
 #define AGENT     "dji.sdrs_agent_service"      /* 1 / 0: init starts / stops the radio's stock service */
@@ -248,34 +250,43 @@ static int set_word(int fd, uint32_t addr, uint32_t v) {
     return console(fd, o, sizeof o, "mw 0x%x 0x%08x", addr, v);
 }
 
-/* ---- */
-/* The stock service; 0 once it runs or has stopped, -1 if not within ms */
+enum { AGENT_REJECTED = -2 };
 static int agent(int on, int ms) {
-    char v[PROP_VALUE_MAX];
-    if (__system_property_set(AGENT, on ? "1" : "0") != 0) return fail("the stock service cannot be %s", on ? "started" : "stopped");
+    char v[PROP_VALUE_MAX] = "";
+    if (__system_property_set(AGENT, on ? "1" : "0") != 0) {
+        fail("SDR agent %s request rejected", on ? "start" : "stop");
+        return AGENT_REJECTED;
+    }
     for (int t = 0;; t += 50) {
         if (__system_property_get(AGENT_SVC, v) > 0 && !strcmp(v, on ? "running" : "stopped")) return 0;
-        if (t >= ms) return -1;
+        if (t >= ms) return fail("SDR agent %s timeout after %d ms: %s", on ? "start" : "stop", ms, *v ? v : "unknown");
         usleep(50000);
     }
 }
-#define AGENT_MS 3000
+#define AGENT_MS TG_LIMIT_RM_AGENT_MS
+
+static int agent_is(const char *state) {
+    char v[PROP_VALUE_MAX];
+    return __system_property_get(AGENT_SVC, v) > 0 && !strcmp(v, state);
+}
 
 static int power_on(const char *pin) {
-    char v = '1';
+    char v;
     int fd = open(pin, O_RDWR | O_CLOEXEC);
-    if (fd < 0) return 0;
-    const int off = pread(fd, &v, 1, 0) == 1 && v == '0';
-    if (off && pwrite(fd, "1", 1, 0) != 1) fail("%s: %s", pin, strerror(errno));
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    int ok = pread(fd, &v, 1, 0) == 1 && (v == '1' || (v == '0' && pwrite(fd, "1", 1, 0) == 1));
     close(fd);
-    return off;
+    return ok ? 0 : fail("cannot confirm power at %s", pin);
 }
 
 static int reset(int ms) {
+    if (!manager_safe()) return fail("reset refused: safety check failed");
+    if (!agent_is("stopped")) return fail("reset refused: SDR agent not confirmed stopped");
     int fd = open(RESET, O_WRONLY | O_CLOEXEC);
     if (fd < 0) return fail("%s: %s", RESET, strerror(errno));
     int ok = write(fd, "0", 1) == 1;
-    if (power_on(POWER_1) | power_on(POWER_2)) fprintf(stderr, "radio: its power was off\n");
+    ok &= power_on(POWER_1) == 0;
+    ok &= power_on(POWER_2) == 0;
     usleep(20000);
     ok &= write(fd, "1", 1) == 1;
     close(fd);
@@ -369,18 +380,51 @@ out:
     return r;
 }
 
-/* Without wait tgd is stopping us: of its 3 s the picture may have taken one, and the stock service must be asked to
- * start before they are over. */
-int radio_stock(int wait) {
-    g_stop = NULL;
-    if (agent(0, wait ? AGENT_MS : 500) < 0) fail("the stock service does not stop, resetting all the same");
-    /* Never beside a hooked radio: it would write the blank pairing over the current type's */
-    if (reset(wait ? 2000 : 300) < 0) return -1;
-    if (agent(1, wait ? AGENT_MS : 500) < 0) return fail("the stock service does not start");
-    if (!wait) return 0;
-    int fd = usb_wait(0x2ca3, 0x1020, 20000);
-    if (fd < 0) return fail("it did not come back");
-    close(fd);
+static int restart_agent(const generation *rom) {
+    if (!agent_is("stopped")) return fail("SDR agent not stopped at ROM observation");
+    if (!manager_safe()) return fail("safety check failed at ROM observation");
+    int rc = agent(1, AGENT_MS);
+    if (rc != AGENT_REJECTED) return rc;
+    generation check;
+    usleep(TG_RM_USB_POLL_MS * 1000);
+    if (generation_read(&check) != 1 || !generation_same(rom, &check)) return fail("start retry refused: ROM changed");
+    if (!agent_is("stopped") || !manager_safe()) return fail("start retry refused: agent or safety state changed");
+    return agent(1, AGENT_MS);
+}
+
+int radio_restore(int analog) {
+    int gfsk = analog ? gfsk_back() : 0;
+    generation before, stopped_at, rom, after;
+    if (!manager_safe()) return fail("restore refused");
+    int present = generation_read(&before);
+    if (present < 0) return fail("unknown initial USB generation");
+    if (agent(0, AGENT_MS)) return fail("cannot stop agent");
+    int seen = generation_read(&stopped_at);
+    if (seen < 0 || (present && seen && !generation_same(&before, &stopped_at))) return fail("uncertain USB topology");
+    const generation *prior = present ? &before : seen ? &stopped_at : NULL;
+    if (reset(0)) return fail("cannot confirm reset");
+    if (generation_wait(prior, &rom, ROM, TG_LIMIT_RM_ROM_MS)) return fail("fresh ROM unconfirmed; not starting SDR agent");
+    if (restart_agent(&rom)) return fail("SDR agent restart unconfirmed");
+    if (generation_wait(&rom, &after, RUNTIME, TG_LIMIT_RM_RETURN_MS)) return fail("runtime missing after SDR agent restart");
+    if (prior && generation_reused(prior, &after)) return fail("runtime reused pre-reset USB address %s #%d", after.port, after.device);
+    if (radio_stable(analog, &after)) return -1;
+    return gfsk ? fail("GFSK start unconfirmed") : 0;
+}
+
+int radio_stable(int analog, const generation *expected) {
+    generation current;
+    if (generation_read(&current) != 1 || current.stage != RUNTIME || (expected && !generation_same(&current, expected)))
+        return fail("runtime unconfirmed at stability check");
+    if (!agent_is("running")) return fail("SDR agent not running at stability check");
+    if (analog && !gfsk_running()) return fail("GFSK agent not running at stability check");
+    uint64_t end = now_us() + TG_LIMIT_RM_STABLE_MS * UINT64_C(1000);
+    do {
+        usleep(50000);
+        generation check;
+        if (generation_read(&check) != 1 || !generation_same(&check, &current)) return fail("unstable USB runtime");
+        if (!agent_is("running")) return fail("SDR agent stopped during stability check");
+        if (analog && !gfsk_running()) return fail("GFSK agent stopped during stability check");
+    } while (now_us() < end);
     return 0;
 }
 
@@ -403,7 +447,7 @@ int radio_load(const char *path, const volatile int *stop) {
     }
     g_stop = stop;
     if (n < HOOK_MIN) { free(hook); free(cp); return fail("%s is no hook", path); }
-    if (agent(0, AGENT_MS) < 0) { free(hook); free(cp); return fail("the stock service does not stop"); }   /* radio_stock() follows */
+    if (!manager_safe() || agent(0, AGENT_MS) < 0) { free(hook); free(cp); return fail("the stock service cannot be stopped safely"); }
     int r = reset(2000) < 0 ? -1 : start_with(hook, n, cp, cp_n), fd = -1;
     if (r == START_RETRY_NO_CP && !stopped())
         r = reset(2000) < 0 ? -1 : start_with(hook, n, NULL, 0);

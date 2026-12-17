@@ -27,6 +27,7 @@
 
 #include "tg_contract.h"
 #include "tg_request.h"
+#include "../coord.h"
 
 #define QUICK_ENTRY "analog.1"          /* mod.json's second menu entry (hidden): the quick bar */
 #define AGAIN_MS 800                    /* one press, one bar: the menu takes ~100 ms to start it */
@@ -65,8 +66,15 @@ static void open_bar(void)
 {
     char prefix[256], path[TG_REQUEST_PATH];
     run_path(prefix, sizeof prefix, TG_FILE_LAUNCH);
-    static const char line[] = QUICK_ENTRY "\n";
-    if (tg_request_put(prefix, "analog_view", line, sizeof line - 1, path, sizeof path) == 0)
+    int dir = analog_data(TG_PATH_DATA);
+    if (dir < 0) return;
+    tg_rc_state s;
+    int ok = !tg_rc_read(dir, &s) && s.owner == TG_RC_ANALOG && analog_selected(&s, s.grant);
+    close(dir);
+    if (!ok) return;
+    char line[48];
+    snprintf(line, sizeof line, QUICK_ENTRY " %" PRIu64 "\n", s.grant);
+    if (tg_request_put(prefix, "analog_view", line, strlen(line), path, sizeof path) == 0)
         fprintf(stderr, "quickkey: the quick bar\n");
     else
         fprintf(stderr, "quickkey: no launch request (%s)\n", strerror(errno));

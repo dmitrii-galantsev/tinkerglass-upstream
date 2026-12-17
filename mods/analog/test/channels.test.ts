@@ -12,18 +12,24 @@ import { tmpDir } from "../../../host/leftovers.ts";
 
 const { after, before, test } = linuxC;
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const DIR = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(DIR, "../../..");
 const CONTRACT = JSON.parse(readFileSync(join(REPO, "contract/device.json"), "utf8"));
-const { analog_dir: DATA, log: LOG, run: RUN, config: CONFIG } = CONTRACT.paths;
-const FRESH_MIN: number = CONTRACT.limits.analog_search_fresh_min;
+const ANALOG = JSON.parse(readFileSync(join(DIR, "../contract.json"), "utf8"));
+const { log: LOG, run: RUN, config: CONFIG } = CONTRACT.paths;
+const DATA: string = ANALOG.path.analog_dir;
+const FRESH_MIN: number = ANALOG.limit.analog_search_fresh_min;
 const POPUP_DIR = dirname(CONTRACT.files.popup as string);
 const TMP = tmpDir("tg-channels-");
 const BIN = join(TMP, "channels");
+const session = (r: string, op: string) => execFileSync(join(TMP, "session"), [join(r, CONTRACT.paths.data), op]);
 
 before(() => {
+  execFileSync("cc", ["-I", join(REPO, "device/sdk"), "-o", join(TMP, "session"), join(DIR, "session.c")]);
   execFileSync("cc", [
-    "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
+    "-DTG_HOST", "-DANALOG_TEST_SESSION", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-I", join(DIR, "../gen"),
     "-Wl,--wrap=tgc_mono_ms", join(REPO, "mods/analog/test/late_clock.c"),
     "-o", BIN, join(REPO, "mods/analog/channels.c"), join(REPO, "device/lib/ui/ui.c"),
     join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread",
@@ -44,6 +50,7 @@ function root(opts: { conf?: string; status?: string; scan?: string | null; scan
   mkdirSync(join(r, LOG), { recursive: true });
   mkdirSync(join(r, RUN, POPUP_DIR), { recursive: true });
   mkdirSync(dir, { recursive: true });
+  session(r, "start");
   if (opts.conf !== null) writeFileSync(join(dir, "analog.conf"), opts.conf ?? "mode=0\nband=R\nchannel=4\nfreq_mhz=5806\nscan_bands=0\ntheme=Ember\n");
   if (opts.status) writeFileSync(join(dir, "analog.status"), opts.status);
   if (opts.scan !== null && opts.scan !== undefined) {
@@ -82,6 +89,33 @@ const LAST_B3 = "mode=0\nlocked=1\nband=B\nchannel=2\nfreq_mhz=5771\nscan_bands=
 
 // Navigate from R5 (col 4) to Search tab: 5x LEFT enters rail, 2x DOWN selects Search, OK enters Search content
 const TO_SEARCH_FROM_R5 = "LEFT,LEFT,LEFT,LEFT,LEFT,DOWN,DOWN,OK";
+
+test("remembered aircraft entry selects before queuing; drain and stale search cannot select", () => {
+  const r = root({ conf: LAST_B3 });
+  const revision = session(r, "revision").toString();
+  run(r, "EXIT", ["--remember", revision]);
+  session(r, "selected");
+  assert.equal(cmd(r), "set-mode analog band B ch 3 freq 5771\n");
+  const blocked = root({ conf: LAST_B3 });
+  const attempt = (arg: string) => spawnSync(BIN, [arg, revision], { env: { ...process.env, TG_ROOT: blocked, TG_UI_KEYS: "EXIT" }, timeout: 3000 });
+  assert.equal(attempt("--entry-search").status, 1);
+  session(blocked, "analog");
+  assert.equal(attempt("--remember").status, 1);
+  session(blocked, "drain");
+  assert.equal(attempt("--remember").status, 1);
+  assert.equal(cmd(blocked), "");
+});
+
+test("handoff during opening suppresses search and old tune restoration", async () => {
+  const r = root({ conf: ON_AIR, status: "state=viewing\nlink=0\n", setting: "search_on_open=1\n" });
+  const p = start(r, "EXIT");
+  for (let i = 0; i < 300 && !existsSync(join(r, DATA, "list.lock")); i++) await new Promise((f) => setTimeout(f, 10));
+  session(r, "selected");
+  session(r, "peer");
+  writeFileSync(join(r, DATA, "analog.status"), "state=paused\n");
+  assert.equal(await p, 1);
+  assert.equal(cmd(r), "");
+});
 
 test("OK on open tunes the remembered channel immediately without scanning", () => {
   const r = root({ status: STATUS(), scan: null });
@@ -172,13 +206,13 @@ test("opening never forces a scan by default even on first entry with no results
 
 test("--entry-search waits out an external search and restores digital on exit", () => {
   const r = root({ status: STATUS(), scan: null });
-  run(r, "EXIT", ["--entry-search"]);
+  run(r, "EXIT", ["--entry-search", session(r, "analog").toString()]);
   assert.equal(cmd(r), "set-mode digital\n");
 });
 
 test("BACK during --entry-search declines and restores digital", () => {
   const r = root({ status: STATUS(), scan: null });
-  run(r, "BACK", ["--entry-search"]);
+  run(r, "BACK", ["--entry-search", session(r, "analog").toString()]);
   assert.equal(cmd(r), "set-mode digital\n");
 });
 

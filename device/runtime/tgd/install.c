@@ -17,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,8 +75,6 @@ static void vendor_root(char *out, size_t n) { tgc_path(out, n, TG_PATH_VENDOR_R
 
 static long long vendor_free(void) { return plat_free_bytes(TG_PATH_VENDOR_MOUNT); }
 
-/* The install receipt, state/install_id: "<ram|vendor> <id> <dir> <previous|->" for the latest
- * commit. Settle and revert need its ID and dir, so a stale installer acts on nothing. */
 static int discard_receipt(void) {
     char p[TGC_PATH_MAX], parent[TGC_PATH_MAX];
     PJ(p, TG_PATH_STATE, TG_FILE_INSTALL_ID);
@@ -85,16 +84,17 @@ static int discard_receipt(void) {
 }
 
 /* 0 ok; 1 written, but its directory not synced. */
-static int save_receipt(const char *id, const char *dir, const char *previous) {
-    char p[TGC_PATH_MAX], parent[TGC_PATH_MAX], line[256];
+static int save_receipt(const char *id, const char *dir, const char *previous, const char *legacy) {
+    char p[TGC_PATH_MAX], parent[TGC_PATH_MAX], line[320];
     PJ(p, TG_PATH_STATE, TG_FILE_INSTALL_ID);
     P(parent, TG_PATH_STATE);
-    snprintf(line, sizeof line, "%s %s %s %s\n", g_ram ? "ram" : "vendor", id, dir, previous[0] ? previous : "-");
+    snprintf(line, sizeof line, "%s %s %s %s%s%s\n", g_ram ? "ram" : "vendor", id, dir, previous[0] ? previous : "-",
+             legacy[0] ? " " : "", legacy);
     if (tgc_write_str(p, line) < 0) return -1;
     return tgc_fsync_dir(parent) < 0 ? 1 : 0;
 }
 
-static int new_install_id(char id[33], const char *dir, const char *previous) {
+static int new_install_id(char id[33], const char *dir, const char *previous, const char *legacy) {
     unsigned char bytes[16];
     if (getentropy(bytes, sizeof bytes) < 0) return -1;
     for (size_t i = 0; i < sizeof bytes; i++) snprintf(id + 2 * i, 3, "%02x", bytes[i]);
@@ -107,19 +107,24 @@ static int new_install_id(char id[33], const char *dir, const char *previous) {
     /* test builds with a second receipt slot left it behind; nothing reads it any more */
     PJ(p, TG_PATH_STATE, "install_id.next");
     unlink(p);
-    return save_receipt(id, dir, previous);
+    return save_receipt(id, dir, previous, legacy);
 }
 
 /* 1 if the receipt is for `dir` (and `id`, if given) in this target; `previous` gets its
  * rollback target ("" when settled). */
-static int read_receipt(const char *dir, const char *id, char previous[96]) {
-    char p[TGC_PATH_MAX], line[256], mode[7], token[33], installed[96], prev[96], extra;
+static int read_receipt(const char *dir, const char *id, char previous[96], char legacy[65]) {
+    char p[TGC_PATH_MAX], line[320], mode[7], token[33], installed[96], prev[96], pin[65] = "", extra;
     PJ(p, TG_PATH_STATE, TG_FILE_INSTALL_ID);
-    if (tgc_read(p, line, sizeof line) <= 0 || sscanf(line, "%6s %32[0-9a-f] %95s %95s %c", mode, token, installed, prev, &extra) != 4 ||
-        strlen(token) != 32 || strcmp(mode, g_ram ? "ram" : "vendor") || strcmp(installed, dir) || (id && strcmp(id, token))) return 0;
+    long n = tgc_read(p, line, sizeof line);
+    if (n <= 0 || n >= (long)sizeof line - 1 || (long)strlen(line) != n) return 0;
+    int fields = sscanf(line, "%6s %32[0-9a-f] %95s %95s %64s %c", mode, token, installed, prev, pin, &extra);
+    if (fields != 4 && fields != 5) return 0;
+    if (fields == 5 && (g_ram || strlen(pin) != 64 || strspn(pin, "0123456789abcdef") != 64 || !strcmp(prev, "-"))) return 0;
+    if (strlen(token) != 32 || strcmp(mode, g_ram ? "ram" : "vendor") || strcmp(installed, dir) || (id && strcmp(id, token))) return 0;
     if (!strcmp(prev, "-")) prev[0] = 0;
     else if (prev[0] != 'v' || !tgc_valid_token(prev, 95)) return 0;
     if (previous) strcpy(previous, prev);
+    if (legacy) strcpy(legacy, pin);
     return 1;
 }
 
@@ -161,7 +166,7 @@ static int enter_ram(char *err, size_t n) {
     if (plat_is_tmpfs(root)) return 0;
     char current[96], previous[96];
     if (tgd_current_dir(current, sizeof current) < 0) { snprintf(err, n, "cannot read current"); return -1; }
-    if (current[0] && read_receipt(current, NULL, previous) && previous[0]) {
+    if (current[0] && read_receipt(current, NULL, previous, NULL) && previous[0]) {
         snprintf(err, n, "finish or revert the pending real update before starting a RAM try");
         return -1;
     }
@@ -236,6 +241,21 @@ static int verify_stage(const idx_t *x, const char *stage, long long *total, cha
         *total += size;
     }
     return 0;
+}
+
+static int legacy_files_match(const idx_t *x, const char *root, const char *dir) {
+    char path[TGC_PATH_MAX], hex[65];
+    struct stat st;
+    long long size;
+    for (int i = 0; i < x->nfiles; ++i) {
+        const idx_file *file = &x->files[i];
+        if (snprintf(path, sizeof path, "%s/%s/%s", root, dir, file->path) >= (int)sizeof path ||
+            lstat(path, &st) || !S_ISREG(st.st_mode) || (st.st_mode & 07777) != file->mode ||
+            tgc_sha256_file(path, hex, &size) || size != file->size || strcmp(hex, file->sha)) return 0;
+    }
+    P(path, TG_PATH_BOOT_RC);
+    return !lstat(path, &st) && S_ISREG(st.st_mode) && !tgc_sha256_file(path, hex, NULL) &&
+           !strcmp(hex, idx_find(x, TG_FILE_BOOT_RC)->sha);
 }
 
 static int write_version(const idx_t *x, const char *stage, const char *dst, const char *index_src) {
@@ -439,6 +459,70 @@ static void move_legacy_data(int ram) {
     else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
 }
 
+static int radio_private_copy(const idx_file *f, const char *stage, char *dir, char *tool) {
+    char src[TGC_PATH_MAX], hex[65];
+    if (snprintf(src, sizeof src, "%s/files/%s", stage, f->path) >= (int)sizeof src) return -1;
+    int in = open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    struct stat st;
+    if (in < 0) return -1;
+    if (fstat(in, &st) || !S_ISREG(st.st_mode) || st.st_size != f->size) { close(in); return -1; }
+    tgc_path(dir, TGC_PATH_MAX, TG_PATH_STATE "/radio-XXXXXX");
+    if (!mkdtemp(dir)) { dir[0] = 0; close(in); return -1; }
+    snprintf(tool, TGC_PATH_MAX, "%s/radiomanager", dir);
+    int out = open(tool, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0700);
+    if (out < 0) { close(in); return -1; }
+    tgc_sha256 c;
+    tgc_sha256_init(&c);
+    char buf[65536];
+    long long total = 0;
+    int ok = 1;
+    for (;;) {
+        ssize_t r = read(in, buf, sizeof buf);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) { ok = r == 0; break; }
+        tgc_sha256_update(&c, buf, (size_t)r);
+        if (write(out, buf, (size_t)r) != r) { ok = 0; break; }
+        total += r;
+    }
+    close(in);
+    uint8_t sum[32];
+    tgc_sha256_final(&c, sum);
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", sum[i]);
+    ok = ok && total == f->size && !strcmp(hex, f->sha) && !fchmod(out, 0755) && !fsync(out);
+    if (close(out) || !ok) return -1;
+    return plat_set_label(tool, idx_label_context(f->label));
+}
+
+static int radio_retire(const idx_t *x, const char *stage) {
+    const char *rel = "mods/" TG_TOOL_RADIO_MANAGER;
+    char tool[TGC_PATH_MAX] = "", dir[TGC_PATH_MAX] = "";
+    const idx_file *f = idx_find(x, rel);
+    if (f && f->mode == 0755 && !strcmp(f->label, "exec")) {
+        if (radio_private_copy(f, stage, dir, tool)) tool[0] = 0;
+    } else {
+        idx_t cur;
+        char err[200], real[PATH_MAX], cpath[TGC_PATH_MAX];
+        if (!tgd_load_current(&cur, err, sizeof err)) {
+            const idx_file *c = idx_find(&cur, rel);
+            tgc_path(cpath, sizeof cpath, TG_PATH_CURRENT);
+            if (c && c->mode == 0755 && !strcmp(c->label, "exec") && realpath(cpath, real) &&
+                snprintf(tool, sizeof tool, "%s/%s", real, rel) >= (int)sizeof tool) tool[0] = 0;
+            idx_free(&cur);
+        }
+    }
+    int rc = tgd_radio_retire(tool[0] ? tool : NULL);
+    if (dir[0]) {
+        if (tool[0]) unlink(tool);
+        else {
+            char left[TGC_PATH_MAX];
+            snprintf(left, sizeof left, "%s/radiomanager", dir);
+            unlink(left);
+        }
+        rmdir(dir);
+    }
+    return rc;
+}
+
 int cmd_commit(const char *stage_arg, int ram) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     tgc_log_echo(0);
@@ -448,9 +532,19 @@ int cmd_commit(const char *stage_arg, int ram) {
 
     idx_t x;
     if (idx_load(&x, index_src, err, sizeof err) < 0) return tgd_fail("index: %s", err);
+    if (tgc_session_running()) {
+        idx_t running;
+        if (tgd_load_current(&running, err, sizeof err)) {
+            idx_free(&x);
+            return tgd_fail("stop the incompatible session before upgrading: %s", err);
+        }
+        idx_free(&running);
+    }
 
     long long total;
     if (verify_stage(&x, stage, &total, err, sizeof err) < 0) { idx_free(&x); return tgd_fail("%s", err); }
+    if (!tgd_radio_migration_ok()) { idx_free(&x); return tgd_fail("legacy migration would replace radio state"); }
+    if (radio_retire(&x, stage)) { idx_free(&x); return tgd_fail("radio owner from a previous boot not reconciled; install deferred"); }
 
     char root[TGC_PATH_MAX], dirname[96], old[96], prev[96] = "", tmp[TGC_PATH_MAX], dst[TGC_PATH_MAX];
     idx_dirname(&x, dirname, sizeof dirname);
@@ -480,7 +574,8 @@ int cmd_commit(const char *stage_arg, int ram) {
                 idx_free(&x);
                 return tgd_fail("cannot read %s: %s", TG_PATH_CURRENT, strerror(errno));
             }
-            int known = !cur[0] || read_receipt(cur, NULL, rollback);
+            int known = !cur[0] || read_receipt(cur, NULL, rollback, NULL);
+            if (tgd_radio_drain()) { idx_free(&x); return tgd_fail("radio drain unconfirmed; cleanup deferred"); }
             if (vendor_rw() == 0) prune_versions(cur, rollback, known ? PRUNE_VERSIONS : 0, NULL);
             if (vendor_ro() < 0) { idx_free(&x); return tgd_fail("/vendor is NOT read-only"); }
         }
@@ -491,17 +586,48 @@ int cmd_commit(const char *stage_arg, int ram) {
     }
 
     /* switch between RAM and /vendor only after the stage is known good */
+    if (tgd_radio_drain()) { idx_free(&x); return tgd_fail("radio drain unconfirmed; install deferred"); }
     if ((ram ? enter_ram(err, sizeof err) : leave_ram(err, sizeof err)) < 0) { idx_free(&x); return tgd_fail("%s", err); }
     g_ram = ram;
     if (tgd_current_dir(old, sizeof old) < 0) {
         idx_free(&x);
         return tgd_fail("cannot read %s: %s", TG_PATH_CURRENT, strerror(errno));
     }
+    int same = tgc_is_dir(dst);
+    if (same) {
+        char path[TGC_PATH_MAX];
+        idx_t existing;
+        struct stat st;
+        snprintf(path, sizeof path, "%s/%s", dst, TG_FILE_INDEX);
+        if (lstat(path, &st) || !S_ISREG(st.st_mode)) {
+            idx_free(&x);
+            return tgd_fail("cannot reuse missing or irregular index");
+        }
+        if (idx_load(&existing, path, err, sizeof err)) {
+            idx_free(&x);
+            return tgd_fail("cannot reuse installed index: %s", err);
+        }
+        idx_free(&existing);
+    }
     /* The rollback target `prev` is the last version known good: an unsettled current's own
      * target, else current; none for an identical retry of a settled one. Without a receipt for
      * current its target is unknown, so no other version is deleted. */
-    int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev);
-    if (!identical && (!prev[0] || !strcmp(prev, dirname))) strcpy(prev, old);
+    char legacy[65] = "";
+    int identical = !strcmp(old, dirname), known = !old[0] || read_receipt(old, NULL, prev, legacy);
+    if (!identical && (!prev[0] || !strcmp(prev, dirname))) {
+        strcpy(prev, old);
+        legacy[0] = 0;
+        if (!ram && old[0]) {
+            char path[TGC_PATH_MAX];
+            snprintf(path, sizeof path, "%s/%s/%s", root, old, TG_FILE_INDEX);
+            idx_t prior;
+            struct stat st;
+            if (!lstat(path, &st) && S_ISREG(st.st_mode) && !idx_load_legacy_pair(&prior, path, err, sizeof err)) {
+                idx_free(&prior);
+                if (tgc_sha256_file(path, legacy, NULL)) { idx_free(&x); return tgd_fail("cannot pin legacy index"); }
+            }
+        }
+    }
 
     tgc_log('I', "tgd", "commit %s (%d files, %lld KB)%s", dirname, x.nfiles, total / 1024,
             ram ? " to RAM" : "");
@@ -510,7 +636,6 @@ int cmd_commit(const char *stage_arg, int ram) {
     int fail = 0, has_rc = x.rc[0] != 0;
     const char *what = "";
     if (!fail && vendor_dir(root, TG_TREE_VENDOR_MODE, TG_TREE_VENDOR_LABEL) < 0) { fail = 1; what = "create vendor root"; }
-    int same = !fail && tgc_is_dir(dst);   /* identical content is already installed */
     if (!fail && !same) {
         if (tgc_rm_rf(tmp) < 0) {   /* an aborted commit's: never published */
             fail = 1; what = "clear temporary version";
@@ -530,7 +655,7 @@ int cmd_commit(const char *stage_arg, int ram) {
     /* before the receipt creates the new state directory, or the old state would stay behind */
     if (!fail) move_legacy_data(ram);
     char id[33] = "";
-    int receipt = fail ? -1 : new_install_id(id, dirname, prev);
+    int receipt = fail ? -1 : new_install_id(id, dirname, prev, legacy);
     if (!fail && receipt != 0) { fail = 1; what = receipt > 0 ? "receipt directory not synced" : "record install ID"; }
     int sw = fail ? -1 : identical ? 0 : swap_current(dirname);
     if (finish_rc(sw >= 0 && !ram, rc_ready, has_rc) < 0) {
@@ -582,9 +707,10 @@ int cmd_finalize(const char *expect, const char *id, int arm) {
     if (tgd_current_dir(cur, sizeof cur) < 0) return tgd_fail("cannot read %s: %s", TG_PATH_CURRENT, strerror(errno));
     if (!cur[0]) return tgd_fail("nothing installed");
     if (expect && strcmp(cur, expect)) return tgd_fail("current is %s, not %s: a later install replaced it", cur, expect);
-    if (id && !read_receipt(cur, id, NULL)) return tgd_fail("a later install replaced it, or the install ID is missing");
+    if (id && !read_receipt(cur, id, NULL, NULL)) return tgd_fail("a later install replaced it, or the install ID is missing");
     if (expect && !tgd_session_healthy(cur)) return tgd_fail("no healthy session running %s", cur);
-    if (id && save_receipt(id, cur, "") != 0) return tgd_fail("cannot mark the version healthy");
+    if (tgd_radio_settle(cur)) return tgd_fail("radio recovery not settled; retaining previous version");
+    if (id && save_receipt(id, cur, "", "") != 0) return tgd_fail("cannot mark the version healthy");
     if (!id && discard_receipt() < 0) return tgd_fail("cannot clear the pending install");
     if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
     int clean = prune_versions(cur, NULL, PRUNE_VERSIONS, NULL) == 0;
@@ -620,8 +746,8 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     if (tgd_current_dir(cur, sizeof cur) < 0) return tgd_fail("cannot read %s: %s", TG_PATH_CURRENT, strerror(errno));
     if (from && strcmp(cur, from))
         return tgd_fail("current is %s, not %s: a later install replaced it", cur[0] ? cur : "nothing", from);
-    char previous[96] = "";
-    if (id && !read_receipt(cur, id, previous)) return tgd_fail("a later install replaced it, or the install ID is missing");
+    char previous[96] = "", legacy[65] = "";
+    if (id && !read_receipt(cur, id, previous, legacy)) return tgd_fail("a later install replaced it, or the install ID is missing");
     if (to && strcmp(to, previous)) return tgd_fail("not this install's rollback target");
     DIR *d = opendir(root);
     if (!d) return tgd_fail("cannot list %s: %s", root, strerror(errno));
@@ -640,12 +766,22 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     if (lstat(path, &st) < 0 || !S_ISDIR(st.st_mode)) return tgd_fail("rollback target is not a directory");
     snprintf(path, sizeof path, "%s/%s/%s", root, other, TG_FILE_INDEX);
     idx_t x;
-    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode) || idx_load(&x, path, why, sizeof why) < 0)
+    if (lstat(path, &st) < 0 || !S_ISREG(st.st_mode))
         return tgd_fail("invalid index for rollback target %s", other);
+    if (legacy[0]) {
+        char hash[65];
+        if (g_ram || !from || !id || !to || tgc_sha256_file(path, hash, NULL) || strcmp(hash, legacy) ||
+            idx_load_legacy_pair(&x, path, why, sizeof why)) return tgd_fail("legacy rollback index does not match receipt");
+        if (!legacy_files_match(&x, root, other)) {
+            idx_free(&x);
+            return tgd_fail("legacy rollback files or boot rc changed");
+        }
+    } else if (idx_load(&x, path, why, sizeof why)) return tgd_fail("invalid index for rollback target %s", other);
     idx_dirname(&x, indexed, sizeof indexed);
     if (x.rc[0]) snprintf(rcsrc, sizeof rcsrc, "%s/%s/%s", root, other, x.rc);
     idx_free(&x);
     if (strcmp(indexed, other)) return tgd_fail("index does not match rollback target %s", other);
+    if (tgd_radio_drain()) return tgd_fail("radio drain unconfirmed; rollback deferred");
     if (from && tgd_stop_to_stock() < 0) return tgd_fail("session did not stop");
     if (vendor_rw() < 0) { vendor_ro(); return rollback_result(0, cur, "cannot remount /vendor read-write"); }
     /* the target's own boot rc, as its commit published it: the replaced version's may not fit it */

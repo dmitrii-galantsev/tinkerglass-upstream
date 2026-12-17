@@ -1,9 +1,9 @@
-// gfsk.c with a pretended init and pins that are files.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include "../gen/tg_analog_contract.h"
+#include "tg_radiomanager_contract.h"
+#include <time.h>
 static char g_reset[128], g_amp[128], g_sync[128];
 #undef TG_GFSK_RESET
 #undef TG_GFSK_AMPLIFIER
@@ -11,9 +11,14 @@ static char g_reset[128], g_amp[128], g_sync[128];
 #define TG_GFSK_RESET g_reset
 #define TG_GFSK_AMPLIFIER g_amp
 #define TG_GFSK_SYNC g_sync
-#define PROP_VALUE_MAX 92
-int __system_property_set(const char *name, const char *value);
-int __system_property_get(const char *name, char *value);
+static int guard = 1;
+static time_t uptime = TG_GFSK_UP_MS / 1000;
+int manager_safe(void) { return guard; }
+static int boot_time(clockid_t id, struct timespec *t) {
+    *t = (struct timespec){ .tv_sec = uptime };
+    return id == CLOCK_BOOTTIME ? 0 : -1;
+}
+#define clock_gettime boot_time
 #include "../view/gfsk.c"
 
 static int fails, g_running, g_stubborn, g_early;
@@ -79,14 +84,21 @@ static void back_when_a_pin_is_missing(void) {
 }
 
 int main(void) {
-    char dir[] = "/tmp/tg-gfsk-XXXXXX", c[64];
-    if (!freopen("/dev/null", "w", stderr) || !mkdtemp(dir)) return 1;
+    const char *dir = ".";
     snprintf(g_reset, sizeof g_reset, "%s/reset", dir);
     snprintf(g_amp, sizeof g_amp, "%s/amp", dir);
     snprintf(g_sync, sizeof g_sync, "%s/sync", dir);
+    fresh();
+    uptime--;
+    CHECK(gfsk_quiet() < 0 && g_running && working());
+    uptime++;
+    guard = 0;
+    CHECK(gfsk_quiet() < 0 && g_running && working());
+    guard = 1;
     silent_once_the_agent_is_gone(); waits_for_an_agent_still_stopping(); back_with_the_agent(); left_alone_under_an_agent_that_stays(); back_when_a_pin_is_missing();
-    snprintf(c, sizeof c, "rm -rf %s", dir);
-    if (system(c) != 0) fails++;
+    CHECK(unlink(g_reset) == 0);
+    CHECK(unlink(g_amp) == 0);
+    CHECK(unlink(g_sync) == 0);
     puts(fails ? "FAILED" : "ok");
     return fails != 0;
 }

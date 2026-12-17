@@ -1,5 +1,5 @@
-// DJI's 2.4 GHz module on the host, with a pretended init: silent only once its agent is gone, and back with it.
-// Run: pnpm test (or tsx --test mods/analog/test/gfsk.test.ts)
+// The no-signal idle rules on the host: idle_timeout_s parsing, the no-signal verdict, the timer and
+// the wake key. Run: pnpm test (or npx tsx --test mods/analog/test/idle.test.ts)
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -11,17 +11,17 @@ import { tmpDir } from "../../../host/leftovers.ts";
 const { after, before, test } = linuxC;
 
 const DIR = resolve(dirname(fileURLToPath(import.meta.url)));
-const BIN = tmpDir("tg-analog-gfsk-");
+const BIN = tmpDir("tg-analog-idle-");
 
 before(() => {
   execFileSync("cc", [
-    "-O1", "-Wall", "-Wextra", "-std=gnu11", "-D_GNU_SOURCE",
-    "-o", join(BIN, "gfsk_test"), join(DIR, "gfsk_test.c"),
+    "-O2", "-Wall", "-Wextra", "-Werror", "-std=gnu11",
+    "-o", join(BIN, "idle_test"), join(DIR, "idle_test.c"),
   ], { stdio: "inherit" });
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
-test("the 2.4 GHz module is silent without its agent and works again with it", () => {
-  const r = spawnSync(join(BIN, "gfsk_test"), { encoding: "utf8", timeout: 60_000 });
+test("idle: timeout parsing, no-signal detection, timer and wake key", () => {
+  const r = spawnSync(join(BIN, "idle_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });

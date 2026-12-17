@@ -25,20 +25,22 @@
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
+#include "convert.h"
+#include "fieldrec.h"
 #include "fm_cvbs_demod.h"
 #include "settings.h"
-#include "load.h"
 #include "offset.h"
 #include "pair.h"
 #include "mrc4.h"
 #include "iqlp.h"
 #include "gain.h"
-#include "gfsk.h"
 #include "headband.h"
 #include "hud.h"
+#include "hold.h"
 #include "later.h"
 #include "pace.h"
 #include "picture.h"
+#include "picture_meter.h"
 #include "radio.h"
 #include "scan.h"
 #include "screen.h"
@@ -46,6 +48,8 @@
 #include "trim.h"
 #include "video.h"
 #include "tg_contract.h"
+#include "tg_analog_contract.h"
+#include "../coord.h"
 
 
 /* Ahead of the goggles' other programs, which keep all four cores busy: with normal priority half of a
@@ -272,6 +276,7 @@ static void *scaler(void *arg) {
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
         }
+        if (state == SHOW) fieldrec_offer(f, P.clear[i]);
         if (chase) {
             if (state == SHOW) { g_out.shown++; g_out.scale_us += busy; }
         } else if (b && state == SHOW) {
@@ -560,6 +565,7 @@ static void clean(const radio_frame_t *r) {
         four_heard(now, 128);
         const hb_report_t hb = hb_report(p[1], p[2]);
         headband_heard(r->run, &hb, signal_db(r->u.h.peak, r->gain));
+        if (meter.bw) picture_sample(r);
     } else memcpy(b->ph, src, (size_t)b->n);
     block_done(b, r->t_us);
 }
@@ -771,7 +777,7 @@ static void status(int mhz) {
     static unsigned fields, synced, lines, on_time, line_ctr;
     static video_t v = VIDEO_INIT;
     static uint64_t jumps, steps;
-    char t[256];
+    char t[320];
     pthread_mutex_lock(&C.mu);
     const int peak = g_peak[g_ant], gain = g_peak_gain[g_ant];
     pthread_mutex_unlock(&C.mu);
@@ -784,14 +790,16 @@ static void status(int mhz) {
     const video_second_t sec = { .fields = n, .clear = ok, .noise = pct, .syncs = l, .on_time = kept };
     const int locking = g_fields < 60, video = video_next(&v, &sec, locking), link = video_link(&sec, locking);
     const int battery = hud_battery_known();
+    const int seconds = fieldrec_seconds();
     __atomic_store_n(&g_video, video, __ATOMIC_RELAXED);
-    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nhud_battery=%d\n",
+    snprintf(t, sizeof t, "state=viewing\nlink=%d\nvideo=%d\nnoise=%u\nsync=%u\nlines=%u\nsignal_db=%d\nchannel=%s\nfreq_mhz=%d\nstandard=%s\nhud_battery=%d\nrecording_s=%d\n",
              link, video, pct, n ? 100 * ok / n : 0, kept, signal_db(peak, gain), g_name, mhz,
-             D.out_h == 288 ? "PAL" : "NTSC", battery);
+             D.out_h == 288 ? "PAL" : "NTSC", battery, seconds);
+    if (meter.path) snprintf(t + strlen(t), sizeof t - strlen(t), "hunt_bw=%d\n", meter.bw);
     /* It is on flash: at once when something changed, else every 3 s (the service waits 6) */
     static int was = -1, same;
-    const int now = link | video << 1 | (D.out_h == 288) << 2 | battery << 3;
-    if (g_fields >= 60 && now == was && ++same < 3) return;
+    const int now = link | video << 1 | (D.out_h == 288) << 2 | battery << 3 | (seconds >= 0) << 4;
+    if (seconds < 0 && g_fields >= 60 && now == was && ++same < 3) return;
     if (later(LATER_STATUS, g_status, t)) { was = now; same = 0; }
 }
 
@@ -877,6 +885,8 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 }
 
 int main(int argc, char **argv) {
+    if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) return 1;
+    if (argc > 1 && !strcmp(argv[1], "convert")) return convert_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;
@@ -886,9 +896,17 @@ int main(int argc, char **argv) {
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGINT, &sa, NULL); sigaction(SIGTERM, &sa, NULL); sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
-    if (argc == 3 && !strcmp(argv[1], "serve")) return service(TG_PATH_ANALOG_DIR, "/proc/self/exe", argv[2], &g_exit);
-    if (argc == 3 && !strcmp(argv[1], "load")) return radio_load(argv[2], &g_exit) < 0 ? (radio_stock(1), 1) : 0;
-    if (argc == 2 && !strcmp(argv[1], "stock")) return gfsk_back(), radio_stock(1) < 0;
+    if (argc == 2 && !strcmp(argv[1], "serve"))
+        return analog_service(TG_PATH_ANALOG_DIR, "/proc/self/exe", &g_exit, 3, TG_PATH_DATA);
+    int worker = argc > 4 && !strcmp(argv[1], "worker");
+    if (worker) {
+        int dir = analog_data(TG_PATH_DATA);
+        if (dir < 0 || !analog_worker(dir, atoi(argv[2]), strtoull(argv[3], NULL, 10))) return 1;
+        close(dir);
+        argc -= 3;
+        argv += 3;
+    } else if (argc > 1 && argv[1][0] != '-') return 2;
+    if (argc >= 2 && !strcmp(argv[1], "hold")) return hold_main(argc, argv, &g_exit);
     if (argc >= 3 && !strcmp(argv[1], "scan")) {
         const int r = scan(argv[2], argc > 3 && !strcmp(argv[3], "common"), &g_exit);
         return r == -2 ? SCAN_DEAF : r < 0;
@@ -905,11 +923,9 @@ int main(int argc, char **argv) {
         else if (c == 'w') g_chase = 0;         /* whole fields only */
         else mhz = 0, optind = argc;
     }
-    if (!mhz == !file) {
+    if (!mhz == !file || (!file && !worker)) {
         fprintf(stderr, "usage: %s -f MHz [-a antenna: 1, 2, 4, 8; 15 = the best] | -r recording   [-t seconds] [-g gain] [-F stream flags]\n"
-                        "       %s load <hook> | stock        restart the radio with the hook or without\n"
-                        "       %s scan <results> [common]\n"
-                        "       %s serve <hook>               what the menu starts (service.c)\n", argv[0], argv[0], argv[0], argv[0]);
+                        "       Live radio operations require the Analog supervisor.\n", argv[0]);
         return 2;
     }
 
@@ -932,6 +948,10 @@ int main(int argc, char **argv) {
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
+    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_DCIM_DIR, TG_PATH_SD_ANALOG_DIR, g_name, mhz) < 0)
+        fprintf(stderr, "fields: no writer: recording without the fields file\n");
+    static const int armed[] = { [SETTINGS_REC_DJI] = FIELDREC_OFF, [SETTINGS_REC_H264] = FIELDREC_AVC, [SETTINGS_REC_RAW] = FIELDREC_RAW };
+    fieldrec_arm(armed[set.recording]);
     pace_init(&G.p, skew_now(&g_skew));
     G.p.lock = g_chase && trim_open() == 0;
     pace_window(&G.p, ((TG_SCREEN_H - g_height) / 2) & ~1, g_height);
@@ -949,6 +969,12 @@ int main(int argc, char **argv) {
     }
     __atomic_store_n(&g_mrc4_dc, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? 3 : 2, __ATOMIC_RELAXED);
     g_flags = flags;
+    if (!file && g_status && set.hunt_overlay) {
+        meter.path = TG_PATH_ANALOG_DIR "/" TG_FILE_ANALOG_PICTURE_LEVELS;
+        meter.mhz = mhz;
+        if ((flags & IQP_F_FOUR) && (flags & IQP_F_CP_OFFLOAD) && !hold_levels_make_fifo(meter.path))
+            meter.bw = (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? 20 : 10;
+    }
     if (!file && g_status) hud_start(hud_sample, TG_PATH_CONFIG "/" SETTINGS_FILE);   /* before first_in_line: not real-time */
     if (!file && g_status) flight_log("picture starts: %s, %d MHz, %s MHz wide, gain %d, %s", g_name, mhz, (flags & IQP_F_BW(15)) == IQP_F_BW(5) ? "20" : "10", g_gain, shape_name(set.shape));
     if (!file && g_status && (flags & (IQP_F_COMBINE | IQP_F_FOUR)))
@@ -1003,6 +1029,7 @@ int main(int argc, char **argv) {
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &D.steady_black, &g_calm, &g_lowpass, &D.flywheel, &g_hold_lost);
                 D.no_weak = !set.weak_picture;
+                fieldrec_arm(armed[set.recording]);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
@@ -1030,6 +1057,7 @@ out:
     trim_close();
     screen_close();
     radio_close();
+    fieldrec_close();
     fflush(NULL);
     _exit(rc);                  /* not through the destructors of DJI's libraries */
 }

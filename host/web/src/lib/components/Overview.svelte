@@ -191,6 +191,14 @@
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
+  {#if s?.session.info?.includes("radio=quarantined")}
+    <div class="note bad">
+      <Icon name="alert" />
+      <strong>Radio restoration is unconfirmed.</strong>
+      Analog and Fox Hunt are unavailable. Keep this installation for recovery. Do not fly until you verify the stock link.
+    </div>
+  {/if}
+
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <div class="note bad">
       <Icon name="alert" />

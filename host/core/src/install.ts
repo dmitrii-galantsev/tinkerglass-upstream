@@ -194,6 +194,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
+  if (bundle.meta.sdk !== device.sdk) throw new Error(`unsupported platform SDK ${bundle.meta.sdk}; use ${device.sdk}`);
   if (ram && !fitsRamInstall(plan))
     throw new Error("install exceeds RAM size limit");
   for (const w of plan.warnings) log(`warning: ${w}`);
@@ -203,6 +204,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await status(dev);
+  if (before?.session.running) {
+    if (before.session.info?.includes("radio=quarantined"))
+      throw new Error("Radio quarantined: restoration is unconfirmed. Keep this installation for recovery.");
+    if (before.sdk !== device.sdk && before.mods?.some(({ id }) => id === "analog" || id === "foxhunt"))
+      throw new Error("Exit the legacy radio apps, verify stock operation and stop the session before upgrading.");
+  }
 
   opts.step?.("prepare");
   // a real install replaces natartos; a RAM try leaves /vendor alone (inactive files are harmless)

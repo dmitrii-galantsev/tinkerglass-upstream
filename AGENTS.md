@@ -23,12 +23,13 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/loader](device/runtime/loader) | the always-preloaded library |
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (control 0, control 1, video) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
-| [mods](mods) | in-tree mods: `mod.json`, C, assets, optional `web/Panel.svelte` |
+| [device/sdk/tg_radio_session.h](device/sdk/tg_radio_session.h) | radio session authority, handoff and lease for receiver clients (with `tg_radio_coord.h`, `tg_radio_manager.h`); protocol in [docs/radio-coordination.md](docs/radio-coordination.md) |
+| [mods](mods) | in-tree mods: `mod.json`, C, assets, optional `web/Panel.svelte`; [mods/radiomanager](mods/radiomanager) is the only program that resets the receiver (Analog FPV and Fox Hunt call it) |
 | External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
 | [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, tgd client |
 | [host/cli](host/cli) | `./tg` |
 | [host/web](host/web) | SvelteKit static site |
-| [docs](docs) | architecture, safety, mods, dev |
+| [docs](docs) | architecture, safety, mods, dev, radio coordination |
 
 ## Commands
 

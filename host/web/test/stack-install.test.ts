@@ -16,13 +16,23 @@ async function fixture(): Promise<Bundle> {
     { path: device.files.loader, mode: "0644", label: "lib", size: data.length, sha256 },
     { path: device.files.boot_rc, mode: "0644", label: "file", size: data.length, sha256 },
   ];
-  const mods = ["crashtest", "network", "screencast", "template", "analog"].map((id) => {
+  const mods = ["crashtest", "foxhunt", "network", "screencast", "template", "analog"].map((id) => {
     const manifest = validateManifest({ schema: 3, id, name: id, version: "1.0.0", summary: "fixture", sdk: "^1.0.0",
       platforms: { zv902: "1.0.1600" }, build: { preload: { src: ["fixture.c"] } },
+      ...(id === "foxhunt" || id === "analog" ? { version: "0.6.0",
+        sdk: "^1.5.0", requires: { radiomanager: "^1.0.0" }, maturity: "alpha" } : {}),
       ...(id === "screencast" ? { requires: { network: "^1.0.0" } } : {}) });
     const file: FileEntry = { path: `mods/${id}/${id}.so`, mode: "0644", label: "lib", size: data.length, sha256 };
     return { manifest, files: [file] };
   });
+  mods.push({ manifest: validateManifest({ schema: 3, id: "radiomanager", name: "Radio Manager", summary: "provider",
+    version: "1.0.0", sdk: "^1.5.0", platforms: { zv902: "1.0.1600" }, assets: ["*.bin"],
+    build: { bins: { radiomanager: { src: ["main.c"] } } }, conflicts: { analog: "<0.5.0", foxhunt: "<0.4.0" } }),
+    files: [
+      { path: `mods/${device.tools.radio_manager}`, mode: "0755", label: "exec", size: data.length, sha256 },
+      { path: device.files.radio_manager_hook, mode: "0644", label: "file", size: data.length, sha256 },
+      { path: device.files.radio_manager_cp, mode: "0644", label: "file", size: data.length, sha256 },
+    ] });
   return { source: "preview", files: new Map([...files, ...mods.flatMap((mod) => mod.files)].map((file) => [file.path, data])),
     meta: { schema: BUNDLE_SCHEMA, name: "tinkerglass", version: "0.5.0-stack-1234567", sdk: device.sdk, runtime: { files }, mods } };
 }
@@ -33,44 +43,48 @@ const plan = async (bundle: Bundle, snapshot: InstalledMods | null, ids: string[
     await Promise.all(ids.map((id) => localBuildRelease(bundle, bundle.meta.mods.find((mod) => mod.manifest.id === id)!))),
     (mod) => stackRetention(bundle, mod));
 
-test("stack choices include schema 3 mods, exclude fixtures and require explicit dependencies", async () => {
+test("stack choices include alpha Fox Hunt, exclude fixtures and require explicit dependencies", async () => {
   const bundle = await fixture();
-  assert.deepEqual(stackChoices(bundle).map(({ manifest }) => manifest.id), ["network", "screencast", "analog"]);
-  const chosen = ["network", "screencast", "analog"];
+  assert.deepEqual(stackChoices(bundle).map(({ manifest }) => manifest.id), ["foxhunt", "network", "screencast", "analog", "radiomanager"]);
+  const chosen = ["foxhunt", "network", "screencast", "analog", "radiomanager"];
   const fresh = await plan(bundle, null, chosen);
   assert.deepEqual(fresh.changes.map((c) => [c.id, c.action]), chosen.map((id) => [id, "add"]));
   assert.equal(canPersistStack(null), true);
   await assert.rejects(plan(bundle, null, ["screencast"]), /requires network/);
+  for (const ids of [["analog"], ["foxhunt"], ["analog", "foxhunt"]])
+    await assert.rejects(plan(bundle, null, ids), /requires radiomanager/);
 });
 
-test("site includes one shared dependency without replacing existing selections", async () => {
+test("site includes one shared manager without replacing existing selections", async () => {
   const bundle = await fixture();
   const choices = stackChoices(bundle);
-  for (const apps of [["screencast"], ["network", "screencast"]]) {
+  for (const apps of [["foxhunt"], ["analog"], ["analog", "foxhunt"]]) {
     const requested = withBundleDependencies(choices, apps, []);
-    assert.deepEqual(requested, apps.includes("network") ? apps : [...apps, "network"]);
+    assert.deepEqual(requested, [...apps, "radiomanager"]);
     await plan(bundle, null, requested);
-    assert.deepEqual(withBundleDependencies(choices, apps, ["network"]), apps);
+    assert.deepEqual(withBundleDependencies(choices, apps, ["radiomanager"]), apps);
   }
   assert.deepEqual(withBundleDependencies(choices, [], []), []);
-  assert.deepEqual(withBundleDependencies(choices, ["analog"], []), ["analog"]);
+  assert.deepEqual(withBundleDependencies(choices, ["screencast"], []), ["screencast", "network"]);
 });
 
 test("stack Local listing carries the bundle's mods and manifests", async () => {
   const bundle = await fixture();
   const locals = stackLocalMods(bundle);
-  assert.deepEqual(locals.map(({ id }) => id), ["network", "screencast", "analog"]);
-  assert.deepEqual(locals.map(({ manifest }) => manifest.name), ["network", "screencast", "analog"]);
+  assert.deepEqual(locals.map(({ id }) => id), ["foxhunt", "network", "screencast", "analog", "radiomanager"]);
+  assert.deepEqual(locals.map(({ manifest }) => manifest.name), ["foxhunt", "network", "screencast", "analog", "Radio Manager"]);
   assert.equal(locals.every(({ directory }) => directory === ""), true);
   assert.deepEqual(stackLocalMods(null), []);
 });
 
-test("stack removed installed mods are explicit and never implicit", async () => {
+test("stack legacy Analog is never implicitly removed or silently migrated", async () => {
   const bundle = await fixture();
-  const snapshot = { version: "0.4.0", dir: "old", mods: [{ id: "legacy", version: "0.4.0", release: null }] };
-  const changed = await plan(bundle, snapshot, ["analog"], ["legacy"]);
-  assert.deepEqual(changed.changes.map((c) => c.action), ["remove", "add"]);
-  await assert.rejects(plan(bundle, snapshot, ["analog"], []), /legacy.*removal/);
+  const snapshot = { version: "0.4.0", dir: "old", mods: [{ id: "analog", version: "0.4.0", release: null }] };
+  await assert.rejects(plan(bundle, snapshot, ["foxhunt"]), /legacy.*analog/);
+  await assert.rejects(plan(bundle, snapshot, ["foxhunt", "analog"]), /requires radiomanager/);
+  const changed = await plan(bundle, snapshot, ["foxhunt", "radiomanager"], ["analog"]);
+  assert.deepEqual(changed.changes.map((c) => c.action), ["remove", "add", "add"]);
+  assert.equal((await plan(bundle, snapshot, ["analog", "radiomanager"])).changes[0].action, "migrate");
   assert.equal(canPersistStack({ ...snapshot, ram: true }), false);
 });
 

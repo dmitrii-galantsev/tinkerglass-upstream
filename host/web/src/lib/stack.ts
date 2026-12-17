@@ -16,13 +16,14 @@ const TAGLINE: Record<string, string> = {
   network: "Wi-Fi hotspot or client",
   osd_fonts: "OSD typefaces",
   pcdisplay: "Goggles as a PC monitor",
+  radiomanager: "Required by Analog and Fox Hunt",
   screencast: "Watch the video on a PC",
   sounds: "Soft clicks and chimes",
   template: "Starter for new mods",
 };
 const ICON: Record<string, IconName> = {
   aircraft_list: "filter", analog: "antenna", background: "image", crashtest: "alert", network: "wifi",
-  osd_fonts: "log", pcdisplay: "monitor", screencast: "cast", sounds: "bolt", template: "puzzle",
+  osd_fonts: "log", pcdisplay: "monitor", radiomanager: "antenna", screencast: "cast", sounds: "bolt", template: "puzzle",
 };
 
 /** at most a few words: ours, else the manifest's summary up to its first colon or full stop */

@@ -1,6 +1,3 @@
-// The service that looks after the radio, on the host with a pretended radio: crashes, hangs, a stop
-// at any moment and a killed service all end with the radio back in its stock state.
-// Run: pnpm test (or tsx --test mods/analog/test/service.test.ts)
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -22,7 +19,7 @@ before(() => {
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 
-test("the radio always ends up stock", () => {
-  const r = spawnSync(join(BIN, "service_test"), { encoding: "utf8", timeout: 60_000 });
+test("the service restores under lease and keeps unverified recovery pending", () => {
+  const r = spawnSync(join(BIN, "service_test"), { cwd: BIN, encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
 });

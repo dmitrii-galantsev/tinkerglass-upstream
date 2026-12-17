@@ -18,6 +18,9 @@
  * not the camera's stays at every second refresh. What is left goes when a recording of ours is over: its files get one
  * frame every so many fields, as many as the time it took says (movtime.c).
  *
+ * The setting "recording" can leave DJI's recorder out: then the press records our own picture at the full field
+ * rate (raw fields, or fields converted to H.264 after the take), and the 30 fps clip of the panel is not made.
+ *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #ifndef _GNU_SOURCE
@@ -25,9 +28,11 @@
 #endif
 #include <dirent.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -36,11 +41,13 @@
 #include <unistd.h>
 
 #include "capture.h"
+#include "entry.h"
 #include "files_lock.h"
 #include "movtime.h"
 #include "record.h"
 #include "stock_ui.h"
 #include "tg_analog_contract.h"
+#include "tg_contract.h"
 
 enum { BY_QUICK_BAR = RECORD_BY_QUICK_BAR, BY_TOOL_BAR, BY_DEBUG_UI, BY_RC, BY_MOTOR_UP, BY_MOTOR_OFF };
 enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_status_e */
@@ -203,9 +210,85 @@ static struct {
 } F;
 static double g_field;                  /* worker only */
 static char g_last[64];                 /* worker only: the last file that is not the next recording's */
-static const char *g_dcim = TG_RECORD_DCIM;
+static const char *g_dcim = TG_PATH_SD_DCIM_DIR;
 
 static int64_t now_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
+
+/* stream_source_type can still be the wireless feed after boot. With no aircraft it
+ * delivers no frames, though startRecord succeeds. Only the worker calls the media
+ * service; a press must not wait on a synchronous source change. */
+enum { SOURCE_WIRELESS = 0, SOURCE_PANEL = 1 };
+static struct {
+    void **instance;
+    int (*get)(void *, int *);
+    _Bool (*set)(void *, int, _Bool);
+    int ready, restore, fails, pause;
+} M;
+
+/* A digital press may already be on its way to DJI when the UI goes analog.
+ * Take no lock across a stock callback, which can itself pass through a hook. */
+static pthread_mutex_t g_input = PTHREAD_MUTEX_INITIALIZER;
+static unsigned inputs;
+void record_input_begin(void) { pthread_mutex_lock(&g_input); inputs++; pthread_mutex_unlock(&g_input); }
+void record_input_end(void) { pthread_mutex_lock(&g_input); inputs--; pthread_mutex_unlock(&g_input); }
+
+/* Without the instance symbol the worker cannot observe a start or clear F.pending.
+ * The button can still use getInstance and leave the choice of source to DJI. */
+static void source_start(void **instance)
+{
+    if (!R.instance || !R.state || !R.get || !M.get || !M.set) instance = NULL;
+    F_SET(M.instance, instance);
+    if (!instance) TG_LOG(H, TG_WARN, "recording: leaving the stream source to DJI: missing symbols");
+}
+
+static void source_step(int analog, void *rm)
+{
+    void **instance = F_GET(M.instance);
+    if (!instance) return;
+    if (analog) {
+        if (F_GET(M.ready)) return;
+        /* stock_ui_set has published analog before this check. A later input
+         * sees that mode, and an earlier one must finish its stock callback. */
+        pthread_mutex_lock(&g_input);
+        const int busy = inputs != 0;
+        pthread_mutex_unlock(&g_input);
+        if (busy) return;
+    } else {
+        /* Close admission under the same lock as the press. A start that saw
+         * ready has now published F.pending. Never hold the lock over Binder. */
+        if (F_GET(M.ready)) {
+            if (pthread_mutex_trylock(&g_rate)) return;    /* a press is still being admitted */
+            F_SET(M.ready, 0);
+            pthread_mutex_unlock(&g_rate);
+        }
+        if (!F_GET(M.restore)) { M.fails = M.pause = 0; return; }
+    }
+    if (M.pause > 0) { M.pause--; return; }
+    void *ms = *instance;
+    if (!ms || F_GET(F.pending) || state_of(rm) != IDLE) return;
+
+    const int want = analog ? SOURCE_PANEL : SOURCE_WIRELESS;
+    int from, actual;
+    if (M.get(ms, &from) || (from != SOURCE_WIRELESS && from != SOURCE_PANEL)) goto retry;
+    if (from != want) {
+        /* A notification can fail after the source changed. Remember the original
+         * before writing, check the actual source and leave DJI's OSD setting alone. */
+        if (analog) F_SET(M.restore, 1);
+        M.set(ms, want, 0);
+        if (M.get(ms, &actual) || actual != want) goto retry;
+        TG_LOG(H, TG_INFO, "recording: stream source %d -> %d", from, want);
+    }
+    if (!analog) F_SET(M.restore, 0);
+    M.fails = 0;
+    F_SET(M.ready, analog);
+    return;
+
+retry:
+    if (++M.fails >= RATE_TRIES) {
+        TG_LOG(H, TG_WARN, "recording: cannot confirm stream source %d; again in %d s", want, RATE_PAUSE / 4);
+        M.fails = 0; M.pause = RATE_PAUSE;
+    }
+}
 
 double record_period(double wall, unsigned frames, double field)
 {
@@ -213,6 +296,59 @@ double record_period(double wall, unsigned frames, double field)
     for (int k = 1; k <= 4; k++)        /* min_frames keeps two whole numbers further apart than the slack */
         if (fabs(wall - frames * k * field) * 1e3 <= TG_RECORD_SLACK_MS) return k * field;
     return 0;
+}
+
+static atomic_uint generation;
+/* Our own take's request: "avc=1 <press>\n" or "raw=1 <press>\n", the press in CLOCK_MONOTONIC microseconds: the
+ * writer keeps the fields before a press and starts with the one after it. It holds flock on the request while the
+ * take runs and drains, and answers in byte 4: 2 once it has a field, 0 when it refused or ended. A '!' appended
+ * asks it to stop. */
+enum { MODE_DJI, MODE_AVC, MODE_RAW };
+enum { ENDING = -1 };
+static atomic_int own, confirmed, selected, radio_leased, idle_suspended;
+static atomic_llong since_ms = -1;      /* the press of our own take */
+static int request_fd = -1;
+static size_t request_len;
+
+static long long now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Whole seconds of our own take at `now`, counted from the press, and how long until the next one; -1 without one */
+int record_tick(long long now, long long *wait_ms) {
+    const long long at = atomic_load(&since_ms);
+    *wait_ms = 50;
+    if (at < 0 || !atomic_load(&confirmed) || now < at) return -1;
+    *wait_ms = 1000 - (now - at) % 1000;
+    return (int)((now - at) / 1000);
+}
+
+int record_own_seconds(void) {
+    long long wait;
+    return record_tick(now_ms(), &wait);
+}
+
+/* As DJI's REC sign shows its time: minutes and seconds, hours in front from the first hour */
+void record_clock(char *out, size_t n, int seconds) {
+    if (seconds < 0) seconds = 0;
+    if (seconds >= 3600) snprintf(out, n, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else snprintf(out, n, "%02d:%02d", seconds / 60, seconds % 60);
+}
+
+static int mode(void) {
+    static const char *const names[] = { [MODE_DJI] = "DJI 30 fps", [MODE_AVC] = "H.264 full rate", [MODE_RAW] = "Raw full rate" };
+    char value[24];
+    if (!H || !H->cfg_get || H->cfg_get(NULL, "recording", value, sizeof value) <= 0) return MODE_DJI;
+    for (int m = MODE_AVC; m <= MODE_RAW; m++) if (!strcmp(value, names[m])) return m;
+    return MODE_DJI;
+}
+
+static void changed(int running)
+{
+    unsigned before = atomic_load(&generation);
+    while (!atomic_compare_exchange_weak(&generation, &before, ((before + 2) & ~1u) | (unsigned)running)) {}
 }
 
 int record_wanted(int trigger, int long_press, int running)
@@ -223,7 +359,23 @@ int record_wanted(int trigger, int long_press, int running)
 }
 
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
-int record_runs(void) { int s = state(); return s == STARTING || s == RECORDING; }
+int record_runs(void) { int s = state(); return (atomic_load(&own) > 0 && atomic_load(&confirmed)) || s == STARTING || s == RECORDING; }
+int record_requested(void) { int s = state(); return atomic_load(&own) > 0 || s == STARTING || s == RECORDING; }
+/* without DJI's recorder in sight, never quiet: the converter must not run beside a recording it cannot see */
+int record_quiet(void) { return R.get && !atomic_load(&own) && state() == IDLE; }
+
+static atomic_int frozen;
+
+int record_freeze(int freeze)
+{
+    pthread_mutex_lock(&g_input);
+    atomic_store(&frozen, freeze);
+    int idle = !inputs;
+    pthread_mutex_unlock(&g_input);
+    return idle && !F_GET(F.pending) && !(atomic_load(&generation) & 1) && record_quiet();
+}
+
+int record_restored(void) { return !F_GET(M.restore) && !F_GET(F.pending) && record_quiet(); }
 
 /* The worker gives DJI's rate back while the recorder is idle and no start of ours waits; the press thread sets the
  * camera's before its start, so a session ended outside a recording of ours leaves O4 its own rate */
@@ -264,13 +416,45 @@ static void capture_step(void *rm, int analog)
 
 int record_press(int trigger, int long_press)
 {
-    if (!R.get || !stock_ui_analog()) return 0;
-    int s = state(), want = s == STOPPING ? -1 : record_wanted(trigger, long_press, record_runs());
+    convert_hold();
+    int was = atomic_load(&own);
+    if (atomic_load(&frozen) && !was && state() == IDLE) return 1;
+    if (atomic_load(&idle_suspended) && !was) return 1;      /* idle: keep the press from DJI's recorder too */
+    if (!stock_ui_analog()) {
+        if (was) return 1;
+        if (atomic_load(&radio_leased) || !R.get) return 0;
+        /* The UI can already be digital while the worker is still restoring
+         * wireless. Leave stops and mode changes to DJI throughout. */
+        if (!F_GET(M.restore) || long_press || trigger == BY_MOTOR_OFF) return 0;
+        const int s = state_of(manager());
+        return trigger == BY_MOTOR_UP || (s != STARTING && s != RECORDING);
+    }
+    if (atomic_load(&radio_leased) && !was) return 0;
+    int s = state(), setting = atomic_load(&selected);
+    if (was == ENDING) return 1;
+    if (was || (s == IDLE && setting != MODE_DJI)) {
+        const int want = record_wanted(trigger, long_press, was != 0);
+        if (want < 0) return 1;
+        const long long press = now_ms();
+        if (!atomic_compare_exchange_strong(&own, &was, want ? 1 + setting : ENDING)) return 1;
+        if (want) atomic_store(&since_ms, press);
+        changed(want);
+        TG_LOG(H, TG_INFO, "recording of our own: %s (trigger %d)", want ? "start" : "stop", trigger);
+        return 1;
+    }
+    if (!R.get) return 0;
+    if (s != IDLE && s != STARTING && s != RECORDING) return 1;
+    int want = record_wanted(trigger, long_press, s == STARTING || s == RECORDING);
     if (want < 0) return 1;
     if (want) {
         pthread_mutex_lock(&g_rate);
-        F_SET(F.pending, now_ns(CLOCK_MONOTONIC));
+        if (F_GET(M.instance) && !F_GET(M.ready)) {
+            pthread_mutex_unlock(&g_rate);
+            TG_LOG(H, TG_WARN, "recording: waiting for the panel source");
+            return 1;
+        }
         const int standard = F_GET(F.standard);
+        if (R.instance) F_SET(F.pending, now_ns(CLOCK_MONOTONIC));
         P.known = 0;                    /* DJI's changes with the O4 stream */
         rate_change(R.get(), 1, standard, 1, 1);
         capture_start(R.get(), standard);
@@ -278,13 +462,13 @@ int record_press(int trigger, int long_press)
     }
     int r = want ? R.start(R.get()) : R.stop(R.get());
     if (r && want) F_SET(F.pending, 0);
-    if (r == 0) g_ours = want;
+    if (r == 0) { g_ours = want; changed(want); }
     /* a start that never began recording is replaced; one whose files wait for their times is not */
     if (r == 0 && want && (!F_GET(F.armed) || (!F_GET(F.seen) && !F_GET(F.t1)))) {
         F_SET(F.again, 0); F_SET(F.seen, 0); F_SET(F.t1, 0); F_SET(F.t0, now_ns(CLOCK_MONOTONIC)); F_SET(F.real0, now_ns(CLOCK_REALTIME) / 1000000000);
         F_SET(F.armed, 1);
     } else if (r == 0 && want) F_SET(F.again, 1);
-    else if (r == 0) F_SET(F.t1, now_ns(CLOCK_MONOTONIC));
+    else if (r == 0 && !want) F_SET(F.t1, now_ns(CLOCK_MONOTONIC));
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: %s (trigger %d, was %d): %d", want ? "start" : "stop", trigger, s, r);
     return 1;
 }
@@ -295,8 +479,13 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
 {
     static void (*real)(void *, _Bool, unsigned char);
     if (!real) real = (void (*)(void *, _Bool, unsigned char))dlsym(RTLD_NEXT, "_ZN11GlassCoolie27handleRecordCaptureKeyEventEbh");
+    record_input_begin();
     if (!record_press(trigger, long_press) && real) real(self, long_press, trigger);
+    record_input_end();
 }
+
+void record_lease(int held) { atomic_store(&radio_leased, held); }
+void record_suspend(int idle) { atomic_store(&idle_suspended, idle); }
 
 static int is_file(const char *dir, const char *name)
 {
@@ -430,17 +619,89 @@ void record_step(int analog, const char *status)
     capture_step(rm, analog);
     if (rm && F_GET(F.armed)) retime_step(rm);
     newest_step(rm, analog);
-    if (analog || !g_ours) return;
-    g_ours = 0;
-    if (!record_runs()) return;
-    const int r = R.stop(R.get());
-    if (r == 0) F_SET(F.t1, now_ns(CLOCK_MONOTONIC));
-    TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", r);
+    source_step(analog, rm);
+
+    if (analog) atomic_store(&selected, mode());
+    static unsigned handled = ~0u;
+    unsigned take = atomic_load(&generation);
+    if (!analog && (take & 1)) {
+        if (!atomic_compare_exchange_strong(&generation, &take, take & ~1u)) return;
+        take &= ~1u;
+        const int ours = atomic_load(&own);
+        if (ours > 0) atomic_store(&own, ENDING);
+        if (!ours) {
+            const int s = state();
+            if (s == STARTING || s == RECORDING) {
+                const int r = R.stop(R.get());
+                if (r == 0) F_SET(F.t1, now_ns(CLOCK_MONOTONIC));
+                TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: stopped with analog: %d", r);
+            }
+        }
+        g_ours = 0;
+    }
+    if (!analog && g_ours) {
+        g_ours = 0;
+        const int s = state();
+        if (s == STARTING || s == RECORDING) {
+            const int r = R.stop(R.get());
+            if (r == 0) F_SET(F.t1, now_ns(CLOCK_MONOTONIC));
+            TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: stopped with analog: %d", r);
+        }
+    }
+    if (!(take & 1) && atomic_load(&own) == ENDING) {
+        if (request_fd >= 0 && pwrite(request_fd, "!", 1, (off_t)request_len) != 1) return;
+        if (request_fd >= 0 && flock(request_fd, LOCK_EX | LOCK_NB) < 0) return;
+        if (unlink(TG_PATH_ANALOG_RECORD) < 0 && errno != ENOENT) return;
+        if (request_fd >= 0) { close(request_fd); request_fd = -1; }
+        atomic_store(&confirmed, 0);
+        atomic_store(&since_ms, -1);
+        atomic_store(&own, 0);
+    }
+    if (request_fd >= 0 && (take & 1) && atomic_load(&own) > 0) {
+        char c = 0;
+        if (pread(request_fd, &c, 1, 4) != 1 || c == '0') {
+            int before = atomic_load(&own);
+            if (before > 0 && atomic_compare_exchange_strong(&own, &before, ENDING)) changed(0);
+            atomic_store(&confirmed, 0);
+            return;
+        }
+        if (c == '2') atomic_store(&confirmed, 1);
+    }
+    if (handled == take) return;
+    handled = take;
+    static const char *const requests[] = { [MODE_DJI] = "fields", [MODE_AVC] = "avc", [MODE_RAW] = "raw" };
+    const int ours = atomic_load(&own);
+    if (ours == ENDING) return;
+    char value[8];
+    if (!(take & 1) || (!ours && (!H || !H->cfg_get || H->cfg_get(NULL, "record_fields", value, sizeof value) <= 0 || strcmp(value, "1")))) {
+        unlink(TG_PATH_ANALOG_RECORD);
+        return;
+    }
+    char request[48];
+    const long long press = atomic_load(&since_ms);
+    if (ours) snprintf(request, sizeof request, "%s=1 %lld\n", requests[ours - 1], press * 1000);
+    else snprintf(request, sizeof request, "%s=1\n", requests[MODE_DJI]);
+    request_len = strlen(request);
+    if (files_replace(TG_PATH_ANALOG_RECORD, request, request_len) < 0 ||
+        (ours && (request_fd = open(TG_PATH_ANALOG_RECORD, O_RDWR | O_CLOEXEC | O_NOFOLLOW)) < 0)) {
+        unlink(TG_PATH_ANALOG_RECORD);
+        if (ours) { atomic_store(&own, ENDING); changed(0); }
+        TG_LOG(H, TG_WARN, "could not request full-rate recording");
+    }
 }
 
 void record_start(const tg_host *host)
 {
     H = host;
+    atomic_store(&selected, mode());
+    int fd = open(TG_PATH_ANALOG_RECORD, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (fd >= 0) {
+        char line[8];
+        if (read(fd, line, sizeof line) >= 6 && (!memcmp(line, "avc=", 4) || !memcmp(line, "raw=", 4))) {
+            request_fd = fd;
+            atomic_store(&own, ENDING);
+        } else close(fd);
+    }
     void *get = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11getInstanceEv");
     *(void **)&R.start = dlsym(RTLD_DEFAULT, "_ZN13RecordManager11startRecordEv");
     *(void **)&R.stop = dlsym(RTLD_DEFAULT, "_ZN13RecordManager10stopRecordEv");
@@ -448,8 +709,12 @@ void record_start(const tg_host *host)
     R.instance = dlsym(RTLD_DEFAULT, "_ZN13RecordManager9mInstanceE");
     *(void **)&P.get = dlsym(RTLD_DEFAULT, "media_recorder_get_param");
     *(void **)&P.set = dlsym(RTLD_DEFAULT, "media_recorder_set_param");
+    void **ms = dlsym(RTLD_DEFAULT, "_ZN19MediaServiceManager9mInstanceE");
+    *(void **)&M.get = dlsym(RTLD_DEFAULT, "_ZN19MediaServiceManager13getStreamTypeEPi");
+    *(void **)&M.set = dlsym(RTLD_DEFAULT, "_ZN19MediaServiceManager26setStreamTypeSynchronouslyEib");
     if (get && R.start && R.stop && R.state) *(void **)&R.get = get;
     else TG_LOG(H, TG_WARN, "no recording while analog: missing symbols");
+    source_start(ms);
     if (!R.instance || !P.get || !P.set) {
         P.get = P.set = NULL;           /* without the manager the worker would give nothing back */
         TG_LOG(H, TG_WARN, "recording: the frame rate and times of DJI's files stay as DJI has them: missing symbols");

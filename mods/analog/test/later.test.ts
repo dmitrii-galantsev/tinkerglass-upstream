@@ -13,7 +13,7 @@ const DIR = resolve(dirname(fileURLToPath(import.meta.url)));
 const BIN = tmpDir("tg-later-");
 
 before(() => {
-  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-std=gnu11", "-o", join(BIN, "later_test"), join(DIR, "later_test.c"), "-lpthread"], { stdio: "inherit" });
+  execFileSync("cc", ["-O2", "-Wall", "-Wextra", "-std=gnu11", "-o", join(BIN, "later_test"), join(DIR, "later_test.c"), join(DIR, "../view/hold_levels.c"), "-lpthread"], { stdio: "inherit" });
 });
 after(() => rmSync(BIN, { recursive: true, force: true }));
 

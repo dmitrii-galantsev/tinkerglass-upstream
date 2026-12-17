@@ -5,6 +5,7 @@ import { shq, type Device } from "./device.ts";
 export interface TgdStatus {
   ok: true;
   tgd: string;
+  sdk?: string;
   installed: boolean;
   version?: string;
   dir?: string;

@@ -20,9 +20,13 @@ typedef struct {
     int flywheel;       /* line and field flywheel (fm_cvbs_demod's flywheel) */
     int hold_lost;      /* lines with nothing of the picture left show the frame before's (field_calm) */
     int cp_offload;     /* four antennas: run MRC on Sparrow2 CP core (IQP_F_CP_OFFLOAD) */
+    int hunt_overlay;
+    int recording;      /* what Record makes: SETTINGS_REC_* (record.c reads the same setting) */
     /* the reception HUD (hud.c), g3_analog_hud.h's G3H_* values */
     int hud_side, hud_vpos, hud_size;
 } analog_settings_t;
+
+enum { SETTINGS_REC_DJI, SETTINGS_REC_H264, SETTINGS_REC_RAW };
 
 /* Defaults for what the file does not say, or when there is no file */
 void settings_read(const char *path, analog_settings_t *s);

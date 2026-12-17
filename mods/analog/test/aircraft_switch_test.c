@@ -190,7 +190,7 @@ int main(void)
 {
     row_t rows[16];
     int n;
-    char dir[] = "/tmp/tg_analog_XXXXXX", cmd[128];
+    char dir[] = "/tmp/tg_analog_XXXXXX";
     vmt_page = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     got_page = mmap(NULL, 4096, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (!mkdtemp(dir) || vmt_page == MAP_FAILED || got_page == MAP_FAILED) return 2;
@@ -406,8 +406,9 @@ int main(void)
     fake_reset(2); syms.copy_tile = NULL;
     CHECK(!install(&syms) && UNTOUCHED, "missing symbol -> nothing patched");
 
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
-    if (system(cmd) != 0) fails++;
+    unlink(enter);
+    unlink(leave);
+    CHECK(rmdir(dir) == 0, "remove switch fixture");
     if (fails) { printf("%d FAILURE(S)\n", fails); return 1; }
     printf("aircraft_switch_test: OK (gate + row + press + refusal + switch)\n");
     return 0;

@@ -48,6 +48,7 @@
 #include "see_through.h"
 #include "record.h"
 #include "stock_ui.h"
+#include "tg_analog_contract.h"
 
 TG_MOD("analog");
 
@@ -140,7 +141,7 @@ static int request_analog(void)
 int request_digital(void)
 {
     char leave[96];
-    snprintf(leave, sizeof leave, "%s/analog-leave", g_dir);
+    snprintf(leave, sizeof leave, "%s/" TG_FILE_ANALOG_LEAVE, g_dir);
     if (write_file(leave, "1\n")) return 1;
     NOTE(TG_WARN, "an aircraft was chosen, but the leave marker cannot be written");
     return 0;

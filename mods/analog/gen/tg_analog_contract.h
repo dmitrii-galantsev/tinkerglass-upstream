@@ -2,7 +2,55 @@
 #ifndef TG_ANALOG_CONTRACT_H
 #define TG_ANALOG_CONTRACT_H
 
-#define TG_RECORD_DCIM "/mnt/media_rw/sdcard0/DCIM"
+#define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
+#define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
+#define TG_PATH_ANALOG_GUARD "/data/tinkerglass/run/analog/radio.guard"
+#define TG_PATH_SD_DCIM_DIR "/mnt/media_rw/sdcard0/DCIM"
+#define TG_PATH_SD_ANALOG_DIR "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG"
+
+#define TG_FILE_ANALOG_LIST_LOCK "list.lock"
+#define TG_FILE_ANALOG_UI_LOCK "ui.lock"
+#define TG_FILE_ANALOG_LEAVE "analog-leave"
+#define TG_FILE_ANALOG_CMD "analog.cmd"
+#define TG_FILE_ANALOG_STATUS "analog.status"
+#define TG_FILE_ANALOG_LEVELS "levels"
+#define TG_FILE_ANALOG_PICTURE_LEVELS "picture.levels"
+#define TG_FILE_ANALOG_IDLE "analog.idle"
+#define TG_FILE_ANALOG_FILES_LOCK "files.lock"
+#define TG_FILE_ANALOG_FLYING "flying"
+#define TG_FILE_ANALOG_HOLD_LOCK "hold.lock"
+#define TG_FILE_ANALOG_SERVICE_LOCK "service.lock"
+#define TG_FILE_ANALOG_SCAN_RESULTS "scan-results.txt"
+
+#define TG_LIMIT_ANALOG_REC_RING 32
+#define TG_LIMIT_ANALOG_GUARD_MS 1500
+#define TG_LIMIT_ANALOG_PICTURE_RESUME_MS 3000
+#define TG_LIMIT_ANALOG_PICTURE_PROBE_MS 250
+#define TG_LIMIT_ANALOG_PICTURE_BATCH 10
+#define TG_LIMIT_ANALOG_REC_SYNC_S 2
+#define TG_LIMIT_ANALOG_REC_FLUSH_LAG_MB 4
+#define TG_LIMIT_ANALOG_REC_NAME_WAIT_MS 10000
+#define TG_LIMIT_ANALOG_REC_GROWTH_MS 3000
+#define TG_LIMIT_ANALOG_REC_MIN_FREE_MB 2048
+#define TG_LIMIT_ANALOG_REC_AVC_KBPS 10000
+#define TG_LIMIT_ANALOG_REC_AVC_STOP_MS 2000
+#define TG_LIMIT_ANALOG_REC_PART_MB 3900
+#define TG_LIMIT_ANALOG_CONVERT_NICE 10
+#define TG_LIMIT_ANALOG_CONVERT_FPS_VIEWING 60
+#define TG_LIMIT_ANALOG_CONVERT_STATUS_S 2
+#define TG_LIMIT_ANALOG_CONVERT_FAIL_MAX 3
+#define TG_LIMIT_ANALOG_CONVERT_QUIET_S 2
+#define TG_LIMIT_ANALOG_CONVERT_RETRY_S 60
+#define TG_LIMIT_ANALOG_CONVERT_FREE_MB 64
+#define TG_LIMIT_ANALOG_CONVERT_SILENT_S 15
+#define TG_LIMIT_ANALOG_CONVERT_FAST_OFF 0
+#define TG_LIMIT_ANALOG_HOLD_STALE_S 10
+#define TG_LIMIT_ANALOG_HOLD_TOUCH_S 1
+#define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
+#define TG_LIMIT_ANALOG_IDLE_TIMEOUT_DEFAULT_S 60
+#define TG_LIMIT_ANALOG_IDLE_TIMEOUT_MAX_S 3600
+#define TG_LIMIT_ANALOG_IDLE_CONFIRM_S 2
+
 #define TG_RECORD_PREFIX "DJI_"
 #define TG_RECORD_SUFFIX ".MOV"
 #define TG_RECORD_SETTLE_MS 20000
@@ -18,9 +66,6 @@
 #define TG_CAPTURE_SERVER "/system/bin/dji_media_server"
 #define TG_CAPTURE_LIB "/system/lib64/libOmxLcdcWBSource.so"
 
-#define TG_GFSK_RESET "/sys/class/gpio/gpio56/value"
-#define TG_GFSK_AMPLIFIER "/sys/class/gpio/gpio91/value"
-#define TG_GFSK_SYNC "/sys/class/gpio/gpio83/value"
 #define TG_GFSK_UP_MS 60000
 
 #define TG_CLOCK_NODE "/proc/device-tree/clocks/media0_pll"

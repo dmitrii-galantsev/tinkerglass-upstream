@@ -35,6 +35,8 @@
 #include "tg_request.h"
 #include "files_lock.h"
 #include "tgc.h"
+#include "tg_analog_contract.h"
+#include "ui_coord.h"
 
 #define CONFIRM_MS 5000
 #define IDLE_MS 10000
@@ -232,7 +234,7 @@ static int tune(const state_t *s)
     if (access(tgc_join(p, sizeof p, g_dir, FILES_FLYING), F_OK) == 0) return -2;
     snprintf(line, sizeof line, "set-mode analog band %c ch %d freq %d", LETTER[s->band], s->channel + 1,
              MHZ[s->band][s->channel]);
-    if (cmd_append(g_cmd, line) != 0) return -1;
+    if (ui_command(g_cmd, line) != 0) return -1;
     if (conf_tuned(s->band, s->channel) != 0)
         tgc_log('W', "analog", "quickbar: %c%d tuned, not saved", LETTER[s->band], s->channel + 1);
     tgc_log('I', "analog", "quickbar: %c%d %d MHz", LETTER[s->band], s->channel + 1, MHZ[s->band][s->channel]);
@@ -246,10 +248,11 @@ static int search(void)
     if (access(tgc_join(p, sizeof p, g_dir, FILES_FLYING), F_OK) == 0) return -2;
     if (tgc_read(g_conf, conf, sizeof conf) < 0) conf[0] = 0;
     const char *line = kv_int(conf, "scan_bands", 0) ? "search common" : "search all";
-    static const char req[] = CHANNELS_ENTRY " --entry-search\n";
+    char req[80];
+    snprintf(req, sizeof req, CHANNELS_ENTRY " --entry-search %" PRIu64 "\n", ui_grant);
     tgc_join(prefix, sizeof prefix, TG_PATH_RUN, TG_FILE_LAUNCH);
-    if (cmd_append(g_cmd, line) != 0 ||
-        tg_request_put(prefix, "quickbar", req, sizeof req - 1, path, sizeof path) != 0) return -1;
+    if (ui_command(g_cmd, line) != 0 ||
+        tg_request_put(prefix, "quickbar", req, strlen(req), path, sizeof path) != 0) return -1;
     tgc_log('I', "analog", "quickbar: %s + the list", line);
     return 0;
 }
@@ -332,13 +335,16 @@ static void draw(tg_ui *ui, const state_t *s, int focus, const char *search_note
 
 /* ---- the bar ------------------------------------------------------------------ */
 
-int main(void)
+int main(int argc, char **argv)
 {
     tgc_path(g_dir, sizeof g_dir, TG_PATH_ANALOG_DIR);
     tgc_join(g_conf, sizeof g_conf, g_dir, "analog.conf");
     tgc_join(g_status, sizeof g_status, g_dir, "analog.status");
     tgc_join(g_cmd, sizeof g_cmd, g_dir, "analog.cmd");
 
+    int switched = 0;
+    uint64_t expected = argc > 1 ? strtoull(argv[1], NULL, 10) : 0;
+    if (!expected || !ui_select(g_dir, 0, expected, 0, &switched)) return 1;
     tg_ui *ui = tg_ui_open_popup_at("analog", BAR_X, BAR_Y, BAR_W, BAR_H);
     if (!ui) return 1;
     tg_ui_key_sounds(ui);
@@ -356,7 +362,7 @@ int main(void)
     for (;;) {
         const int k = tg_ui_key(ui, POLL_MS);
         const int64_t now = tgc_mono_ms();
-        if (k == TG_UI_EXIT || k == TG_UI_BACK) break;
+        if (!ui_current() || k == TG_UI_EXIT || k == TG_UI_BACK) break;
         if (k != TG_UI_NONE) {
             last_key = now;
             apply_note = NULL;

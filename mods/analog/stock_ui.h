@@ -12,6 +12,9 @@ void stock_ui_start(const tg_host *host);
 /* While analog: connecting, DJI's "Connecting to" line is about us; message, for its message box, "": none;
  * hud_battery: the HUD knows the goggles' battery, so DJI's may go while the HUD is on the screen */
 void stock_ui_set(int analog, int connecting, int hud_battery, const char *message);
+/* Entry worker, every round: the picture is stopped for no-signal idle. The UI keeps analog's look and
+ * message, but lets DJI's idle manager run its screensaver and sleep again. */
+void stock_ui_idle(int idle);
 /* Any thread */
 int stock_ui_analog(void);
 /* until: how long a lost link still counts. A short gap must not open the way, a lost aircraft not close it for good. */
@@ -22,6 +25,9 @@ static inline int stock_ui_is_flying(int connected, int motors, int64_t now_ms, 
 }
 /* Any thread: a connected O4 aircraft has its motors on, or had when the link went less than 10 s ago */
 int stock_ui_flying(void);
+uint64_t stock_ui_sample(void);
+int stock_ui_closed(void);
+void stock_ui_radio_state(int busy, uint64_t grant);
 /* UI thread: say why ANALOG was refused (the aircraft is armed) */
 void stock_ui_refuse(void);
 /* Any thread: the same with another reason, a string that stays */

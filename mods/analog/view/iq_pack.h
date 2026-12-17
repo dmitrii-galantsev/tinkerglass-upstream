@@ -44,7 +44,11 @@
 #define IQP_IQ8_MRC4_UP(w)   ((w) >> 24)          /* in the prelude's first word: the samples are this many bits finer, 0 .. 3 */
 #define IQP_IQ8_MRC4_POWER(w) ((w) & 0xffffffu)   /* in each of its words; the top bytes of the second and third: headband.h */
 #define IQP_FMT_MASK     0x0fu
-#define IQP_FMT_ANT(f)   (((f) >> 4) & 3u)   /* in a frame header's fmt: which antenna, with ant mask 0x0f */
+#define IQP_FMT_ANT(f)   (((f) >> 4) & 3u)   /* in a frame header's fmt: which antenna, with ant mask 0x0f; in an
+                                                IQP_FMT_IQ8X4 frame: the headband switch mask (0 fold-outs, 1 left,
+                                                2 right, 3 both) */
+#define IQP_FMT_HB_MASK(f) IQP_FMT_ANT(f)
+#define IQP_FMT_HB_TRANS 0x40u   /* in an IQP_FMT_IQ8X4 frame's fmt: the samples straddle a headband switch */
 #define IQP_FMT_PAUSE    0x80u   /* in a frame header's fmt: `lost` holds a receiver pause */
 #define IQP_LUT_SIZE     8192u         /* 7 + 7 bit phase table, the half with Q >= 0 */
 #define IQP_FRAME_MAX    65520u        /* most samples in one frame (header + payload <= 64 KiB) */
@@ -100,6 +104,12 @@ struct iqp_frame_hdr {
 #define IQP_F_FAST_GAIN 0x100000u /* with IQP_F_HOLD: the hook follows the level itself (fastgain.h). Each frame's `shift`
                                      is then its samples' gain in dB + IQP_GAIN_ZERO, or 0 while the hook leaves the gain alone */
 #define IQP_F_CP_OFFLOAD 0x200000u /* with IQP_F_FOUR: run 4-antenna MRC on Sparrow2 CP core and send IQP_FMT_IQ8_MRC4 (4x less USB) */
+#define IQP_F_HEADBAND(mask) (((uint32_t)(mask) & 3u) << 22) /* fixed radio switches while held: bit 0 left, bit 1 right on the headband antenna
+                                                               (0: fold-outs); no automatic blanking looks are made */
+#define IQP_F_HEADBAND_OF(flags) (((flags) >> 22) & 3u)
+#define IQP_F_HB_SWITCH 0x1000000u /* with IQP_F_FOUR: alternate fold-outs and both headband antennas while held */
+#define IQP_F_HB_PERIOD(ms) (((uint32_t)((ms) / 10u) & 0x7fu) << 25) /* 10 ms units, 0 = 100 ms */
+#define IQP_F_HB_PERIOD_OF(flags) ((((flags) >> 25) & 0x7fu) * 10u)
 #define IQP_GAIN_ZERO   100
 #define IQP_GAIN_LEAST  16        /* below: a packing shift, from a hook of before this flag that is still in the radio.
                                      The lowest gain is about 34 */

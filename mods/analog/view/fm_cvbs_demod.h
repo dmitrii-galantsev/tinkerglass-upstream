@@ -276,6 +276,11 @@ int fm_cvbs_skip(fm_cvbs_demod_t *d, uint32_t count);
  * next. Returns 0, and changes nothing, while that is not known. */
 int fm_cvbs_field(const fm_cvbs_demod_t *d, int32_t *ago, float *period);
 
+/* Where the present field is, with the flywheel locked: how many samples before the end of those given so far its line 0
+ * began (the vertical blanking's, 20 lines before the first one drawn with NTSC, 23 with PAL), and from one field to the
+ * next. Returns 0, and changes nothing, while that is not known. */
+int fm_cvbs_field(const fm_cvbs_demod_t *d, int32_t *ago, float *period);
+
 #ifdef __cplusplus
 }
 #endif

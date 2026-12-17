@@ -4,7 +4,7 @@
  * without a C library and run in qemu-arm: exit code 0 when every byte agrees. */
 #include <stdint.h>
 #include <stddef.h>
-#include "../hook/cp_mrc4.h"
+#include "cp_mrc4.h"
 
 #if !defined(__ARM_FEATURE_DSP) || !__ARM_FEATURE_DSP
 #error "this build has not got the assembly"

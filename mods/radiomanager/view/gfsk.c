@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include "gfsk.h"
+#include "manager.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef __ANDROID__
 #include <sys/system_properties.h>
-#endif
+#include <time.h>
 #include <unistd.h>
-#include "../gen/tg_analog_contract.h"
+#include "tg_radiomanager_contract.h"
 
 #define AGENT     "dji.gfsk_agent_service"      /* 1 / 0: init starts / stops it */
 #define AGENT_SVC "init.svc.dji_gfsk_agent"
@@ -22,6 +21,11 @@ static int pin(const char *path, const char *v) {
     return ok ? 0 : -1;
 }
 
+int gfsk_running(void) {
+    char v[PROP_VALUE_MAX];
+    return __system_property_get(AGENT_SVC, v) > 0 && !strcmp(v, "running");
+}
+
 static int agent_gone(void) {
     char v[PROP_VALUE_MAX];
     for (int t = 0;; t += 20) {
@@ -31,15 +35,20 @@ static int agent_gone(void) {
     }
 }
 
-/* The agent first: stopped, it leaves the module running, and alive it resets one that does not answer. Then the
- * chip is held in reset; amplifier and sync as the agent leaves them when the goggles sleep. */
 int gfsk_quiet(void) {
-    if (__system_property_set(AGENT, "0") == 0 && agent_gone() &&
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) || t.tv_sec * 1000 + t.tv_nsec / 1000000 < TG_GFSK_UP_MS) return -1;
+    if (__system_property_set(AGENT, "0") == 0 && agent_gone() && manager_safe() &&
         pin(TG_GFSK_RESET, "0") == 0 && pin(TG_GFSK_AMPLIFIER, "1") == 0 && pin(TG_GFSK_SYNC, "0") == 0) return 0;
     gfsk_back();
     return -1;
 }
 
-void gfsk_back(void) {
-    if (__system_property_set(AGENT, "1") != 0) fprintf(stderr, "gfsk: its agent cannot be started\n");
+int gfsk_back(void) {
+    if (__system_property_set(AGENT, "1") != 0) return -1;
+    for (int t = 0; t < TG_LIMIT_RM_AGENT_MS; t += 50) {
+        if (gfsk_running()) return 0;
+        usleep(50000);
+    }
+    return -1;
 }

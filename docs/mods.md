@@ -21,7 +21,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
-| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/radiomanager`) |
 | A web panel | `web.panel` | sandboxed browser iframe from its installed release or local checkout |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -752,6 +752,15 @@ Rules:
 
 New providers (screen grant, buttons) come through this repository as part of
 `core.hub` (`device/core/hub/hub.h`); their topics will appear in `tg_hub.h`.
+
+## The receiver
+
+Only Radio Manager (`mods/radiomanager`, `device/sdk/tg_radio_manager.h`) loads the receive hook and
+returns the goggles' radio to DJI's firmware. A client of the radio protocol
+([radio-coordination.md](radio-coordination.md), `device/sdk/tg_radio_session.h`) takes the
+foreground and the exclusive lease, then runs the manager with that lease. The protocol has two
+roles, Analog FPV and Fox Hunt (`enum tg_rc_role` in `tg_radio_coord.h`); another receiver app needs
+a new role there. Both require `radiomanager` ^1.0.0 and SDK ^1.5.0, and neither requires the other.
 
 ## Test
 

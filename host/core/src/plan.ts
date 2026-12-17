@@ -57,6 +57,19 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     }
   }
   const mods = [...chosen].map((id) => byId.get(id)!);
+  for (const [id, abi] of Object.entries(device.radio_abi)) {
+    if (!chosen.has(id)) continue;
+    const { manifest: m, files } = byId.get(id)!;
+    if (m.schema !== 3 || !satisfies(m.version, `${abi}.x`) || !/^\d+\.\d+\.\d+$/.test(m.version))
+      throw new Error(`${id} ${m.version} is incompatible with coordinated radio; select ${abi}.x or remove it`);
+    if (id !== "radiomanager") {
+      if (!m.requires?.radiomanager || !chosen.has("radiomanager")) throw new Error(`${id} requires radiomanager`);
+      continue;
+    }
+    if (m.build?.preload) throw new Error("radiomanager must run on demand");
+    for (const path of [`mods/${device.tools.radio_manager}`, device.files.radio_manager_hook, device.files.radio_manager_cp])
+      if (!files.some((f) => f.path === path && f.size > 0)) throw new Error(`radiomanager lacks ${path}`);
+  }
   for (const m of mods) {
     if (modMaturity(m.manifest) === "eol") warnings.push(`${m.manifest.name} is end-of-life and no longer maintained`);
     if (m.manifest.schema === 3) {
