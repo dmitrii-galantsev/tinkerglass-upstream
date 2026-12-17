@@ -1,0 +1,40 @@
+{
+  "schema": 3,
+  "sdk": "^1.5.0",
+  "id": "realview",
+  "name": "Real View bench",
+  "version": "0.2.0",
+  "summary": "RAM-only experiments with the front cameras and Fox Hunt.",
+  "license": "AGPL-3.0-or-later",
+  "platforms": { "zv902": "1.0.1600" },
+  "default": false,
+  "maturity": "alpha",
+  "capabilities": [
+    "can request an off-head Real View start on a disconnected bench",
+    "temporarily scopes the virtual start's proximity check to VirtualLvManager::doSetVirtualLvState",
+    "temporarily changes the size and centre of DJI's virtual screen",
+    "tries a transparent pattern or mirrors Fox Hunt's popup on unused GFX1",
+    "requests goggles dewarp changes during Real View",
+    "overrides EW's VST-switch permission only for a single off-head type 0 request (E0c), temporarily pushing EW proximity attached and restoring it",
+    "reads the goggles dewarp option from EW when the dji_glasses getter is unavailable, and writes only after a matching verified readback",
+    "requests DJI's Real View type once while Real View is off, from a bench setting"
+  ],
+  "build": {
+    "preload": { "src": ["realview.c"] },
+    "bins": { "rv_pattern": { "src": ["pattern.c"], "libs": ["dl"] } }
+  },
+  "config": {
+    "worn": { "type": "bool", "label": "Bench: one off-head start", "default": false, "live": true },
+    "view_type": { "type": "int", "label": "Bench: cameras 0, virtual 1", "default": 1, "min": 0, "max": 1, "live": true },
+    "scale": { "type": "int", "label": "Virtual screen (30-200, 0 off)", "default": 0, "min": 0, "max": 200, "step": 10, "live": true },
+    "saved_scale": { "type": "int", "label": "Original DJI size (30-150)", "default": 0, "min": 0, "max": 150, "step": 10, "live": true },
+    "automatic": { "type": "bool", "label": "Only during a Fox Hunt", "default": false, "live": true },
+    "pattern": { "type": "bool", "label": "Allow GFX1 test pattern", "default": false, "live": true },
+    "mirror": { "type": "bool", "label": "Allow Fox Hunt HUD mirror", "default": false, "live": true },
+    "read_dewarp": { "type": "bool", "label": "Log DJI dewarp state", "default": false, "live": true },
+    "dewarp": { "type": "int", "label": "Goggles dewarp (0 restore, 1 or 2)", "default": 0, "min": 0, "max": 2, "live": true },
+    "saved_dewarp": { "type": "int", "label": "Original goggles dewarp (1 or 2)", "default": 0, "min": 0, "max": 2, "live": true },
+    "e0c": { "type": "bool", "label": "Bench: E0c type 0 gate", "default": false, "live": true },
+    "set_type": { "type": "int", "label": "Bench: set DJI Real View type (-1 off, 0 or 1)", "default": -1, "min": -1, "max": 1, "live": true }
+  }
+}

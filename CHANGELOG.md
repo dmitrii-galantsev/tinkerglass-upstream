@@ -53,6 +53,9 @@ Newest first.
 
 ### Changed
 
+- Fox Hunt 0.6.0 Real View hunt: the HUD follows the active display size (1280x720 in type 0),
+  a refused close restores the user's VST type once the view turns off later, and the Real View
+  bench adds `set_type` and holds E0c through the opened view until it closes again.
 - Platform contract: mod-only analog paths, file names and limits moved to the mods' own
   `contract.json`; shared Screen Cast listener defaults stay in `contract/device.json` and the rest
   are in `mods/screencast/contract.json`.
