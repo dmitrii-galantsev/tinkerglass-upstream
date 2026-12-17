@@ -3,6 +3,7 @@
   import { asset, resolve } from "$app/paths";
   import Icon from "#web/components/Icon.svelte";
   import BuildMods from "#web/components/BuildMods.svelte";
+  import CommitRef from "#web/components/CommitRef.svelte";
   import { extraSources } from "#web/extra-sources.ts";
   import { discover, type Discovery } from "#web/mod-builds.ts";
   import { ago, kb, stamp } from "#web/osd.ts";
@@ -13,7 +14,7 @@
 
   // files the release adds beside the build are not typed assets
   const file = asset as (p: string) => string;
-  const repo = SOURCE_URL ?? REPO_URL;
+  const repo = facts.repo ?? SOURCE_URL ?? REPO_URL;
   const mods = facts.mods.filter((m) => !m.core);
   const core = facts.mods.filter((m) => m.core);
   const totalCommits = facts.mods.reduce((n, m) => n + (m.commits ?? 0), 0);
@@ -35,7 +36,6 @@
   let sums = $state<{ file: string; sha: string }[]>([]);
   let pulls = $state<Discovery["pulls"] | null>(null);
   let pullError = $state("");
-  const own = SOURCE_URL?.replace("https://github.com/", "") ?? "";
   onMount(() => {
     // the release adds files/ beside the site after the build; a build without it shows the bundle alone
     void fetch(file("files/SHA256SUMS"), { cache: "no-store" }).then(async (r) => {
@@ -44,7 +44,7 @@
         .map((m) => ({ sha: m[1], file: m[2] })).filter((s) => !s.file.startsWith("../"));
     }).catch(() => {});
     if (IS_STACK) void discover(extraSources()).then((d) => {
-      pulls = d.pulls.filter((p) => !own || p.repository === own).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
+      pulls = d.pulls.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 8);
     }, (e) => { pullError = String(e instanceof Error ? e.message : e); });
   });
 </script>
@@ -94,10 +94,12 @@
           <span class="end"><a class="m" href="{repo}/commits/{facts.head ?? ''}">All commits</a></span></div>
         {#if facts.commits.length}
           <div class="tw"><table class="t tight">
-            <thead><tr><th>date</th><th>area</th><th>change</th><th class="hide-m">commit</th></tr></thead>
+            <thead><tr><th>date</th><th>area</th><th>change</th><th class="hide-m">author</th><th class="hide-m">repo owner</th><th>commit</th></tr></thead>
             <tbody>{#each facts.commits as c (c.sha)}
               <tr><td class="mn">{stamp(c.date).slice(0, 5)}</td><td class="mn hi">{area(c.subject) || "--"}</td><td>{rest(c.subject)}</td>
-                <td class="mn hide-m"><a href="{repo}/commit/{c.sha}">{c.sha.slice(0, 8)}</a></td></tr>
+                <td class="hide-m small">{c.author || "--"}</td>
+                <td class="hide-m"><CommitRef {c} parts={["repo"]} owner /></td>
+                <td><CommitRef {c} parts={["sha", "pr"]} /></td></tr>
             {/each}</tbody>
           </table></div>
         {:else}<p class="pb muted">Built without git history.</p>{/if}
@@ -130,7 +132,7 @@
       <p class="pf">mods in orange, core in grey</p>
     </section>
 
-    <section class="c5 panel" id="downloads" aria-labelledby="h-dl">
+    <section class="c9 panel" id="downloads" aria-labelledby="h-dl">
       <div class="ph"><h2 id="h-dl">Downloads</h2><span class="m">{facts.version ?? VERSION}</span></div>
       <div class="tw"><table class="t tight">
         <thead><tr><th>file</th><th class="r">size</th><th>sha256</th><th><span class="sr">get</span></th></tr></thead>
@@ -152,13 +154,15 @@
     </section>
 
     {#if IS_STACK}
-      <section class="c4 panel" aria-labelledby="h-pr">
-        <div class="ph"><h2 id="h-pr">Pull requests</h2><span class="m">{own || "this site's sources"}, from GitHub</span></div>
+      <section class="c12 panel" aria-labelledby="h-pr">
+        <div class="ph"><h2 id="h-pr">PR stack</h2><span class="m">this site's sources, from GitHub</span></div>
         {#if pulls?.length}
           <div class="tw"><table class="t tight">
-            <thead><tr><th>PR</th><th>title</th><th>state</th><th class="hide-m">updated</th></tr></thead>
+            <thead><tr><th>PR</th><th>title</th><th class="hide-m">author</th><th>state</th><th class="hide-m">updated</th></tr></thead>
             <tbody>{#each pulls as p (`${p.repository}#${p.number}`)}
-              <tr><td class="mn"><a href={p.url}>#{p.number}</a></td><td>{p.title}</td>
+              <tr><td class="mn"><a href={p.url}>#{p.number}</a></td>
+                <td>{p.title}<span class="repo"><a href="https://github.com/{p.repository}">{p.repository}</a>{#if p.commit}, <a href="https://github.com/{p.repository}/commit/{p.commit}">{p.commit.slice(0, 8)}</a>{/if}</span></td>
+                <td class="hide-m"><span class="who">{#if /^[a-z0-9-]{1,39}$/i.test(p.author)}<img src="https://github.com/{p.author}.png?size=40" alt="" width="18" height="18" loading="lazy" />{/if}{p.author || "--"}</span></td>
                 <td><span class="st {p.draft ? 'idle' : 'live'}">{p.draft ? "Draft" : "Open"}</span></td>
                 <td class="mn dim hide-m">{ago(p.updatedAt)}</td></tr>
             {/each}</tbody>
@@ -184,5 +188,9 @@
   .bars { display: grid; grid-template-columns: max-content 1fr 34px; gap: 5px 10px; align-items: center; }
   .bars .r { text-align: right; }
   .sha { color: var(--tx3); }
+  .repo { display: block; font: 400 var(--f-xs) var(--f-mono); color: var(--tx4); }
+  .repo a { color: var(--tx3); }
+  .who { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .who img { border-radius: 50%; background: var(--s3); }
   .ro b small { font: 400 var(--f-s) var(--f-mono); color: var(--tx3); margin-left: 5px; }
 </style>

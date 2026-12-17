@@ -5,6 +5,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { ago, kb, shortName, stamp } from "#web/osd.ts";
   import { plain } from "#web/stack.ts";
+  import CommitRef from "./CommitRef.svelte";
   import facts from "virtual:tg-facts";
   import type { ModFact } from "../../../facts.ts";
 
@@ -53,6 +54,7 @@
             <th class:r={right} aria-sort={sort.key === k ? (sort.dir > 0 ? "ascending" : "descending") : undefined}
               class:hide-m={k === "maturity" || k === "size"}><button onclick={() => toggle(k)}>{label}</button></th>
           {/each}
+          <th class="hide-m">last commit</th>
         </tr></thead>
         <tbody>
           {#each rows as m (m.id)}
@@ -63,9 +65,10 @@
               <td class="mn">{stamp(m.updated)}<span class="dim ago">{ago(m.updated)}</span><span class="ub hide-m" class:new={recency(m) > 85} style:--v="{recency(m)}%"></span></td>
               <td class="n">{m.commits ?? "--"} <span class="cb" class:fork={!m.core} aria-hidden="true">{#each Array(12) as _, i (i)}<i class:on={(m.commits ?? 0) / maxCommits > i / 12}></i>{/each}</span></td>
               <td class="n hide-m">{kb(m.size)}</td>
+              <td class="hide-m small"><CommitRef c={m.last} parts={["author", "sha"]} /></td>
             </tr>
           {:else}
-            <tr><td colspan="6" class="muted">Nothing matches.</td></tr>
+            <tr><td colspan="7" class="muted">Nothing matches.</td></tr>
           {/each}
         </tbody>
       </table>
@@ -78,6 +81,8 @@
           <dt>id</dt><dd class="m">{sel.id}</dd>
           <dt>updated</dt><dd>{sel.updated ? `${stamp(sel.updated)}, ${ago(sel.updated)} ago` : "--"}</dd>
           <dt>commits</dt><dd>{sel.commits ?? "--"}</dd>
+          <dt>last commit</dt><dd><CommitRef c={sel.last} /></dd>
+          {#if sel.last}<dt>change</dt><dd class="small">{sel.last.subject}</dd>{/if}
           <dt>size</dt><dd>{kb(sel.size)} in {sel.files} {sel.files === 1 ? "file" : "files"}</dd>
           <dt>source</dt><dd>{#if sel.path}<a class="m" href="{repo}/tree/{facts.head ?? 'HEAD'}/{sel.path}">{sel.path}</a>{:else}--{/if}</dd>
           {#if connection.connected}
