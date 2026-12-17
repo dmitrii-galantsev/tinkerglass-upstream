@@ -155,8 +155,8 @@
 </div>
 
 <style>
-  .ant { display: block; width: 100%; height: auto; padding: 8px 12px; }
-  .ant text { font: 500 11px var(--f-mono); fill: var(--tx2); }
+  .ant { display: block; width: 100%; height: auto; max-height: 240px; padding: 8px 12px; }
+  .ant text { font: 500 9px var(--f-mono); fill: var(--tx2); }
   pre.log { border: 0; max-height: 360px; }
   .pagehead h1 .dim { color: var(--tx4); }
 </style>
