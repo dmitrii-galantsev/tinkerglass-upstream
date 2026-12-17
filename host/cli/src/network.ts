@@ -51,7 +51,7 @@ const MODE: Record<Mode, string> = {
 };
 const BAND: Record<Band, string> = {
   both: "both: 2.4 and 5 GHz, any channel",
-  "5low": "5low: 5 GHz channels 36 to 48 only (for flying a DJI O3)",
+  "5low": "5low: 5 GHz channels 36 to 48",
   "5": "5: 5 GHz below 5.725 GHz",
   "24": "24: 2.4 GHz only",
 };
@@ -72,6 +72,8 @@ export function networkText(n: Network, showPsk: boolean): string {
     `control:   ${n.control_pin === DEFAULTS.control_pin ? "the public default 0000: change it (tg config network control_pin=NNNN, or on the goggles)" : "set (hidden: tg config network --show-secrets)"}`,
   ];
   lines.push(`address:   ${n.mode === "hotspot" ? AP_ADDRESS : "given by the network's DHCP"}`);
+  if (n.hotspot_5g || n.band !== "24")
+    lines.push("warning: 5 GHz Wi-Fi in the goggles can disturb DJI drones and the analog picture; use 2.4 GHz unless you need 5 GHz");
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
     "The More → tinkerglass → Mods → Network switch starts or stops the link (the mode only picks which); More → tinkerglass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",

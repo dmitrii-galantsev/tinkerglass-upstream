@@ -62,15 +62,18 @@ test("the control PIN is shown only as default or set, never echoed, and validat
   assert.equal(networkJson({ ...pin, control_pin: DEFAULTS.control_pin }, false).controlPinState, "default");
 });
 
-test("the join band and default hotspot country show", () => {
-  const n = { ...DEFAULTS, mode: "hotspot" as const, channel_5g: "36", band: "5low" as const };
+test("the join band and default hotspot country show, with the 2.4 GHz default and a 5 GHz warning", () => {
+  assert.deepEqual([DEFAULTS.hotspot_5g, DEFAULTS.band], [false, "24"]);
+  const n = { ...DEFAULTS, mode: "hotspot" as const, hotspot_5g: true, channel_5g: "36", band: "5low" as const };
   const text = networkText(n, false);
   assert.match(text, /channel: {3}36 \(5 GHz, --channel_5g, hotspot only\)/);
-  assert.match(text, /band: {6}5low: 5 GHz channels 36 to 48 only/);
+  assert.match(text, /band: {6}5low: 5 GHz channels 36 to 48$/m);
   assert.match(text, /country: +US \(5 GHz hotspot/);
-  assert.doesNotMatch(networkText({ ...n, country: "US" }, false), /warning/);
+  assert.match(text, /warning: 5 GHz Wi-Fi in the goggles can disturb DJI drones and the analog picture/);
+  assert.doesNotMatch(networkText({ ...n, country: "US", hotspot_5g: false, band: "24" }, false), /warning|refuses/);
   assert.match(networkText({ ...n, hotspot_5g: false }, false), /channel: {3}6 \(2\.4 GHz, --channel, hotspot only\)/);
-  assert.doesNotMatch(networkText({ ...n, country: "US", band: "24" }, false), /refuses/);
+  assert.match(networkText({ ...n, mode: "join" }, false), /warning: 5 GHz Wi-Fi/);
+  assert.doesNotMatch(networkText({ ...n, mode: "join", band: "24", hotspot_5g: false }, false), /5 GHz Wi-Fi/);
 });
 
 test("tg network refuses a stray word (`--serial S`, `--psk secret`) without repeating it, and goggles without the network mod", () => {
