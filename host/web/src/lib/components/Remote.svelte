@@ -204,17 +204,17 @@
     --glass-line: rgba(255, 255, 255, 0.16);
     --glyph: #e8f1f1;
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start;
-    padding: 12px; background: #131e21; color: var(--glyph); border-radius: 14px;
+    padding: 12px; background: var(--sunk); color: var(--glyph); border-radius: var(--r);
   }
   .remote p { font-size: 14px; color: #b5c8c9; overflow-wrap: anywhere; }
   .cast { display: grid; justify-items: start; gap: 10px; min-width: 0; }
-  .cast details { max-width: 100%; padding: 10px; background: var(--surface); color: var(--ink); border-radius: 10px; }
+  .cast details { max-width: 100%; padding: 10px; background: var(--surface); color: var(--ink); border-radius: var(--r); }
   .cast details p { color: var(--muted); margin-block: 8px; }
   .cast input { min-width: 0; width: 100%; }
-  .cast :global(.stack) { width: 100%; min-width: 0; background: var(--surface); color: var(--ink); padding: 8px; border-radius: 10px; }
+  .cast :global(.stack) { width: 100%; min-width: 0; background: var(--surface); color: var(--ink); padding: 8px; border-radius: var(--r); }
   .deck { display: flex; gap: 16px; align-items: center; justify-content: space-between; grid-column: 1 / -1; }
   .deck p { max-width: 47ch; }
-  .frame { background: #05090a; border-radius: 10px; overflow: hidden; }
+  .frame { background: #05090a; border-radius: var(--r); overflow: hidden; }
   .frame:focus-within { box-shadow: 0 0 0 2px var(--accent), 0 10px 30px rgba(0, 0, 0, 0.25); }
   .screen { all: unset; display: block; width: 100%; aspect-ratio: 16 / 9; cursor: pointer; }
   canvas { display: block; width: 100%; height: 100%; object-fit: contain; transition: opacity 0.2s; }
@@ -226,13 +226,13 @@
   .chip {
     display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; min-height: 30px;
     font: 600 12px/1 var(--f-ui); color: var(--glyph); background: var(--glass); border: 1px solid var(--glass-line);
-    border-radius: 999px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-radius: var(--r); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   }
   .chip:hover:not(:disabled) { border-color: var(--accent); }
   .chip svg { width: 15px; height: 15px; }
   .chip.on { color: #fff; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: #7d8b8d; }
-  .on .dot { background: #5fd4c4; }
+  .on .dot { background: var(--acc); }
   .meta { margin-left: auto; font: 500 11px/1 var(--f-mono); color: rgba(232, 241, 241, 0.7); text-shadow: 0 1px 2px #000; }
 
   svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -260,7 +260,7 @@
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   }
   .dir {
-    position: absolute; width: 34%; height: 34%; display: grid; place-items: center; border-radius: 10px;
+    position: absolute; width: 34%; height: 34%; display: grid; place-items: center; border-radius: var(--r);
     transition: transform 0.08s, color 0.15s;
   }
   .dir svg { width: 62%; height: 62%; }

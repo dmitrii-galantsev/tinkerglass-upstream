@@ -156,7 +156,7 @@
   .att[open] > summary .caret { transform: rotate(45deg); }
   .badges { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 6px; }
   h3 { margin: 0; font-size: 14px; }
-  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: var(--r); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
   .badge.ok { background: var(--ok-soft); color: var(--ok); }
   .badge.bad { background: var(--warn-soft); color: var(--warn); }
   .badge.neutral { background: var(--surface-2); color: var(--muted); font-weight: 500; }
@@ -174,7 +174,7 @@
   a.ref { color: var(--accent); text-decoration: none; }
   a.ref:hover { text-decoration: underline; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--line);
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: var(--r); border: 1px solid var(--line);
     background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; text-decoration: none; }
   a.chip { color: var(--accent); }
   a.chip:hover { border-color: var(--line-strong); }
@@ -185,7 +185,7 @@
   .mono, code { font-family: var(--f-mono); }
   .small { margin: 0; font-size: 12.5px; }
   .stmt > summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; }
-  pre { box-sizing: border-box; width: 100%; max-width: 100%; margin: 8px 0 0; padding: 14px; overflow-x: auto; border-radius: 10px; background: var(--surface-2); font-size: 12px; }
+  pre { box-sizing: border-box; width: 100%; max-width: 100%; margin: 8px 0 0; padding: 14px; overflow-x: auto; border-radius: var(--r); background: var(--surface-2); font-size: 12px; }
   pre code { font-size: inherit; overflow-wrap: normal; }
   .key { color: var(--accent); }
   .string { color: var(--accent-2); }

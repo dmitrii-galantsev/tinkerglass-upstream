@@ -148,13 +148,13 @@
   .head { align-items: flex-start; }
   .ver { color: var(--muted); font-weight: 500; font-size: 0.7em; }
   .mods { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
-  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer;
+  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: var(--r); cursor: pointer;
     transition: border-color 0.15s, background-color 0.15s; height: 100%; min-height: 44px; }
   .mod:hover { border-color: var(--line-strong); }
   .mod.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
   .mod input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--surface-2); color: var(--muted); flex: none; }
+  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r); background: var(--surface-2); color: var(--muted); flex: none; }
   .on .mico { background: var(--accent-soft); color: var(--accent); }
   .body { display: grid; gap: 3px; flex: 1; min-width: 0; }
   .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
