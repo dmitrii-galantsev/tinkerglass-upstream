@@ -454,7 +454,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define TAB_H 100
 #define TAB_GAP 10
 #define P_ROW 96
-#define P_ROW_GAP 10
+#define P_ROW_GAP 6
 #define P_HERO 152
 #define P_HERO_GAP 12
 #define P_HEAD 40
@@ -1022,6 +1022,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     if (pin_h > (foot - top) / 2) pin = pin_h = 0;
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
+    ui->pane_footer = bottom;
 
     tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
     edge(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE, 1);
@@ -1115,6 +1116,33 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
         else snprintf(line, sizeof line, "%s", k ? k : s->hint ? s->hint : "");
     }
     hint_line(ui, px, hints_y, pw, line);
+}
+
+/* A small notice in the console's style, bottom-right inside the card and above the pane's footer. */
+void tg_ui_toast(tg_ui *ui, const char *text) {
+    if (!text || !*text) return;
+    pb c = cbox(ui);
+    int font = TG_FONT_STRONG, h = 64, inset = PAD;
+    int tw = tg_ui_text_width(ui, font, text);
+    int maxw = c.w - 2 * inset;
+    int w = tw + 88;
+    if (w > maxw) w = maxw;
+    int x = c.x + c.w - inset - w;
+    int bottom = ui->pane_footer > 0 ? ui->pane_footer : c.y + c.h - PAD - 37 - 12;
+    int y = bottom - h;
+    if (x < c.x + inset) x = c.x + inset;
+    if (y < c.y + inset) y = c.y + inset;
+    tg_ui_rect(ui, x + 3, y + 5, w, h, 20, 0x40000000u);
+    tg_ui_rect(ui, x, y, w, h, 20, C_PANE_SEL);
+    tg_ui_outline(ui, x, y, w, h, 20, 2, C_ACCENT);
+    dot(ui, x + 24, y + (h - 20) / 2, C_ACCENT);
+    int lh = tg_ui_line_height(ui, font);
+    text_fit(ui, font, x + 58, y + (h - lh) / 2 + 2, text, w - 82, C_TEXT);
+#ifdef TG_HOST
+    const char *path = getenv("TG_UI_TEXT");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (f) { fprintf(f, "toast\t%s\n", text); fclose(f); }
+#endif
 }
 
 /* ---- the overlays ------------------------------------------------------- */

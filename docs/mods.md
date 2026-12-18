@@ -460,8 +460,11 @@ device-native mod code runs with device privileges.
                                            // page_label: the row's label on the mod's page (default: label)
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
-              "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
+              "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1,
+                         "section": "tuning", "glyph": "settings" },
               "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
+  "sections": { "tuning": { "label": "Tuning", "glyph": "settings", "summary": "Speed and response",
+                            "hint": "On to adjust speed", "count": true } },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
   "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" },  // see Home below
   "web": { "panel": "web/Panel.svelte" }
@@ -490,6 +493,18 @@ device-native mod code runs with device privileges.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
+- `sections` declares extra pages for the mod's page in the goggles' console: each entry has a
+  `label`, an optional `glyph`, a one-line `summary`, an optional `hint` and an optional `count`.
+  A setting with `"section": "<id>"` lives on that section's page instead of the mod's main page; the
+  main page shows one row per section (glyph, label, summary and the value of the section's first
+  shown `bool` or `enum` setting, or how many settings are active: bools on and enums not `Off`, when
+  `count` is true) that opens the section's page, and Back returns to the same row. A section's
+  `hint` is a muted, non-selectable note on its page while some of its settings are hidden by `when`.
+  A setting may also give its own `"glyph"` (one of the names in Home below); on a section page each
+  row shows it left of the label. There are at most 8 sections (`contract/device.json`
+  `limits.settings_sections`). Platforms without `sections` ignore these properties and show the
+  settings flat. Section-aware platforms ignore unknown properties such as `hint` and `count`, but
+  validate glyph names against their own contract, so a new glyph name needs a platform that includes it.
 - A mod has at most 33 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
@@ -514,13 +529,18 @@ device-native mod code runs with device privileges.
   in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
   each time: call it when you use the value. Settings belong on the goggles (see architecture.md):
   the console renders this schema there; the web app shows it as a form too. On the goggles,
-  `"live": true` saves the field immediately; other fields wait for Back or Apply. Only a changed
+  `"live": true` saves the field immediately; other fields wait for Back or Apply. Back or Apply on a
+  section saves that section only; Back on the mod's main page saves every section. Only a changed
   non-live setting needs a UI reload. Export `void tg_mod_changed(int what)` to hear of changes: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
   added, replaced or removed (the Sounds and Background mods do). Stamps are taken before
   `tg_mod_init` so changes made during startup are not missed; a mod that writes its own config or
   data folder during `tg_mod_init` therefore receives one `tg_mod_changed` call right after start.
+- While a mod's page (or one of its section pages) is open, a setting changed from outside the console
+  (the web app, `tg config`, the control link) shows there at once: the page follows the config file,
+  keeps the cursor on the same row and shows a short toast (`Analog FPV: Contrast 110%` or `3 settings
+  changed`); a burst of writes to one setting keeps one toast with its latest value.
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
@@ -623,6 +643,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
   "glyph": "display",          // signal router wifi cast display picture person devices fault settings film
+                               // saturation contrast brightness gamma calm hud filter (also section and setting icons)
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it
