@@ -411,11 +411,11 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   const old = root(undefined, bundle(network));
   writeFileSync(join(old, "data/tinkerglass/config/network.conf"), "mode=ap\n");
   assert.match(of(last(old, RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot off$/);
-  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Welcome page", "Control PIN"]);
-  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Welcome page", "Control PIN"],
+  assert.deepEqual(rows(`${RAIL},OK`), ["*Mode", "5 GHz hotspot", "2.4 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT`), ["Mode", "*5 GHz hotspot", "5 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT`), ["*Mode", "Join band", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,UP,RIGHT,LEFT`), ["*Mode", "5 GHz hotspot", "5 GHz channel", "Welcome page"]);
+  assert.deepEqual(rows(`${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,RIGHT`), ["Mode", "*5 GHz hotspot", "2.4 GHz channel", "Welcome page"],
     "the channel row's edit stays, the 2.4 GHz one comes back");
   const r = root(undefined, bundle(network));
   run(r, `${RAIL},OK,DOWN,RIGHT,DOWN,RIGHT,UP,UP,RIGHT,DOWN,RIGHT,BACK,BACK`);
@@ -425,6 +425,7 @@ test("a setting shows only while its when holds, as edited on the page; the focu
 test("the Control PIN row shows **** and OK opens a keypad that saves four digits live; BACK cancels", () => {
   const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
   const r = root(undefined, bundle(network));
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "portal=1\n");
   const page = last(r, `${RAIL},OK`);
   const row = of(page, K.SUBMENU).find((i) => i.label === "Control PIN");
   assert.ok(row);
@@ -432,15 +433,15 @@ test("the Control PIN row shows **** and OK opens a keypad that saves four digit
   const dir = mkdtempSync(join(TMP, "pin-"));
   // 4 DOWNs from Mode reach Control PIN; OK opens the keypad, then 1234: 1, RIGHT 2, RIGHT 3, DOWN+LEFT+LEFT 4, OK save
   run(r, `${RAIL},OK,DOWN,DOWN,DOWN,DOWN,OK,OK,RIGHT,OK,RIGHT,OK,DOWN,LEFT,LEFT,OK,OK`, join(dir, "f-%02d.ppm"));
-  assert.equal(conf(r, "network"), "control_pin=1234\n");
+  assert.equal(conf(r, "network"), "portal=1\ncontrol_pin=1234\n");
   assert.equal(of(last(r, `${RAIL},OK`), K.SUBMENU).find((i) => i.label === "Control PIN")?.value, "****");
   // BACK cancels the keypad and leaves the stored PIN alone
   run(r, `${RAIL},OK,DOWN,DOWN,DOWN,DOWN,OK,RIGHT,OK,BACK,BACK`);
-  assert.equal(conf(r, "network"), "control_pin=1234\n");
+  assert.equal(conf(r, "network"), "portal=1\ncontrol_pin=1234\n");
   // a stored invalid PIN reads as the default and the keypad can set a new one with a leading zero
-  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "control_pin=12\n");
+  writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "portal=1\ncontrol_pin=12\n");
   run(r, `${RAIL},OK,DOWN,DOWN,DOWN,DOWN,OK,UP,RIGHT,OK,UP,UP,UP,OK,DOWN,DOWN,DOWN,OK,LEFT,UP,UP,OK,OK`);
-  assert.equal(conf(r, "network"), "control_pin=0204\n");
+  assert.equal(conf(r, "network"), "portal=1\ncontrol_pin=0204\n");
 });
 
 test("System: groups actions and shows a distinct icon for each", () => {

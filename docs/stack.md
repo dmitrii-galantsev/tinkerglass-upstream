@@ -13,6 +13,7 @@ pins forward, and keeps what it had whenever a step fails.
 | `web: …` (14 commits) | try mods and platform PRs from GitHub builds, pick the goggles pair, the bench OSD look, the goggles dashboard |
 | `docs: record the Network, Screen Cast and Home temperature checks` | docs/safety.md rows for the above |
 | `network: default the hotspot and join band to 2.4 GHz` | Network 0.5.6 |
+| `network: turn the welcome page off by default` | Network 0.5.7 |
 | `stack: …` | this file, `stack.json`, `tg dev stack` and its page |
 
 Stock, from upstream's releases: Analog FPV, Aircraft list, Background, OSD fonts, PC Display,

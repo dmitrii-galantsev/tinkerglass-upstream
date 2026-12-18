@@ -10,7 +10,7 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
   `tinkerglass`) on 2.4 GHz channel 6 by default, or 5 GHz channel 36 when **5 GHz hotspot** is on;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
   dnsmasq. With the welcome page off no gateway is handed out, so a PC keeps its own internet route.
-  With the welcome page on (default) the lease names the goggles as router and DNS: iOS runs its
+  With the welcome page on (off by default) the lease names the goggles as router and DNS: iOS runs its
   captive check only when DHCP gives a gateway, and `network_portal` answers only the system
   connectivity-check names and refuses everything else at once, so other resolvers still work.
 - **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 GHz by default, kept to `band`) with `psk`
@@ -45,7 +45,7 @@ the default.
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
 | `band` | `24` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
-| `portal` | on | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`, `/gui` and `/control`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
+| `portal` | off | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`, `/gui` and `/control`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
 | `control_pin` | `0000` | `portal` only: 4-digit PIN for the goggle GUI (`limits.settings_pin_digits`). Type `pin`: shown as `****` on the goggles, edited there with a keypad (OK on the row), hidden by `tg config` unless `--show-secrets`. Default is public: change it on a shared network |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
@@ -64,7 +64,7 @@ tg network                                        # show (the password only with
 tg network --mode=hotspot --ap_psk='a long passphrase' --hotspot_5g=off --channel=11
 tg network --mode=hotspot --channel_5g=36 --country=DE
 tg network --mode=join --ssid=home --psk='example-passphrase'   # --psk= for an open network
-tg network --portal=off                           # no welcome page, nothing on ports 53 or 80
+tg network --portal=on --control_pin=4821         # welcome page and PIN-guarded GUI on port 80
 tg dev open network                               # the switch: starts the link, or stops it when it is up
 ```
 
@@ -183,7 +183,7 @@ answer (`signal_error: "the link is down"`, exit 0), not a failure. A hotspot wh
 status` gives no `freq` reports the channel of the `hostapd.conf` it was started with, not the
 settings (the holder brings it up again with those within a second).
 
-### Captive portal (`portal=on`, the default)
+### Captive portal (`portal=on`; off by default)
 
 `mods/network/bin/network_portal` is started as the fourth recorded daemon, on the link's address
 only: `up` starts it before dnsmasq (hotspot) or after the lease (join), and `down` stops it with the

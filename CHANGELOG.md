@@ -8,6 +8,9 @@ Newest first.
 
 ### Added
 
+- Network 0.5.7: the welcome page (captive portal and the PIN-guarded goggle GUI) is off on a
+  fresh install; turn it on and set a PIN on the goggles, in the panel or with
+  `tg network --portal=on --control_pin=NNNN`. A saved `portal=` setting is kept.
 - Network 0.5.6: the hotspot and join band default to 2.4 GHz; a saved 5 GHz choice is set back
   once by the first `up`, and Home, the panel, the log, `tg network`, `status --json` and `signal`
   warn while 5 GHz is selected.

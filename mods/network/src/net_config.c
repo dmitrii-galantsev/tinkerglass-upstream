@@ -94,7 +94,7 @@ static void config_load(net_cfg_t *c, int mode) {
     memset(c, 0, sizeof *c);
     c->channel = DEFAULT_CHANNEL;
     c->band = BAND_24;
-    c->portal = 1;
+    c->portal = 0;
 
     char path[NET_PATH_MAX], text[CONFIG_MAX], v[128];
     net_config_path(path, sizeof path);
