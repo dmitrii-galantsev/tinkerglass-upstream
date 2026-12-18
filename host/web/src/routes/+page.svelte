@@ -27,6 +27,7 @@
   const newest = mods.reduce<string | null>((a, m) => (m.updated && (!a || m.updated > a) ? m.updated : a), null);
   const short = (url: string) => url.replace("https://github.com/", "");
   const upstream = (m: (typeof mods)[number]) => !!m.source?.url.startsWith("https://github.com/tinkerglass-org/");
+  // a fork mod's last commit says what it adds; an in-tree mod's is any platform change that touched it
   /** where a mod comes from, in a few characters */
   const origin = (m: (typeof mods)[number]) => !m.source ? { label: "this build", href: m.path ? `${repo}/tree/${facts.head ?? "HEAD"}/${m.path}` : repo }
     : m.source.url.startsWith("https://github.com/tinkerglass-org/") ? { label: `upstream ${m.source.ref ?? m.source.rev.slice(0, 7)}`, href: `${m.source.url}/tree/${m.source.rev}` }
@@ -128,7 +129,7 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
           {#each mods as m (m.id)}
             {@const o = origin(m)}
             <tr><td class="nm"><b>{m.name}</b><span>{IS_STACK ? tagline(m) : m.id}</span>
-              {#if m.last && !upstream(m)}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
+              {#if m.last && m.source && !upstream(m)}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
               <td class="mn hide-m"><a href={o.href}>{o.label}</a></td>
               <td class="mn">{stamp(m.updated).slice(0, 5)}<span class="dim ago">{ago(m.updated)}</span></td><td class="n hide-m">{kb(m.size)}</td></tr>
           {/each}
