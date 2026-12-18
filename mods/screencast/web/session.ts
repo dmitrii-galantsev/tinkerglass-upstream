@@ -210,6 +210,8 @@ export class CastSession {
     }
   }
 
+  /** Cancel now. A pending opener stops its late stream when start() settles,
+   * not necessarily before this promise resolves. */
   async stop(why = "stopped", message = ""): Promise<void> {
     if (this.disposed) return;
     const my = ++this.attempt;
@@ -236,6 +238,8 @@ export class CastSession {
     this.refresh();
   }
 
+  /** Release the current stream now. A pending start() releases its late stream
+   * before that start settles. */
   dispose(): Promise<void> {
     if (this.disposing) return this.disposing;
     this.disposed = true;

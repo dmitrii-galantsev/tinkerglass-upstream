@@ -94,9 +94,12 @@ class App {
   legacy = $state<LegacyInstall | null>(null);
   bundle = $state<Bundle | null>(null);
   lines = $state<string[]>([]);
-  error = $state<string | null>(null);
+  private errorValue = $state<string | null>(null);
   /** Label of the guard action that set `error` (e.g. "Saving"), so a view can show save errors transiently. */
   errorFrom = $state<string | null>(null);
+  get error() { return this.errorValue; }
+  // Direct assignments are persistent errors; a guard assigns its label immediately afterwards.
+  set error(value: string | null) { this.errorValue = value; this.errorFrom = null; }
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   busy = $state<string | null>(null);
@@ -997,10 +1000,10 @@ class App {
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
         if (!res.ok) {
-          this.errorFrom = this.op?.kind === "save" ? "Saving" : null;
           this.error = this.finalCheck && res.suspect !== undefined
             ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+          this.errorFrom = this.op?.kind === "save" ? "Saving" : null;
         }
       } finally {
         this.progress = null;

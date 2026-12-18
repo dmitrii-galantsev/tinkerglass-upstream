@@ -65,7 +65,7 @@ function screenConfig(manifest: Manifest): Record<string, string> {
   const stored = (value: unknown) => typeof value === "boolean" ? (value ? "1" : "0") : String(value);
   const out: Record<string, string> = {};
   for (const [key, field] of Object.entries(manifest.config ?? {})) out[key] = stored(field.default);
-  // satisfy conditional fields from the manifest itself, so the demo shows every declared row
+  // Choose allowed values in manifest order. Mutually exclusive groups can still hide earlier rows.
   for (const field of Object.values(manifest.config ?? {})) {
     for (const [ref, want] of Object.entries(field.when ?? {})) {
       if (!manifest.config?.[ref]) continue;
