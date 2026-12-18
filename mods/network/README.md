@@ -281,8 +281,9 @@ control preflights and CORS responses on `/control/api/{login,state,config,actio
 The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted requests cover
 `login`, `logout`, `state`, `config` (read and save) and `action`; hosted actions are limited to keys,
 launching apps and `screencast` (`on`/`off`). Hosted config writes refuse every secret value and PIN
-and all of the Network mod's own settings (Wi-Fi credentials, hotspot, portal and PIN choices);
-`reload` and `power` stay forbidden. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
+and all of the Network mod's own settings (Wi-Fi credentials, hotspot, portal and PIN choices).
+`reload` and `power` stay forbidden, including a hosted `apply=1` that would need a reload; save such
+a change with `apply=0` and reload on the goggles. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
 encrypted. For live video with buttons, older portals or a browser that blocks local HTTP,
 open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
 does not accept for network streams; USB Remote uses its separate video interface instead.

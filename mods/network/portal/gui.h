@@ -24,7 +24,7 @@ typedef struct {
 } gui_cfg_result_t;
 
 /* POST /control/api/config: mod, field keys and optional apply. With hosted (the hosted web app),
- * secret values, PINs and the Network mod's own settings are refused. */
+ * secret values, PINs, the Network mod's own settings and reload requests are refused. */
 void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int hosted, gui_cfg_result_t *res);
 
 /* 1 when the installed menu has a non-hidden entry of that mod. */

@@ -130,14 +130,15 @@ function freePort(kind: "tcp" | "udp"): Promise<number> {
 
 /** The Network mod's settings lines, derived from its manifest as the build's settings file does. */
 function networkSettings(): string[] {
-  const lines = ["mod\tnetwork\tNetwork"];
+  const id = networkMod.id;
+  const lines = [`mod\t${id}\t${networkMod.name}`];
   for (const [key, f] of Object.entries(networkMod.config)) {
-    if (f.type === "bool") lines.push(`bool\tnetwork\t${key}\t${f.default ? "1" : "0"}\t${f.label}`);
-    else if (f.type === "enum") lines.push(`enum\tnetwork\t${key}\t${f.default}\t${f.label}\t${f.options.join("|")}`);
-    else if (f.type === "int") lines.push(`int\tnetwork\t${key}\t${f.default}\t${f.label}\t${f.min ?? 0}|${f.max ?? 100}|${f.step ?? 1}|${f.unit ?? ""}`);
-    else lines.push(`${f.type}\tnetwork\t${key}\t${f.default}\t${f.label}`);
-    if (f.live) lines.push(`live\tnetwork\t${key}`);
-    if (f.secret) lines.push(`secret\tnetwork\t${key}`);
+    if (f.type === "bool") lines.push(`bool\t${id}\t${key}\t${f.default ? "1" : "0"}\t${f.label}`);
+    else if (f.type === "enum") lines.push(`enum\t${id}\t${key}\t${f.default}\t${f.label}\t${f.options.join("|")}`);
+    else if (f.type === "int") lines.push(`int\t${id}\t${key}\t${f.default}\t${f.label}\t${f.min ?? 0}|${f.max ?? 100}|${f.step ?? 1}|${f.unit ?? ""}`);
+    else lines.push(`${f.type}\t${id}\t${key}\t${f.default}\t${f.label}`);
+    if (f.live) lines.push(`live\t${id}\t${key}`);
+    if (f.secret) lines.push(`secret\t${id}\t${key}`);
   }
   return lines;
 }
@@ -1151,7 +1152,7 @@ test("hosted config and Screen Cast actions stay bounded: token, origin, secrets
     assert.equal(secret.value, undefined);
     assert.equal(secret.secret, true);
     assert.equal(secret.set, false);
-    const network = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === "network")!;
+    const network = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
     assert.equal(network.fields.find((f) => f.key === "control_pin")?.value, undefined);
     // non-secret demo settings save; malformed writes rejected
     const saved = await post(s.http, "/control/api/config", "mod=demo&name=Hosted+Name&apply=0", ADDRESS, tokenAuth);
@@ -1171,7 +1172,7 @@ test("hosted config and Screen Cast actions stay bounded: token, origin, secrets
     // all Network settings stay with the goggles, including the PIN, credentials and portal/radio choices
     const netBefore = readFileSync(s.config, "utf8");
     for (const key of Object.keys(networkMod.config)) {
-      const reply = await post(s.http, "/control/api/config", `mod=network&${key}=changed`, ADDRESS, tokenAuth);
+      const reply = await post(s.http, "/control/api/config", `mod=${networkMod.id}&${key}=changed`, ADDRESS, tokenAuth);
       assert.equal(statusOf(reply), 403, key);
       assert.equal(jsonOf(reply).ok, false, key);
     }
@@ -1192,6 +1193,75 @@ test("hosted config and Screen Cast actions stay bounded: token, origin, secrets
     assert.ok(!existsSync(join(s.run, "power.req")));
     assert.ok(!existsSync(join(s.run, "reload.req")));
     assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, `${CTL}Origin: https://evil.example\r\n`)), 403);
+  } finally { await stopServer(s); }
+});
+
+test("hosted config redacts every secret, honors the default PIN and cannot request a reload", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    writeFileSync(s.config, "mode=join\nssid=Example\npsk=join-secret\ncontrol_pin=0000\n");
+    const site = "https://tg.popi.tech";
+    const origin = `Origin: ${site}\r\n`;
+    const login = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin);
+    const { token } = jsonOf(login);
+    const tokenAuth = `${origin}${CTL}X-Tinkerglass-Control-Token: ${token}\r\n`;
+    const cfgReply = await get(s.http, "/control/api/config", ADDRESS, tokenAuth);
+    assert.equal(statusOf(cfgReply), 200);
+    const cfg = jsonOf(cfgReply);
+    for (const mod of cfg.mods as { id: string; fields: Record<string, unknown>[] }[])
+      for (const field of mod.fields)
+        if (field.secret || field.type === "pin") assert.equal(field.value, undefined, `${mod.id}.${field.key}`);
+    const network = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
+    const psk = network.fields.find((f) => f.key === "psk")!;
+    assert.equal(psk.secret, true);
+    assert.equal(psk.set, true);
+    assert.equal(psk.value, undefined);
+    assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, `${origin}Cookie: tgctl=${token}\r\n`)), 401,
+      "a hosted cookie is not a session");
+    const tokenOnly = `${origin}X-Tinkerglass-Control-Token: ${token}\r\n`;
+    assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, tokenOnly)), 200,
+      "a read needs the token but not the CSRF header");
+    writeFileSync(join(s.dir, "demo.conf"), "name=Before\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Changed", ADDRESS, tokenOnly)), 403,
+      "a valid token does not replace the CSRF header");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), "name=Before\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, tokenOnly)), 403);
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Changed", ADDRESS,
+      `${CTL}Origin: https://evil.example\r\nX-Tinkerglass-Control-Token: ${token}\r\n`)), 403,
+      "a valid token does not widen the exact origin");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), "name=Before\n");
+    assert.equal(readdirSync(join(s.run, "menu")).filter((f) => f.startsWith("launch-control-")).length, 0);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, origin)), 403,
+      "hosted login also needs the custom header");
+
+    writeFileSync(s.config, "mode=hotspot\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=9999&token=1", ADDRESS, CTL + origin)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin)), 200,
+      "an unset PIN keeps the documented default");
+
+    writeFileSync(join(s.dir, "demo.conf"), "needle=before\n");
+    const before = readFileSync(join(s.dir, "demo.conf"), "utf8");
+    const denied = await post(s.http, "/control/api/config", "mod=demo&needle=after&apply=1", ADDRESS, tokenAuth);
+    assert.equal(statusOf(denied), 403, "hosted config cannot bypass the reload action ban");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), before);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+    const saved = await post(s.http, "/control/api/config", "mod=demo&needle=after&apply=0", ADDRESS, tokenAuth);
+    assert.equal(statusOf(saved), 200);
+    assert.equal(jsonOf(saved).reload_needed, true);
+    assert.equal(jsonOf(saved).reloading, false);
+    assert.match(readFileSync(join(s.dir, "demo.conf"), "utf8"), /needle=after\n/);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Live&apply=1", ADDRESS, tokenAuth)), 200,
+      "a live change needs no reload");
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+
+    const beforeBig = readFileSync(join(s.dir, "demo.conf"), "utf8");
+    for (const path of ["config", "action"]) {
+      const big = await request(s.http, `POST /control/api/${path} HTTP/1.1\r\nHost: ${ADDRESS}\r\nContent-Length: ${contract.network.control_body_max + 1}\r\n${tokenAuth}Connection: close\r\n\r\n`);
+      assert.equal(statusOf(big), 413, path);
+    }
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), beforeBig);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
   } finally { await stopServer(s); }
 });
 
@@ -1288,7 +1358,7 @@ test("settings API: lists the schema without secrets, validates, saves atomicall
     assert.equal(field("secret").secret, true);
     assert.equal(field("secret").set, false);
     assert.equal(field("needle").live, false);
-    const net = cfg.mods.find((m: { id: string }) => m.id === "network");
+    const net = cfg.mods.find((m: { id: string }) => m.id === networkMod.id);
     assert.equal(net.fields.find((f: { key: string }) => f.key === "control_pin").value, undefined, "the PIN is never returned");
     assert.equal(net.fields.find((f: { key: string }) => f.key === "control_pin").digits, 4);
     // unknown fields, bad mods, invalid PINs and bad values are refused

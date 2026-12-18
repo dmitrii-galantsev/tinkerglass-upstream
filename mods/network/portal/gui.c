@@ -716,7 +716,7 @@ typedef struct { char key[40], val[GUI_STR]; } cfg_kv_t;
  * and control PIN, the rest the hotspot, portal and security choices). */
 static int hosted_write_denied(const gui_mod_t *m, const gui_field_t *f) {
     if (f->secret || !strcmp(f->type, "pin")) return 1;
-    return !strcmp(m->id, "network");
+    return !strcmp(m->id, TG_NETWORK_MOD);
 }
 
 void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int hosted, gui_cfg_result_t *res) {
@@ -777,6 +777,12 @@ void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int ho
         res->error[0] = 0;
         return;
     }
+    int apply_changes = !strcmp(apply, "1") || !strcmp(apply, "true") || !strcmp(apply, "on");
+    if (hosted && res->reload_needed && apply_changes) {
+        res->status = 403;
+        copy_to(res->error, sizeof res->error, "Reload is not allowed from the web app");
+        return;
+    }
     char lockp[512];
     snprintf(lockp, sizeof lockp, "%s/.lock", dir);
     int lock = open(lockp, O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
@@ -830,7 +836,7 @@ void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int ho
     if (wrc < 0) { res->status = 500; copy_to(res->error, sizeof res->error, "Cannot write settings"); return; }
     res->changed = nm;
     for (int i = 0; i < nm && i < 32; i++) copy_to(res->changed_keys[i], sizeof res->changed_keys[i], merged[i].key);
-    if (res->reload_needed && (!strcmp(apply, "1") || !strcmp(apply, "true") || !strcmp(apply, "on"))) {
+    if (res->reload_needed && apply_changes) {
         if (write_flag_file(o, TG_FILE_RELOAD_REQ, "gui\n") < 0) {
             res->status = 503; copy_to(res->error, sizeof res->error, "Saved, but cannot reload"); return;
         }
