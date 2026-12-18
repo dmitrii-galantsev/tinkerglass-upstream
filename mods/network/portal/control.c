@@ -569,9 +569,10 @@ static void api_config(control_state_t *s, const control_request_t *req, control
         return;
     }
     gui_cfg_result_t res;
-    gui_config_set(req->o, req->body, req->body_len, &res);
+    gui_config_set(req->o, req->body, req->body_len, req->hosted, &res);
     out->status = res.status == 200 ? "200 OK" : res.status == 400 ? "400 Bad Request" :
-                  res.status == 404 ? "404 Not Found" : res.status == 503 ? "503 Service Unavailable" : "500 Internal Server Error";
+                  res.status == 403 ? "403 Forbidden" : res.status == 404 ? "404 Not Found" :
+                  res.status == 503 ? "503 Service Unavailable" : "500 Internal Server Error";
     out->type = "application/json";
     out->extra[0] = 0;
     size_t at = 0;
@@ -602,7 +603,7 @@ static void api_action(control_state_t *s, const control_request_t *req, control
         reply_json(out, "400 Bad Request", "{\"ok\":false,\"error\":\"Bad action\"}");
         return;
     }
-    if (req->hosted && strcmp(action, "key") && strcmp(action, "launch")) {
+    if (req->hosted && strcmp(action, "key") && strcmp(action, "launch") && strcmp(action, "screencast")) {
         reply_json(out, "403 Forbidden", "{\"ok\":false,\"error\":\"Forbidden\"}");
         return;
     }

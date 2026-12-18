@@ -275,10 +275,14 @@ offers only a home-screen shortcut that opens in the browser, not a standalone a
 **Hosted remote.** On `https://tg.popi.tech/app/`, choose **Use Wi-Fi instead** and **Find goggles**.
 Allow local network access for discovery. The app checks `192.168.4.1`, `tinkerglass.local` and
 addresses you entered. Use a device-specific `.local` name or IP for multiple goggles on one network.
-**Remote** asks for the control PIN and provides status, buttons and app launch. Only this exact HTTPS
-origin gets control preflights and CORS responses on `/control/api/{login,state,action,logout}`.
-The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted actions are
-limited to keys and launching apps. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
+**Remote** asks for the control PIN and provides status, buttons, app launch, Screen Cast start/stop
+and installed mod settings (not secrets or Network's own settings). Only this exact HTTPS origin gets
+control preflights and CORS responses on `/control/api/{login,state,config,action,logout}`.
+The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted requests cover
+`login`, `logout`, `state`, `config` (read and save) and `action`; hosted actions are limited to keys,
+launching apps and `screencast` (`on`/`off`). Hosted config writes refuse every secret value and PIN
+and all of the Network mod's own settings (Wi-Fi credentials, hotspot, portal and PIN choices);
+`reload` and `power` stay forbidden. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
 encrypted. For live video with buttons, older portals or a browser that blocks local HTTP,
 open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
 does not accept for network streams; USB Remote uses its separate video interface instead.
@@ -306,7 +310,8 @@ does not accept for network streams; USB Remote uses its separate video interfac
   `config/.lock` with temp file, fsync and atomic rename, preserving unknown lines. Live fields
   apply without a reload; any changed non-live field returns `reload_needed` and with `apply=1`
   writes `run/reload.req` atomically and returns `reloading`. The PIN change applies to new logins
-  at once.
+  at once. For the hosted origin every secret value, PIN and Network setting is refused with `403`,
+  and no field is changed.
 - **Status and info**: `GET /control/api/state` returns the build version, battery from the pack's
   MCU line in `/blackbox/system/system.log`, the Network state file, Screen Cast status and
   configured HTTP port, and the launchable menu apps. All fresh state-changing actions require the

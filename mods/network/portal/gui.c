@@ -711,7 +711,15 @@ static int write_flag_file(const portal_opts_t *o, const char *name, const char 
 
 typedef struct { char key[40], val[GUI_STR]; } cfg_kv_t;
 
-void gui_config_set(const portal_opts_t *o, const char *body, size_t len, gui_cfg_result_t *res) {
+/* Fields the hosted web app may not write: every secret value and PIN in any mod, and every
+ * setting of the Network mod itself (its manifest's string/pin fields hold the Wi-Fi credentials
+ * and control PIN, the rest the hotspot, portal and security choices). */
+static int hosted_write_denied(const gui_mod_t *m, const gui_field_t *f) {
+    if (f->secret || !strcmp(f->type, "pin")) return 1;
+    return !strcmp(m->id, "network");
+}
+
+void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int hosted, gui_cfg_result_t *res) {
     memset(res, 0, sizeof *res);
     res->status = 400;
     copy_to(res->error, sizeof res->error, "Bad settings");
@@ -747,6 +755,11 @@ void gui_config_set(const portal_opts_t *o, const char *body, size_t len, gui_cf
     for (int i = 0; i < nup; i++) {
         gui_field_t *f = field_find(&g_mod, updates[i].key);
         if (!f) { res->status = 400; copy_to(res->error, sizeof res->error, "Unknown setting"); return; }
+        if (hosted && hosted_write_denied(&g_mod, f)) {
+            res->status = 403;
+            snprintf(res->error, sizeof res->error, "Setting %s is not allowed from the web app", f->key);
+            return;
+        }
         char norm[GUI_STR];
         if (normalize_field(f, updates[i].val, norm, sizeof norm) < 0) {
             res->status = 400;

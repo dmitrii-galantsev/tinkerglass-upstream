@@ -10,6 +10,9 @@ Newest first.
 
 - A mod page holds 33 settings (limits `settings_fields`), as the earlier stack builds did, so goggles
   that ran one can read their installed mods here and remove the ones this build does not carry.
+- Network 0.5.8: the hosted web app can read installed mod settings and start or stop Screen Cast
+  over the portal; secret values, PINs and the Network mod's own Wi-Fi, hotspot and portal settings
+  are refused for hosted writes, and power and reload stay forbidden there.
 - Network 0.5.7: the welcome page (captive portal and the PIN-guarded goggle GUI) is off on a
   fresh install; turn it on and set a PIN on the goggles, in the panel or with
   `tg network --portal=on --control_pin=NNNN`. A saved `portal=` setting is kept.

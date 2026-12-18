@@ -456,7 +456,8 @@ static void serve_request(int fd, const request_t *r, const char *body, size_t b
     case PORTAL_ANSWER_CONTROL_API: {
         int hosted = !strcmp(r->origin, "https://tg.popi.tech") &&
                      (!strcmp(r->target, "/control/api/login") || !strcmp(r->target, "/control/api/logout") ||
-                      !strcmp(r->target, "/control/api/state") || !strcmp(r->target, "/control/api/action"));
+                      !strcmp(r->target, "/control/api/state") || !strcmp(r->target, "/control/api/action") ||
+                      !strcmp(r->target, "/control/api/config"));
         if (!strcmp(r->method, "OPTIONS")) {
             if (!hosted) {
                 respond(fd, "403 Forbidden", "text/plain", NULL, "Forbidden\n", 10);
