@@ -146,7 +146,7 @@
     .try { grid-column: 5; grid-row: 1; }
     .available > :global(:not(.top):not(.summary):not(.meta)) { grid-column: 2 / 6; }
   }
-  .available.compact { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .available.compact { display: block; padding: 0; border: 0; background: transparent; box-shadow: none; }
   .available.compact:hover { background: transparent; }
   .available.compact > .top, .available.compact > .summary, .available.compact > .meta { display: none; }
 </style>

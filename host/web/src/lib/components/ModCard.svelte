@@ -582,9 +582,7 @@
     .loose, .sec-body, .when-group { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 26px; }
     .loose > .setting:nth-child(2), .sec-body > .setting:nth-child(2) { border-top: 0; }
   }
-  /* compact (/screen): no mod header, one column that fits the narrower side panel */
-  .mc.compact :global(.available) { display: block; padding: 0; border: 0; background: transparent; box-shadow: none; }
-  .mc.compact :global(.available:hover) { background: transparent; }
+  /* compact (/screen): one column that fits the narrower side panel */
   .mc.compact .loose, .mc.compact .sec-body, .mc.compact .when-group { grid-template-columns: minmax(0, 1fr); }
   .mc.compact .loose > .setting:nth-child(2), .mc.compact .sec-body > .setting:nth-child(2) { border-top: 1px solid var(--line); }
   .mc.compact .sec-body { padding: 0 6px 1px; }
