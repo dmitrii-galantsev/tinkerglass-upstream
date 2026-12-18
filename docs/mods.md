@@ -490,7 +490,7 @@ device-native mod code runs with device privileges.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
-- A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
+- A mod has at most 33 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
   leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
