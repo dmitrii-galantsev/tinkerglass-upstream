@@ -60,6 +60,32 @@ test("network remote rejects malformed status instead of displaying it", async (
   }
 });
 
+test("network remote reports the link and Screen Cast port for the screen page", async () => {
+  const reply = {
+    ok: true,
+    battery: { soc: 65 },
+    apps: [{ id: "demo.0", label: "Demo" }],
+    screencast: { running: true, network: true, value: "LAN 30 fps", detail: "", tone: "ok", http_port: 47802 },
+    network: { up: true, mode: "hotspot", address: "192.168.4.1", ssid: "tinkerglass", portal: "1", band: "both", country: "US" },
+  };
+  let body: unknown = reply;
+  const remote = new NetworkRemote("http://192.168.4.1", async (url) =>
+    String(url).endsWith("/login") ? Response.json({ ok: true, token: "example" }) : Response.json(body));
+  await remote.login("0123");
+  const state = await remote.state();
+  assert.deepEqual(state.network, { up: true, address: "192.168.4.1" });
+  assert.deepEqual(state.screencast, { running: true, network: true, http_port: 47802 });
+  for (const change of [
+    { network: { up: "yes", address: "192.168.4.1" } },
+    { network: [] },
+    { screencast: { running: true, network: true, http_port: 0 } },
+    { screencast: { running: true, network: true, http_port: "47802" } },
+  ]) {
+    body = { ...reply, ...change };
+    await assert.rejects(remote.state(), /Unknown status/);
+  }
+});
+
 test("network remote forgets expired sessions and never replays a key", async () => {
   let calls = 0;
   const remote = new NetworkRemote("http://192.168.4.1", async () =>

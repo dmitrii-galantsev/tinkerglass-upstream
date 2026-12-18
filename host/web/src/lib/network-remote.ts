@@ -2,7 +2,8 @@ import type { KeyName } from "#core/input.ts";
 
 export interface RemoteState {
   battery: { soc: number } | null;
-  screencast: { network: boolean; running: boolean };
+  screencast: { network: boolean; running: boolean; http_port: number | null };
+  network: { up: boolean; address: string };
   apps: { id: string; label: string }[];
 }
 
@@ -16,6 +17,10 @@ function isApp(value: unknown): value is RemoteState["apps"][number] {
 
 function isBattery(value: unknown): value is RemoteState["battery"] {
   return value === null || (isRecord(value) && typeof value.soc === "number");
+}
+
+function isPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 65535;
 }
 
 export class NetworkRemote {
@@ -65,7 +70,7 @@ export class NetworkRemote {
   }
 
   async state(): Promise<RemoteState> {
-    const { apps, battery, screencast } = await this.request("state");
+    const { apps, battery, screencast, network } = await this.request("state");
     if (
       !Array.isArray(apps) ||
       !apps.every(isApp) ||
@@ -73,14 +78,26 @@ export class NetworkRemote {
       !isBattery(battery) ||
       !isRecord(screencast) ||
       typeof screencast.running !== "boolean" ||
-      typeof screencast.network !== "boolean"
+      typeof screencast.network !== "boolean" ||
+      (screencast.http_port !== undefined && !isPort(screencast.http_port))
     ) {
       throw new Error("Unknown status. Open the goggle GUI.");
+    }
+    let link = { up: false, address: "" };
+    if (network !== undefined) {
+      if (!isRecord(network) || typeof network.up !== "boolean" || typeof network.address !== "string")
+        throw new Error("Unknown status. Open the goggle GUI.");
+      link = { up: network.up, address: network.address };
     }
     return {
       apps,
       battery,
-      screencast: { running: screencast.running, network: screencast.network },
+      screencast: {
+        running: screencast.running,
+        network: screencast.network,
+        http_port: screencast.http_port === undefined ? null : screencast.http_port,
+      },
+      network: link,
     };
   }
 

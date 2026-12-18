@@ -1,7 +1,12 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
+import type { InstalledMods } from "#core/mod/installed.ts";
+import type { Manifest } from "#core/mod/manifest.ts";
 import type { TgdStatus } from "#core/tgd.ts";
+import analogJson from "../../../../mods/analog/mod.json" with { type: "json" };
+import networkJson from "../../../../mods/network/mod.json" with { type: "json" };
+import screencastJson from "../../../../mods/screencast/mod.json" with { type: "json" };
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
@@ -41,7 +46,73 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
   };
 }
 
+function screenDemoFrame(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e2831"/><stop offset=".55" stop-color="#1e5960"/><stop offset="1" stop-color="#7da68c"/></linearGradient>
+<radialGradient id="s" cx=".5" cy=".42" r=".55"><stop offset="0" stop-color="#f2c14e" stop-opacity=".45"/><stop offset="1" stop-color="#f2c14e" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="960" height="540" fill="url(#g)"/><rect width="960" height="540" fill="url(#s)"/>
+<path d="M0 362 150 304 262 342 400 274 520 332 650 292 790 346 960 302V540H0Z" fill="#0a1d22" opacity=".85"/>
+<path d="M0 420 120 390 240 410 360 380 520 416 680 384 820 420 960 390V540H0Z" fill="#071317" opacity=".92"/>
+<g stroke="#d8f3ef" stroke-opacity=".6" stroke-width="1.5" fill="none"><path d="M480 258v14M480 282v14M454 270h14M496 270h14"/><circle cx="480" cy="270" r="22"/></g>
+<text x="480" y="500" text-anchor="middle" fill="#d8f3ef" fill-opacity=".78" font-family="system-ui, sans-serif" font-size="15" letter-spacing="4">DEMO FRAME</text>
+</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function screenDemo() {
+  const fw = firmwareInfo("01.00.1600");
+  app.dev = fakeDev;
+  app.g = new AdbGoggles(fakeDev);
+  app.fw = fw;
+  connection.fw = fw;
+  connection.connected = true;
+  app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
+  const manifests = [analogJson, networkJson, screencastJson].map((raw) => {
+    const manifest = raw as unknown as Manifest;
+    return { ...manifest, web: undefined } as Manifest;
+  });
+  const s = status();
+  s.mods = manifests.map((m) => ({ id: m.id, version: m.version, kind: "mod" as const }));
+  app.status = s;
+  app.screen = "overview";
+  const sources: Record<string, string> = {
+    analog: "https://github.com/tinkerglass-org/tinkerglass-mod-analog",
+    network: "https://github.com/tinkerglass-org/tinkerglass-mod-network",
+    screencast: "https://github.com/tinkerglass-org/tinkerglass-mod-screencast",
+  };
+  const snapshot = {
+    dir: s.dir, version: s.version,
+    mods: manifests.map((manifest) => ({
+      id: manifest.id, version: manifest.version,
+      release: {
+        identity: {
+          schema: 1 as const, source: sources[manifest.id] ?? "https://github.com/tinkerglass-org/tinkerglass",
+          tag: `v${manifest.version}`, releaseId: 1, assetId: 1, sha256: "0".repeat(64),
+        },
+        manifest, files: [],
+      },
+    })),
+  } as unknown as InstalledMods;
+  app.installedSnapshot = async () => snapshot;
+  const configs: Record<string, Record<string, string>> = {
+    analog: { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges", picture_tuning: "On" },
+    network: { mode: "hotspot", ap_ssid: "tinkerglass", ap_psk: "tinkerglass", band: "both", portal: "1", control_pin: "0000" },
+    screencast: { port: "47800", discovery: "1", discovery_port: "47801", http_port: "47802" },
+  };
+  app.g.getConfig = async (id: string) => configs[id] ?? {};
+  app.g.setConfig = async (id: string, values: Record<string, string>) => {
+    configs[id] = { ...configs[id], ...values };
+    return { config: configs[id], reload: false };
+  };
+  (globalThis as { __tgScreenDemo?: unknown }).__tgScreenDemo = {
+    frame: screenDemoFrame(), w: 960, h: 540, fps: 30, latencyMs: 18,
+  };
+}
+
 export async function demo(name: string) {
+  if (name === "screen") { screenDemo(); return; }
   await app.loadBundle().catch(() => {});
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {

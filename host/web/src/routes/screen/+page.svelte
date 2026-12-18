@@ -1,0 +1,604 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { device } from "#core/contract.ts";
+  import { pressKeys, type KeyName } from "#core/input.ts";
+  import type { InstalledMods } from "#core/mod/installed.ts";
+  import type { Manifest } from "#core/mod/manifest.ts";
+  import { app } from "#web/app.svelte.ts";
+  import { connection } from "#web/connection.svelte.ts";
+  import ErrorNote from "#web/components/ErrorNote.svelte";
+  import Icon from "#web/components/Icon.svelte";
+  import type { RemoteState } from "#web/network-remote.ts";
+  import { NetworkRemote } from "#web/network-remote.ts";
+  import {
+    findNetworkGoggles, localNetworkPermission, NETWORK_CANDIDATES, normalizeGogglesBase, type NetworkGoggles,
+  } from "#web/network-discovery.ts";
+  import { screencastClient } from "#web/screen-usb.ts";
+  import ModsPanel from "#web/components/screen/ModsPanel.svelte";
+  import RemotePad from "#web/components/screen/RemotePad.svelte";
+  import ScreenView from "#web/components/screen/ScreenView.svelte";
+  import networkContract from "../../../../../mods/network/contract.json" with { type: "json" };
+
+  interface ScreenDemo { frame: string; w: number; h: number; fps: number; latencyMs: number }
+  interface StageAction { label: string; run?: () => void; href?: string }
+  interface StageMessage { text: string; action?: StageAction }
+
+  const devDemo = import.meta.env.DEV && typeof location !== "undefined" &&
+    new URLSearchParams(location.search).get("demo") === "screen";
+  let demoFrame = $state<ScreenDemo | null>(null);
+  let demoPending = $state(devDemo);
+  if (devDemo) {
+    void import("#web/demo.ts").then(async (m) => {
+      await m.demo("screen");
+      demoFrame = (globalThis as { __tgScreenDemo?: ScreenDemo }).__tgScreenDemo ?? null;
+      demoPending = false;
+    }, () => { demoPending = false; });
+  }
+
+  const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
+  const STORE = "tg.goggles.hosts";
+
+  let snapshot = $state<InstalledMods | null>(null);
+  let snapshotError = $state("");
+  let netBase = $state<string | null>(null);
+  let netState = $state<RemoteState | null>(null);
+  let netError = $state("");
+  let netBusy = $state(false);
+  let addressInput = $state("");
+  let pinInput = $state("");
+  let remembered = $state<string[]>([]);
+  let found = $state<NetworkGoggles[]>([]);
+  let finding = $state(false);
+  let netPerm = $state<"granted" | "prompt" | "denied" | "unsupported" | null>(null);
+  let toast = $state<{ text: string; tone: "ok" | "bad" } | null>(null);
+
+  let remote: NetworkRemote | null = null;
+  let netTimer: ReturnType<typeof setInterval> | undefined;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let keyQueue: Promise<unknown> = Promise.resolve();
+  let adbAttempt: USBDevice | null = null;
+  let seenSaved: string | null = null;
+  let seenError: string | null = null;
+
+  const usbConnected = $derived(connection.connected && (!!app.g || !!app.dev));
+  const usbMode = $derived(!demoPending && (usbConnected || (devDemo && !!app.g)));
+  const netMode = $derived(!usbMode && !!netBase && !!netState);
+  const mode = $derived(usbMode ? "usb" : netMode ? "net" : "none");
+
+  const hostOf = (base: string | null) => {
+    if (!base) return "";
+    try { return new URL(base).hostname; } catch { return base.replace(/^http:\/\//, ""); }
+  };
+
+  const status = $derived.by(() => {
+    if (devDemo) return { tone: "live", text: "Connected, running", meta: "Demo mode" };
+    if (mode === "usb") {
+      if (app.lost) return { tone: "bad", text: "Lost the goggles", meta: "USB, no answer" };
+      const running = app.running;
+      const text = !app.status ? "Reading the goggles" :
+        running ? "Connected, running" : app.status.installed ? "Connected, mods stopped" : "Connected, tinkerglass not installed";
+      return {
+        tone: running ? "ok" : "warn", text,
+        meta: app.link ? "USB control link" : app.dev ? "USB, ADB" : "USB",
+      };
+    }
+    if (mode === "net" && netState) {
+      const streaming = netState.screencast.running && netState.screencast.network && netState.network.up;
+      return { tone: "ok", text: streaming ? "Connected, streaming" : "Connected", meta: `Network, ${hostOf(netBase)}` };
+    }
+    return { tone: "idle", text: "Not connected", meta: "USB or network" };
+  });
+
+  $effect(() => {
+    const g = app.g;
+    const dir = app.status?.dir;
+    void app.status?.ram;
+    if (!g || !dir || !connection.connected) { snapshot = null; snapshotError = ""; return; }
+    let active = true;
+    snapshotError = "";
+    app.installedSnapshot().then((s) => {
+      if (active) { snapshot = s; snapshotError = ""; }
+    }, (e) => {
+      if (active) { snapshot = null; snapshotError = e instanceof Error ? e.message : String(e); }
+    });
+    return () => { active = false; };
+  });
+
+  const installedMods = $derived.by(() => {
+    const list = (app.status?.mods ?? []).filter((m) => m.kind !== "core");
+    return list.map((m) => {
+      const foundMod = snapshot?.mods.find((x) => x.id === m.id);
+      let manifest: Manifest | undefined = foundMod?.release?.manifest ?? foundMod?.local?.meta.manifest ??
+        app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest;
+      // the stream at the top already is Screen Cast's own panel: its settings are its fields
+      if (m.id === "screencast" && manifest) manifest = { ...manifest, web: undefined };
+      return { id: m.id, version: m.version, manifest };
+    });
+  });
+  const screencastEntry = $derived(installedMods.find((m) => m.id === "screencast"));
+  const hasScreencast = $derived((app.status?.mods ?? []).some((m) => m.id === "screencast"));
+  const hasNetwork = $derived((app.status?.mods ?? []).some((m) => m.id === "network"));
+
+  // never mount Screen Cast's own panel (it wants the video interface this page holds)
+  const safeSnapshot = $derived.by((): InstalledMods | null => {
+    if (!snapshot) return null;
+    return {
+      ...snapshot,
+      mods: snapshot.mods.map((m) => {
+        if (m.id !== "screencast") return m;
+        const release = m.release ? { ...m.release, panel: undefined } : null;
+        const local = m.local ? {
+          ...m.local,
+          meta: { ...m.local.meta, panel: undefined, manifest: { ...m.local.meta.manifest, web: undefined } },
+        } : undefined;
+        return { ...m, release, ...(local ? { local } : {}) };
+      }),
+    };
+  });
+
+  function openInstall() {
+    app.screen = "install";
+    void goto(resolve("/app/install"));
+  }
+
+  function showToast(text: string, tone: "ok" | "bad") {
+    toast = { text, tone };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast = null; }, tone === "ok" ? 2400 : 6000);
+  }
+
+  $effect(() => {
+    const saved = app.savedFor;
+    if (saved && saved !== seenSaved) { seenSaved = saved; showToast("Saved", "ok"); }
+    if (!saved) seenSaved = null;
+  });
+  $effect(() => {
+    const err = app.error;
+    if (err && err !== seenError) { seenError = err; showToast(err, "bad"); }
+    if (!err) seenError = null;
+  });
+
+  const usbReady = $derived(mode === "usb" && !devDemo && !app.lost && !app.usbStock && !!app.usb &&
+    !!app.status?.session.running && hasScreencast && hasNetwork);
+  const usbKey = $derived(usbReady ? `${app.status?.dir ?? ""}:${screencastEntry?.version ?? ""}` : "");
+  const usbClient = $derived(usbReady && screencastEntry ? screencastClient(screencastEntry.version) : null);
+  const usbMessage = $derived.by((): StageMessage | null => {
+    if (mode !== "usb" || devDemo) return null;
+    if (app.lost) return { text: "Lost the goggles. Reconnect the USB cable.", action: { label: "Reconnect", run: () => void app.reconnect() } };
+    if (!app.status) return { text: "Reading the goggles' status…" };
+    if (!hasScreencast) return { text: "Screen Cast is not installed.", action: { label: "Add mods", run: openInstall } };
+    if (!hasNetwork) return { text: "Network is not installed; Screen Cast needs it.", action: { label: "Add mods", run: openInstall } };
+    if (app.usbStock) return { text: "The goggles are in DJI USB mode.", action: { label: "Switch USB for PC apps", run: () => void app.switchUsb() } };
+    if (!app.status.session.running) return { text: "The mods are stopped.", action: { label: "Start mods", run: () => void app.start() } };
+    if (!app.usb) return { text: "The goggles have no USB interface for video." };
+    return null;
+  });
+
+  const netCastBase = $derived.by(() => {
+    if (!netState || !netBase) return null;
+    const s = netState.screencast;
+    if (!s.running || !s.network || !netState.network.up) return null;
+    const addr = netState.network.address;
+    const host = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(addr) ? addr : hostOf(netBase);
+    if (!host) return null;
+    const port = s.http_port ?? networkContract.network.gui_screencast_default_http_port;
+    return `http://${host}:${port}`;
+  });
+  const netMessage = $derived.by((): StageMessage | null => {
+    if (mode !== "net" || !netState || !netBase) return null;
+    const gui = `${netBase}/gui`;
+    if (!netState.network.up) return { text: "The network link is off.", action: { label: "Open goggle GUI", href: gui } };
+    if (!netState.screencast.running) return { text: "Screen Cast is off.", action: { label: "Open goggle GUI", href: gui } };
+    if (!netState.screencast.network) {
+      return {
+        text: "Screen Cast is running over USB, not on the network. Stop it and start it on the network in the goggle GUI.",
+        action: { label: "Open goggle GUI", href: gui },
+      };
+    }
+    if (!netCastBase) return { text: "The goggles report no network address." };
+    return null;
+  });
+
+  $effect(() => {
+    if (!usbMode || devDemo) return;
+    const usb = app.usb;
+    if (!app.devMode || !usb || app.dev || app.busy || app.lost) return;
+    if (adbAttempt === usb) return;
+    adbAttempt = usb;
+    app.setDevMode(true);
+  });
+
+  function enqueue(fn: () => Promise<void>) {
+    const run = keyQueue.then(fn, fn);
+    keyQueue = run.catch(() => {});
+    return run;
+  }
+
+  async function sendUsbKey(key: KeyName) {
+    if (app.busy) throw new Error(`The app is busy: ${app.busy}`);
+    const dev = app.dev;
+    if (!dev) throw new Error("USB buttons need ADB. Turn on Developer mode in the app.");
+    await pressKeys(dev, [key]);
+  }
+
+  function enableButtons() {
+    adbAttempt = null;
+    app.setDevMode(true);
+  }
+
+  async function sendNetKey(key: KeyName) {
+    const r = remote;
+    if (!r || !netState) throw new Error("Connect the goggles over the network first.");
+    try {
+      await r.key(key);
+    } catch (e) {
+      if (!r.connected) {
+        await endNetwork();
+        netError = failure(e);
+        return;
+      }
+      throw e;
+    }
+  }
+
+  async function launchApp(id: string, label: string) {
+    const r = remote;
+    if (!r) return;
+    try {
+      await r.launch(id);
+      showToast(`Opening ${label}`, "ok");
+    } catch (e) {
+      if (!r.connected) { await endNetwork(); netError = failure(e); }
+      else showToast(failure(e), "bad");
+    }
+  }
+
+  function failure(e: unknown) {
+    return e instanceof Error && !(e instanceof TypeError || e instanceof DOMException)
+      ? e.message : "Cannot reach the goggles. Check the address, the Network mod and local network access.";
+  }
+
+  function loadRemembered(): string[] {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(STORE) ?? "[]");
+      return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" &&
+        normalizeGogglesBase(v.replace(/^http:\/\//, "")) === v) : [];
+    } catch { return []; }
+  }
+
+  function saveRemembered(base: string) {
+    remembered = [...new Set([base, ...remembered])].slice(0, 8);
+    try { localStorage.setItem(STORE, JSON.stringify(remembered)); } catch { /* private mode */ }
+  }
+
+  function stopNetPoll() {
+    clearInterval(netTimer);
+    netTimer = undefined;
+  }
+
+  function startNetPoll() {
+    stopNetPoll();
+    netTimer = setInterval(() => { void pollNet(); }, 4500);
+  }
+
+  async function pollNet() {
+    const r = remote;
+    if (!r || !r.connected || typeof document === "undefined" || document.visibilityState === "hidden") return;
+    try {
+      const s = await r.state();
+      if (remote === r) { netState = s; netError = ""; }
+    } catch (e) {
+      if (remote === r && !r.connected) {
+        await endNetwork();
+        netError = failure(e);
+      }
+    }
+  }
+
+  async function endNetwork() {
+    stopNetPoll();
+    const r = remote;
+    remote = null;
+    netBase = null;
+    netState = null;
+    if (r) await r.logout().catch(() => {});
+  }
+
+  async function closeNetwork() {
+    netError = "";
+    await endNetwork();
+  }
+
+  async function connectUsb() {
+    await app.connect();
+  }
+
+  async function connectNetwork() {
+    if (netBusy) return;
+    netError = "";
+    const base = normalizeGogglesBase(addressInput);
+    if (!base) { netError = "Enter the goggles' IP address or a .local name."; return; }
+    const digits = device.limits.settings_pin_digits;
+    const pin = pinInput.trim();
+    if (!new RegExp(`^\\d{${digits}}$`).test(pin)) { netError = `Enter the ${digits}-digit control PIN.`; return; }
+    netBusy = true;
+    const r = new NetworkRemote(base);
+    try {
+      await r.login(pin);
+      const s = await r.state();
+      remote = r;
+      netBase = base;
+      netState = s;
+      saveRemembered(base);
+      pinInput = "";
+      startNetPoll();
+    } catch (e) {
+      netError = failure(e);
+      await r.logout().catch(() => {});
+    } finally {
+      netBusy = false;
+    }
+  }
+
+  async function find() {
+    if (finding) return;
+    finding = true;
+    netError = "";
+    found = [];
+    try {
+      const perm = await localNetworkPermission();
+      netPerm = perm;
+      if (perm === "denied") return;
+      const results = await findNetworkGoggles({
+        candidates: [...NETWORK_CANDIDATES, ...remembered],
+        timeoutMs: perm === "prompt" ? 15000 : 2400,
+      });
+      found = results;
+      if (results.length && !addressInput.trim()) addressInput = results[0].address;
+    } finally {
+      finding = false;
+    }
+  }
+
+  onMount(() => {
+    remembered = loadRemembered();
+    if (remembered.length && !addressInput) addressInput = remembered[0].replace(/^http:\/\//, "");
+  });
+
+  onDestroy(() => {
+    clearTimeout(toastTimer);
+    stopNetPoll();
+    const r = remote;
+    remote = null;
+    void r?.logout().catch(() => {});
+  });
+</script>
+
+<svelte:head><title>tinkerglass: goggles screen</title></svelte:head>
+
+<div class="screenwrap page stack">
+  <div class="pagehead">
+    <div class="t">
+      <h1>Goggles screen</h1>
+      <p class="sub" aria-live="polite">
+        <span class="st {status.tone}">{status.text}</span>
+        <span class="m">{status.meta}</span>
+        {#if mode === "net" && netState?.battery}<span class="m">Battery {netState.battery.soc}%</span>{/if}
+      </p>
+    </div>
+    {#if mode === "net"}
+      <div class="acts"><button type="button" onclick={closeNetwork}>Close network</button></div>
+    {/if}
+  </div>
+
+  {#if app.error}
+    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+  {/if}
+
+  {#if devDemo && demoPending}
+    <div class="panel"><div class="pb"><p class="small muted" role="status">Loading demo…</p></div></div>
+  {:else if mode === "none"}
+    <div class="connect-grid">
+      <section class="panel" aria-labelledby="screen-usb">
+        <div class="ph"><h2 id="screen-usb"><Icon name="usb" size={16} /> USB</h2><span class="m">WebUSB</span></div>
+        <div class="pb stack tight">
+          {#if webusb}
+            <p class="small muted">Plug in the goggles and connect in this browser.</p>
+            <div>
+              <button class="primary" type="button" onclick={connectUsb} disabled={!!app.busy}>
+                <Icon name="plug" size={16} /> {app.busy === "Connecting" ? "Connecting…" : "Connect goggles over USB"}
+              </button>
+            </div>
+          {:else}
+            <p class="small muted">This browser cannot talk to USB devices. Use Chrome or Edge on a computer, or connect over the network.</p>
+            <p class="small"><a href={resolve("/app")}>Open the app</a> or <a href={resolve("/connect")}>the connect page</a> for help.</p>
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="screen-net">
+        <div class="ph"><h2 id="screen-net"><Icon name="wifi" size={16} /> Network</h2><span class="m">same Wi-Fi or hotspot</span></div>
+        <div class="pb stack tight">
+          <form class="stack tight" onsubmit={(e) => { e.preventDefault(); void connectNetwork(); }}>
+            <div class="netrow">
+              <label class="small">Goggles address or name
+                <input type="text" bind:value={addressInput} placeholder="192.168.4.1 or tinkerglass.local" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="small">Control PIN
+                <input type="password" inputmode="numeric" autocomplete="off" maxlength={device.limits.settings_pin_digits}
+                  bind:value={pinInput} placeholder="{device.limits.settings_pin_digits} digits" />
+              </label>
+            </div>
+            <div class="row">
+              <button class="primary" type="submit" disabled={netBusy}>
+                <Icon name="cast" size={16} /> {netBusy ? "Connecting…" : "Connect over network"}
+              </button>
+              <button type="button" onclick={find} disabled={finding}>
+                <Icon name="refresh" size={16} /> {finding ? "Searching…" : "Find goggles"}
+              </button>
+            </div>
+          </form>
+          {#if remembered.length}
+            <div class="row small">
+              <span class="muted">Saved:</span>
+              {#each remembered as base (base)}
+                <button type="button" class="link" onclick={() => { addressInput = base.replace(/^http:\/\//, ""); }}>{base.slice(7)}</button>
+              {/each}
+            </div>
+          {/if}
+          {#if found.length}
+            <div class="row small">
+              <span class="muted">Found:</span>
+              {#each found as g (g.address)}
+                <button type="button" class="link" onclick={() => { addressInput = g.address; }}>{g.address} ({g.mode === "hotspot" ? "hotspot" : "Wi-Fi"})</button>
+              {/each}
+            </div>
+          {/if}
+          {#if netPerm === "denied"}<p class="small err">Local network access is blocked for this site. Allow it in the browser's site settings.</p>{/if}
+          {#if netError}<p class="small err" role="alert">{netError}</p>{/if}
+          <p class="small muted">Settings open on the goggles' own GUI over the network. Only connect on trusted Wi-Fi: the PIN and buttons use unencrypted HTTP.</p>
+        </div>
+      </section>
+    </div>
+  {:else}
+    <div class="layout">
+      <div class="stagecol">
+        {#if mode === "usb"}
+          {#if devDemo}
+            {#if demoFrame}
+              <ScreenView source={{ kind: "demo", ...demoFrame }} />
+            {:else}
+              <div class="panel"><div class="pb"><p class="small muted" role="status">Loading demo…</p></div></div>
+            {/if}
+          {:else if usbMessage}
+            <div class="statecard panel">
+              <div class="pb stack tight">
+                <p class="state-text"><Icon name="alert" size={18} /> {usbMessage.text}</p>
+                {#if usbMessage.action}
+                  <div>
+                    <button class="primary" type="button" onclick={() => usbMessage.action?.run?.()} disabled={!!app.busy}>{usbMessage.action.label}</button>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          {:else if usbClient}
+            {#key usbKey}
+              <ScreenView source={{ kind: "usb", client: usbClient }} />
+            {/key}
+          {/if}
+        {:else if mode === "net"}
+          {#if netMessage}
+            <div class="statecard panel">
+              <div class="pb stack tight">
+                <p class="state-text"><Icon name="alert" size={18} /> {netMessage.text}</p>
+                {#if netMessage.action?.href}
+                  <div><a class="btn primary" href={netMessage.action.href} target="_blank" rel="noopener noreferrer">{netMessage.action.label}</a></div>
+                {/if}
+              </div>
+            </div>
+          {:else if netCastBase}
+            {#key netCastBase}
+              <ScreenView source={{ kind: "lan", base: netCastBase }} />
+            {/key}
+          {/if}
+        {/if}
+      </div>
+
+      <aside class="sidecol">
+        <section class="panel" aria-labelledby="screen-buttons">
+          <div class="ph"><h2 id="screen-buttons">Buttons</h2></div>
+          <div class="pb stack tight">
+            {#if mode === "usb"}
+              <RemotePad onpress={(k) => enqueue(() => sendUsbKey(k))} disabled={!app.dev || !!app.busy || app.lost} />
+              {#if !app.dev && !app.lost && !devDemo}
+                {#if !app.devMode}
+                  <p class="small muted">Buttons over USB use ADB.</p>
+                  <div><button type="button" onclick={enableButtons} disabled={!!app.busy}><Icon name="key" size={16} /> Turn on Developer mode</button></div>
+                {:else}
+                  <p class="small muted" role="status">Connecting USB buttons…</p>
+                  <div><button type="button" class="sm" onclick={enableButtons} disabled={!!app.busy}>Retry</button></div>
+                {/if}
+              {/if}
+            {:else if mode === "net"}
+              <RemotePad onpress={(k) => enqueue(() => sendNetKey(k))} disabled={!netState || netBusy} />
+            {/if}
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="screen-settings">
+          <div class="ph">
+            <h2 id="screen-settings">Settings</h2>
+            <div class="end">
+              {#if toast}
+                <span class="toast {toast.tone}" role={toast.tone === "bad" ? "alert" : "status"}>{toast.text}</span>
+              {/if}
+            </div>
+          </div>
+          <div class="pb">
+            {#if mode === "usb"}
+              <ModsPanel mods={installedMods} snapshot={safeSnapshot} error={snapshotError} oninstall={openInstall} />
+            {:else if mode === "net" && netBase}
+              <div class="stack tight">
+                <p class="small muted">Settings over the network open on the goggles' own GUI.</p>
+                <div>
+                  <a class="btn" href={`${netBase}/gui`} target="_blank" rel="noopener noreferrer">
+                    <Icon name="settings" size={16} /> Open goggle GUI
+                  </a>
+                </div>
+                {#if netState?.apps?.length}
+                  <div class="stack tight apps">
+                    <h3>Apps</h3>
+                    <div class="row small">
+                      {#each netState.apps as entry (entry.id)}
+                        <button type="button" onclick={() => void launchApp(entry.id, entry.label)}>
+                          <Icon name="play" size={14} /> {entry.label}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </section>
+      </aside>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .screenwrap { max-width: 1400px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px)); }
+  .pagehead h1 { font-size: clamp(26px, 2.6vw, 34px); }
+  .stack { gap: 14px; }
+  .stack.tight { gap: 8px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 18px; align-items: start; }
+  .stagecol { min-width: 0; position: sticky; top: 14px; }
+  .sidecol { display: grid; gap: 14px; align-content: start; min-width: 0; }
+  .statecard .pb { padding: 22px 20px; }
+  .state-text { display: flex; align-items: center; gap: 9px; font-weight: 560; margin: 0; }
+  .state-text :global(svg) { flex: none; color: var(--warn); }
+  .connect-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
+  .netrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+  .connect-grid label { display: grid; gap: 5px; font-weight: 560; }
+  .connect-grid input { width: 100%; }
+  .err { margin: 0; color: var(--bad); }
+  .toast {
+    display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px;
+    font: 650 12.5px/1.3 var(--f-ui); max-width: 36ch; overflow-wrap: anywhere;
+  }
+  .toast.ok { background: var(--ok-soft); color: var(--ok); }
+  .toast.bad { background: var(--bad-soft); color: var(--bad); }
+  .apps h3 { margin: 4px 0 0; font-size: 13px; color: var(--muted); font-weight: 650; }
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .stagecol { position: static; }
+  }
+  @media (max-width: 760px) {
+    .connect-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 480px) {
+    .netrow { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
