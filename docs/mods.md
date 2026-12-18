@@ -524,7 +524,8 @@ device-native mod code runs with device privileges.
   in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
   each time: call it when you use the value. Settings belong on the goggles (see architecture.md):
   the console renders this schema there; the web app shows it as a form too. On the goggles,
-  `"live": true` saves the field immediately; other fields wait for Back or Apply. Only a changed
+  `"live": true` saves the field immediately; other fields wait for Back or Apply. Back or Apply on a
+  section saves that section only; Back on the mod's main page saves every section. Only a changed
   non-live setting needs a UI reload. Export `void tg_mod_changed(int what)` to hear of changes: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was

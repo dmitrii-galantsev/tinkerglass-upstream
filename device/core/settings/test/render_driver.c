@@ -4,8 +4,9 @@
 #undef main
 
 /* The console's loop one step per line, so a host test can change files between refreshes:
- * "poll" refreshes, "down" is a key on the rail, "key NAME" any key (and redraws, like main); each
- * step renders and prints whether the pane has items and the toast text, if any. */
+ * "poll" refreshes, "down" is a key on the rail, "key NAME" any key (and redraws, like main),
+ * "back-poll" does Back then a config poll before rendering, as main can; each step prints the pane,
+ * selection and toast text, if any. */
 static int key_named(const char *name) {
     static const struct { const char *name; int key; } keys[] = {
         { "UP", TG_UI_UP }, { "DOWN", TG_UI_DOWN }, { "LEFT", TG_UI_LEFT }, { "RIGHT", TG_UI_RIGHT },
@@ -23,14 +24,17 @@ int main(void) {
     init_state();
     tg_ui *ui = tg_ui_open_popup("settings");
     if (!ui) return 1;
-    console_t c = { .page = -1, .sect = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = { .page = -1, .sect = -1, .follow = { .i = -1 }, .action = ACT_NONE };
     frame_t f;
     char cmd[64];
     refresh(ui, &c);
     render(ui, &c, &f);
     while (fgets(cmd, sizeof cmd, stdin)) {
         if (!strcmp(cmd, "down\n")) { handle_key(ui, &c, &f, TG_UI_DOWN); g_drawn = 0; }
-        else if (!strncmp(cmd, "key ", 4)) {
+        else if (!strcmp(cmd, "back-poll\n")) {
+            handle_key(ui, &c, &f, TG_UI_BACK); g_drawn = 0;
+            refresh_configs(&c, tgc_mono_ms());
+        } else if (!strncmp(cmd, "key ", 4)) {
             cmd[strcspn(cmd, "\n")] = 0;
             int k = key_named(cmd + 4);
             if (k != TG_UI_NONE) { handle_key(ui, &c, &f, k); g_drawn = 0; }

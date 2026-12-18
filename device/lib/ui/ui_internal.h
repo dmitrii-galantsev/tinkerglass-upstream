@@ -79,6 +79,7 @@ struct tg_ui {
     uint32_t chk_rng;
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
     int row_box_ok;
+    int pane_footer;                 /* the last pane's content bottom, above its Apply bar, pinned rows and hints */
     /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
     char *st_view, *st_modal, *st_last, *st_out;
     char *st_app, *st_fields, *st_struct, *st_last_struct;   /* an app's own report (tg_ui_report_*) */
@@ -104,7 +105,7 @@ void ui_state_flush(tg_ui *ui);
 void ui_state_poll(tg_ui *ui);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
-/* A small console-style notice over the bottom-right of the last pane or message (one line). */
+/* A small console-style notice above the last pane's footer, at its bottom-right (one line). */
 void tg_ui_toast(tg_ui *ui, const char *text);
 
 #endif

@@ -523,7 +523,8 @@ The rail's LIVE footer shows the mods that declare a `footer`. The host writes t
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or
-Apply; only pages with such settings have an Apply bar. On closing, the console requests a UI
+Apply; only pages with such settings have an Apply bar. A section's Back or Apply saves only that
+section, while Back on the main page saves them all. On closing, the console requests a UI
 reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What a page
 starts after such a change would die with that reload, so it goes to the next UI instead: the
 console leaves tgd a request of its own (`run/launch.after-*`, one id per line) before the flag,

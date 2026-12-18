@@ -27,7 +27,10 @@
 #define LOG_LINES 64
 #define TAIL_BYTES 32768
 #define MAX_COMPONENTS 24
-#define MAX_ROWS (TG_HOME_SOURCES + 2 + LOG_LINES)
+#define MAX_LOG_ROWS (TG_HOME_SOURCES + 2 + LOG_LINES)
+/* Apps, a status card, sections, every field, the strings header and Apply can exceed the Logs budget. */
+#define MAX_PAGE_ROWS (TG_LIMIT_MENU_ENTRIES + 1 + MAX_SECTIONS + MAX_FIELDS + 2)
+#define MAX_ROWS (MAX_LOG_ROWS > MAX_PAGE_ROWS ? MAX_LOG_ROWS : MAX_PAGE_ROWS)
 
 static int split(char *s, char sep, char **out, int max);
 
@@ -517,12 +520,26 @@ static void remember_conf_stat(modset_t *m) {
     if (!m->conf_stat) memset(&m->conf_file, 0, sizeof m->conf_file);
 }
 
+static void read_values(modset_t *m, char values[MAX_FIELDS][TGC_CFG_VALUE]) {
+    enum { CFG_BATCH = 32 };   /* tgc_cfg_get_many's limit */
+    const char *keys[MAX_FIELDS];
+    char *out[MAX_FIELDS];
+    for (int i = 0; i < m->nf; i++) { keys[i] = m->f[i].key; out[i] = values[i]; }
+    for (int base = 0; base < m->nf; base += CFG_BATCH) {
+        int n = m->nf - base < CFG_BATCH ? m->nf - base : CFG_BATCH;
+        if (tgc_cfg_get_many(m->id, n, keys + base, out + base, TGC_CFG_VALUE) == 0) continue;
+        for (int i = base; i < base + n; i++)
+            if (tgc_cfg_get(m->id, m->f[i].key, values[i], TGC_CFG_VALUE) < 0)
+                snprintf(values[i], TGC_CFG_VALUE, "%s", m->f[i].def);
+    }
+}
+
 static void load_values(modset_t *m) {
+    char values[MAX_FIELDS][TGC_CFG_VALUE];
+    read_values(m, values);
     for (int i = 0; i < m->nf; i++) {
-        field_t *f = &m->f[i];
-        if (tgc_cfg_get(m->id, f->key, f->value, sizeof f->value) < 0)
-            snprintf(f->value, sizeof f->value, "%s", f->def);
-        strcpy(f->orig, f->value);
+        snprintf(m->f[i].value, sizeof m->f[i].value, "%s", values[i]);
+        strcpy(m->f[i].orig, m->f[i].value);
     }
 }
 
@@ -535,15 +552,18 @@ static int field_grouped(const modset_t *m, const field_t *f) {
     return f->section && section_index(m, f->section) >= 0;
 }
 
-static int save_mod(modset_t *m, int *reload) {
+static int in_section(const field_t *f, const char *sid) { return sid && f->section && !strcmp(f->section, sid); }
+
+static int save_mod(modset_t *m, int *reload, const char *sid) {
     const char *k[MAX_FIELDS], *v[MAX_FIELDS];
     int n = 0;
     for (int i = 0; i < m->nf; i++)
-        if (strcmp(m->f[i].value, m->f[i].orig)) {
+        if ((!sid || in_section(&m->f[i], sid)) && strcmp(m->f[i].value, m->f[i].orig)) {
             k[n] = m->f[i].key; v[n++] = m->f[i].value;
         }
     if (!n || tgc_cfg_set(m->id, n, k, v, reload, NULL, 0) < 0) return n ? -1 : 0;
-    for (int i = 0; i < m->nf; i++) strcpy(m->f[i].orig, m->f[i].value);
+    for (int i = 0; i < m->nf; i++)
+        if (!sid || in_section(&m->f[i], sid)) strcpy(m->f[i].orig, m->f[i].value);
     return 0;
 }
 
@@ -630,8 +650,6 @@ static const char *field_toast_value(const field_t *f) {
     if (f->kind == TG_ITEM_ROW) return string_value(f);
     return field_value(f);
 }
-
-static int in_section(const field_t *f, const char *sid) { return sid && f->section && !strcmp(f->section, sid); }
 
 static int mod_changes_in(const modset_t *m, const char *sid) {
     int n = 0;
@@ -763,6 +781,7 @@ static const struct { int action, icon, danger; const char *label, *question, *c
 enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR, ROW_SECT };
 typedef struct { int what, i; } page_row;
 static page_row g_rows[MAX_ROWS];
+static int g_rows_page = -1, g_rows_sect = -1;   /* the page and section these rows were built for */
 
 static void page_add(frame_t *f, tg_ui_item it, int what, int i) {
     if (f->n < MAX_ROWS) g_rows[f->n] = (page_row){ what, i };
@@ -787,7 +806,7 @@ static void build_fields(frame_t *f, modset_t *m, int si) {
         staged |= !fd->live;
         if (!shown(m, fd)) continue;
         page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind, .icon = fd->glyph ? tg_ui_icon_named(fd->glyph) : 0,
-                                  .tag = strcmp(fd->value, fd->orig) ? "edited" : fd->live ? "live" : NULL,
+                                  .tag = strcmp(fd->value, fd->orig) ? "edited" : NULL,
                                   .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
                                   .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
                  ROW_FIELD, i);
@@ -999,10 +1018,11 @@ static void build_tabs(tg_ui_tab *tabs) {
 typedef struct {
     int tab, content, sel[NTABS], page, field, pill;   /* pill: the Logs filter the lines' Up returns to */
     int sect, sect_row;                                /* a section page of the mod page, and the row to return to */
-    int follow;                                        /* a page's field the focus stays on as rows come and go, or -1 */
+    page_row follow;                                   /* the focused row's identity as rows come and go; i < 0: none */
     line_id anchor[NTABS];
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
     const char *note;
+    int64_t note_until;
     char version[64], uptime[32], storage[32], temp[96];   /* version: "v" + TG_BUILD_VERSION (suffix up to 40) */
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
@@ -1123,26 +1143,26 @@ static int refresh_configs(console_t *c, int64_t now) {
         m->conf_file = cur;
         m->conf_stat = has;
         int mod_changed = 0;
+        char values[MAX_FIELDS][TGC_CFG_VALUE];
+        read_values(m, values);
         for (int i = 0; i < m->nf; i++) {
             field_t *f = &m->f[i];
-            char nv[TGC_CFG_VALUE];
-            if (tgc_cfg_get(m->id, f->key, nv, sizeof nv) < 0) snprintf(nv, sizeof nv, "%s", f->def);
-            if (!strcmp(nv, f->orig)) continue;
-            snprintf(f->orig, sizeof f->orig, "%s", nv);
-            snprintf(f->value, sizeof f->value, "%s", nv);
+            if (!strcmp(values[i], f->orig)) continue;
+            snprintf(f->orig, sizeof f->orig, "%s", values[i]);
+            snprintf(f->value, sizeof f->value, "%s", values[i]);
             mod_changed = 1;
             changed = 1;
             toast_record(c, mi, i, now);
         }
-        if (mod_changed && c->page == mi && c->field >= 0 && c->field < MAX_ROWS && g_rows[c->field].what == ROW_FIELD)
-            c->follow = g_rows[c->field].i;
+        if (mod_changed && c->page == mi && g_rows_page == c->page && g_rows_sect == c->sect &&
+            c->field >= 0 && c->field < MAX_ROWS && g_rows[c->field].what != ROW_INFO)
+            c->follow = g_rows[c->field];
     }
     return changed;
 }
 
-static int refresh_interval(const console_t *c) {
+static int refresh_interval(void) {
     for (int i = 0; i < g_napps; i++) if (g_apps[i].want >= 0 && !g_apps[i].after) return PENDING_MS;
-    if (c->page >= 0) return PAGE_MS;
     return REFRESH_MS;
 }
 
@@ -1260,9 +1280,9 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
             head.title = m->name;
             hint = mod_changes(m) ? "BACK  apply & leave" : "BACK  mods";
         }
-        for (int i = 0; i < f->n && c->follow >= 0; i++)
-            if (g_rows[i].what == ROW_FIELD && g_rows[i].i == c->follow) c->field = i;
-        c->follow = -1;
+        for (int i = 0; i < f->n && c->follow.i >= 0; i++)
+            if (g_rows[i].what == c->follow.what && g_rows[i].i == c->follow.i) c->field = i;
+        c->follow = (page_row){ .i = -1 };
     } else switch (c->tab) {
     case TAB_HOME:
         build_home(f);
@@ -1279,6 +1299,8 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
                                  .icon = actions[i].icon, .danger = actions[i].action != ACT_NONE });
         break;
     }
+    g_rows_page = c->page;
+    g_rows_sect = c->page >= 0 ? c->sect : -1;
     restore_selection(c, f);
     char toast[200];
     int has_toast = toast_visible(c, tgc_mono_ms());
@@ -1296,11 +1318,12 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     tg_ui_present(ui);
 }
 
-/* Back's save, for the ways of leaving a page: 0 when nothing is left unsaved */
-static int apply_page(console_t *c, modset_t *m) {
-    if (!mod_changes(m)) return 0;
+/* Back's save, for the ways of leaving a page: 0 when nothing is left unsaved. A section saves only
+ * its own fields; leaving the mod page still saves every section. */
+static int apply_page(console_t *c, modset_t *m, const char *sid) {
+    if (!mod_changes_in(m, sid)) return 0;
     int reload = 0;
-    if (save_mod(m, &reload) < 0) { c->note = "Not applied"; c->failed = 1; return -1; }
+    if (save_mod(m, &reload, sid) < 0) { c->note = "Not applied"; c->failed = 1; return -1; }
     c->reload |= reload;
     c->note = "Applied";
     return 0;
@@ -1380,7 +1403,7 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
             snprintf(fd->value, sizeof fd->value, "%s", out);
             if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
         }
-        c->follow = i;
+        c->follow = (page_row){ ROW_FIELD, i };
         return 0;
     }
     int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
@@ -1392,7 +1415,7 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
         snprintf(fd->value, sizeof fd->value, "%s", fd->opt[to]);
     } else if (key == TG_UI_LEFT || key == TG_UI_RIGHT || key == TG_UI_OK) change(fd, key == TG_UI_LEFT ? -1 : 1);
     if (fd->live && save_live(m, fd) < 0) { c->note = "Not saved"; c->failed = 1; }
-    c->follow = i;   /* rows above it may come or go */
+    c->follow = (page_row){ ROW_FIELD, i };   /* rows above it may come or go */
     return 0;
 }
 
@@ -1400,10 +1423,11 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
     modset_t *m = &g_mods[c->page];
     page_row r = c->field >= 0 && c->field < MAX_ROWS ? g_rows[c->field] : (page_row){ ROW_INFO, 0 };
     int in_sect = c->sect >= 0 && c->sect < m->nsect;
+    const char *sid = in_sect ? m->sect[c->sect].id : NULL;
     if (key == TG_UI_BACK || (key == TG_UI_OK && r.what == ROW_BAR)) {
-        if (apply_page(c, m) < 0) return 0;
+        if (apply_page(c, m, sid) < 0) return 0;
         if (key == TG_UI_BACK) {
-            if (in_sect) { c->sect = -1; c->field = c->sect_row; c->follow = -1; }
+            if (in_sect) { c->sect = -1; c->field = c->sect_row; c->follow = (page_row){ .i = -1 }; }
             else c->page = -1;
         }
         return 0;
@@ -1413,7 +1437,7 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
         c->sect = r.i;
         c->sect_row = c->field;
         c->field = 0;
-        c->follow = -1;
+        c->follow = (page_row){ .i = -1 };
         return 0;
     }
     if (r.what == ROW_FIELD) return page_field_key(ui, c, m, r.i, key);
@@ -1421,7 +1445,7 @@ static int page_key(tg_ui *ui, console_t *c, int key) {
     app_t *a = &g_apps[r.i];
     /* a switch takes Left and Right as a setting's switch does; an app or an action starts on OK or Right */
     if (key != TG_UI_OK && key != TG_UI_RIGHT && !(key == TG_UI_LEFT && a->kind == APP_TOGGLE)) return 0;
-    if (apply_page(c, m) < 0) return 0;
+    if (apply_page(c, m, NULL) < 0) return 0;
     return app_key(c, a, TG_UI_OK);
 }
 
@@ -1531,7 +1555,7 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         c->page = *sel;
         c->sect = -1;
         c->field = 0;
-        c->follow = -1;
+        c->follow = (page_row){ .i = -1 };
         return 0;
     }
     if (key != TG_UI_OK) return 0;
@@ -1586,9 +1610,10 @@ static void publish_close(const console_t *c) {
 
 static int init_state(void) {
     int rc = load_schema();
+    /* Stamp first: a write during the read must leave a different stamp for the next poll. */
     for (int i = 0; i < g_nmods; i++) {
-        load_values(&g_mods[i]);
         remember_conf_stat(&g_mods[i]);
+        load_values(&g_mods[i]);
     }
     load_apps();
     link_apps();
@@ -1605,24 +1630,31 @@ int main(int argc, char **argv) {
     if (init_state() < 0) tgc_log('W', "settings", "no settings file in the installed version");
     tg_ui *ui = tg_ui_open_popup("settings");
     if (!ui) return 1;
-    console_t c = { .page = -1, .sect = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = { .page = -1, .sect = -1, .follow = { .i = -1 }, .action = ACT_NONE };
     tg_ui_key_sounds(ui);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     remember_load(&c);
     frame_t frame;
     int draw = 1;
     refresh(ui, &c);
-    int64_t polled = tgc_mono_ms();
+    int64_t polled = tgc_mono_ms(), config_polled = polled;
     for (;;) {
-        if (draw) render(ui, &c, &frame);
-        int interval = refresh_interval(&c);
+        if (draw) { render(ui, &c, &frame); draw = 0; }
+        int interval = refresh_interval();
         int64_t now = tgc_mono_ms();
         int64_t wake = polled + interval;
+        /* Only the config stamps need the faster page cadence; status, logs and temperature keep the full refresh's. */
+        if (c.page >= 0 && config_polled + PAGE_MS < wake) wake = config_polled + PAGE_MS;
         if (c.toast_n && c.toast_until < wake) wake = c.toast_until;
-        int timeout = c.note ? NOTE_MS : wake <= now ? 0 : (int)(wake - now);
+        if (c.note && !c.note_until) c.note_until = now + NOTE_MS;
+        if (c.note && c.note_until < wake) wake = c.note_until;
+        int timeout = wake <= now ? 0 : (int)(wake - now);
         int key = tg_ui_key(ui, timeout);
-        draw = c.note != NULL;
-        c.note = NULL; c.failed = 0;
+        now = tgc_mono_ms();
+        if (key != TG_UI_NONE || (c.note && now >= c.note_until)) {
+            c.note = NULL; c.failed = 0; c.note_until = 0;
+            draw = 1;
+        }
         if (key != TG_UI_NONE) {
             if (handle_key(ui, &c, &frame, key) && (prepare_close(&c) || key == TG_UI_EXIT)) {
                 break;
@@ -1630,9 +1662,13 @@ int main(int argc, char **argv) {
             draw = 1;
             g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
         }
-        if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
+        now = tgc_mono_ms();
+        if (now - polled >= interval) {
             draw |= refresh(ui, &c);
-            polled = tgc_mono_ms();
+            polled = config_polled = tgc_mono_ms();
+        } else if (key == TG_UI_NONE || (c.page >= 0 && now - config_polled >= PAGE_MS)) {
+            draw |= refresh_configs(&c, now);
+            config_polled = tgc_mono_ms();
         }
     }
 

@@ -161,7 +161,7 @@ export function settingsText(mods: BundleMod[]): string {
     // core entries are in the More menu, not on a page
     const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
       .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
-    if (!fields.length && !h && !entries.length) continue;
+    if (!fields.length && !h && !entries.length && !sections.length) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
     if (h) {
       const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");

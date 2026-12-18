@@ -24,7 +24,8 @@ before(() => {
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
   ];
-  for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
+  for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"],
+    [join(TMP, "render"), "test/render_driver.c"], [join(TMP, "init-race"), "test/init_race_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
       join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
@@ -68,6 +69,18 @@ const tune = validateManifest({
       section: "picture", glyph: "calm", when: { picture_tuning: ["On"] } },
     channel: { type: "enum", label: "Channel", default: "A", options: ["A", "B"], live: true },
   },
+});
+const stagedTune = validateManifest({
+  ...tune,
+  config: {
+    ...tune.config!,
+    contrast: { ...tune.config!.contrast!, live: false },
+    channel: { ...tune.config!.channel!, live: false },
+  },
+});
+const twoSections = validateManifest({
+  ...stagedTune,
+  sections: { empty: { label: "Empty" }, picture: stagedTune.sections!.picture },
 });
 const bundle = (...ms: Manifest[]) => ms.map((manifest) => ({ manifest, files: [] }) as BundleMod);
 
@@ -177,6 +190,16 @@ function pixels(ppm: string) {
   return (x: number, y: number) => [...b.subarray(off + (y * 1920 + x) * 3, off + (y * 1920 + x) * 3 + 3)];
 }
 
+function sameRegion(a: string, b: string, x0: number, y0: number, x1: number, y1: number) {
+  const aa = readFileSync(a), bb = readFileSync(b);
+  const off = aa.length - 1920 * 1080 * 3;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = off + (y * 1920 + x) * 3;
+    if (!aa.subarray(i, i + 3).equals(bb.subarray(i, i + 3))) return false;
+  }
+  return true;
+}
+
 const PALETTE_MAGIC = 0x5447504c;
 const PALETTE_VERSION = 1;
 const PALETTE_ORIGINAL = [
@@ -275,13 +298,13 @@ test("an open console follows dynamic run/ui/palette updates and restores origin
   }
 });
 
-test("the note goes when its time is up, without a key; page, selection and value stay", () => {
+test("removing the note leaves the page, selection and value pixel-identical", () => {
   const r = root();
   const dir = mkdtempSync(join(TMP, "frames-"));
-  run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,TIMEOUT,BACK,BACK`, join(dir, "f-%02d.ppm"));
+  run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,RIGHT,BACK,BACK`, join(dir, "f-%02d.ppm"));
   assert.equal(conf(r), "picture=Aurora\n");
   assert.ok(notePixels(join(dir, "f-08.ppm")) > 1000, "the note after Apply");
-  assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone after the timeout");
+  assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone at the next key");
   const before = readFileSync(join(dir, "f-08.ppm")), after = readFileSync(join(dir, "f-09.ppm"));
   const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
   assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
@@ -304,7 +327,7 @@ test("a long title ends before the note and inside the pane", () => {
   const long = validateManifest({ ...background, name: "M".repeat(60) });
   const r = root(undefined, bundle(long));
   const dir = mkdtempSync(join(TMP, "frames-"));
-  run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,TIMEOUT,BACK,BACK`, join(dir, "f-%02d.ppm"));
+  run(r, `${RAIL},OK,RIGHT,DOWN,DOWN,OK,RIGHT,BACK,BACK`, join(dir, "f-%02d.ppm"));
   const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
   const noted = pixels(join(dir, "f-08.ppm"));
   let pill = 1554;
@@ -1406,6 +1429,8 @@ test("a slider can cross zero and saturate at either 32-bit bound", () => {
 
 test("sections: the schema lines, a row on the mod page with glyph and value hint, and its own page", () => {
   const text = settingsText(bundle(tune));
+  const sectionsOnly = validateManifest({ ...tune, config: undefined });
+  assert.match(settingsText(bundle(sectionsOnly)), /^mod\ttune\tTune\nsect\ttune\tpicture\t/m);
   assert.match(text, /^mod\ttune\tTune\nsect\ttune\tpicture\tPicture tuning\tpicture\tColour, contrast, brightness and gamma$/m);
   assert.match(text, /^enum\ttune\tpicture_tuning\tOff\tPicture tuning\tOff\|On\nlive\ttune\tpicture_tuning\nglyph\ttune\tpicture_tuning\tpicture\nsection\ttune\tpicture_tuning\tpicture$/m);
   assert.match(text, /^when\ttune\tcontrast\tpicture_tuning\tOn$/m);
@@ -1428,6 +1453,7 @@ test("sections: the schema lines, a row on the mod page with glyph and value hin
   assert.deepEqual(on.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"], "the focus stays on the switch");
   const icons = on.items.map((i) => i.icon);
   assert.ok(icons.every((i) => i > 0) && new Set(icons).size === icons.length, "every row has its own glyph");
+  assert.ok(on.items.every((i) => !i.tag), "live rows do not each carry a noisy live chip");
   assert.equal(conf(r, "tune"), "picture_tuning=On\n");
 });
 
@@ -1446,10 +1472,33 @@ test("a section page edits sliders with units and Back returns to the same secti
   assert.deepEqual(off.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"]);
 });
 
-function liveReader(r: string) {
+test("a mod page at the app, section and field limits keeps every row and Apply", () => {
+  const lastField = device.limits.settings_fields - 1;
+  const manifest = validateManifest({
+    schema: 2, id: "limits", name: "Limits", version: "1", summary: "s",
+    build: { bins: { app: { src: ["a.c"] } } },
+    menu: Array.from({ length: device.limits.menu_entries - 1 }, (_, i) => ({ label: `App ${i}`, run: "app", priority: 200 + i })),
+    home: { order: 1, glyph: "picture", idle: "Off" }, page: { status: true },
+    sections: Object.fromEntries(Array.from({ length: device.limits.settings_sections }, (_, i) =>
+      [`s${i}`, { label: `Section ${i}` }])),
+    config: Object.fromEntries(Array.from({ length: device.limits.settings_fields }, (_, i) =>
+      [`f${i}`, i === lastField - 1
+        ? { type: "string", label: `Field ${i}`, default: "x" }
+        : { type: "bool", label: `Field ${i}`, default: false, live: i !== lastField }])),
+  });
+  const page = last(withMenu(manifest), `${MODS_LIST},OK`);
+  const expected = device.limits.menu_entries - 1 + 1 + device.limits.settings_sections + device.limits.settings_fields + 2;
+  assert.equal(page.items.length, expected);
+  assert.ok(page.items.some((i) => i.label === `Field ${lastField}`));
+  assert.ok(page.items.some((i) => i.label === "SET IN THE WEB APP"));
+  assert.deepEqual([page.items.at(-1)?.kind, page.items.at(-1)?.label], [K.BAR, "No unsaved changes"]);
+});
+
+function liveReader(r: string, dump?: string) {
   const text = join(mkdtempSync(join(TMP, "live-")), "screens.txt");
   const p = spawn(join(TMP, "render"), [], {
-    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text,
+      ...(dump ? { TG_UI_DUMP: dump } : {}) },
   });
   const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
   return {
@@ -1465,6 +1514,164 @@ function liveReader(r: string) {
     },
   };
 }
+
+function mainReader(r: string) {
+  const text = join(mkdtempSync(join(TMP, "main-live-")), "screens.txt");
+  const p = spawn(BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: "-",
+    TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text }, stdio: ["pipe", "ignore", "inherit"] });
+  const blocks = () => existsSync(text) ? readFileSync(text, "utf8").split(/(?=screen\t)/).filter((b) => b.startsWith("screen\t")) : [];
+  const waitFor = async (want: () => boolean, ms = 5000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (want()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("timed out waiting for the console's own refresh loop");
+  };
+  const key = async (name: string) => {
+    const n = blocks().length;
+    p.stdin.write(`${name}\n`);
+    await waitFor(() => blocks().length > n);
+  };
+  return { blocks, waitFor, key, async close() {
+    const exited = new Promise((done) => p.once("exit", done));
+    p.stdin.end();
+    if (p.exitCode === null && p.signalCode === null) await exited;
+  } };
+}
+
+test("init cannot cache old values under a concurrent write's new stamp", () => {
+  const r = root("picture_tuning=Off\n", bundle(tune));
+  const p = spawnSync(join(TMP, "init-race"), [], { env: { ...process.env, TG_ROOT: r,
+    TG_RACE_CONF: join(r, "data/tinkerglass/config/tune.conf") }, encoding: "utf8" });
+  assert.equal(p.status, 0, p.stderr || p.stdout);
+  assert.equal(p.stdout.trim(), "Off 1 On");
+});
+
+test("the main loop refreshes a section and expires its toast without a key, even after leaving the page", async () => {
+  const r = root(undefined, bundle(tune));
+  const live = mainReader(r);
+  const { blocks, waitFor, key } = live;
+  try {
+    await waitFor(() => blocks().length === 1);
+    for (const name of ["DOWN", "OK", "OK", "OK"]) await key(name);
+    assert.match(blocks().at(-1)!, /^screen\tPicture tuning\t/m);
+    writeFileSync(join(r, "data/tinkerglass/config/tune.conf"), "picture_tuning=On\n");
+    await waitFor(() => {
+      const last = blocks().at(-1) ?? "";
+      return last.includes("toast\tTune: Picture tuning On\n") && last.includes("item\t3\tContrast\t");
+    });
+    await key("BACK");
+    await key("BACK");
+    assert.match(blocks().at(-1)!, /^screen\tMods\t/m);
+    const n = blocks().length;
+    await waitFor(() => blocks().length > n && !blocks().at(-1)!.includes("toast\t"));
+  } finally {
+    await live.close();
+  }
+});
+
+test("a config poll preserves Applied until its own deadline, with the page and selection intact", async () => {
+  const r = root();
+  const live = mainReader(r);
+  const { blocks, waitFor, key } = live;
+  const note = (block: string) => block.split("\n")[0].split("\t")[2];
+  try {
+    await waitFor(() => blocks().length === 1);
+    for (const name of ["DOWN", "OK", "OK", "RIGHT", "DOWN", "DOWN", "OK"]) await key(name);
+    assert.equal(note(blocks().at(-1)!), "Applied");
+    const n = blocks().length;
+    writeFileSync(join(r, "data/tinkerglass/config/background.conf"), "picture=Aurora\nscreensaver=Background\n");
+    await waitFor(() => blocks().length > n && blocks().at(-1)!.includes("item\t2\tScreensaver\tBackground\t"));
+    assert.equal(note(blocks().at(-1)!), "Applied", "the 400 ms config poll did not erase the note");
+    const beforeExpiry = blocks().length;
+    await waitFor(() => blocks().length > beforeExpiry && note(blocks().at(-1)!) === "");
+    const last = blocks().at(-1)!;
+    assert.ok(last.includes("item\t2\tBackground\tAurora\t"), "the edited value stays");
+    const apply = last.split("\n").find((line) => line.startsWith("item\t13\tNo unsaved changes\t"));
+    assert.ok(apply?.endsWith("\t*"), "Apply keeps focus");
+  } finally {
+    await live.close();
+  }
+});
+
+test("live refresh reads the last of the contract's 33 fields", async () => {
+  const full = validateManifest({
+    schema: 2, id: "lots", name: "Lots", version: "1", summary: "s", build: { preload: { src: ["l.c"] } },
+    config: Object.fromEntries(Array.from({ length: device.limits.settings_fields }, (_, i) =>
+      [`on${i}`, { type: "bool", label: `Switch ${i}`, default: false, live: true }])),
+  });
+  const r = root(undefined, bundle(full));
+  const live = liveReader(r);
+  try {
+    for (const key of ["DOWN", "OK", "OK"]) await live.step(`key ${key}`);
+    writeFileSync(join(r, "data/tinkerglass/config/lots.conf"), `on${device.limits.settings_fields - 1}=1\n`);
+    const s = await live.step("poll");
+    assert.equal(s[1], `Lots: Switch ${device.limits.settings_fields - 1} On`);
+  } finally {
+    await live.close();
+  }
+});
+
+async function stageTwoPages(live: ReturnType<typeof liveReader>) {
+  for (const key of ["DOWN", "OK", "OK", "DOWN", "RIGHT", "UP", "OK", "RIGHT", "DOWN", "DOWN", "RIGHT"])
+    await live.step(`key ${key}`);
+}
+
+test("a section Back or Apply saves only its fields; leaving the mod page saves the rest", async () => {
+  for (const useBar of [false, true]) {
+    const r = root(undefined, bundle(stagedTune));
+    const live = liveReader(r);
+    try {
+      await stageTwoPages(live);
+      assert.equal(conf(r, "tune"), "picture_tuning=On\n", "the main page's Channel edit is still staged");
+      if (useBar) {
+        for (let i = 0; i < 4; i++) await live.step("key DOWN");
+        const bar = await live.step("key OK");
+        assert.deepEqual(bar.slice(3), ["No unsaved changes", ""]);
+      } else await live.step("key BACK");
+      assert.equal(conf(r, "tune"), "picture_tuning=On\ncontrast=105\n", "Channel was not saved with the section");
+      if (useBar) await live.step("key BACK");
+      const channel = await live.step("key DOWN");
+      assert.deepEqual(channel.slice(3), ["Channel", "B"], "the other page kept its staged edit");
+      await live.step("key BACK");
+      assert.equal(conf(r, "tune"), "picture_tuning=On\ncontrast=105\nchannel=B\n");
+    } finally {
+      await live.close();
+    }
+  }
+});
+
+test("Back followed by a config poll keeps the parent section row, not the old section's row map", async () => {
+  const r = root(undefined, bundle(twoSections));
+  const live = liveReader(r);
+  try {
+    for (const key of ["DOWN", "OK", "OK", "DOWN", "OK"]) await live.step(`key ${key}`);
+    writeFileSync(join(r, "data/tinkerglass/config/tune.conf"), "channel=B\n");
+    const s = await live.step("back-poll");
+    assert.deepEqual(s.slice(2), ["Tune", "Picture tuning", "Off"]);
+  } finally {
+    await live.close();
+  }
+});
+
+test("an outside when change keeps Apply focused and its toast clear of the bar", async () => {
+  const r = root(undefined, bundle(stagedTune));
+  const dir = mkdtempSync(join(TMP, "toast-bar-"));
+  const live = liveReader(r, join(dir, "f-%02d.ppm"));
+  try {
+    for (const key of ["DOWN", "OK", "OK", "OK", "DOWN"]) await live.step(`key ${key}`);
+    const before = lastFrame(dir, "f-");
+    writeFileSync(join(r, "data/tinkerglass/config/tune.conf"), "picture_tuning=On\n");
+    const s = await live.step("poll");
+    assert.equal(s[1], "Tune: Picture tuning On");
+    assert.deepEqual(s.slice(3), ["No unsaved changes", ""], "the new rows do not take Apply's focus");
+    const after = lastFrame(dir, "f-");
+    assert.ok(sameRegion(before, after, 687, 848, 1557, 938), "the toast and its shadow leave Apply untouched");
+  } finally {
+    await live.close();
+  }
+});
 
 test("an open page follows outside changes at once, keeps the cursor, toasts and coalesces bursts", async () => {
   const r = root(undefined, bundle(tune));
