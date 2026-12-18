@@ -63,7 +63,7 @@ after changing the page or the server.
 ./tg dev stack pick analog tag v0.5.0                       # one release, held
 ./tg dev stack pick analog pr 21                            # an open upstream pull request
 ./tg dev stack pick analog branch <fork URL> <branch>       # a branch of your fork, or of upstream
-./tg dev stack pick analog local ../tinkerglass-mod-analog-grade   # your checkout (use <id> <checkout> is the same)
+./tg dev stack pick analog local ../tinkerglass-mod-analog-best   # your checkout (use <id> <checkout> is the same)
 ./tg dev stack pick network tree                            # back to the tracked copy, for a mod stack.json does not pin
 ```
 
@@ -116,10 +116,10 @@ you click, once per pair of commits (`out/stack/hints.json`), and nothing acts o
 
 ```sh
 ./tg dev stack bump platform                    # refresh's base step
-./tg dev stack bump analog local ../tinkerglass-mod-analog-grade
-./tg dev stack bump analog fork users/dgalants/analog-wifi-24
+./tg dev stack bump analog local ../tinkerglass-mod-analog-best
+./tg dev stack bump analog fork users/dgalants/analog-picture-tuning
 ./tg dev stack bump all                         # refresh, then every linked checkout and picked fork branch
-./tg dev stack push analog local ../tinkerglass-mod-analog-grade --confirm=<commit>
+./tg dev stack push analog local ../tinkerglass-mod-analog-best --confirm=<commit>
 ./tg dev stack bumps                            # what was bumped; tg dev stack undo <n>
 ```
 
