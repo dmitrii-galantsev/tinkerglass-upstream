@@ -5,7 +5,9 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { app } from "#web/app.svelte.ts";
+  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
+  import Toasts from "#web/components/Toasts.svelte";
   import UpdateNotice from "#web/components/UpdateNotice.svelte";
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
@@ -38,12 +40,16 @@
   const sub = (p: KnownPair) => p.name === activeName
     ? `${app.link || app.dev ? "USB" : "net"}, ${app.running ? "healthy" : app.status?.installed ? "stopped" : "no mods"}`
     : p.usb ? "USB" : "Wi-Fi";
-  const nav: { href: "/" | "/connect" | "/mods" | "/about"; label: string; match: string; cls?: string }[] = [
+  const nav: { href: "/" | "/connect" | "/mods" | "/screen" | "/about"; label: string; match: string; cls?: string }[] = [
     { href: "/", label: "Install", match: "/", cls: "hide-sm" },
     { href: "/connect", label: "Connect", match: "/connect" },
     { href: "/mods", label: "Mods", match: "/mods" },
+    { href: "/screen", label: "Screen", match: "/screen" },
     { href: "/about", label: "About", match: "/about", cls: "hide-xs" },
   ];
+  // /screen is built in a sibling change: resolve it without depending on its route existing here
+  const screenHref = resolve("/screen" as unknown as "/about");
+  const navHref = (href: string) => href === "/screen" ? screenHref : resolve(href as "/" | "/connect" | "/mods" | "/about");
 </script>
 
 <svelte:head>
@@ -102,7 +108,7 @@
     </a>
     <nav class="row">
       {#each nav as n (n.href)}
-        <a class={n.cls} href={resolve(n.href)} aria-current={here(n.match)}>{n.label}</a>
+        <a class={n.cls} href={navHref(n.href)} aria-current={here(n.match)}>{n.label}</a>
       {/each}
     </nav>
   </div>
@@ -163,6 +169,7 @@
           <li><a href={resolve("/app")}>App</a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/connect")}>Connect goggles</a></li>
+          <li><a href={screenHref}>Screen</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>
       </div>
@@ -206,6 +213,8 @@
   </div>
 </footer>
 
+{#if app.fwQuestion}<FirmwareDialog />{/if}
+<Toasts />
 <UpdateNotice />
 
 <style>
@@ -303,5 +312,10 @@
     .hide-sm { display: none !important; }
   }
   @media (pointer: coarse) { .pair { min-height: 44px; } }
+  @media (max-width: 480px) {
+    .brand small { display: none; }
+    nav a { padding-inline: 7px; }
+    .app { padding-inline: 14px; }
+  }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

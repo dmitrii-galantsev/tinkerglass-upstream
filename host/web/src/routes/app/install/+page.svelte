@@ -3,7 +3,6 @@
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import ErrorNote from "#web/components/ErrorNote.svelte";
-  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
 
@@ -33,8 +32,6 @@
     <Install />
   {/if}
 </section>
-
-{#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }

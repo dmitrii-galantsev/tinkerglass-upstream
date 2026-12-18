@@ -4,7 +4,6 @@
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import Connect from "#web/components/Connect.svelte";
   import NetworkGoggles from "#web/components/NetworkGoggles.svelte";
-  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
@@ -39,8 +38,8 @@
 <svelte:document onpointerdowncapture={blockedPress} />
 
 <section class="wrap stack page">
-  <!-- the marketplace page shows it beside its buttons -->
-  {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
+  <!-- the marketplace page and the connect flow show errors beside their own controls -->
+  {#if app.error && app.screen !== "working" && app.screen !== "marketplace" && app.screen !== "start" && app.screen !== "connecting"}
     <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
   {/if}
 
@@ -95,10 +94,8 @@ pnpm install
   {/if}
 </section>
 
-{#if app.fwQuestion}<FirmwareDialog />{/if}
-
 <style>
-  .page { padding-block: 20px 40px; }
+  .page { padding-block: 12px 32px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }

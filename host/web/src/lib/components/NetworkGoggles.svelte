@@ -8,6 +8,7 @@
     type LocalNetworkPermission, type NetworkGoggles,
   } from "#web/network-discovery.ts";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
   const STORE = "tg.goggles.hosts";
   let phase = $state<"idle" | "searching" | "done">("idle");
   let found = $state<NetworkGoggles[]>([]);
@@ -53,10 +54,10 @@
   onDestroy(() => { alive = false; });
 </script>
 
-<section id="wifi" class="net panel" aria-labelledby="net-title">
-  <div class="ph">
+<section id="wifi" class="net" class:panel={!embedded} class:embedded aria-labelledby="net-title">
+  <div class="ph" class:compact={embedded}>
     <h2 id="net-title"><Icon name="wifi" size={16} /> Network</h2>
-    <span class="m">hotspot or the same Wi-Fi, remote control; install over USB</span>
+    <span class="m">hotspot or the same Wi-Fi; remote control, install over USB</span>
   </div>
   <div class="pb body">
 
@@ -119,17 +120,25 @@
 <style>
   .net { scroll-margin-top: 100px; min-width: 0; }
   .net:has(.chosen) .host { display: none; }
-  .ph h2 { gap: 8px; }
-  .body { display: grid; gap: 12px; }
+  .net.embedded { box-shadow: none; border-radius: 0; }
+  .net.embedded .ph { padding: 0 0 7px; border-bottom: 0; min-height: 0; }
+  .net.embedded .pb { padding: 0; }
+  .ph h2 { gap: 7px; }
+  .net.embedded .ph h2 { font-size: 15px; }
+  .body { display: grid; gap: 8px; }
   .found { display: grid; gap: 0; border-top: 1px solid var(--line); }
-  .item { gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-  .gname { display: inline-flex; gap: 7px; align-items: center; font-weight: 600; color: var(--tx1); }
+  .item { gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .gname { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; color: var(--tx1); }
   .item .mono { margin-right: auto; overflow-wrap: anywhere; }
-  .host { gap: 8px; flex-wrap: nowrap; }
-  .host input { flex: 1; min-width: 0; }
+  .host { gap: 6px; flex-wrap: nowrap; }
+  .host input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 9px; font-size: 13px; }
+  .host button { min-height: 36px; padding: 6px 11px; font-size: 13px; }
   .warn { color: var(--warn); }
   .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  @media (pointer: coarse), (max-width: 600px) {
+    .host input, .host button { min-height: 40px; font-size: 15px; }
+  }
   @media (max-width: 600px) {
     .item .btn { width: 100%; }
     .host { flex-wrap: wrap; }
