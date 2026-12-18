@@ -2,7 +2,7 @@
 // (versions, maturity, sizes) and git history of each mod's directory. Without git every git field
 // is null and the page shows "--"; nothing here is ever estimated.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import type { BundleMeta } from "../core/src/bundle.ts";
@@ -13,6 +13,8 @@ export interface ModFact {
   size: number; files: number; path: string | null; updated: string | null; commits: number | null;
   settings: { key: string; label: string; type: string; def: string }[];
   last: CommitFact | null;
+  /** where a mod built from its own repository (a checkout in mods-external) comes from */
+  source: { url: string; ref: string | null; rev: string } | null;
 }
 export interface CommitFact {
   sha: string; short: string; date: string; author: string; subject: string; pr: number | null;
@@ -54,11 +56,43 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
     const json = unzipSync(zip, { filter: (f) => f.name === "bundle.json" })["bundle.json"];
     if (json) meta = JSON.parse(strFromU8(json)) as BundleMeta;
   }
+  // the build puts a checkout in mods-external over the tracked mod with the same id (docs/dev.md)
+  const externalDir = (id: string): string | null => {
+    const root = join(repo, "mods-external");
+    if (!existsSync(root)) return null;
+    for (const name of readdirSync(root)) {
+      try { if ((JSON.parse(readFileSync(join(root, name, "mod.json"), "utf8")) as { id?: string }).id === id) return join(root, name); }
+      catch { /* not a mod checkout */ }
+    }
+    return null;
+  };
+  const pins = (() => { try { return (JSON.parse(readFileSync(join(repo, "stack.json"), "utf8")) as { mods?: Record<string, { ref?: string; rev?: string }> }).mods ?? {}; } catch { return {}; } })();
   const dirOf = (id: string) => {
     const dir = isCore(id) ? join("device/core", id.slice(5)) : join("mods", id);
     return existsSync(join(repo, dir)) ? dir : null;
   };
   const mods: ModFact[] = (meta?.mods ?? []).map(({ manifest, files }) => {
+    const ext = isCore(manifest.id) ? null : externalDir(manifest.id);
+    if (ext) {
+      const xgit = (...args: string[]): string | null => {
+        try { return execFileSync("git", ["-C", ext, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
+        catch { return null; }
+      };
+      const url = githubUrl(xgit("remote", "get-url", "origin"));
+      const rev = xgit("rev-parse", "HEAD");
+      const count = xgit("rev-parse", "--is-shallow-repository") === "false" ? xgit("rev-list", "--count", "HEAD") : null;
+      const last = commit(xgit("log", "-1", FORMAT) ?? "");
+      const pin = pins[manifest.id];
+      return {
+        id: manifest.id, name: manifest.name, version: manifest.version, summary: manifest.summary,
+        maturity: modMaturity(manifest), core: false,
+        size: files.reduce((n, f) => n + f.size, 0), files: files.length, path: null,
+        updated: last?.date ?? null, commits: count && /^\d+$/.test(count) ? Number(count) : null,
+        last: last ? { ...last, repo: url } : null,
+        settings: Object.entries(manifest.config ?? {}).map(([key, f]) => ({ key, label: f.label, type: f.type, def: String(f.default) })),
+        source: url && rev ? { url, ref: pin?.rev === rev ? pin.ref ?? null : null, rev } : null,
+      };
+    }
     const path = dirOf(manifest.id);
     const count = path ? git("rev-list", "--count", "HEAD", "--", path) : null;
     return {
@@ -69,6 +103,7 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
       commits: count && /^\d+$/.test(count) ? Number(count) : null,
       last: path ? commit(git("log", "-1", FORMAT, "--", path) ?? "") : null,
       settings: Object.entries(manifest.config ?? {}).map(([key, f]) => ({ key, label: f.label, type: f.type, def: String(f.default) })),
+      source: null,
     };
   });
   const remotes = (git("remote") ?? "").split("\n").filter(Boolean).map((name) => ({ name, url: githubUrl(git("remote", "get-url", name)) }));
@@ -82,7 +117,7 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
     const inUpstream = git("merge-base", "--is-ancestor", c.sha, `${upstream.name}/main`) !== null;
     return { ...c, repo: inUpstream ? UPSTREAM : repoUrl };
   };
-  for (const m of mods) m.last = place(m.last);
+  for (const m of mods) if (!m.source) m.last = place(m.last);
   const commits = (git("log", "-12", FORMAT) ?? "").split("\n").map((l) => place(commit(l))).filter((c) => !!c);
   return {
     version: meta?.version ?? null, sdk: meta?.sdk ?? null, git: meta?.git ?? null, built: meta?.built ?? null,

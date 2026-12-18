@@ -84,7 +84,7 @@
           <dt>last commit</dt><dd><CommitRef c={sel.last} /></dd>
           {#if sel.last}<dt>change</dt><dd class="small">{sel.last.subject}</dd>{/if}
           <dt>size</dt><dd>{kb(sel.size)} in {sel.files} {sel.files === 1 ? "file" : "files"}</dd>
-          <dt>source</dt><dd>{#if sel.path}<a class="m" href="{repo}/tree/{facts.head ?? 'HEAD'}/{sel.path}">{sel.path}</a>{:else}--{/if}</dd>
+          <dt>source</dt><dd>{#if sel.source}<a class="m" href="{sel.source.url}/tree/{sel.source.rev}">{sel.source.url.replace("https://github.com/", "")} {sel.source.ref ?? sel.source.rev.slice(0, 7)}</a>{:else if sel.path}<a class="m" href="{repo}/tree/{facts.head ?? 'HEAD'}/{sel.path}">{sel.path}</a>{:else}--{/if}</dd>
           {#if connection.connected}
             {@const on = onPair(sel.id)}
             <dt>on {shortName(app.pairName || "goggles")}</dt>
@@ -93,12 +93,12 @@
         </dl>
         <div class="row">
           {#if !sel.core}<a class="btn sm primary" href={resolve("/mods")}>Get mods</a>{/if}
-          {#if sel.path}<a class="btn sm ghost" href="{repo}/commits/{facts.head ?? 'HEAD'}/{sel.path}">History</a>{/if}
+          {#if sel.source}<a class="btn sm ghost" href="{sel.source.url}/commits/{sel.source.rev}">History</a>{:else if sel.path}<a class="btn sm ghost" href="{repo}/commits/{facts.head ?? 'HEAD'}/{sel.path}">History</a>{/if}
         </div>
       {/if}
     </aside>
   </div>
-  <p class="pf">Versions, maturity and sizes from this build's bundle.json; dates and commits from git at build time.</p>
+  <p class="pf">Versions, maturity and sizes from this build's bundle.json; dates and commits from git at build time. Mods from their own repositories are shallow checkouts: no commit count.</p>
 </section>
 
 <style>
