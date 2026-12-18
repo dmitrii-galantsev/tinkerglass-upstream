@@ -354,6 +354,7 @@
       <div class="card danger-zone">
         <h3>Uninstall</h3>
         <p class="muted small">Removes tinkerglass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>
+        <p class="muted small">Undo from the command line: <code>./tg rollback</code> swaps back to the version installed before.</p>
         {#if !confirmRemove}
           <div><button class="danger" onclick={() => (confirmRemove = true)} disabled={!!app.busy}><Icon name="trash" size={18} /> Uninstall…</button></div>
         {:else}
@@ -369,7 +370,7 @@
 </div>
 
 <style>
-  .ov { grid-template-columns: minmax(0, 1fr); }
+  .ov { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .pagehead { padding: 0; gap: 8px 16px; }
   .pagehead .t { gap: 5px; flex-basis: 360px; }
   .pagehead h1 { font-size: clamp(26px, 3vw, 32px); }
@@ -419,7 +420,7 @@
   }
   @media (max-width: 600px) {
     .ov > .plate { display: none; }
-    .pagehead .sub .ver, .pagehead .sub > span:last-child { display: none; }
+    .pagehead .sub > span:last-child { display: none; }
   }
   @media (max-width: 480px) {
     .tabs button { flex: 1; padding-inline: 4px; font-size: 14px; }

@@ -442,7 +442,7 @@
                     {@render fieldNode({ key: item.key, field: item.field, children: [] }, item.field.glyph)}
                   {/each}
                   {#if sec.hidden && sec.info.hint}<p class="sec-note">{plain(sec.info.hint)}</p>
-                  {:else if !sec.fields.length}<p class="sec-empty">{sec.info.summary ? plain(sec.info.summary) : "No adjustments while this is off."}</p>{/if}
+                  {:else if !sec.fields.length}<p class="sec-empty">{sec.info.summary ? plain(sec.info.summary) : sec.control && controlOn(sec.control) ? "No adjustments." : "No adjustments while this is off."}</p>{/if}
                 </div>
               {/if}
             </section>
