@@ -374,9 +374,7 @@
     error = "";
     try {
       const result = await listKnownMods();
-      if (current === loadRevision) mods = stackInstall
-        ? result.filter((mod) => stackMod(mod.id) && !/fox\s*hunt|radio\s*manager|real\s*view/i.test(`${mod.id} ${mod.name ?? ""}`))
-        : result;
+      if (current === loadRevision) mods = stackInstall ? result.filter((mod) => stackMod(mod.id)) : result;
     } catch (e) {
       if (current === loadRevision)
         error = e instanceof Error ? e.message : String(e);
