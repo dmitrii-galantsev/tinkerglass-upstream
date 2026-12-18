@@ -94,7 +94,12 @@ class App {
   legacy = $state<LegacyInstall | null>(null);
   bundle = $state<Bundle | null>(null);
   lines = $state<string[]>([]);
-  error = $state<string | null>(null);
+  private errorValue = $state<string | null>(null);
+  /** Label of the guard action that set `error` (e.g. "Saving"), so a view can show save errors transiently. */
+  errorFrom = $state<string | null>(null);
+  get error() { return this.errorValue; }
+  // Direct assignments are persistent errors; a guard assigns its label immediately afterwards.
+  set error(value: string | null) { this.errorValue = value; this.errorFrom = null; }
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   busy = $state<string | null>(null);
@@ -204,7 +209,7 @@ class App {
     if (on && !this.dev) void WebAdbDevice.connect(false, this.usb).then((d) => {
       if (generation !== this.generation || !this.devMode) void d.close();
       else this.dev = d;
-    }, (e) => { this.error = String(e?.message ?? e); });
+    }, (e) => { this.error = String(e?.message ?? e); this.errorFrom = null; });
     else if (!on && this.dev && this.link) void this.releaseAdb();
   }
 
@@ -257,12 +262,12 @@ class App {
    *  end up in `error`. Nested calls keep the outer label. */
   private async guard(label: string, fn: () => Promise<void>) {
     const outer = this.busy;
-    if (!outer) { this.error = null; this.claimError = null; }
+    if (!outer) { this.error = null; this.errorFrom = null; this.claimError = null; }
     this.busy = label;
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
-      else this.error = msg;   // also a nested step (a setting saved while a final check runs)
+      else { this.error = msg; this.errorFrom = label; }   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
     } finally {
       this.busy = outer;
@@ -994,10 +999,12 @@ class App {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
-        if (!res.ok)
+        if (!res.ok) {
           this.error = this.finalCheck && res.suspect !== undefined
             ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+          this.errorFrom = this.op?.kind === "save" ? "Saving" : null;
+        }
       } finally {
         this.progress = null;
         this.op = null;
@@ -1234,6 +1241,7 @@ class App {
     this.usb = null;
     this.disconnected = true;
     this.error = null;
+    this.errorFrom = null;
     this.status = null;
     this.fwAccepted = false;
     connection.connected = false;

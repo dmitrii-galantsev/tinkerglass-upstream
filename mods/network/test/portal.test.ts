@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { linuxC } from "../../../host/testing.ts";
 import { tmpDir } from "../../../host/leftovers.ts";
 import contract from "../contract.json" with { type: "json" };
+import networkMod from "../mod.json" with { type: "json" };
 
 const { after, before, test } = linuxC;
 
@@ -127,13 +128,24 @@ function freePort(kind: "tcp" | "udp"): Promise<number> {
   });
 }
 
+/** The Network mod's settings lines, derived from its manifest as the build's settings file does. */
+function networkSettings(): string[] {
+  const id = networkMod.id;
+  const lines = [`mod\t${id}\t${networkMod.name}`];
+  for (const [key, f] of Object.entries(networkMod.config)) {
+    if (f.type === "bool") lines.push(`bool\t${id}\t${key}\t${f.default ? "1" : "0"}\t${f.label}`);
+    else if (f.type === "enum") lines.push(`enum\t${id}\t${key}\t${f.default}\t${f.label}\t${f.options.join("|")}`);
+    else if (f.type === "int") lines.push(`int\t${id}\t${key}\t${f.default}\t${f.label}\t${f.min ?? 0}|${f.max ?? 100}|${f.step ?? 1}|${f.unit ?? ""}`);
+    else lines.push(`${f.type}\t${id}\t${key}\t${f.default}\t${f.label}`);
+    if (f.live) lines.push(`live\t${id}\t${key}`);
+    if (f.secret) lines.push(`secret\t${id}\t${key}`);
+  }
+  return lines;
+}
+
 const DEFAULT_SETTINGS = [
   "tinkerglass-settings\t1",
-  "mod\tnetwork\tNetwork",
-  "bool\tnetwork\tportal\t1\tWelcome page",
-  "live\tnetwork\tportal",
-  "pin\tnetwork\tcontrol_pin\t0000\tControl PIN",
-  "live\tnetwork\tcontrol_pin",
+  ...networkSettings(),
   "mod\tdemo\tDemo Mod",
   "bool\tdemo\tenabled\t1\tEnabled",
   "live\tdemo\tenabled",
@@ -1079,17 +1091,20 @@ test("hosted remote: only the app can request token-only control over CORS", asy
     const origin = `Origin: ${site}\r\n`;
     const options = (path: string, from: string) => request(s.http,
       `OPTIONS /control/api/${path} HTTP/1.1\r\nHost: ${ADDRESS}\r\nOrigin: ${from}\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Private-Network: true\r\n\r\n`);
-    for (const path of ["login", "state", "action", "logout"]) {
+    for (const path of ["login", "state", "action", "logout", "config"]) {
       const pre = await options(path, site);
-      assert.equal(statusOf(pre), 200);
-      assert.equal(headerOf(pre, "Access-Control-Allow-Origin"), site);
-      assert.equal(headerOf(pre, "Access-Control-Allow-Private-Network"), "true");
-      assert.match(headerOf(pre, "Access-Control-Allow-Headers"), /X-Tinkerglass-Control-Token/i);
-      assert.equal(headerOf(pre, "Access-Control-Allow-Credentials"), "");
+      assert.equal(statusOf(pre), 200, path);
+      assert.equal(headerOf(pre, "Access-Control-Allow-Origin"), site, path);
+      assert.equal(headerOf(pre, "Access-Control-Allow-Private-Network"), "true", path);
+      assert.match(headerOf(pre, "Access-Control-Allow-Headers"), /X-Tinkerglass-Control-Token/i, path);
+      assert.equal(headerOf(pre, "Access-Control-Allow-Credentials"), "", path);
     }
-    for (const unapproved of ["http://tg.popi.tech", "https://tg.popi.tech.example", "null"])
-      assert.equal(headerOf(await options("login", unapproved), "Access-Control-Allow-Origin"), "");
-    assert.equal(headerOf(await options("config", site), "Access-Control-Allow-Origin"), "");
+    for (const unapproved of ["http://tg.popi.tech", "https://tg.popi.tech.example", "https://evil.example", "null"])
+      for (const path of ["login", "config"]) {
+        const pre = await options(path, unapproved);
+        assert.equal(statusOf(pre), 403, `${path} from ${unapproved}`);
+        assert.equal(headerOf(pre, "Access-Control-Allow-Origin"), "", `${path} from ${unapproved}`);
+      }
     const login = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin);
     assert.equal(headerOf(login, "Access-Control-Allow-Origin"), site);
     assert.equal(headerOf(login, "Set-Cookie"), "");
@@ -1104,6 +1119,160 @@ test("hosted remote: only the app can request token-only control over CORS", asy
     assert.equal(statusOf(await post(s.http, "/control/api/action", "action=reload", ADDRESS, auth)), 403);
     assert.equal(statusOf(await post(s.http, "/control/api/logout", "", ADDRESS, auth)), 200);
     assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, auth)), 401);
+  } finally { await stopServer(s); }
+});
+
+test("hosted config and Screen Cast actions stay bounded: token, origin, secrets and Network settings refused", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const site = "https://tg.popi.tech";
+    const origin = `Origin: ${site}\r\n`;
+    const auth = `${origin}${CTL}`;
+    // no session token: refused before any work
+    assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, origin)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Hi", ADDRESS, auth)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, auth)), 401);
+    // other origins keep no hosted exception
+    for (const bad of ["http://tg.popi.tech", "https://tg.popi.tech.example", "https://evil.example", "null"]) {
+      const reply = await post(s.http, "/control/api/config", "mod=demo&name=Hi", ADDRESS, `${CTL}Origin: ${bad}\r\n`);
+      assert.equal(statusOf(reply), 403, bad);
+      assert.equal(headerOf(reply, "Access-Control-Allow-Origin"), "", bad);
+    }
+    const login = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin);
+    const { token } = jsonOf(login);
+    assert.ok(typeof token === "string" && token.length > 0);
+    const tokenAuth = `${origin}${CTL}X-Tinkerglass-Control-Token: ${token}\r\n`;
+    // hosted config GET: secrets redacted, CORS echoed
+    const cfgReply = await get(s.http, "/control/api/config", ADDRESS, tokenAuth);
+    assert.equal(statusOf(cfgReply), 200);
+    assert.equal(headerOf(cfgReply, "Access-Control-Allow-Origin"), site);
+    const cfg = jsonOf(cfgReply);
+    const demo = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === "demo")!;
+    const secret = demo.fields.find((f) => f.key === "secret")!;
+    assert.equal(secret.value, undefined);
+    assert.equal(secret.secret, true);
+    assert.equal(secret.set, false);
+    assert.equal((cfg.mods as { id: string }[]).some((m) => m.id === networkMod.id), false,
+      "hosted config omits Network and all of its values");
+    assert.doesNotMatch(bodyOf(cfgReply), /"ap_psk"|"ssid"|"control_pin"/);
+    // non-secret demo settings save; malformed writes rejected
+    const saved = await post(s.http, "/control/api/config", "mod=demo&name=Hosted+Name&apply=0", ADDRESS, tokenAuth);
+    assert.equal(statusOf(saved), 200);
+    assert.equal(headerOf(saved, "Access-Control-Allow-Origin"), site);
+    assert.equal(jsonOf(saved).ok, true);
+    assert.match(readFileSync(join(s.dir, "demo.conf"), "utf8"), /name=Hosted Name\n/);
+    for (const bad of [
+      "mod=demo&nope=1", "mod=demo&mode=nope", "mod=demo&level=x",
+      "mod=demo&enabled=maybe", "mod=..&name=x",
+    ]) assert.equal(statusOf(await post(s.http, "/control/api/config", bad, ADDRESS, tokenAuth)), 400, bad);
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=missing&name=x", ADDRESS, tokenAuth)), 404);
+    // every secret value and PIN is refused for the hosted origin
+    const before = readFileSync(join(s.dir, "demo.conf"), "utf8");
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&secret=leak", ADDRESS, tokenAuth)), 403);
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), before);
+    // all Network settings stay with the goggles, including the PIN, credentials and portal/radio choices
+    const netBefore = readFileSync(s.config, "utf8");
+    for (const key of Object.keys(networkMod.config)) {
+      const reply = await post(s.http, "/control/api/config", `mod=${networkMod.id}&${key}=changed`, ADDRESS, tokenAuth);
+      assert.equal(statusOf(reply), 403, key);
+      assert.equal(jsonOf(reply).ok, false, key);
+    }
+    assert.equal(readFileSync(s.config, "utf8"), netBefore);
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), before);
+    // hosted actions: keys, launches and Screen Cast only; reload and power stay forbidden
+    const menuDir = join(s.run, "menu");
+    const requests = () => readdirSync(menuDir).filter((f) => f.startsWith("launch-control-")).sort()
+      .map((f) => readFileSync(join(menuDir, f), "utf8"));
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, tokenAuth)), 200);
+    assert.deepEqual(requests(), ["screencast --network\n"]);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=off", ADDRESS, tokenAuth)), 200);
+    assert.deepEqual(requests(), ["screencast --network\n", "screencast --stop\n"]);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=bad", ADDRESS, tokenAuth)), 400);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast", ADDRESS, tokenAuth)), 400);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=reload", ADDRESS, tokenAuth)), 403);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=power&mode=off", ADDRESS, tokenAuth)), 403);
+    assert.ok(!existsSync(join(s.run, "power.req")));
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, `${CTL}Origin: https://evil.example\r\n`)), 403);
+  } finally { await stopServer(s); }
+});
+
+test("hosted config omits Network but local reads stay unchanged, honors the default PIN and cannot reload", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    writeFileSync(s.config, "mode=join\nssid=Example\npsk=join-secret\ncontrol_pin=0000\n");
+    const site = "https://tg.popi.tech";
+    const origin = `Origin: ${site}\r\n`;
+    const login = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin);
+    const { token } = jsonOf(login);
+    const tokenAuth = `${origin}${CTL}X-Tinkerglass-Control-Token: ${token}\r\n`;
+    const cfgReply = await get(s.http, "/control/api/config", ADDRESS, tokenAuth);
+    assert.equal(statusOf(cfgReply), 200);
+    const cfg = jsonOf(cfgReply);
+    for (const mod of cfg.mods as { id: string; fields: Record<string, unknown>[] }[])
+      for (const field of mod.fields)
+        if (field.secret || field.type === "pin") assert.equal(field.value, undefined, `${mod.id}.${field.key}`);
+    assert.equal((cfg.mods as { id: string }[]).some((m) => m.id === networkMod.id), false);
+    assert.doesNotMatch(bodyOf(cfgReply), /"ap_psk"|"ssid"|"control_pin"|join-secret|Example/);
+    const localLogin = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const localReply = await get(s.http, "/control/api/config", ADDRESS, `Cookie: ${cookieOf(localLogin)}\r\n`);
+    assert.equal(statusOf(localReply), 200);
+    assert.equal(headerOf(localReply, "Access-Control-Allow-Origin"), "");
+    const localCfg = jsonOf(localReply);
+    const localNetwork = (localCfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
+    assert.equal(localNetwork.fields.find((f) => f.key === "ap_psk")?.value, "tinkerglass");
+    assert.equal(localNetwork.fields.find((f) => f.key === "ssid")?.value, "Example");
+    const localPsk = localNetwork.fields.find((f) => f.key === "psk")!;
+    assert.equal(localPsk.secret, true);
+    assert.equal(localPsk.set, true);
+    assert.equal(localPsk.value, undefined);
+    assert.equal(localNetwork.fields.find((f) => f.key === "control_pin")?.value, undefined);
+    assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, `${origin}Cookie: tgctl=${token}\r\n`)), 401,
+      "a hosted cookie is not a session");
+    const tokenOnly = `${origin}X-Tinkerglass-Control-Token: ${token}\r\n`;
+    assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, tokenOnly)), 200,
+      "a read needs the token but not the CSRF header");
+    writeFileSync(join(s.dir, "demo.conf"), "name=Before\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Changed", ADDRESS, tokenOnly)), 403,
+      "a valid token does not replace the CSRF header");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), "name=Before\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=screencast&state=on", ADDRESS, tokenOnly)), 403);
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Changed", ADDRESS,
+      `${CTL}Origin: https://evil.example\r\nX-Tinkerglass-Control-Token: ${token}\r\n`)), 403,
+      "a valid token does not widen the exact origin");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), "name=Before\n");
+    assert.equal(readdirSync(join(s.run, "menu")).filter((f) => f.startsWith("launch-control-")).length, 0);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, origin)), 403,
+      "hosted login also needs the custom header");
+
+    writeFileSync(s.config, "mode=hotspot\n");
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=9999&token=1", ADDRESS, CTL + origin)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + origin)), 200,
+      "an unset PIN keeps the documented default");
+
+    writeFileSync(join(s.dir, "demo.conf"), "needle=before\n");
+    const before = readFileSync(join(s.dir, "demo.conf"), "utf8");
+    const denied = await post(s.http, "/control/api/config", "mod=demo&needle=after&apply=1", ADDRESS, tokenAuth);
+    assert.equal(statusOf(denied), 403, "hosted config cannot bypass the reload action ban");
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), before);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+    const saved = await post(s.http, "/control/api/config", "mod=demo&needle=after&apply=0", ADDRESS, tokenAuth);
+    assert.equal(statusOf(saved), 200);
+    assert.equal(jsonOf(saved).reload_needed, true);
+    assert.equal(jsonOf(saved).reloading, false);
+    assert.match(readFileSync(join(s.dir, "demo.conf"), "utf8"), /needle=after\n/);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+    assert.equal(statusOf(await post(s.http, "/control/api/config", "mod=demo&name=Live&apply=1", ADDRESS, tokenAuth)), 200,
+      "a live change needs no reload");
+    assert.ok(!existsSync(join(s.run, "reload.req")));
+
+    const beforeBig = readFileSync(join(s.dir, "demo.conf"), "utf8");
+    for (const path of ["config", "action"]) {
+      const big = await request(s.http, `POST /control/api/${path} HTTP/1.1\r\nHost: ${ADDRESS}\r\nContent-Length: ${contract.network.control_body_max + 1}\r\n${tokenAuth}Connection: close\r\n\r\n`);
+      assert.equal(statusOf(big), 413, path);
+    }
+    assert.equal(readFileSync(join(s.dir, "demo.conf"), "utf8"), beforeBig);
+    assert.ok(!existsSync(join(s.run, "reload.req")));
   } finally { await stopServer(s); }
 });
 
@@ -1200,7 +1369,7 @@ test("settings API: lists the schema without secrets, validates, saves atomicall
     assert.equal(field("secret").secret, true);
     assert.equal(field("secret").set, false);
     assert.equal(field("needle").live, false);
-    const net = cfg.mods.find((m: { id: string }) => m.id === "network");
+    const net = cfg.mods.find((m: { id: string }) => m.id === networkMod.id);
     assert.equal(net.fields.find((f: { key: string }) => f.key === "control_pin").value, undefined, "the PIN is never returned");
     assert.equal(net.fields.find((f: { key: string }) => f.key === "control_pin").digits, 4);
     // unknown fields, bad mods, invalid PINs and bad values are refused

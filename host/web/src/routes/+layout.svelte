@@ -47,9 +47,6 @@
     { href: "/screen", label: "Screen", match: "/screen" },
     { href: "/about", label: "About", match: "/about", cls: "hide-xs" },
   ];
-  // /screen is built in a sibling change: resolve it without depending on its route existing here
-  const screenHref = resolve("/screen" as unknown as "/about");
-  const navHref = (href: string) => href === "/screen" ? screenHref : resolve(href as "/" | "/connect" | "/mods" | "/about");
 </script>
 
 <svelte:head>
@@ -108,7 +105,7 @@
     </a>
     <nav class="row">
       {#each nav as n (n.href)}
-        <a class={n.cls} href={navHref(n.href)} aria-current={here(n.match)}>{n.label}</a>
+        <a class={n.cls} href={resolve(n.href)} aria-current={here(n.match)}>{n.label}</a>
       {/each}
     </nav>
   </div>
@@ -169,7 +166,7 @@
           <li><a href={resolve("/app")}>App</a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/connect")}>Connect goggles</a></li>
-          <li><a href={screenHref}>Screen</a></li>
+          <li><a href={resolve("/screen")}>Goggles screen</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>
       </div>
@@ -314,8 +311,13 @@
   @media (pointer: coarse) { .pair { min-height: 44px; } }
   @media (max-width: 480px) {
     .brand small { display: none; }
-    nav a { padding-inline: 7px; }
+    nav a { padding-inline: 7px; font-size: 13px; }
     .app { padding-inline: 14px; }
   }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
+  @media (max-width: 350px) {
+    .top-in { gap: 6px; }
+    nav a { padding-inline: 5px; font-size: 12px; }
+    .app { padding-inline: 10px; }
+  }
 </style>

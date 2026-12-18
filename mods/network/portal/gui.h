@@ -12,8 +12,9 @@
 /* Appends the state fields except apps: version, battery, network, screencast. */
 int gui_status_json(const portal_opts_t *o, char *buf, size_t cap, size_t *at);
 
-/* GET /control/api/config: {"ok":true,"mods":[...]} with secret values and the PIN left out. */
-int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len);
+/* GET /control/api/config: {"ok":true,"mods":[...]} with secret values and the PIN left out.
+ * Hosted responses also omit the Network mod and all of its values. */
+int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len, int hosted);
 
 typedef struct {
     int status;
@@ -23,8 +24,9 @@ typedef struct {
     char changed_keys[32][40];
 } gui_cfg_result_t;
 
-/* POST /control/api/config: mod, field keys and optional apply. */
-void gui_config_set(const portal_opts_t *o, const char *body, size_t len, gui_cfg_result_t *res);
+/* POST /control/api/config: mod, field keys and optional apply. With hosted (the hosted web app),
+ * secret values, PINs, the Network mod's own settings and reload requests are refused. */
+void gui_config_set(const portal_opts_t *o, const char *body, size_t len, int hosted, gui_cfg_result_t *res);
 
 /* 1 when the installed menu has a non-hidden entry of that mod. */
 int gui_menu_has_mod(const portal_opts_t *o, const char *mod);

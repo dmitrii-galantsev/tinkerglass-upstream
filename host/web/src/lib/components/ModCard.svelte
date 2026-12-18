@@ -16,7 +16,7 @@
   import ExternalPanel from "./ExternalPanel.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
-  let { id, version, manifest, snapshot, active = true, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; ondirty?: (dirty: boolean) => void } = $props();
+  let { id, version, manifest, snapshot, active = true, compact = false, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; compact?: boolean; ondirty?: (dirty: boolean) => void } = $props();
 
   const installed = $derived(snapshot?.mods.find((item) => item.id === id));
   // First-party panels are compiled into the site; release panels run in the sandbox.
@@ -351,10 +351,11 @@
   </div>
 {/snippet}
 
-<div class="mc">
+<div class="mc" class:compact>
 <AvailableMod {id} {manifest} {version} {source} tag={installed?.release?.identity.tag}
   detailHref={resolve("/mod/installed/[id]", { id })}
-  local={!!installed?.local}>
+  local={!!installed?.local} {compact}>
+  {#if !compact}
   <div class="mod-subline">
     <details class="mod-details">
       <summary title="About {modName}"><Icon name="info" size={13} /><span>v{manifest?.version ?? version}</span>
@@ -393,6 +394,7 @@
   </div>
 
   <hr class="mod-divider" />
+  {/if}
 
   {#if snapshot && installed && hasPanel}
     {#if active}
@@ -400,7 +402,7 @@
         <ExternalPanel {snapshot} mod={installed} onerror={(message) => { panelError = message; }} />
       {/key}
     {/if}
-  {:else if legacyPanel && panel && manifest}
+  {:else if active && legacyPanel && panel && manifest}
     <panel.default {manifest} />
   {:else if panelError}
     <p class="small" role="alert">The panel failed to load: {panelError} Generic settings are shown instead.</p>
@@ -492,9 +494,9 @@
   @keyframes spin { to { transform: rotate(360deg); } }
 
   .mc { min-width: 0; }
-  .mc :global(.available) { padding: 6px 12px; gap: 2px; min-width: 0; }
-  .mc :global(.available .top) { flex-wrap: wrap; min-width: 0; }
-  .mc :global(.available .heading) { display: flex; align-items: baseline; gap: 3px 8px; flex-wrap: wrap; min-width: 0; }
+  .mc:not(.compact) :global(.available) { padding: 6px 12px; gap: 2px; min-width: 0; }
+  .mc:not(.compact) :global(.available .top) { flex-wrap: wrap; min-width: 0; }
+  .mc:not(.compact) :global(.available .heading) { display: flex; align-items: baseline; gap: 3px 8px; flex-wrap: wrap; min-width: 0; }
   .mc :global(.available .byline), .mc :global(.available .summary), .mc :global(.available .meta) { display: none; }
   .mod-details { color: var(--muted); font-size: 12px; flex: 1; min-width: 0; }
   .mod-details > summary { display: flex; align-items: center; gap: 6px; min-height: 22px; list-style: none; cursor: pointer; }
@@ -571,15 +573,21 @@
     border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); grid-column: 1 / -1; }
 
   @media (min-width: 900px) {
-    .mc :global(.available) { grid-template-columns: 26px minmax(0, 1fr) auto; }
-    .mc :global(.available .mod-icon) { grid-column: 1; grid-row: 1; }
-    .mc :global(.available .heading) { grid-column: 2; grid-row: 1; }
-    .mc :global(.available > :not(.top):not(.summary):not(.meta):not(.mod-subline)) { grid-column: 1 / -1; }
-    .mc :global(.available > .mod-subline:not(.top):not(.summary):not(.meta)) { grid-column: 3; grid-row: 1; align-self: center; }
-    .mc :global(.available:has(.mod-details[open]) > .mod-subline:not(.top):not(.summary):not(.meta)) { grid-column: 1 / -1; grid-row: 2; }
+    .mc:not(.compact) :global(.available) { grid-template-columns: 26px minmax(0, 1fr) auto; }
+    .mc:not(.compact) :global(.available .mod-icon) { grid-column: 1; grid-row: 1; }
+    .mc:not(.compact) :global(.available .heading) { grid-column: 2; grid-row: 1; }
+    .mc:not(.compact) :global(.available > :not(.top):not(.summary):not(.meta):not(.mod-subline)) { grid-column: 1 / -1; }
+    .mc:not(.compact) :global(.available > .mod-subline:not(.top):not(.summary):not(.meta)) { grid-column: 3; grid-row: 1; align-self: center; }
+    .mc:not(.compact) :global(.available:has(.mod-details[open]) > .mod-subline:not(.top):not(.summary):not(.meta)) { grid-column: 1 / -1; grid-row: 2; }
     .loose, .sec-body, .when-group { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 26px; }
     .loose > .setting:nth-child(2), .sec-body > .setting:nth-child(2) { border-top: 0; }
   }
+  /* compact (/screen): no mod header, one column that fits the narrower side panel */
+  .mc.compact :global(.available) { display: block; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .mc.compact :global(.available:hover) { background: transparent; }
+  .mc.compact .loose, .mc.compact .sec-body, .mc.compact .when-group { grid-template-columns: minmax(0, 1fr); }
+  .mc.compact .loose > .setting:nth-child(2), .mc.compact .sec-body > .setting:nth-child(2) { border-top: 1px solid var(--line); }
+  .mc.compact .sec-body { padding: 0 6px 1px; }
   @media (max-width: 560px) {
     .row-line { min-height: 36px; gap: 4px 8px; flex-wrap: wrap; }
     .setting.bool .row-line { flex-wrap: nowrap; }
