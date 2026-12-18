@@ -29,6 +29,11 @@ export function downloadBrowserBuild(build: BuildDescriptor): Promise<Uint8Array
 }
 
 export async function discover(sources?: ExtraSource[]): Promise<Discovery> {
+  // a proxy that says it has no discovery is not asked: the request would only fail
+  if ((await features().catch(() => null))?.discover === false) {
+    const notice = "This mod proxy does not list pull request builds.";
+    return withExtraSources({ pulls: [], repositories: [], stale: false, generatedAt: new Date().toISOString(), notice }, sources);
+  }
   const base = await marketplaceRequest(() => discoverBuilds(proxyUrl())).catch((error) => {
     if (!sources?.length) throw error;
     return { pulls: [], repositories: [], stale: false, generatedAt: new Date().toISOString(), notice: String(error) };
