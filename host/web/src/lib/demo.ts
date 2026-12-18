@@ -1,7 +1,9 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
+import type { Manifest } from "#core/mod/manifest.ts";
 import type { TgdStatus } from "#core/tgd.ts";
+import analogManifest from "../../test/fixtures/analog-mod.json" with { type: "json" };
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
@@ -20,7 +22,8 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 
 const fakeDev = {
   label: "USB demo",
-  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
+  // no on-goggles tgd for the metadata read: the demos seed status and settings themselves
+  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "TG_NO_TGD", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},
@@ -53,7 +56,8 @@ export async function demo(name: string) {
   };
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
   const now = Date.now();
-  const base = name.replace(/-untested$/, "").replace(/^stack-settings-on$/, "stack-settings");
+  const on = name.endsWith("-on");
+  const base = name.replace(/-untested$/, "").replace(/-on$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "needclick": app.needClick = true; break;
@@ -119,8 +123,33 @@ export async function demo(name: string) {
       s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
       app.status = s;
       const analog: Record<string, string> = { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges" };
-      if (name.endsWith("-on")) analog.picture_tuning = "On";
+      if (on) analog.picture_tuning = "On";
       app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false,
+      });
+      app.screen = "overview";
+      break;
+    }
+    case "stack-settings-sections": {
+      // Exact public Analog manifest at ac6832a. The local fixture keeps demo builds
+      // independent of a sibling checkout. Tuning is Off or On (?demo=stack-settings-sections-on).
+      connect();
+      const bundled = app.bundle?.meta.mods.find((m) => m.manifest.id === "analog");
+      if (bundled) bundled.manifest = structuredClone(analogManifest) as unknown as Manifest;
+      const s = status();
+      s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+      app.status = s;
+      const analog: Record<string, string> = {
+        bandwidth: "20 MHz", antennas: "All four", picture_shape: "4:3",
+        picture_tuning: on ? "On" : "Off",
+        saturation: "120", contrast: "105", brightness: "100", gamma: "100", picture_calm: "Colour + edges",
+        hud_side: "Right", hud_size: "Small", hud_vpos: "Middle",
+      };
+      app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false,
+      });
       app.screen = "overview";
       break;
     }
