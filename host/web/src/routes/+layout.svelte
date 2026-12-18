@@ -38,10 +38,11 @@
   const sub = (p: KnownPair) => p.name === activeName
     ? `${app.link || app.dev ? "USB" : "net"}, ${app.running ? "healthy" : app.status?.installed ? "stopped" : "no mods"}`
     : p.usb ? "USB" : "Wi-Fi";
-  const nav: { href: "/" | "/connect" | "/mods" | "/about"; label: string; match: string; cls?: string }[] = [
+  const nav: { href: "/" | "/connect" | "/mods" | "/screen" | "/about"; label: string; match: string; cls?: string }[] = [
     { href: "/", label: "Install", match: "/", cls: "hide-sm" },
     { href: "/connect", label: "Connect", match: "/connect" },
     { href: "/mods", label: "Mods", match: "/mods" },
+    { href: "/screen", label: "Screen", match: "/screen" },
     { href: "/about", label: "About", match: "/about", cls: "hide-xs" },
   ];
 </script>
@@ -163,6 +164,7 @@
           <li><a href={resolve("/app")}>App</a></li>
           <li><a href={resolve("/mods")}>Mods</a></li>
           <li><a href={resolve("/connect")}>Connect goggles</a></li>
+          <li><a href={resolve("/screen")}>Goggles screen</a></li>
           <li><a href={resolve("/about")}>About, credits and licenses</a></li>
         </ul>
       </div>
@@ -303,5 +305,14 @@
     .hide-sm { display: none !important; }
   }
   @media (pointer: coarse) { .pair { min-height: 44px; } }
+  @media (max-width: 480px) {
+    nav a { padding-inline: 7px; font-size: 13px; }
+    .app { padding-inline: 14px; }
+  }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }
+  @media (max-width: 350px) {
+    .top-in { gap: 6px; }
+    nav a { padding-inline: 5px; font-size: 12px; }
+    .app { padding-inline: 10px; }
+  }
 </style>

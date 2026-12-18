@@ -176,7 +176,7 @@
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     pending?.abort();
     if (source.kind === "lan") void http?.stop("page left");
-    else if (source.kind === "usb") void cast?.stop("page left");
+    else if (source.kind === "usb") { void cast?.stop("page left"); source.client.close(); }
     cast = null; http = null;
     player?.close();
     player = null;
@@ -240,7 +240,7 @@
     </button>
   </div>
   <div class="viewport">
-    <canvas bind:this={canvas} class:shown={(source.kind === "demo" && demoReady) || running} aria-label="The goggles' screen"></canvas>
+    <canvas bind:this={canvas} class:shown={(source.kind === "demo" && demoReady) || running} aria-label="The goggles' screen">The goggles' screen</canvas>
     {#if source.kind !== "demo" && !running}
       <div class="overlay">
         {#if starting}
@@ -265,7 +265,7 @@
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
     box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / 0.05); display: flex; flex-direction: column; min-width: 0;
   }
-  .bar { display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; border-bottom: 1px solid var(--line); min-height: 46px; flex-wrap: wrap; }
+  .bar { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; border-bottom: 1px solid var(--line); min-height: 46px; flex-wrap: wrap; }
   .src { font: 650 11.5px/1 var(--f-ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
   .stats { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 12.5px; margin-left: 2px; }
   .stats > span + span::before { content: "·"; margin-right: 8px; color: var(--line-strong); }
@@ -303,9 +303,15 @@
   .frame:fullscreen .bar .src, .frame:fullscreen .bar .stats, .frame:fullscreen .bar .detail { color: #91a6a8; }
   .frame:fullscreen .bar .act { color: #c4d6d6; border-color: #35494d; }
   @media (max-width: 600px) {
-    .bar { gap: 8px; padding: 7px 8px 7px 12px; }
-    .detail { max-width: 22ch; }
+    .bar {
+      display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 6px 8px; padding: 7px 8px 7px 12px; height: max-content;
+    }
+    .pill { grid-column: 1; grid-row: 1; }
+    .src { grid-column: 2; grid-row: 1; }
+    .grow { grid-column: 3; grid-row: 1; }
+    .act { grid-column: 4; grid-row: 1; min-width: 44px; min-height: 44px; padding: 0; }
+    .act.icon { grid-column: 5; }
+    .stats, .detail { grid-column: 1 / -1; grid-row: 2; max-width: none; }
     .stop-lbl { display: none; }
-    .act { min-height: 40px; }
   }
 </style>

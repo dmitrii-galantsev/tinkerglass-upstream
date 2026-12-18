@@ -12,7 +12,7 @@
   import ExternalPanel from "./ExternalPanel.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
-  let { id, version, manifest, snapshot, active = true, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; ondirty?: (dirty: boolean) => void } = $props();
+  let { id, version, manifest, snapshot, active = true, compact = false, ondirty }: { id: string; version: string; manifest?: Manifest; snapshot: InstalledMods | null; active?: boolean; compact?: boolean; ondirty?: (dirty: boolean) => void } = $props();
 
   const installed = $derived(snapshot?.mods.find((item) => item.id === id));
   // First-party panels are compiled into the site; release panels run in the sandbox.
@@ -108,16 +108,16 @@
 
 <AvailableMod {id} {manifest} {version} {source} tag={installed?.release?.identity.tag}
   detailHref={resolve("/mod/installed/[id]", { id })}
-  local={!!installed?.local}>
-  {#if installed}<OriginLinks origin={snapshot?.origins?.mods[id]} release={installed.release?.identity}
+  local={!!installed?.local} {compact}>
+  {#if !compact && installed}<OriginLinks origin={snapshot?.origins?.mods[id]} release={installed.release?.identity}
     fallback={installed.local ? "Local archive, source not recorded" : "Older install or dev push, source not recorded"} />{/if}
-  {#if manifest?.links?.companions?.length}
+  {#if !compact && manifest?.links?.companions?.length}
     <p class="small">Works with: {#each manifest.links.companions as c, i (c.url)}{i ? ", " : ""}{#if safeModLink(c.url)}<a href={safeModLink(c.url) ?? undefined}>{c.label}</a>{:else}{c.label}{/if}{/each}</p>
   {/if}
 
-  <hr class="mod-divider" />
+  {#if !compact}<hr class="mod-divider" />{/if}
 
-  {#if !hasPanel && !loadingPanel}
+  {#if !compact && !hasPanel && !loadingPanel}
     <div class="save-pill">
       {#if saveMode === "dirty"}
         <span class="pill warn">Unsaved changes</span>
@@ -139,7 +139,7 @@
         <ExternalPanel {snapshot} mod={installed} onerror={(message) => { panelError = message; }} />
       {/key}
     {/if}
-  {:else if legacyPanel && panel && manifest}
+  {:else if active && legacyPanel && panel && manifest}
     <panel.default {manifest} />
   {:else if panelError}
     <p class="small" role="alert">The panel failed to load: {panelError} Generic settings are shown instead.</p>
@@ -152,7 +152,7 @@
   {/if}
 
   {#if !hasPanel && !loadingPanel && manifest && fields.length}
-    <form class="stack fields" onsubmit={(e) => { e.preventDefault(); save(); }}>
+    <form class="stack fields" class:compact onsubmit={(e) => { e.preventDefault(); save(); }}>
       {#each fields.filter(([, f]) => settingShown(manifest.config!, f, values)) as [key, f] (key)}
         <div class="field">
           {#if f.type === "bool"}
@@ -177,7 +177,16 @@
               <input id="{id}-{key}" type={f.secret ? "password" : "text"} value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}
                 onchange={(e) => edit(key, e.currentTarget.value)} /></label>
           {/if}
-          {#if f.help}<span class="small muted">{f.help}</span>{/if}
+          {#if f.help}
+            {#if compact}
+              <details class="help">
+                <summary aria-label={`About ${f.label}`} title={f.help}><Icon name="info" size={13} /></summary>
+                <span class="help-text">{f.help}</span>
+              </details>
+            {:else}
+              <span class="small muted">{f.help}</span>
+            {/if}
+          {/if}
         </div>
       {/each}
 
@@ -202,7 +211,7 @@
     </div>
   {/if}
 
-  {#if !hasPanel && !loadingPanel && (saveMode === "auto" || (saveMode === "manual" && !dirty))}
+  {#if !compact && !hasPanel && !loadingPanel && (saveMode === "auto" || (saveMode === "manual" && !dirty))}
     <p class="small muted save-hint">
       {#if saveMode === "auto"}
         Changes apply and save to the goggles immediately.
@@ -226,4 +235,49 @@
     padding: 12px 14px; border-radius: var(--r-sm); background: var(--warn-soft);
     border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
   .save-hint { display: inline-flex; align-items: center; gap: 6px; padding-top: 2px; }
+  .fields.compact { gap: 0; }
+  .fields.compact .field {
+    position: relative; display: flex; align-items: center; min-height: 38px; max-width: none; padding: 2px 0 2px 20px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  }
+  .fields.compact .field:last-of-type { border-bottom: 0; }
+  .fields.compact .field > label {
+    flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 44%); align-items: center;
+    gap: 8px; margin: 0; font-size: 13px; line-height: 1.25;
+  }
+  .fields.compact .field > label:has(> span) { grid-template-columns: minmax(0, 1fr) minmax(100px, 38%) auto; }
+  .fields.compact .field > label > select,
+  .fields.compact .field > label > input[type="text"],
+  .fields.compact .field > label > input[type="password"] {
+    grid-column: 2; grid-row: 1; width: 100%; min-width: 0; min-height: 34px; padding: 5px 8px; font-size: 13px;
+  }
+  .fields.compact .field > label > span {
+    grid-column: 3; grid-row: 1; min-width: 52px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .fields.compact .field > label > input[type="range"] { grid-column: 2; grid-row: 1; width: 100%; height: 34px; margin: 0; }
+  .fields.compact .field > label.check { grid-template-columns: minmax(0, 1fr) auto 34px; padding-block: 0; cursor: pointer; }
+  .fields.compact .field > label.check > input { grid-column: 2; grid-row: 1; margin: 0; }
+  .fields.compact .field > label.check::after { content: "Off"; grid-column: 3; grid-row: 1; color: var(--muted); font-size: 12px; text-align: right; }
+  .fields.compact .field > label.check:has(input:checked)::after { content: "On"; color: var(--ink); }
+  .fields.compact .help { position: absolute; left: 0; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .fields.compact .help summary { display: inline-flex; min-height: 24px; padding: 3px; cursor: help; list-style: none; }
+  .fields.compact .help summary::-webkit-details-marker { display: none; }
+  .fields.compact .help[open] summary { color: var(--accent); }
+  .fields.compact .help summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+  .fields.compact .help-text {
+    position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); width: min(340px, 75vw); padding: 8px 10px;
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink);
+    box-shadow: var(--shadow); font-size: 12px; line-height: 1.45; font-weight: 400; white-space: normal;
+  }
+  .fields.compact .save-bar { margin-top: 8px; }
+  @media (pointer: coarse), (max-width: 600px) {
+    .fields.compact .field { min-height: 46px; }
+    .fields.compact .field > label { grid-template-columns: minmax(0, 1fr) minmax(140px, 52%); font-size: 14px; }
+    .fields.compact .field > label:has(> span) { grid-template-columns: minmax(0, 1fr) minmax(100px, 42%) auto; }
+    .fields.compact .field > label.check { grid-template-columns: minmax(0, 1fr) auto 34px; }
+    .fields.compact .field > label > select,
+    .fields.compact .field > label > input[type="text"],
+    .fields.compact .field > label > input[type="password"] { min-height: 44px; font-size: 16px; }
+    .fields.compact .field > label > input[type="range"] { height: 44px; }
+  }
 </style>

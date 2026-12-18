@@ -25,10 +25,10 @@
 </script>
 
 {#if mods.length}
-  <div class="mods-list" role="listbox" aria-label="Installed mods">
+  <div class="mods-list" role="group" aria-label="Installed mods">
     {#each mods as m (m.id)}
       {@const active = m.id === selectedId}
-      <button type="button" class="modtab" class:active role="option" aria-selected={active}
+      <button type="button" class="modtab" class:active aria-pressed={active}
         onclick={() => (selectedId = m.id)}>
         <Icon name={modIcon({ id: m.id })} size={15} />
         <span class="name">{m.manifest?.name ?? m.id}</span>
@@ -43,7 +43,7 @@
     {#each mods as m (m.id)}
       <div class="pane" class:hidden={m.id !== selectedId}>
         <ModCard id={m.id} version={m.version} manifest={m.manifest} snapshot={snapshot}
-          active={m.id === selectedId}
+          active={m.id === selectedId} compact
           ondirty={(d) => { if (!!dirtyMods[m.id] !== d) dirtyMods[m.id] = d; }} />
       </div>
     {/each}
@@ -56,9 +56,9 @@
 {/if}
 
 <style>
-  .mods-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .mods-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
   .modtab {
-    min-height: 36px; padding: 6px 11px; border-radius: 999px; border: 1px solid var(--line);
+    min-height: 32px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line);
     background: var(--surface-2); color: var(--ink); font: 620 13px/1.1 var(--f-ui); gap: 6px;
   }
   .modtab:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--surface); }
@@ -71,7 +71,7 @@
   .err { margin: 0 0 10px; color: var(--bad); }
   .empty { display: grid; gap: 10px; justify-items: start; }
   .empty p { margin: 0; }
-  /* the app's wide card header is a five-column table on desktop: this side column stacks it like a phone */
-  .pane :global(article.available) { display: flex !important; flex-direction: column; align-items: stretch !important; gap: 6px; }
-  .pane :global(article.available > .top) { display: flex !important; align-items: flex-start; gap: 10px; }
+  @media (pointer: coarse), (max-width: 600px) {
+    .modtab { min-height: 44px; }
+  }
 </style>

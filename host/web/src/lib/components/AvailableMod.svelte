@@ -13,8 +13,8 @@
   import ModFacts from "./ModFacts.svelte";
   import VersionSelect from "./VersionSelect.svelte";
 
-  let { site = false, compatible, previous, included = false, undo = false, id, manifest, version, source, tag, versions = [], versionValue = "", onversion, stars = null, downloads = null, attestations = null, trust, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, children }: {
-    undo?: boolean; site?: boolean; compatible?: boolean; previous?: string; included?: boolean;
+  let { site = false, compatible, previous, included = false, undo = false, id, manifest, version, source, tag, versions = [], versionValue = "", onversion, stars = null, downloads = null, attestations = null, trust, migration, yanked, update, local = false, selected = false, disabled = false, onselect, detailHref, compact = false, children }: {
+    undo?: boolean; site?: boolean; compatible?: boolean; previous?: string; included?: boolean; compact?: boolean;
     id: string;
     manifest?: Manifest;
     version?: string;
@@ -45,7 +45,7 @@
   const name = $derived(manifest?.name ?? id);
 </script>
 
-<article class="available" class:selected class:update={!!update}>
+<article class="available" class:selected class:update={!!update} class:compact>
   <div class="top">
     <span class="mod-icon"><Icon name={icon} size={22} /></span>
     <div class="heading">
@@ -146,4 +146,7 @@
     .try { grid-column: 5; grid-row: 1; }
     .available > :global(:not(.top):not(.summary):not(.meta)) { grid-column: 2 / 6; }
   }
+  .available.compact { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .available.compact:hover { background: transparent; }
+  .available.compact > .top, .available.compact > .summary, .available.compact > .meta { display: none; }
 </style>

@@ -56,6 +56,8 @@
 
   let remote: NetworkRemote | null = null;
   let netTimer: ReturnType<typeof setInterval> | undefined;
+  let netPollBusy = false;
+  let alive = true;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let keyQueue: Promise<unknown> = Promise.resolve();
   let adbAttempt: USBDevice | null = null;
@@ -112,22 +114,22 @@
       const foundMod = snapshot?.mods.find((x) => x.id === m.id);
       let manifest: Manifest | undefined = foundMod?.release?.manifest ?? foundMod?.local?.meta.manifest ??
         app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest;
-      // the stream at the top already is Screen Cast's own panel: its settings are its fields
-      if (m.id === "screencast" && manifest) manifest = { ...manifest, web: undefined };
+      // This page uses the shared generic fields for every mod, not custom panel iframes.
+      if (manifest) manifest = { ...manifest, web: undefined };
       return { id: m.id, version: m.version, manifest };
     });
   });
   const screencastEntry = $derived(installedMods.find((m) => m.id === "screencast"));
+  const screencastVersion = $derived(screencastEntry?.version ?? "");
   const hasScreencast = $derived((app.status?.mods ?? []).some((m) => m.id === "screencast"));
   const hasNetwork = $derived((app.status?.mods ?? []).some((m) => m.id === "network"));
 
-  // never mount Screen Cast's own panel (it wants the video interface this page holds)
+  // Custom panels stay in the app: here they would bypass the dense fields and could claim USB video.
   const safeSnapshot = $derived.by((): InstalledMods | null => {
     if (!snapshot) return null;
     return {
       ...snapshot,
       mods: snapshot.mods.map((m) => {
-        if (m.id !== "screencast") return m;
         const release = m.release ? { ...m.release, panel: undefined } : null;
         const local = m.local ? {
           ...m.local,
@@ -144,6 +146,7 @@
   }
 
   function showToast(text: string, tone: "ok" | "bad") {
+    if (!alive) return;
     toast = { text, tone };
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toast = null; }, tone === "ok" ? 2400 : 6000);
@@ -162,8 +165,8 @@
 
   const usbReady = $derived(mode === "usb" && !devDemo && !app.lost && !app.usbStock && !!app.usb &&
     !!app.status?.session.running && hasScreencast && hasNetwork);
-  const usbKey = $derived(usbReady ? `${app.status?.dir ?? ""}:${screencastEntry?.version ?? ""}` : "");
-  const usbClient = $derived(usbReady && screencastEntry ? screencastClient(screencastEntry.version) : null);
+  const usbKey = $derived(usbReady ? `${app.status?.dir ?? ""}:${screencastVersion}` : "");
+  const usbClient = $derived(usbReady && screencastVersion ? screencastClient(screencastVersion) : null);
   const usbMessage = $derived.by((): StageMessage | null => {
     if (mode !== "usb" || devDemo) return null;
     if (app.lost) return { text: "Lost the goggles. Reconnect the USB cable.", action: { label: "Reconnect", run: () => void app.reconnect() } };
@@ -211,12 +214,13 @@
   });
 
   function enqueue(fn: () => Promise<void>) {
-    const run = keyQueue.then(fn, fn);
+    const run = keyQueue.then(() => alive ? fn() : undefined, () => alive ? fn() : undefined);
     keyQueue = run.catch(() => {});
     return run;
   }
 
   async function sendUsbKey(key: KeyName) {
+    if (!alive) return;
     if (app.busy) throw new Error(`The app is busy: ${app.busy}`);
     const dev = app.dev;
     if (!dev) throw new Error("USB buttons need ADB. Turn on Developer mode in the app.");
@@ -235,8 +239,8 @@
       await r.key(key);
     } catch (e) {
       if (!r.connected) {
-        await endNetwork();
-        netError = failure(e);
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
         return;
       }
       throw e;
@@ -248,10 +252,10 @@
     if (!r) return;
     try {
       await r.launch(id);
-      showToast(`Opening ${label}`, "ok");
+      if (alive && remote === r) showToast(`Opening ${label}`, "ok");
     } catch (e) {
-      if (!r.connected) { await endNetwork(); netError = failure(e); }
-      else showToast(failure(e), "bad");
+      if (!r.connected) { const ended = await endNetwork(r); if (ended && alive) netError = failure(e); }
+      else if (alive && remote === r) showToast(failure(e), "bad");
     }
   }
 
@@ -285,25 +289,30 @@
 
   async function pollNet() {
     const r = remote;
-    if (!r || !r.connected || typeof document === "undefined" || document.visibilityState === "hidden") return;
+    if (netPollBusy || !r || !r.connected || typeof document === "undefined" || document.visibilityState === "hidden") return;
+    netPollBusy = true;
     try {
       const s = await r.state();
-      if (remote === r) { netState = s; netError = ""; }
+      if (alive && remote === r) { netState = s; netError = ""; }
     } catch (e) {
-      if (remote === r && !r.connected) {
-        await endNetwork();
-        netError = failure(e);
+      if (alive && remote === r && !r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
       }
+    } finally {
+      netPollBusy = false;
     }
   }
 
-  async function endNetwork() {
+  async function endNetwork(expected?: NetworkRemote) {
+    if (expected && remote !== expected) return false;
     stopNetPoll();
     const r = remote;
     remote = null;
     netBase = null;
     netState = null;
     if (r) await r.logout().catch(() => {});
+    return true;
   }
 
   async function closeNetwork() {
@@ -327,7 +336,9 @@
     const r = new NetworkRemote(base);
     try {
       await r.login(pin);
+      if (!alive) { await r.logout().catch(() => {}); return; }
       const s = await r.state();
+      if (!alive) { await r.logout().catch(() => {}); return; }
       remote = r;
       netBase = base;
       netState = s;
@@ -335,10 +346,10 @@
       pinInput = "";
       startNetPoll();
     } catch (e) {
-      netError = failure(e);
+      if (alive) netError = failure(e);
       await r.logout().catch(() => {});
     } finally {
-      netBusy = false;
+      if (alive) netBusy = false;
     }
   }
 
@@ -349,16 +360,18 @@
     found = [];
     try {
       const perm = await localNetworkPermission();
+      if (!alive) return;
       netPerm = perm;
       if (perm === "denied") return;
       const results = await findNetworkGoggles({
         candidates: [...NETWORK_CANDIDATES, ...remembered],
         timeoutMs: perm === "prompt" ? 15000 : 2400,
       });
+      if (!alive) return;
       found = results;
       if (results.length && !addressInput.trim()) addressInput = results[0].address;
     } finally {
-      finding = false;
+      if (alive) finding = false;
     }
   }
 
@@ -368,6 +381,7 @@
   });
 
   onDestroy(() => {
+    alive = false;
     clearTimeout(toastTimer);
     stopNetPoll();
     const r = remote;
@@ -504,11 +518,7 @@
             {/key}
           {/if}
         {/if}
-      </div>
-
-      <aside class="sidecol">
-        <section class="panel" aria-labelledby="screen-buttons">
-          <div class="ph"><h2 id="screen-buttons">Buttons</h2></div>
+        <section class="panel buttons-panel" aria-label="Goggles buttons">
           <div class="pb stack tight">
             {#if mode === "usb"}
               <RemotePad onpress={(k) => enqueue(() => sendUsbKey(k))} disabled={!app.dev || !!app.busy || app.lost} />
@@ -526,8 +536,10 @@
             {/if}
           </div>
         </section>
+      </div>
 
-        <section class="panel" aria-labelledby="screen-settings">
+      <aside class="sidecol">
+        <section class="panel settings-panel" aria-labelledby="screen-settings">
           <div class="ph">
             <h2 id="screen-settings">Settings</h2>
             <div class="end">
@@ -569,13 +581,18 @@
 </div>
 
 <style>
-  .screenwrap { max-width: 1400px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px)); }
-  .pagehead h1 { font-size: clamp(26px, 2.6vw, 34px); }
-  .stack { gap: 14px; }
+  .screenwrap { max-width: 1400px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px)); }
+  .screenwrap .pagehead { padding: 0; align-items: center; }
+  .screenwrap .pagehead .t { gap: 4px; }
+  .pagehead h1 { font-size: clamp(25px, 2.4vw, 30px); }
+  .stack { gap: 10px; }
   .stack.tight { gap: 8px; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 18px; align-items: start; }
-  .stagecol { min-width: 0; position: sticky; top: 14px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; align-items: start; }
+  .stagecol { min-width: 0; position: sticky; top: 14px; display: grid; gap: 12px; align-content: start; }
   .sidecol { display: grid; gap: 14px; align-content: start; min-width: 0; }
+  .buttons-panel .pb { padding: 10px 14px; }
+  .settings-panel .ph { padding: 10px 14px; }
+  .settings-panel .pb { padding: 10px 14px 12px; }
   .statecard .pb { padding: 22px 20px; }
   .state-text { display: flex; align-items: center; gap: 9px; font-weight: 560; margin: 0; }
   .state-text :global(svg) { flex: none; color: var(--warn); }
