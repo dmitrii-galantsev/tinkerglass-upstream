@@ -278,6 +278,7 @@ addresses you entered. Use a device-specific `.local` name or IP for multiple go
 **Remote** asks for the control PIN and provides status, buttons, app launch, Screen Cast start/stop
 and installed mod settings (not secrets or Network's own settings). Only this exact HTTPS origin gets
 control preflights and CORS responses on `/control/api/{login,state,config,action,logout}`.
+Hosted config GET omits the Network mod and all of its values, including `ap_psk`; local GUI reads are unchanged.
 The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted requests cover
 `login`, `logout`, `state`, `config` (read and save) and `action`; hosted actions are limited to keys,
 launching apps and `screencast` (`on`/`off`). Hosted config writes refuse every secret value and PIN

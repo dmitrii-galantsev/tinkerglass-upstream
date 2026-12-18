@@ -458,7 +458,8 @@ static int emit_field_json(const gui_field_t *f, const char *cfg, char *buf, siz
     return addf(buf, cap, at, "}");
 }
 
-int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len) {
+/* Hosted responses omit Network entirely: even its non-secret fields can be credentials. The local GUI keeps the full schema. */
+int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len, int hosted) {
     int n = read_regular(o->settings, g_schema, sizeof g_schema, GUI_SCHEMA_MAX);
     size_t at = 0;
     if (!addf(buf, cap, &at, "{\"ok\":true,\"pin_digits\":%d,\"mods\":[", TG_LIMIT_SETTINGS_PIN_DIGITS)) return 0;
@@ -469,7 +470,7 @@ int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len) 
             char *t[8] = { 0 };
             int nf = split_tabs(line, t, 8);
             if (!strcmp(t[0], "mod") && nf >= 3) {
-                if (have && g_mod.nf) {
+                if (have && g_mod.nf && !(hosted && !strcmp(g_mod.id, TG_NETWORK_MOD))) {
                     char cpath[512];
                     if (mod_path(o, g_mod.id, cpath, sizeof cpath) == 0) {
                         if (read_regular(cpath, g_conf, sizeof g_conf, GUI_CONF_MAX) < 0) g_conf[0] = 0;
@@ -511,7 +512,7 @@ int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len) 
                 field_parse(&g_mod, t, nf);
             }
         }
-        if (have && g_mod.nf) {
+        if (have && g_mod.nf && !(hosted && !strcmp(g_mod.id, TG_NETWORK_MOD))) {
             char cpath[512];
             if (mod_path(o, g_mod.id, cpath, sizeof cpath) == 0) {
                 if (read_regular(cpath, g_conf, sizeof g_conf, GUI_CONF_MAX) < 0) g_conf[0] = 0;

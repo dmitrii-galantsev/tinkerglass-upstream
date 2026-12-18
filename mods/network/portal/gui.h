@@ -12,8 +12,9 @@
 /* Appends the state fields except apps: version, battery, network, screencast. */
 int gui_status_json(const portal_opts_t *o, char *buf, size_t cap, size_t *at);
 
-/* GET /control/api/config: {"ok":true,"mods":[...]} with secret values and the PIN left out. */
-int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len);
+/* GET /control/api/config: {"ok":true,"mods":[...]} with secret values and the PIN left out.
+ * Hosted responses also omit the Network mod and all of its values. */
+int gui_config_json(const portal_opts_t *o, char *buf, size_t cap, size_t *len, int hosted);
 
 typedef struct {
     int status;

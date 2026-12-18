@@ -561,7 +561,7 @@ static void api_config(control_state_t *s, const control_request_t *req, control
         out->type = "application/json";
         out->extra[0] = 0;
         size_t len = 0;
-        if (!gui_config_json(req->o, out->body, sizeof out->body, &len)) {
+        if (!gui_config_json(req->o, out->body, sizeof out->body, &len, req->hosted)) {
             reply_json(out, "500 Internal Server Error", "{\"ok\":false,\"error\":\"Too big\"}");
             return;
         }

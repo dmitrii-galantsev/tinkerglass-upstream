@@ -1152,8 +1152,9 @@ test("hosted config and Screen Cast actions stay bounded: token, origin, secrets
     assert.equal(secret.value, undefined);
     assert.equal(secret.secret, true);
     assert.equal(secret.set, false);
-    const network = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
-    assert.equal(network.fields.find((f) => f.key === "control_pin")?.value, undefined);
+    assert.equal((cfg.mods as { id: string }[]).some((m) => m.id === networkMod.id), false,
+      "hosted config omits Network and all of its values");
+    assert.doesNotMatch(bodyOf(cfgReply), /"ap_psk"|"ssid"|"control_pin"/);
     // non-secret demo settings save; malformed writes rejected
     const saved = await post(s.http, "/control/api/config", "mod=demo&name=Hosted+Name&apply=0", ADDRESS, tokenAuth);
     assert.equal(statusOf(saved), 200);
@@ -1196,7 +1197,7 @@ test("hosted config and Screen Cast actions stay bounded: token, origin, secrets
   } finally { await stopServer(s); }
 });
 
-test("hosted config redacts every secret, honors the default PIN and cannot request a reload", async () => {
+test("hosted config omits Network but local reads stay unchanged, honors the default PIN and cannot reload", async () => {
   const s = await startServer({ menu: MENU });
   try {
     writeFileSync(s.config, "mode=join\nssid=Example\npsk=join-secret\ncontrol_pin=0000\n");
@@ -1211,11 +1212,21 @@ test("hosted config redacts every secret, honors the default PIN and cannot requ
     for (const mod of cfg.mods as { id: string; fields: Record<string, unknown>[] }[])
       for (const field of mod.fields)
         if (field.secret || field.type === "pin") assert.equal(field.value, undefined, `${mod.id}.${field.key}`);
-    const network = (cfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
-    const psk = network.fields.find((f) => f.key === "psk")!;
-    assert.equal(psk.secret, true);
-    assert.equal(psk.set, true);
-    assert.equal(psk.value, undefined);
+    assert.equal((cfg.mods as { id: string }[]).some((m) => m.id === networkMod.id), false);
+    assert.doesNotMatch(bodyOf(cfgReply), /"ap_psk"|"ssid"|"control_pin"|join-secret|Example/);
+    const localLogin = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const localReply = await get(s.http, "/control/api/config", ADDRESS, `Cookie: ${cookieOf(localLogin)}\r\n`);
+    assert.equal(statusOf(localReply), 200);
+    assert.equal(headerOf(localReply, "Access-Control-Allow-Origin"), "");
+    const localCfg = jsonOf(localReply);
+    const localNetwork = (localCfg.mods as { id: string; fields: Record<string, unknown>[] }[]).find((m) => m.id === networkMod.id)!;
+    assert.equal(localNetwork.fields.find((f) => f.key === "ap_psk")?.value, "tinkerglass");
+    assert.equal(localNetwork.fields.find((f) => f.key === "ssid")?.value, "Example");
+    const localPsk = localNetwork.fields.find((f) => f.key === "psk")!;
+    assert.equal(localPsk.secret, true);
+    assert.equal(localPsk.set, true);
+    assert.equal(localPsk.value, undefined);
+    assert.equal(localNetwork.fields.find((f) => f.key === "control_pin")?.value, undefined);
     assert.equal(statusOf(await get(s.http, "/control/api/config", ADDRESS, `${origin}Cookie: tgctl=${token}\r\n`)), 401,
       "a hosted cookie is not a session");
     const tokenOnly = `${origin}X-Tinkerglass-Control-Token: ${token}\r\n`;
