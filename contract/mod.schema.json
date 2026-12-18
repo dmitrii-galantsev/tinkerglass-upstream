@@ -94,7 +94,15 @@
         "properties": {
           "label": { "$ref": "#/$defs/configText" },
           "glyph": { "type": "string" },
-          "summary": { "allOf": [{ "$ref": "#/$defs/homeText" }, { "maxLength": 64 }] }
+          "summary": { "allOf": [{ "$ref": "#/$defs/homeText" }, { "maxLength": 64 }] },
+          "hint": {
+            "description": "A muted note shown on the section's page while some of its settings are hidden by when.",
+            "allOf": [{ "$ref": "#/$defs/homeText" }, { "maxLength": 64 }]
+          },
+          "count": {
+            "description": "The section row's hint shows how many of the section's settings are active (bools on, enums not Off) instead of the first bool/enum value.",
+            "type": "boolean"
+          }
         }
       }
     },

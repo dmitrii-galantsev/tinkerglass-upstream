@@ -94,7 +94,8 @@ test("a setting's when names other bool, enum or int settings of the mod, with v
 });
 
 test("sections and setting glyphs are validated; unknown manifest keys stay allowed", () => {
-  const sections = { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour and contrast" } };
+  const sections = { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour and contrast",
+    hint: "On to adjust colour and contrast", count: true } };
   const config = {
     tuning: { type: "enum", label: "Tuning", default: "Off", options: ["Off", "On"], section: "picture", glyph: "settings" },
     contrast: { type: "int", label: "Contrast", default: 100, min: 0, max: 200, section: "picture", glyph: "contrast", when: { tuning: "On" } },
@@ -103,7 +104,7 @@ test("sections and setting glyphs are validated; unknown manifest keys stay allo
   assert.equal(m.config!.contrast.glyph, "contrast");
   // Unknown properties remain allowed, so older platforms accept the manifest and ignore sections
   assert.equal(validateMod({ ...manifest, future: { x: 1 }, sections, config }), true);
-  for (const glyph of ["saturation", "contrast", "brightness", "gamma", "calm"]) {
+  for (const glyph of ["saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter"]) {
     assert.doesNotThrow(() => validateManifest({ ...manifest, sections: { s: { label: "S", glyph } } }));
     assert.doesNotThrow(() => validateManifest({ ...manifest, config: { k: { type: "bool", label: "K", default: true, glyph } } }));
   }
@@ -120,6 +121,10 @@ test("sections and setting glyphs are validated; unknown manifest keys stay allo
     /\/config\/k\/section/);
   assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", summary: "y".repeat(65) } } }),
     /\/sections\/s\/summary/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", hint: "y".repeat(65) } } }),
+    /\/sections\/s\/hint/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", count: "yes" } } }),
+    /\/sections\/s\/count/);
   assert.throws(() => validateModSchema({ ...manifest, config: { k: { type: "bool", label: "x\tz", default: true, glyph: "calm" } } }),
     /\/config\/k\/label/);
 });

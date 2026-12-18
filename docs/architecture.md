@@ -504,8 +504,9 @@ console with a rail of four categories: Home (read-only status: cards, a row per
 declares one, devices and viewers, recent errors: [mods.md](mods.md#home)), Mods (one row per mod;
 its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
 app, then its status card if its `page` block asks for one, a row per `sections` entry that opens
-that section's own page, its settings (sliders with units and per-setting glyphs), and read-only the
-strings only the web app sets),
+that section's own page (a section's `hint` is a muted note while `when` hides some of its settings;
+its `count` row hint counts active settings), its settings (sliders with units and per-setting
+glyphs), and read-only the strings only the web app sets),
 Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line

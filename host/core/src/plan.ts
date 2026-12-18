@@ -133,6 +133,8 @@ export function menuText(mods: BundleMod[]): string {
  *   log   <id> <label> <file in run/<id>/>
  *   page  <id> <idle> <hint>   after home: the mod's page shows its status card (empty: home's wording)
  *   sect  <id> <section> <label> <glyph> <summary>   before the fields: an extra page of the mod's page
+ *   secthint <id> <section> <text>   after its sect: a muted note while some settings of the section are hidden
+ *   sectcount <id> <section>   after its sect: the row's hint counts active settings (bools on, enums not Off)
  *   bool  <id> <key> <default 1|0> <label>
  *   open  <id> <menu entry id> <label>   before the fields, one per entry that is not hidden, by priority:
  *                           the first rows of the mod's page (its switch, or what starts its app)
@@ -173,8 +175,11 @@ export function settingsText(mods: BundleMod[]): string {
       for (const l of h.logs ?? []) lines.push(["log", id, l.label, l.file].join("\t"));
       if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
-    for (const [sid, s] of sections)
+    for (const [sid, s] of sections) {
       lines.push(["sect", id, sid, clean(s.label), s.glyph ?? "", clean(s.summary ?? "")].join("\t"));
+      if (s.hint) lines.push(["secthint", id, sid, clean(s.hint)].join("\t"));
+      if (s.count) lines.push(["sectcount", id, sid].join("\t"));
+    }
     for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));

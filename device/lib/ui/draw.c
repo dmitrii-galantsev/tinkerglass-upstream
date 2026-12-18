@@ -454,7 +454,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 
 #define TAB_H 100
 #define TAB_GAP 10
 #define P_ROW 96
-#define P_ROW_GAP 10
+#define P_ROW_GAP 6
 #define P_HERO 152
 #define P_HERO_GAP 12
 #define P_HEAD 40

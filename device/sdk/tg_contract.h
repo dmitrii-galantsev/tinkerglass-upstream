@@ -226,8 +226,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 16
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film", "saturation", "contrast", "brightness", "gamma", "calm" }
+#define TG_HOME_GLYPHS_COUNT 18
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film", "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500

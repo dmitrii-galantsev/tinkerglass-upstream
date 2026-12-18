@@ -42,7 +42,7 @@ typedef struct {
     int kind, nopt, min, max, step, live, secret, pin, nwhen;   /* kind TG_ITEM_ROW: a string, set in the web app only */
 } field_t;
 
-typedef struct { const char *id, *label, *glyph, *summary; } section_t;
+typedef struct { const char *id, *label, *glyph, *summary, *hint; int count; } section_t;
 
 #define MAX_OPEN TG_LIMIT_MENU_ENTRIES
 typedef struct {
@@ -56,6 +56,8 @@ typedef struct {
     struct stat conf_file;
     int conf_stat;
 } modset_t;
+
+static int section_index(const modset_t *m, const char *sid);
 
 static modset_t g_mods[MAX_MODS];
 static int g_nmods;
@@ -456,6 +458,12 @@ static int load_schema(void) {
             if (!strcmp(t[0], "sect") && n >= 6) {
                 if (dst->nsect < MAX_SECTIONS)
                     dst->sect[dst->nsect++] = (section_t){ .id = t[2], .label = t[3], .glyph = t[4], .summary = t[5] };
+            } else if (!strcmp(t[0], "secthint") && n >= 4) {
+                int si = section_index(dst, t[2]);
+                if (si >= 0) dst->sect[si].hint = t[3];
+            } else if (!strcmp(t[0], "sectcount") && n >= 3) {
+                int si = section_index(dst, t[2]);
+                if (si >= 0) dst->sect[si].count = 1;
             } else if (!strcmp(t[0], "open") && n >= 4) {
                 if (dst->nopen == MAX_OPEN) continue;
                 dst->open_id[dst->nopen] = t[2];
@@ -633,9 +641,21 @@ static const char *field_value(const field_t *f) {
     return *f->unit ? strf("%s%s%s", f->value, strcmp(f->unit, "%") ? " " : "", f->unit) : f->value;
 }
 
-/* A section row's value hint: the current value of the section's first shown bool or enum entry. */
+/* A section row's value hint: the current value of the section's first shown bool or enum entry, or
+ * for a section declared `count` the number of its shown settings that are active (bools on, enums
+ * not Off). */
 static const char *section_hint(modset_t *m, int si) {
     const section_t *s = &m->sect[si];
+    if (s->count) {
+        int n = 0;
+        for (int i = 0; i < m->nf; i++) {
+            const field_t *f = &m->f[i];
+            if (!f->section || strcmp(f->section, s->id) || !shown(m, f)) continue;
+            if (f->kind == TG_ITEM_TOGGLE) n += f->value[0] == '1';
+            else if ((f->kind == TG_ITEM_CHOICE || f->kind == TG_ITEM_PICKER) && strcmp(f->value, "Off")) n++;
+        }
+        return strf("%d active", n);
+    }
     for (int i = 0; i < m->nf; i++) {
         const field_t *f = &m->f[i];
         if (!f->section || strcmp(f->section, s->id) || !shown(m, f)) continue;
@@ -799,18 +819,21 @@ static int field_on_page(const modset_t *m, const field_t *f, int si) {
 static void build_fields(frame_t *f, modset_t *m, int si) {
     const char *sid = si >= 0 ? m->sect[si].id : NULL;
     int staged = 0, strings = 0;
+    int hidden = 0;
     for (int i = 0; i < m->nf; i++) {
         const field_t *fd = &m->f[i];
         if (!field_on_page(m, fd, si)) continue;
         if (fd->kind == TG_ITEM_ROW) { strings += shown(m, fd); continue; }
         staged |= !fd->live;
-        if (!shown(m, fd)) continue;
+        if (!shown(m, fd)) { hidden = 1; continue; }
         page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind, .icon = fd->glyph ? tg_ui_icon_named(fd->glyph) : 0,
                                   .tag = strcmp(fd->value, fd->orig) ? "edited" : NULL,
                                   .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
                                   .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
                  ROW_FIELD, i);
     }
+    if (si >= 0 && m->sect[si].hint && *m->sect[si].hint && hidden)
+        page_add(f, (tg_ui_item){ .label = m->sect[si].hint, .kind = TG_ITEM_NOTE }, ROW_INFO, 0);
     if (strings) {   /* held at the pane's foot, above the bar */
         page_add(f, (tg_ui_item){ .label = "SET IN THE WEB APP", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
         f->pinned = strings + 1;
@@ -1028,7 +1051,7 @@ typedef struct {
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
     struct { int mod, field; } toast[MAX_TOAST_KEYS];
-    int toast_n;
+    int toast_n, toast_over;
     int64_t toast_until;
 } console_t;
 
@@ -1095,10 +1118,12 @@ static void toast_record(console_t *c, int mi, int fi, int64_t now) {
     int seen = 0;
     for (int i = 0; i < c->toast_n; i++)
         if (c->toast[i].mod == mi && c->toast[i].field == fi) seen = 1;
-    if (!seen && c->toast_n < MAX_TOAST_KEYS) {
-        c->toast[c->toast_n].mod = mi;
-        c->toast[c->toast_n].field = fi;
-        c->toast_n++;
+    if (!seen) {
+        if (c->toast_n < MAX_TOAST_KEYS) {
+            c->toast[c->toast_n].mod = mi;
+            c->toast[c->toast_n].field = fi;
+            c->toast_n++;
+        } else c->toast_over = 1;
     }
     c->toast_until = now + TOAST_MS;
 }
@@ -1109,6 +1134,10 @@ static int toast_visible(const console_t *c, int64_t now) {
 
 static int toast_text(const console_t *c, char *buf, size_t n) {
     if (!c->toast_n) return 0;
+    if (c->toast_over) {
+        snprintf(buf, n, "%d+ settings changed", MAX_TOAST_KEYS);
+        return 1;
+    }
     if (c->toast_n == 1) {
         const modset_t *m = &g_mods[c->toast[0].mod];
         const field_t *f = &m->f[c->toast[0].field];
@@ -1127,7 +1156,7 @@ static int toast_text(const console_t *c, char *buf, size_t n) {
  * orig, so the same pass sees no difference and raises no toast. */
 static int refresh_configs(console_t *c, int64_t now) {
     int changed = 0;
-    if (c->toast_n && now >= c->toast_until) { c->toast_n = 0; c->toast_until = 0; changed = 1; }
+    if (c->toast_n && now >= c->toast_until) { c->toast_n = 0; c->toast_over = 0; c->toast_until = 0; changed = 1; }
     for (int mi = 0; mi < g_nmods; mi++) {
         modset_t *m = &g_mods[mi];
         char p[TGC_PATH_MAX];

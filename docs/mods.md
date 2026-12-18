@@ -463,7 +463,8 @@ device-native mod code runs with device privileges.
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1,
                          "section": "tuning", "glyph": "settings" },
               "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
-  "sections": { "tuning": { "label": "Tuning", "glyph": "settings", "summary": "Speed and response" } },
+  "sections": { "tuning": { "label": "Tuning", "glyph": "settings", "summary": "Speed and response",
+                            "hint": "On to adjust speed", "count": true } },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
   "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" },  // see Home below
   "web": { "panel": "web/Panel.svelte" }
@@ -493,13 +494,16 @@ device-native mod code runs with device privileges.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
 - `sections` declares extra pages for the mod's page in the goggles' console: each entry has a
-  `label`, an optional `glyph` and a one-line `summary`. A setting with `"section": "<id>"` lives on
-  that section's page instead of the mod's main page; the main page shows one row per section (glyph,
-  label, summary and the value of the section's first shown `bool` or `enum` setting) that opens the
-  section's page, and Back returns to the same row. A setting may also give its own `"glyph"` (one of
-  the names in Home below); on a section page each row shows it left of the label. There are at most 8
-  sections (`contract/device.json` `limits.settings_sections`). Unknown properties are ignored by
-  older platforms, which accept the manifest and show the settings flat on the mod page.
+  `label`, an optional `glyph`, a one-line `summary`, an optional `hint` and an optional `count`.
+  A setting with `"section": "<id>"` lives on that section's page instead of the mod's main page; the
+  main page shows one row per section (glyph, label, summary and the value of the section's first
+  shown `bool` or `enum` setting, or how many settings are active: bools on and enums not `Off`, when
+  `count` is true) that opens the section's page, and Back returns to the same row. A section's
+  `hint` is a muted, non-selectable note on its page while some of its settings are hidden by `when`.
+  A setting may also give its own `"glyph"` (one of the names in Home below); on a section page each
+  row shows it left of the label. There are at most 8 sections (`contract/device.json`
+  `limits.settings_sections`). Unknown properties are ignored by older platforms, which accept the
+  manifest and show the settings flat on the mod page.
 - A mod has at most 33 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
@@ -638,7 +642,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
   "glyph": "display",          // signal router wifi cast display picture person devices fault settings film
-                               // saturation contrast brightness gamma calm (also section and setting icons)
+                               // saturation contrast brightness gamma calm hud filter (also section and setting icons)
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it

@@ -39,6 +39,8 @@ export interface SectionDecl {
   label: string;          // the row's label on the mod's page and its page's title
   glyph?: string;         // one of contract home.glyphs
   summary?: string;       // one short line under the row's label
+  hint?: string;          // a muted note shown on the page while some of its settings are hidden by when
+  count?: boolean;        // the row shows how many settings are active instead of the first bool/enum value
 }
 
 export type ConfigValue = boolean | string | number;

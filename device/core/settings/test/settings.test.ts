@@ -53,7 +53,10 @@ const level = validateManifest({
 const tune = validateManifest({
   schema: 3, id: "tune", name: "Tune", version: "1.0.0", summary: "s", sdk: "^1.0.0", platforms: { zv902: "*" },
   build: { preload: { src: ["t.c"] } },
-  sections: { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour, contrast, brightness and gamma" } },
+  sections: {
+    picture: { label: "Picture tuning", glyph: "picture", summary: "Colour, contrast, brightness and gamma",
+      hint: "On to adjust colour, contrast, brightness, gamma, calm" },
+  },
   config: {
     picture_tuning: { type: "enum", label: "Picture tuning", default: "Off", options: ["Off", "On"], live: true,
       section: "picture", glyph: "picture" },
@@ -1432,6 +1435,7 @@ test("sections: the schema lines, a row on the mod page with glyph and value hin
   const sectionsOnly = validateManifest({ ...tune, config: undefined });
   assert.match(settingsText(bundle(sectionsOnly)), /^mod\ttune\tTune\nsect\ttune\tpicture\t/m);
   assert.match(text, /^mod\ttune\tTune\nsect\ttune\tpicture\tPicture tuning\tpicture\tColour, contrast, brightness and gamma$/m);
+  assert.match(text, /^secthint\ttune\tpicture\tOn to adjust colour, contrast, brightness, gamma, calm$/m);
   assert.match(text, /^enum\ttune\tpicture_tuning\tOff\tPicture tuning\tOff\|On\nlive\ttune\tpicture_tuning\nglyph\ttune\tpicture_tuning\tpicture\nsection\ttune\tpicture_tuning\tpicture$/m);
   assert.match(text, /^when\ttune\tcontrast\tpicture_tuning\tOn$/m);
   const r = root(undefined, bundle(tune));
@@ -1444,7 +1448,10 @@ test("sections: the schema lines, a row on the mod page with glyph and value hin
 
   const off = last(r, `${RAIL},OK,OK`);
   assert.equal(off.title, "Picture tuning");
-  assert.deepEqual(off.items.map((i) => [i.kind, i.label, i.value]), [[K.CHOICE, "Picture tuning", "Off"]]);
+  assert.deepEqual(off.items.map((i) => [i.kind, i.label, i.value]), [
+    [K.CHOICE, "Picture tuning", "Off"],
+    [K.NOTE, "On to adjust colour, contrast, brightness, gamma, calm", ""],
+  ]);
   const on = last(r, `${RAIL},OK,OK,RIGHT`);
   assert.deepEqual(on.items.map((i) => [i.kind, i.label, i.value]), [
     [K.CHOICE, "Picture tuning", "On"], [K.SLIDER, "Saturation", "100%"], [K.SLIDER, "Contrast", "100%"],
@@ -1466,10 +1473,34 @@ test("a section page edits sliders with units and Back returns to the same secti
   const back = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,RIGHT,BACK`);
   assert.equal(back.title, "Tune");
   assert.deepEqual([back.items.find((i) => i.sel)?.label, back.items.find((i) => i.sel)?.value], ["Picture tuning", "On"]);
-  // toggling the when switch off hides its rows again, focus on the switch
+  // toggling the when switch off hides its rows again, focus on the switch, and the muted hint stays
   const off = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,RIGHT,LEFT`);
-  assert.deepEqual(off.items.map((i) => i.label), ["Picture tuning"]);
-  assert.deepEqual(off.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"]);
+  assert.deepEqual(off.items.map((i) => i.label), ["Picture tuning", "On to adjust colour, contrast, brightness, gamma, calm"]);
+  assert.deepEqual(off.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"], "the hint row is not selectable");
+});
+
+test("section rows show a count hint, and the count follows the settings", () => {
+  const filters = validateManifest({
+    ...tune, id: "filters", name: "Filters",
+    sections: {
+      signal: { label: "Signal filters", glyph: "filter", count: true },
+      picture: tune.sections!.picture,
+    },
+    config: {
+      keep: { type: "bool", label: "Keep", default: true, live: true, section: "signal" },
+      click: { type: "enum", label: "Click filter", default: "Phase", options: ["Off", "Phase"], live: true, section: "signal" },
+      tuning: { type: "enum", label: "Tuning", default: "Off", options: ["Off", "On"], live: true, section: "picture" },
+    },
+  });
+  assert.match(settingsText(bundle(filters)), /^sectcount\tfilters\tsignal$/m);
+  const r = root("click=Off\n", bundle(filters));
+  const page = last(r, `${RAIL},OK`);
+  const row = page.items.find((i) => i.label === "Signal filters")!;
+  assert.equal(row.value, "1 active", "one bool on, the Off enum not counted");
+  assert.ok(row.icon > 0, "the section row has its own glyph");
+  const back = last(r, `${RAIL},OK,OK,RIGHT,BACK`);
+  assert.equal(back.items.find((i) => i.sel)?.label, "Signal filters");
+  assert.equal(back.items.find((i) => i.sel)?.value, "0 active", "turning the bool off updates the row hint");
 });
 
 test("a mod page at the app, section and field limits keeps every row and Apply", () => {
@@ -1722,6 +1753,26 @@ test("an open page follows outside changes at once, keeps the cursor, toasts and
     s = await live.step("poll");
     assert.equal(s[1], "Tune: Picture tuning Off");
     assert.deepEqual(s.slice(3), ["Picture tuning", "Off"]);
+  } finally {
+    await live.close();
+  }
+});
+
+test("a burst past the toast cap shows 64+ settings changed", async () => {
+  const full = (id: string) => validateManifest({
+    schema: 2, id, name: id, version: "1", summary: "s", build: { preload: { src: ["x.c"] } },
+    config: Object.fromEntries(Array.from({ length: device.limits.settings_fields }, (_, i) =>
+      [`f${i}`, { type: "bool", label: `F${i}`, default: false, live: true }])),
+  });
+  const r = root(undefined, bundle(full("aa"), full("bb")));
+  const live = liveReader(r);
+  try {
+    for (const key of ["DOWN", "OK", "OK"]) await live.step(`key ${key}`);
+    const ones = Array.from({ length: device.limits.settings_fields }, (_, i) => `f${i}=1\n`).join("");
+    writeFileSync(join(r, "data/tinkerglass/config/aa.conf"), ones);
+    writeFileSync(join(r, "data/tinkerglass/config/bb.conf"), ones);
+    const s = await live.step("poll");
+    assert.equal(s[1], "64+ settings changed", "66 changed fields fill the 64-key list and mark the overflow");
   } finally {
     await live.close();
   }

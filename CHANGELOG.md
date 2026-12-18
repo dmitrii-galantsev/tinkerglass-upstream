@@ -8,6 +8,9 @@ Newest first.
 
 ### Added
 
+- `core.settings` 1.8.0: a section's `hint` shows as a muted note on its page while some of its
+  settings are hidden by `when`, a section's `count` makes its row hint count active settings, the
+  `hud` and `filter` glyphs are in the icon set, and seven rows fit on a page without scrolling.
 - `core.settings` 1.7.0: a mod's `sections` declare extra pages on the mod page (a row per section
   with glyph, label, summary and value hint; the section page shows its fields with their `glyph`,
   sliders with units, and Back returns to the same row). An open page follows setting changes made
@@ -102,6 +105,11 @@ Newest first.
 - Platform contract: `files.screencast_req`, `network.id_file`, `adb_identity`, `temperature_log`
   and `limits.settings_pin_digits`.
 - Panel client: `writeRunFile`, `launch(..., { replace })`, `switchUsb()` and the `usb` status mark.
+
+#### core.settings 1.8.0
+
+- Section `hint` notes while `when` hides settings, section `count` row hints (active settings) and
+  the `hud` and `filter` glyphs.
 
 #### core.settings 1.7.0
 
