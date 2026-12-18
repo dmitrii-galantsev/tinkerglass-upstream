@@ -35,3 +35,7 @@
   <p class="small muted">Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
     product names are trademarks of SZ DJI Technology Co., Ltd.</p>
 </section>
+
+<style>
+  .page { padding-block: 32px 40px; }
+</style>

@@ -113,11 +113,11 @@
 
 <style>
   /* one row per mod in a dense list: name, summary, version and facts, action; details wrap below */
-  .available { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 9px 12px;
-    border-bottom: 1px solid var(--line); background: var(--s1); overflow-wrap: anywhere; font-size: var(--f-m); }
+  .available { position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px;
+    border-bottom: 1px solid var(--line); background: var(--s1); overflow-wrap: anywhere; font-size: 14px; }
   .available:hover { background: var(--s2); }
-  .badge { padding: 0 5px; line-height: 1.5; border: 1px solid var(--acc); color: var(--acc); font: 500 var(--f-xs) var(--f-mono); }
-  .available.selected { background: var(--acc-wash); box-shadow: inset 2px 0 var(--acc); }
+  .badge { padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 650 11px/1.4 var(--f-ui); }
+  .available.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
   .available.update { box-shadow: inset 2px 0 var(--warn); }
   .top { display: flex; align-items: flex-start; gap: 10px; }
   .mod-icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--acc); }
@@ -129,13 +129,13 @@
   h3 a { color: inherit; text-decoration: none; }
   h3 a:hover { text-decoration: underline; text-decoration-color: var(--acc); }
   .summary { color: var(--tx2); line-height: 1.4; font-size: var(--f-s); }
-  .byline { color: var(--tx3); font: 400 var(--f-xs) var(--f-mono); }
+  .byline { color: var(--tx3); font: 400 12px/1.4 var(--f-ui); }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .fact { padding: 1px 6px; border: 1px solid var(--line2); color: var(--tx2); font: 500 var(--f-xs) var(--f-mono); }
-  .migration { display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--sunk); border-left: 2px solid var(--acc); color: var(--tx1); font-size: var(--f-s); }
+  .fact { padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); color: var(--muted); font: 500 11.5px/1.4 var(--f-ui); }
+  .migration { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--accent); color: var(--ink); font-size: 13px; }
   .migration.warn { border-left-color: var(--warn); color: var(--warn); }
-  .yanked { padding: 5px 8px; background: var(--sunk); border-left: 2px solid var(--bad); color: var(--bad); font-size: var(--f-s); }
+  .yanked { padding: 6px 10px; border-radius: 8px; background: var(--bad-soft); border-left: 3px solid var(--bad); color: var(--bad); font-size: 13px; }
   @media (min-width: 900px) {
     .available { display: grid; grid-template-columns: 26px minmax(150px, 1.1fr) minmax(0, 1.7fr) minmax(190px, 1fr) auto; column-gap: 12px; row-gap: 4px; align-items: center; }
     .top { display: contents; }

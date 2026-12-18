@@ -62,8 +62,8 @@
 
 <style>
   .page {
-    padding-block: 0 40px;
-    gap: 12px;
+    padding-block: 20px 40px;
+    gap: 16px;
   }
   .plate { margin-bottom: 0; }
 </style>

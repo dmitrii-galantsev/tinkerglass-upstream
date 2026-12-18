@@ -46,7 +46,7 @@
 
 <svelte:head><title>tinkerglass: connect</title></svelte:head>
 
-<div class="wrap">
+<div class="wrap page">
   <div class="pagehead">
     <div class="t">
       <h1>Connect goggles</h1>
@@ -127,6 +127,7 @@
 </div>
 
 <style>
+  .page { padding-block: 20px 40px; }
   .lanes1 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
   .lk { gap: 5px; flex-wrap: nowrap; }
   .ph h2 { gap: 8px; }

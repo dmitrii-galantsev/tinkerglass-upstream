@@ -10,7 +10,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { knownPairs, modules, shortName, type KnownPair } from "#web/osd.ts";
-  import { COLORS } from "#web/pwa.ts";
+  import { COLORS, DARK } from "#web/pwa.ts";
   import { BUNDLE_SHA256, DISCORD_URL, IS_DEV, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SITE_URL, SOURCE, SOURCE_URL, VERSION } from "#web/site.ts";
   import { IS_STACK, STACK_SHA } from "#web/stack.ts";
   import { updates } from "#web/update.svelte.ts";
@@ -38,18 +38,19 @@
   const sub = (p: KnownPair) => p.name === activeName
     ? `${app.link || app.dev ? "USB" : "net"}, ${app.running ? "healthy" : app.status?.installed ? "stopped" : "no mods"}`
     : p.usb ? "USB" : "Wi-Fi";
-  const nav: { href: "/" | "/connect" | "/app" | "/mods" | "/about"; label: string; match: string; hide?: boolean }[] = [
-    { href: "/", label: "Install", match: "/" },
+  const nav: { href: "/" | "/connect" | "/mods" | "/about"; label: string; match: string; cls?: string }[] = [
+    { href: "/", label: "Install", match: "/", cls: "hide-sm" },
     { href: "/connect", label: "Connect", match: "/connect" },
-    { href: "/app", label: "Goggles", match: "/app" },
-    { href: "/mods", label: "Get mods", match: "/mods" },
-    { href: "/about", label: "About", match: "/about" },
+    { href: "/mods", label: "Mods", match: "/mods" },
+    { href: "/about", label: "About", match: "/about", cls: "hide-xs" },
   ];
 </script>
 
 <svelte:head>
   <title>tinkerglass</title>
-  <meta name="theme-color" content={SOURCE === "preview" && !IS_STACK ? COLORS.warnSoft : "#070a07"} />
+  <!-- browser and installed-app title bar: the page background (app.css --bg; previews: --warn-soft) -->
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content={SOURCE === "preview" && !IS_STACK ? COLORS.warnSoft : COLORS.bg} />
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content={SOURCE === "preview" && !IS_STACK ? DARK.warnSoft : DARK.bg} />
 </svelte:head>
 
 <a class="skip" href="#main">Skip to content</a>
@@ -58,7 +59,7 @@
   {#if SOURCE === "preview" && !IS_STACK}
     <div class="preview" role="alert">
       <div class="wrap">
-        <div class="pv-top"><Icon name="alert" size={16} /><span class="pv-head">
+        <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head">
           {#if IS_DEV}
             <strong>Development build: latest main branch, not a release.</strong>
           {:else}
@@ -78,7 +79,7 @@
   {#if fwWarn}
     <div class="fw" role="alert" data-testid="fw-warning">
       <details class="wrap fw-in" bind:open={explain}>
-        <summary><Icon name="alert" size={20} /><strong>{fwWarn.title}: mods may not work</strong><span class="why">Why?</span></summary>
+        <summary><Icon name="alert" size={24} /><strong>{fwWarn.title}: mods may not work</strong><span class="why">Why?</span></summary>
         <span>{fwWarn.body}</span>
       </details>
     </div>
@@ -86,148 +87,221 @@
 </div>
 
 <header class="top">
-  <a class="brand" href={resolve("/")}>
-    <svg viewBox="0 0 26 16" width="26" height="16" aria-hidden="true"><circle cx="7.5" cy="8" r="5.5" /><circle cx="18.5" cy="8" r="5.5" opacity="0.5" /><circle cx="7.5" cy="8" r="1.8" fill="currentColor" stroke="none" /></svg>
-    <span>TinkerGlass</span>
-    {#if IS_STACK}<small>popi build</small>{:else if SOURCE === "preview"}<small>preview</small>{/if}
-  </a>
-  <nav aria-label="Pages">
-    {#each nav.filter((n) => !n.hide) as n (n.href)}
-      <a href={resolve(n.href)} aria-current={here(n.match)}>{n.label}</a>
-    {/each}
-  </nav>
-  <div class="pairs" role="group" aria-label="Goggles">
-    {#each shown.slice(0, 3) as p (p.name)}
-      <a class="pair" href={resolve(p.name === activeName ? "/app" : "/connect")} aria-current={p.name === activeName ? "true" : undefined}
-        title={p.name === activeName ? `${p.name}: open its dashboard` : `${p.name}: connect`}>
-        <Icon name={p.usb ? "usb" : "wifi"} size={15} />
-        <b>{shortName(p.name)}</b>
-        <small>{sub(p)}</small>
-      </a>
-    {/each}
-    {#if live && !activeName}
-      <a class="pair" href={resolve("/app")} aria-current="true"><Icon name="usb" size={15} /><b>goggles</b><small>connected</small></a>
-    {/if}
-    <a class="pair add" href={resolve("/connect")} title="Connect goggles" aria-label="Connect goggles"><Icon name="plus" size={15} />{#if !shown.length && !live}<span>Connect</span>{/if}</a>
+  <div class="wrap top-in">
+    <a class="brand" href={resolve("/")}>
+      <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
+      <svg viewBox="66 132 380 248" width="46" height="30" aria-hidden="true"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle cx="190" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40"/><circle cx="190" cy="256" r="38" fill="var(--accent)"/><circle cx="322" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40" opacity="0.45"/></svg>
+      tinkerglass
+      {#if IS_STACK}<small class="tag fork">popi build</small>{:else if SOURCE === "preview"}<small class="tag warn">preview</small>{/if}
+    </a>
+    <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
+         while you are in it, and a green dot on its corner says the mods run -->
+    <a class="app" href={resolve("/app")} aria-current={here("/app/") || here("/app/install/")}>
+      <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
+      {#if live && app.running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
+    </a>
+    <nav class="row">
+      {#each nav as n (n.href)}
+        <a class={n.cls} href={resolve(n.href)} aria-current={here(n.match)}>{n.label}</a>
+      {/each}
+    </nav>
   </div>
 </header>
 
-<div class="strip" role="status" aria-label="Build and goggles">
-  <span>build <b>{facts.version ?? VERSION}</b></span>
-  {#if facts.built}<span class="hide-m">built <b>{facts.built.slice(5, 16).replace("T", " ")}</b> UTC</span>{/if}
-  {#if facts.sdk}<span class="hide-m">SDK <b>{facts.sdk}</b></span>{/if}
-  {#if BUNDLE_SHA256}<span class="hide-m">bundle <b>{BUNDLE_SHA256.slice(0, 8)}</b></span>{/if}
-  {#if IS_STACK}
-    <span class="warn" title="Open pull requests merged onto main, not a release. Unreviewed, and only partly validated on hardware: use it at your own risk. Try runs it until the goggles restart.">stack build, unreviewed</span>
-    {#if STACK_SHA && SOURCE_URL}
-      <span data-testid="stack-commit">
-        <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener" title="The stack commit this page was built from"><b>{STACK_SHA.slice(0, 7)}</b></a>
-      </span>
+<div class="buildbar" role="region" aria-label="Build and goggles">
+  <div class="wrap buildbar-in">
+    <span class="bb-item">build <b>{facts.version ?? VERSION}</b></span>
+    {#if facts.built}<span class="bb-item hide-m">built <b>{facts.built.slice(5, 16).replace("T", " ")}</b> UTC</span>{/if}
+    {#if facts.sdk}<span class="bb-item hide-m">SDK <b>{facts.sdk}</b></span>{/if}
+    {#if BUNDLE_SHA256}<span class="bb-item hide-m">bundle <b>{BUNDLE_SHA256.slice(0, 8)}</b></span>{/if}
+    {#if IS_STACK}
+      <span class="tag warn" title="Open pull requests merged onto main, not a release. Unreviewed, and only partly validated on hardware: use it at your own risk. Try runs it until the goggles restart.">stack build, unreviewed</span>
+      {#if STACK_SHA && SOURCE_URL}
+        <span class="bb-item" data-testid="stack-commit">
+          <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener" title="The stack commit this page was built from">commit <b>{STACK_SHA.slice(0, 7)}</b></a>
+        </span>
+      {/if}
     {/if}
-  {/if}
-  {#if live}
-    <span class="pairstate"><i class={app.running ? "ok" : "warn"}></i>{shortName(app.pairName || "goggles")}
-      <b>{app.status?.version ?? ""}</b>{#if health} {health.loaded}/{health.expected}{/if}{app.status?.ram ? ", until reboot" : ""}</span>
-  {:else}
-    <span class="pairstate"><i></i>no goggles connected</span>
-  {/if}
-  <span class="r">
+    <span class="bb-pairs" role="group" aria-label="Goggles">
+      {#if shown.length || live}
+        <span class="bb-label">Goggles</span>
+        {#each shown.slice(0, 3) as p (p.name)}
+          <a class="pair" class:on={p.name === activeName} href={resolve(p.name === activeName ? "/app" : "/connect")} aria-current={p.name === activeName ? "true" : undefined}
+            title={p.name === activeName ? `${p.name}: open its dashboard` : `${p.name}: connect`}>
+            <Icon name={p.usb ? "usb" : "wifi"} size={15} />
+            <b>{shortName(p.name)}</b>
+            <small>{sub(p)}</small>
+          </a>
+        {/each}
+        {#if live && !activeName}
+          <a class="pair on" href={resolve("/app")} aria-current="true"><Icon name="usb" size={15} /><b>goggles</b><small>connected</small></a>
+        {/if}
+      {/if}
+      <a class="pair add" href={resolve("/connect")} title="Connect goggles" aria-label="Connect goggles"><Icon name="plus" size={15} />{#if !shown.length && !live}<span>Connect</span>{/if}</a>
+    </span>
+    {#if live}
+      <span class="pairstate"><i class={app.running ? "ok" : "warn"}></i>{shortName(app.pairName || "goggles")}
+        <b>{app.status?.version ?? ""}</b>{#if health} {health.loaded}/{health.expected}{/if}{app.status?.ram ? ", until reboot" : ""}</span>
+    {/if}
     {#if IS_STACK}
       <label class="switch dev" data-testid="dev-switch" title="On: the alpha mods (Network, Screen Cast, Analog FPV) are listed, and the app gets a terminal and the remote screen">
         <input type="checkbox" role="switch" checked={app.devMode} onchange={(e) => app.setDevMode(e.currentTarget.checked)} />
         <span>developer</span>
       </label>
     {/if}
-  </span>
+  </div>
 </div>
 
 <main id="main">{@render children()}</main>
 
-<footer class="foot">
-  <div class="links">
-    <a href={resolve("/about")}>About, credits and licenses</a>
-    {#if SOURCE_URL}<a href={SOURCE_URL}>Source: {SOURCE_URL.replace("https://github.com/", "")}</a>{/if}
-    <a href={REPO_URL}>Upstream: tinkerglass-org/tinkerglass</a>
-    <a href={SITE_URL}>Stable site: tinkerglass.org</a>
-    <a href="{REPO_URL}/issues">Issues</a>
-    <a href={DISCORD_URL}>Discord</a>
-    <button class="link" onclick={() => goto(resolve("/connect"))}>Connect goggles</button>
+<footer>
+  <div class="wrap foot">
+    <div class="cols">
+      <div class="col">
+        <h3>tinkerglass</h3>
+        <ul>
+          <li><a href={resolve("/app")}>App</a></li>
+          <li><a href={resolve("/mods")}>Mods</a></li>
+          <li><a href={resolve("/connect")}>Connect goggles</a></li>
+          <li><a href={resolve("/about")}>About, credits and licenses</a></li>
+        </ul>
+      </div>
+      <div class="col">
+        <h3>This build</h3>
+        <ul>
+          <li><a href={resolve("/")}>Install and downloads <span class="muted">· popi build</span></a></li>
+          <li><a href={SITE_URL}>tinkerglass.org <span class="muted">· stable site</span></a></li>
+          {#if SOURCE_URL}<li><a href={SOURCE_URL}>Source <span class="muted">· {SOURCE_URL.replace("https://github.com/", "")}</span></a></li>{/if}
+          <li><a href={REPO_URL}>Upstream <span class="muted">· tinkerglass-org/tinkerglass</span></a></li>
+        </ul>
+      </div>
+      <div class="col">
+        <h3>Source</h3>
+        <ul>
+          <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
+          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC Display</span></a></li>
+        </ul>
+      </div>
+      <div class="col">
+        <h3>Community</h3>
+        <ul>
+          <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· Chat and help</span></a></li>
+          <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· Report a problem</span></a></li>
+        </ul>
+      </div>
+    </div>
+    <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
+    <p class="fine muted">
+      <span>
+        {#if IS_STACK}
+          This is the <strong>popi build</strong> of tinkerglass, a separate build from
+          <a class="plain" href={SITE_URL}>tinkerglass.org</a>: upstream's mods plus unreviewed work, not the official site.
+          Use <a class="plain" href={SITE_URL}>tinkerglass.org</a> for the stable release.
+        {/if}
+        tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
+        toolya - <a class="plain" href="https://toolya.dev">https://toolya.dev</a> and <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
+        not affiliated with, authorized, or endorsed by DJI. No tracking.
+      </span>
+    </p>
   </div>
-  <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
-  <p class="fine">
-    tinkerglass {VERSION} is <a href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
-    toolya - <a href="https://toolya.dev">https://toolya.dev</a> and <a href="https://github.com/grom-labs/natartos">natartos</a>,
-    not affiliated with, authorized, or endorsed by DJI. No tracking, no CDN, no web fonts.
-  </p>
 </footer>
 
 <UpdateNotice />
 
 <style>
-  .skip { position: absolute; left: -999px; top: 8px; z-index: 20; background: var(--acc); color: var(--accent-ink); padding: 6px 10px; }
+  .skip { position: absolute; left: -999px; top: 8px; z-index: 20; background: var(--accent); color: var(--accent-ink); padding: 8px 12px; border-radius: 8px; }
   .skip:focus { left: 8px; }
+  /* stay on screen while scrolling, on every page */
   .banners { position: sticky; top: 0; z-index: 10; }
-  .preview { background: var(--warn-soft); color: var(--tx1); font-size: var(--f-m); padding-block: 6px; border-bottom: 2px solid var(--warn); }
-  .preview a { color: inherit; }
-  .preview .pv-top { display: flex; gap: 8px; align-items: center; }
+  .preview { background: var(--warn-soft); color: var(--ink); font-size: 15px; padding-block: 8px; border-bottom: 3px solid var(--warn); }
+  .preview a { color: inherit; text-decoration: underline; }
+  .preview .pv-top { padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
   .preview .pv-top :global(svg) { color: var(--warn); flex: none; }
-  .preview .pv-head { display: flex; flex-direction: column; min-width: 0; }
-  .preview .pv-title { color: var(--tx3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preview .pv-body { display: block; padding-left: 24px; color: var(--tx2); }
-  .fw { background: var(--warn-soft); border-bottom: 2px solid var(--warn); color: var(--tx1); padding-block: 8px; }
-  .fw summary { display: flex; gap: 10px; align-items: center; font-weight: inherit; list-style: none; }
+  .preview span { display: block; padding-bottom: 4px; }
+  .preview .pv-body { padding-left: 26px; }
+  .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
+  .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fw { background: var(--warn); color: var(--surface); padding-block: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.15); }
+  .fw summary { display: flex; gap: 12px; align-items: center; font-weight: inherit; list-style: none; }
   .fw summary::-webkit-details-marker { display: none; }
-  .fw summary :global(svg) { flex: none; color: var(--warn); }
-  .fw .why { margin-left: auto; font-size: var(--f-s); text-decoration: underline; }
+  .fw summary :global(svg) { flex: none; }
+  .fw .why { margin-left: auto; padding: 0 0 0 8px; font-size: 13.5px; text-decoration: underline; }
   .fw details[open] .why { display: none; }
-  .fw span { display: block; font-size: var(--f-m); max-width: 90ch; padding: 4px 0 2px 30px; color: var(--tx2); }
+  .fw strong { font-size: 16.5px; }
+  .fw span { display: block; font-size: 14px; max-width: 90ch; padding: 4px 0 2px 36px; }
+  .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
+  .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
+  .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; justify-self: start; white-space: nowrap; }
+  .brand small { font-size: 11.5px; font-weight: 650; letter-spacing: 0.02em; padding: 3px 8px; }
+  nav { gap: 4px; justify-self: end; flex-wrap: nowrap; }
+  nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; white-space: nowrap; }
+  nav a:hover { color: var(--ink); background: var(--accent-soft); }
+  nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
+  .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
+    background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
+    transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
+  .app:hover { filter: brightness(1.08) saturate(1.1); transform: translateY(-1px); color: var(--accent-ink); }
+  .app:active { transform: translateY(0); }
+  .app[aria-current="page"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), var(--glow); }
+  .app .dot { position: absolute; top: 3px; right: 3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
 
-  .top { position: sticky; top: 0; z-index: 9; background: var(--sunk); border-bottom: 1px solid var(--line); display: flex; align-items: stretch; gap: 20px; padding: 0 20px; min-height: 52px; }
-  .brand { display: flex; align-items: center; gap: 8px; color: var(--tx1); text-decoration: none; font-weight: 700; font-size: 1.05rem; white-space: nowrap; font-stretch: condensed; }
-  .brand small { font: 400 var(--f-s) var(--f-mono); color: var(--tx3); }
-  .brand svg { fill: none; stroke: var(--acc); stroke-width: 1.8; color: var(--acc); }
-  nav { display: flex; gap: 2px; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
-  nav a { display: flex; align-items: center; padding: 0 11px; color: var(--tx3); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; font-weight: 600; }
-  nav a:hover { color: var(--tx1); }
-  nav a[aria-current="page"] { color: var(--tx1); border-bottom-color: var(--acc); }
-  .pairs { margin-left: auto; display: flex; gap: 6px; align-items: center; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .pair { flex: none; }
-  .brand { flex: none; }
-  .pair { display: grid; grid-template-columns: auto auto; column-gap: 7px; align-items: center; padding: 3px 10px; border: 1px solid var(--line2); border-radius: var(--r);
-    background: var(--s1); color: var(--tx2); text-decoration: none; font: 600 var(--f-s) var(--f-ui); line-height: 1.2; min-height: 36px; }
-  .pair:hover { border-color: var(--tx4); }
-  .pair b { color: var(--tx1); font: 700 var(--f-s) var(--f-mono); }
-  .pair small { grid-column: 2; font: 400 var(--f-xs) var(--f-mono); color: var(--tx3); }
-  .pair :global(svg) { grid-row: span 2; }
-  .pair[aria-current="true"] { border-color: var(--acc); background: var(--acc-wash); }
-  .pair.add { grid-template-columns: auto auto; color: var(--tx3); border-style: dashed; gap: 6px; }
-  .pair.add :global(svg) { grid-row: auto; }
+  /* build facts and the pair switcher: a soft band under the header, in the site's palette */
+  .buildbar { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+  .buildbar-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding-block: 7px; font: 400 12.5px/1.4 var(--f-ui); color: var(--muted); }
+  .bb-item { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+  .bb-item b { color: var(--ink); font-weight: 650; }
+  .bb-item a { color: var(--muted); text-decoration: none; }
+  .bb-item a:hover { color: var(--accent); }
+  .bb-pairs { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+  .bb-label { font-weight: 650; color: var(--muted); margin-right: 2px; }
+  .pair { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; min-height: 28px; border: 1px solid var(--line-strong); border-radius: 999px;
+    background: var(--surface); color: var(--muted); text-decoration: none; font: 600 12px/1.2 var(--f-ui); white-space: nowrap; }
+  .pair b { color: var(--ink); font-weight: 700; }
+  .pair small { color: var(--muted); font-weight: 400; }
+  .pair:hover { border-color: var(--accent); color: var(--accent); }
+  .pair.on, .pair[aria-current="true"] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--accent-soft); color: var(--accent); }
+  .pair.add { color: var(--muted); border-style: dashed; gap: 4px; padding-inline: 8px; }
+  .pair.add:hover { color: var(--accent); border-color: var(--accent); }
+  .pairstate { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .pairstate b { color: var(--ink); font-weight: 650; }
+  .pairstate i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .pairstate i.ok { background: var(--ok); }
+  .pairstate i.warn { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+  .dev { gap: 7px; font-weight: 600; color: var(--muted); margin-left: 2px; }
 
-  .strip { display: flex; overflow-x: auto; scrollbar-width: none; background: var(--sunk); border-bottom: 1px solid var(--line);
-    font: 400 var(--f-xs)/1.4 var(--f-mono); color: var(--tx3); white-space: nowrap; align-items: stretch; }
-  .strip > span { padding: 5px 12px; border-right: 1px solid var(--line); display: flex; align-items: center; gap: 6px; }
-  .strip b { color: var(--tx1); font-weight: 500; }
-  .strip a { color: var(--tx2); }
-  .strip .warn { color: var(--warn); }
-  .strip .r { margin-left: auto; border-left: 1px solid var(--line); border-right: 0; }
-  .pairstate i { width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--tx4); }
-  .pairstate i.ok { background: var(--ok); box-shadow: none; }
-  .pairstate i.warn { box-shadow: inset 0 0 0 2px var(--warn); }
-  .dev { gap: 6px; min-height: 0; }
-
-  main { min-height: 62vh; padding-bottom: 40px; }
-  .foot { border-top: 1px solid var(--line); background: var(--sunk); padding: 14px 20px; display: grid; gap: 8px; font-size: var(--f-s); color: var(--tx4); }
-  .links { display: flex; flex-wrap: wrap; gap: 6px 22px; }
-  .foot a, .foot .link { color: var(--tx3); font-weight: 400; }
-  .fine { font: 400 var(--f-xs)/1.5 var(--f-mono); color: var(--tx4); max-width: 110ch; }
-  .fine a { color: var(--tx3); }
-  @media (max-width: 1180px) { .pair small { display: none; } }
-  @media (max-width: 760px) {
-    .top { flex-wrap: wrap; padding: 6px 12px 0; gap: 6px 12px; }
-    nav { order: 3; width: calc(100% + 16px); margin: 0 -8px; }
-    nav a { padding: 10px 9px; }
-    .pair { padding: 3px 8px; min-height: 40px; }
-    .brand small { display: none; }
+  main { min-height: 62vh; }
+  footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }
+  footer::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--grad); opacity: 0.7; }
+  .foot { padding-block: 32px 36px; display: grid; gap: 24px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 24px; }
+  .col h3 { font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); font-weight: 650; margin-bottom: 10px; }
+  .col ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .col a { text-decoration: none; font-weight: 580; }
+  .col a:hover { text-decoration: underline; }
+  .col .muted { font-weight: 400; }
+  .col .ext { display: inline-flex; align-items: center; gap: 7px; }
+  .fine a.plain { color: inherit; text-decoration: none; }
+  .fine a.plain:hover { text-decoration: underline; }
+  .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
+  @media (max-width: 600px) {
+    .preview { font-size: 14px; padding-block: 4px; }
+    .fw { padding-block: 10px; }
+    .fw strong { font-size: 15px; }
+    .fw span { font-size: 13.5px; }
+    .fw summary { min-height: 44px; }
+    .top-in { padding-block: 8px; gap: 8px; }
+    .brand, nav a, .app { min-height: 44px; display: inline-flex; align-items: center; }
+    .brand { font-size: 0; gap: 0; }
+    .brand small { font-size: 11.5px; margin-left: 6px; }
+    nav a { padding-inline: 10px; }
+    .app { padding-inline: 18px; }
+    .buildbar-in { padding-block: 6px; gap: 5px 10px; font-size: 12px; }
+    .bb-pairs { margin-left: 0; }
+    .pair { min-height: 32px; padding-inline: 8px; }
+    .pair small { display: none; }
+    .hide-sm { display: none !important; }
   }
   @media (pointer: coarse) { .pair { min-height: 44px; } }
+  @media (max-width: 400px) { .hide-xs { display: none !important; } }
 </style>

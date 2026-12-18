@@ -10,8 +10,8 @@ const css = readFileSync(new URL("../src/app.css", import.meta.url), "utf8");
 const token = (block: string, name: string) => block.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`))?.[1];
 
 test("manifest and theme colours are app.css's tokens", () => {
-  const light = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
-  const dark = light;
+  const light = css.slice(css.indexOf(":root {"), css.indexOf("@media (prefers-color-scheme: dark)"));
+  const dark = css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
   assert.equal(COLORS.bg, token(light, "bg"));
   assert.equal(COLORS.accent, token(light, "accent"));
   assert.equal(COLORS.accentInk, token(light, "accent-ink"));
@@ -49,18 +49,17 @@ test("the development manifest is distinct from production and PR previews", () 
   assert.equal(dev.theme_color, COLORS.warnSoft);
 });
 
-test("icons: valid PNGs of the listed sizes; the two-lens mark is the accent ink on the accent colour", () => {
+test("icons: valid PNGs of the listed sizes; the two-lens mark is white on the accent colour", () => {
   const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
   for (const icon of ICONS) {
     const png = readPng(iconPng(icon));
     assert.deepEqual([png.w, png.h], [icon.size, icon.size], icon.file);
     const s = icon.size, c = Math.floor(s / 2);
     const k = markScale(s, icon.purpose), front = c - Math.round(MARK.lens * k), back = c + Math.round(MARK.lens * k);
-    assert.deepEqual(pixel(png, front, c), [...hex(COLORS.accentInk), 255], `${icon.file}: the dot`);
+    assert.deepEqual(pixel(png, front, c), [255, 255, 255, 255], `${icon.file}: the dot`);
     assert.deepEqual(pixel(png, front - Math.round(61 * k), c), [...hex(COLORS.accent), 255], `${icon.file}: between dot and ring`);
-    assert.deepEqual(pixel(png, front - Math.round(MARK.ring * k), c), [...hex(COLORS.accentInk), 255], `${icon.file}: the front ring`);
-    const ink = hex(COLORS.accentInk);
-    const faded = hex(COLORS.accent).map((v, i) => Math.round(v + (ink[i] - v) * MARK.back));
+    assert.deepEqual(pixel(png, front - Math.round(MARK.ring * k), c), [255, 255, 255, 255], `${icon.file}: the front ring`);
+    const faded = hex(COLORS.accent).map((v) => Math.round(v + (255 - v) * MARK.back));
     assert.deepEqual(pixel(png, back + Math.round(MARK.ring * k), c), [...faded, 255], `${icon.file}: the back ring, faded`);
     assert.equal(pixel(png, 0, 0)[3], icon.purpose === "maskable" ? 255 : 0, `${icon.file}: corner`);
     if (icon.purpose === "maskable") {

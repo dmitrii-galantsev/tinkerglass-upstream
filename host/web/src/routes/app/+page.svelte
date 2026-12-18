@@ -98,12 +98,12 @@ pnpm install
 {#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
-  .page { padding-block: 12px 40px; }
+  .page { padding-block: 20px 40px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }
   .unsupported p { margin: 0; }
-  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); background: var(--sunk); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
+  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunk); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; }
   .ico.bad { background: var(--bad-soft); color: var(--bad); }
 </style>

@@ -374,7 +374,9 @@
     error = "";
     try {
       const result = await listKnownMods();
-      if (current === loadRevision) mods = stackInstall ? result.filter((mod) => stackMod(mod.id)) : result;
+      if (current === loadRevision) mods = stackInstall
+        ? result.filter((mod) => stackMod(mod.id) && !/fox\s*hunt|radio\s*manager|real\s*view/i.test(`${mod.id} ${mod.name ?? ""}`))
+        : result;
     } catch (e) {
       if (current === loadRevision)
         error = e instanceof Error ? e.message : String(e);
@@ -687,10 +689,9 @@
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
-    padding: 0 8px;
-    border-radius: var(--r);
+    border-radius: 10px;
     border: 1px solid var(--line-strong);
-    background: var(--sunk);
+    background: var(--surface);
     font: inherit;
     font-weight: 400;
   }
@@ -710,25 +711,24 @@
   }
   .tool,
   .chip {
-    min-height: 28px;
-    padding: 0 10px;
-    border-radius: var(--r);
-    font: 600 var(--f-s)/1 var(--f-ui);
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font: 600 13px/1 var(--f-ui);
     gap: 6px;
   }
   .chip {
     display: inline-flex;
     align-items: center;
     border: 1px solid var(--line);
-    background: var(--sunk);
-    color: var(--tx3);
-    font-family: var(--f-mono);
-    font-weight: 400;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-weight: 500;
   }
   .chip.accent {
-    border-color: var(--acc);
-    background: transparent;
-    color: var(--acc);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .mods {
     list-style: none;
@@ -737,7 +737,10 @@
     display: grid;
     gap: 0;
     border: 1px solid var(--line);
-    border-bottom: 0;
+    border-radius: var(--r);
+    overflow: hidden;
+    background: var(--surface);
+    box-shadow: var(--shadow);
   }
   .mods li { min-width: 0;
   }

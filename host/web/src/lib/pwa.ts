@@ -3,15 +3,15 @@
 // say so in its name and colour, and the PNGs need no image tool: the mark is drawn here.
 import { encodePng } from "#core/png.ts";
 
-/** Tokens from app.css (:root; the site is dark only); a test keeps them equal. */
+/** Tokens from app.css (:root, light scheme) and its dark scheme; a test keeps them equal. */
 export const COLORS = {
-  bg: "#0c100c",
-  accent: "#ff6a2b",
-  accentInk: "#1a0900",
-  warn: "#f2a65a",
-  warnSoft: "#2a1c0e",
+  bg: "#eef6f6",
+  accent: "#0a7266",
+  accentInk: "#ffffff",
+  warn: "#8a5300",
+  warnSoft: "#fbf1de",
 } as const;
-export const DARK = { bg: COLORS.bg, warnSoft: COLORS.warnSoft } as const;
+export const DARK = { bg: "#0c1416", warnSoft: "#33270f" } as const;
 
 /** What Chrome needs to install (a 192 and a 512 px icon) plus a maskable one for Android's
  *  icon shapes. PNG, not SVG: Android's installed apps (WebAPKs) want bitmaps. */
@@ -67,7 +67,7 @@ const cover = (sd: number) => Math.min(1, Math.max(0, 0.5 - sd));
  *  back lens at `back` opacity. Its outer edge is 190 units from the middle. */
 export const MARK = { lens: 66, ring: 104, half: 20, dot: 38, back: 0.45, edge: 190 } as const;
 
-/** The mark in the accent ink on a rounded square ("any") or a full square with the mark inside Android's
+/** The mark in white on a rounded square ("any") or a full square with the mark inside Android's
  *  safe circle ("maskable", radius 40 % of the size). Previews use the warning colour. */
 export function iconRgba(size: number, purpose: Icon["purpose"], preview = false): Uint8Array {
   const [fr, fg, fb] = rgb(preview ? COLORS.warn : COLORS.accent);
