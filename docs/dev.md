@@ -61,14 +61,14 @@ online goggles, their Network names, current ADB transport IDs, installed versio
 It uses one read-only shell per online transport, without opening a TinkerGlass session.
 
 ```sh
-./tg status --goggles tinkerglass-a431
-./tg logs --goggles=13b7
-TG_GOGGLES=tinkerglass-13b7 ./tg ui state
+./tg status --goggles tinkerglass-3c4d
+./tg logs --goggles=1a2b
+TG_GOGGLES=tinkerglass-1a2b ./tg ui state
 ./tg status --goggles t:21
 ```
 
-Use the Network name, not the hotspot name: if `tinkerglass-13b7` advertises the `tg2`
-hotspot, select it with `13b7`, not `tg2`.
+Use the Network name, not the hotspot name: if `tinkerglass-1a2b` advertises the `myhotspot`
+hotspot, select it with `1a2b`, not `myhotspot`.
 
 Explicit `--goggles` or `--serial=S` wins over the environment. Otherwise `TG_GOGGLES` takes
 precedence over `ANDROID_SERIAL`. A serial must be unique. If a name matches twice or is

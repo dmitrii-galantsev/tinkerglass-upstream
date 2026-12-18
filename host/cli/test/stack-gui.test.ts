@@ -20,14 +20,14 @@ case "$*" in
   "dev stack --json") echo '${JSON.stringify(stack)}';;
   "dev stack refresh --dry-run --json") echo '{"log":"looking at upstream"}'; echo '{"ok":true,"steps":[{"what":"mod analog","result":"pending","from":"v1","to":"v2"}]}';;
   "dev stack refresh --json") echo '{"log":"analog: checking v2"}'; echo '{"ok":false,"steps":[{"what":"mod analog","result":"kept","from":"v1","to":"v2","detail":"does not build"}]}'; exit 1;;
-  "goggles --json") echo '{"ok":true,"goggles":[{"id":"a431","transportId":"7","name":"tinkerglass-a431","version":"0.5.0"}]}';;
-  "--goggles a431 dev push analog network --preview --json") echo '{"ok":true,"preview":true,"confirm":"${C1}","changes":[{"action":"update","id":"analog"}],"warnings":[]}';;
-  "--goggles a431 dev push analog network --confirm=${C1}") echo "uploading"; echo "running from RAM and healthy";;
+  "goggles --json") echo '{"ok":true,"goggles":[{"id":"3c4d","transportId":"7","name":"tinkerglass-3c4d","version":"0.5.0"}]}';;
+  "--goggles 3c4d dev push analog network --preview --json") echo '{"ok":true,"preview":true,"confirm":"${C1}","changes":[{"action":"update","id":"analog"}],"warnings":[]}';;
+  "--goggles 3c4d dev push analog network --confirm=${C1}") echo "uploading"; echo "running from RAM and healthy";;
   "dev stack pack --json") echo '{"log":"packing analog"}'; echo '{"ok":true,"core":"/x/core.zip","mods":[{"id":"analog","zip":"/x/analog.zip"},{"id":"network","zip":"/x/network.zip"}]}';;
-  "--goggles a431 mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json") echo '{"ok":true,"preview":true,"confirm":"${C2}","changes":[],"warnings":["w"],"bootStart":true}';;
-  "--goggles a431 mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}") echo "installed and healthy";;
-  "--goggles a431 dev push --undo") echo "temporary install ended";;
-  "--goggles a431 rollback") echo '{"ok":false,"error":"nothing to roll back to"}'; exit 1;;
+  "--goggles 3c4d mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json") echo '{"ok":true,"preview":true,"confirm":"${C2}","changes":[],"warnings":["w"],"bootStart":true}';;
+  "--goggles 3c4d mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}") echo "installed and healthy";;
+  "--goggles 3c4d dev push --undo") echo "temporary install ended";;
+  "--goggles 3c4d rollback") echo '{"ok":false,"error":"nothing to roll back to"}'; exit 1;;
   "dev build --experimental") echo "compiling"; exec sleep 30;;
   "dev stack pick analog pr 21 --json") echo '{"ok":true,"message":"analog: pull request #21"}';;
   "dev stack pick analog local /ws/grade --json") echo '{"ok":false,"error":"/ws/grade holds no mod.json, not analog"}'; exit 1;;
@@ -131,12 +131,12 @@ test("picks and switches are tg dev stack commands with checked arguments", asyn
 test("the goggles are touched only by what was clicked: find, preview, then exactly the previewed plan", async () => {
   const hardware = () => calls().filter((c) => /goggles|push|mod plan|mod apply|rollback/.test(c) && !c.startsWith("dev stack"));
   assert.deepEqual(hardware(), [], "nothing reached for the goggles so far");
-  assert.equal((await call("/api/op", { kind: "try-preview", goggles: "a431" })).status, 400, "not before the goggles were found");
-  assert.equal((await op("goggles")).json.result.goggles[0].name, "tinkerglass-a431");
+  assert.equal((await call("/api/op", { kind: "try-preview", goggles: "3c4d" })).status, 400, "not before the goggles were found");
+  assert.equal((await op("goggles")).json.result.goggles[0].name, "tinkerglass-3c4d");
   assert.equal((await call("/api/op", { kind: "try-preview", goggles: "ffff" })).status, 400, "only a pair that was found");
   assert.equal((await call("/api/op", { kind: "try", confirm: C1 })).status, 400, "no try without a preview");
 
-  const preview = await op("try-preview", { goggles: "a431" });
+  const preview = await op("try-preview", { goggles: "3c4d" });
   assert.equal(preview.json.result.confirm, C1);
   assert.deepEqual((await call("/api/state")).json.pending.try.mods, ["analog", "network"], "the mod switched off is left out");
   assert.equal((await call("/api/op", { kind: "try", confirm: C2 })).status, 400);
@@ -144,17 +144,17 @@ test("the goggles are touched only by what was clicked: find, preview, then exac
   assert.deepEqual([tried.json.code, tried.json.lines.at(-1)], [0, "running from RAM and healthy"]);
   assert.equal((await call("/api/op", { kind: "try", confirm: C1 })).status, 400, "a preview is good for one try");
 
-  const plan = await op("install-plan", { goggles: "a431" });
+  const plan = await op("install-plan", { goggles: "3c4d" });
   assert.deepEqual([plan.json.result.confirm, plan.json.lines.includes("packing analog")], [C2, true]);
   assert.equal((await call("/api/op", { kind: "install", confirm: C1 })).status, 400);
   assert.equal((await op("install", { confirm: C2 })).json.lines.at(-1), "installed and healthy");
-  assert.equal((await op("end-try", { goggles: "a431" })).json.code, 0);
-  const back = await op("rollback", { goggles: "a431" });
+  assert.equal((await op("end-try", { goggles: "3c4d" })).json.code, 0);
+  const back = await op("rollback", { goggles: "3c4d" });
   assert.deepEqual([back.json.code, back.json.lines.at(-1)], [1, "error: nothing to roll back to"]);
 
-  assert.deepEqual(hardware(), ["goggles --json", "--goggles a431 dev push analog network --preview --json", `--goggles a431 dev push analog network --confirm=${C1}`,
-    "--goggles a431 mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json", `--goggles a431 mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}`,
-    "--goggles a431 dev push --undo", "--goggles a431 rollback"]);
+  assert.deepEqual(hardware(), ["goggles --json", "--goggles 3c4d dev push analog network --preview --json", `--goggles 3c4d dev push analog network --confirm=${C1}`,
+    "--goggles 3c4d mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json", `--goggles 3c4d mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}`,
+    "--goggles 3c4d dev push --undo", "--goggles 3c4d rollback"]);
 });
 
 test("bump, push and undo name their target and carry the confirmed commit", async () => {

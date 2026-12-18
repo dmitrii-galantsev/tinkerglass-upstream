@@ -86,7 +86,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | Mods in `dji_glasses` | no constructors (init in `tg_mod_init`), no blocking on UI threads, children must not inherit `LD_PRELOAD` |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
-| Two goggles can share an ADB serial | `./tg goggles` lists them read-only; use `--goggles a431` or `TG_GOGGLES=tinkerglass-13b7`. `--goggles t:21` lasts only until ADB re-enumerates. Enable ADB one pair at a time. |
+| Two goggles can share an ADB serial | `./tg goggles` lists them read-only; use `--goggles 3c4d` or `TG_GOGGLES=tinkerglass-1a2b`. `--goggles t:21` lasts only until ADB re-enumerates. Enable ADB one pair at a time. |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
 | SELinux enforcing after a stock boot (BACK bypass, boot start off) | `tg` and the app make it permissive when they connect over ADB, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), the ADB shell reads our tree (`system_data_file`) but not `/dev/input`, other domains' `/proc` or their processes, and what needs permissive refuses (`requirePermissive`) |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |

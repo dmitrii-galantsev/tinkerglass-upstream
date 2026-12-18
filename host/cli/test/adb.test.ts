@@ -40,7 +40,7 @@ test("CLI lists and selects duplicate-serial goggles without connecting to the o
   for (const id of [21, 22]) {
     const dir = join(root, String(id));
     mkdirSync(join(dir, "sys/class/net/wlan1/wireless"), { recursive: true });
-    writeFileSync(join(dir, "sys/class/net/wlan1/address"), `02:00:00:00:${id === 21 ? "A4:31" : "13:B7"}\n`);
+    writeFileSync(join(dir, "sys/class/net/wlan1/address"), `02:00:00:00:${id === 21 ? "3C:4D" : "1A:2B"}\n`);
     writeFileSync(join(dir, "index"), `tinkerglass-index 1\nversion 1.0.${id}\n`);
     writeFileSync(join(dir, "install_id"), "1 1234dead\n");
   }
@@ -80,39 +80,39 @@ esac
   };
   const list = run(["goggles", "--json"]);
   assert.deepEqual(list.calls.sort(), ["-t 21 probe", "-t 22 probe"]);
-  assert.deepEqual(JSON.parse(list.out).goggles.map((g: { name: string }) => g.name), ["tinkerglass-a431", "tinkerglass-13b7"]);
+  assert.deepEqual(JSON.parse(list.out).goggles.map((g: { name: string }) => g.name), ["tinkerglass-3c4d", "tinkerglass-1a2b"]);
   for (const env of [{}, { ANDROID_SERIAL: "shared" }]) {
     const r = run(["status"], env, 1);
     assert.match(r.out, /--goggles/);
-    for (const field of ["tinkerglass-a431", "tinkerglass-13b7", "t:21", "t:22", "1.0.21", "1.0.22", "01.00.1600"]) assert.ok(r.out.includes(field), r.out);
+    for (const field of ["tinkerglass-3c4d", "tinkerglass-1a2b", "t:21", "t:22", "1.0.21", "1.0.22", "01.00.1600"]) assert.ok(r.out.includes(field), r.out);
     assert.deepEqual(r.calls.sort(), list.calls);
   }
-  for (const flags of [["--goggles", "tinkerglass-13b7"], ["--goggles=13B7"], ["--goggles=t:22"], []]) {
-    const r = run(["dev", "shell", "true", ...flags], { ANDROID_SERIAL: "shared", TG_GOGGLES: flags.length ? "a431" : "13b7" });
+  for (const flags of [["--goggles", "tinkerglass-1a2b"], ["--goggles=1A2B"], ["--goggles=t:22"], []]) {
+    const r = run(["dev", "shell", "true", ...flags], { ANDROID_SERIAL: "shared", TG_GOGGLES: flags.length ? "3c4d" : "1a2b" });
     assert.match(r.out, /selected 22/);
     assert.ok(r.calls.every(c => c === "-t 21 probe" || c.startsWith("-t 22 ")), r.calls.join("\n"));
     assert.deepEqual(r.calls.filter(c => c.endsWith(" probe")).sort(), list.calls);
   }
-  assert.ok(run(["dev", "shell", "--goggles=a431"]).calls.includes("-t 21 shell -t"));
+  assert.ok(run(["dev", "shell", "--goggles=3c4d"]).calls.includes("-t 21 shell -t"));
   for (const flags of [["--serial=unique"], []]) {
     const r = run(["dev", "shell", "true", ...flags], { ANDROID_SERIAL: "unique", SECOND: "unique" });
     assert.ok(r.calls.every(c => c.startsWith("-s unique ")));
   }
-  for (const flags of [["--goggles"], ["--goggles=13b7", "--serial=shared"], ["--goggles=t:23"], ["--goggles=ffff"]])
+  for (const flags of [["--goggles"], ["--goggles=1a2b", "--serial=shared"], ["--goggles=t:23"], ["--goggles=ffff"]])
     assert.ok(run(["status", ...flags], {}, 1).calls.every(c => c.endsWith(" probe")));
-  writeFileSync(join(root, "22/sys/class/net/wlan1/address"), "02:00:00:00:a4:31\n");
-  assert.ok(run(["status", "--goggles=a431"], {}, 1).calls.every(c => c.endsWith(" probe")));
+  writeFileSync(join(root, "22/sys/class/net/wlan1/address"), "02:00:00:00:3c:4d\n");
+  assert.ok(run(["status", "--goggles=3c4d"], {}, 1).calls.every(c => c.endsWith(" probe")));
   writeFileSync(join(root, "22/sys/class/net/wlan1/address"), "invalid\n");
   assert.match(run(["goggles"]).out, /tinkerglass-dead/);
   writeFileSync(join(root, "22/install_id"), "vendor 12345c67\n");
   rmSync(join(root, "22/sys/class/net/wlan1"), { recursive: true });
   const saved = join(root, "22/device_id");
-  writeFileSync(saved, "13b7\n");
-  assert.match(run(["goggles"]).out, /tinkerglass-13b7/);
+  writeFileSync(saved, "1a2b\n");
+  assert.match(run(["goggles"]).out, /tinkerglass-1a2b/);
   writeFileSync(join(root, "22/install_id"), "vendor 1234abcd\n");
   mkdirSync(join(root, "22/sys/class/net/wlan1/phy80211"), { recursive: true });
-  writeFileSync(join(root, "22/sys/class/net/wlan1/address"), "02:00:00:00:a4:31\n");
-  assert.match(run(["dev", "shell", "true", "--goggles=13b7"]).out, /selected 22/);
-  writeFileSync(saved, "13b7bad\n");
-  assert.doesNotMatch(run(["goggles"]).out, /tinkerglass-13b7/);
+  writeFileSync(join(root, "22/sys/class/net/wlan1/address"), "02:00:00:00:3c:4d\n");
+  assert.match(run(["dev", "shell", "true", "--goggles=1a2b"]).out, /selected 22/);
+  writeFileSync(saved, "1a2bbad\n");
+  assert.doesNotMatch(run(["goggles"]).out, /tinkerglass-1a2b/);
 });

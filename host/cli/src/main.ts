@@ -154,7 +154,7 @@ function help(out: Out) {
   const lines = [
     "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
     "Device commands: ./tg goggles lists names and ADB transports. Pick one with --goggles NAME",
-    "(tinkerglass-a431, 13b7 or t:21) or TG_GOGGLES. For unique serials: --serial=S or ANDROID_SERIAL.",
+    "(tinkerglass-3c4d, 1a2b or t:21) or TG_GOGGLES. For unique serials: --serial=S or ANDROID_SERIAL.",
     "",
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);

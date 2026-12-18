@@ -170,21 +170,21 @@ test("Network remembers only a MAC id across link loss and a new receipt, even w
   assert.match(file(e, "network_portal.conf"), /\nid=5c67\n$/);
   assert.equal(existsSync(saved), false);
   drive(e, "down");
-  writeFileSync(saved, "13b7bad\n");
+  writeFileSync(saved, "1a2bbad\n");
   writeFileSync(e.conf, "mode=ap\nportal=0\n");
-  writeFileSync(mac, "02:11:22:33:13:B7\n");
+  writeFileSync(mac, "02:11:22:33:1A:2B\n");
   drive(e, "up");
   drive(e, "down");
-  assert.equal(readFileSync(saved, "utf8"), "13b7\n");
+  assert.equal(readFileSync(saved, "utf8"), "1a2b\n");
   writeFileSync(e.conf, "mode=ap\nportal=1\n");
   rmSync(mac);
   writeFileSync(join(state, "install_id"), "vendor 1234abcd\n");
   drive(e, "up");
-  assert.match(file(e, "network_portal.conf"), /\nid=13b7\n$/);
+  assert.match(file(e, "network_portal.conf"), /\nid=1a2b\n$/);
   drive(e, "down");
   writeFileSync(mac, "02:11:22:33:44:ab\n");
   drive(e, "up");
-  assert.match(file(e, "network_portal.conf"), /\nid=13b7\n$/);
+  assert.match(file(e, "network_portal.conf"), /\nid=1a2b\n$/);
 });
 
 test("AP: an empty psk is an open network", () => {
