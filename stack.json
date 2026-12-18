@@ -16,10 +16,10 @@
       "rev": "c6b5493bb9eb2f55df5437ffcf5336869fe22971"
     },
     "analog": {
-      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-analog",
-      "track": "release",
-      "ref": "v0.6.0",
-      "rev": "11d64491bff7f8b1f451b44715a059539acf2213"
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
+      "track": "users/dgalants/analog-best",
+      "ref": "users/dgalants/analog-best",
+      "rev": "bbd5ac299048062c16dbdfb52be62665e9ca26b9"
     },
     "background": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
