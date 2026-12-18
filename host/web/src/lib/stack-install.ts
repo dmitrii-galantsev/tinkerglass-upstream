@@ -35,6 +35,14 @@ export function withBundleDependencies(choices: ReturnType<typeof stackChoices>,
   return [...ids];
 }
 
+/** The stack site's starting selection: every mod in its bundle, and the removal of each installed local or
+ *  legacy mod the bundle does not carry (a plan cannot keep those). Marketplace releases stay. */
+export function stackDefaults(choices: ReturnType<typeof stackChoices>, installed: InstalledMod[]) {
+  const ids = new Set(choices.map(({ manifest }) => manifest.id));
+  return { selected: [...ids],
+    remove: installed.filter((mod) => !ids.has(mod.id) && (!!mod.local || (!mod.release && !mod.local))).map((mod) => mod.id) };
+}
+
 export function canPersistStack(snapshot: InstalledMods | null) {
   return !snapshot?.ram;
 }

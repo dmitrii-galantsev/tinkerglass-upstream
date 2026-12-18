@@ -5,7 +5,7 @@
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
   import { device } from "#core/contract.ts";
   import { IS_STACK } from "#web/stack.ts";
-  import { canPersistStack, stackChoices, stackLocalMods, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
+  import { canPersistStack, stackChoices, stackDefaults, stackLocalMods, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
   import { fitsRamInstall } from "#core/plan.ts";
   import { buildLabel } from "#core/mod/builds.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
@@ -31,6 +31,9 @@
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
   import ModReview from "./ModReview.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
+  import Icon from "./Icon.svelte";
+  import { ago, stamp } from "#web/osd.ts";
+  import facts from "virtual:tg-facts";
 
   let selectedMods = $state<KnownMod[]>([]);
   let selectedLocal = $state<string[]>([]);
@@ -86,12 +89,34 @@
     busy: value => { adding = value; },
   });
 
+  // the stack site installs its whole bundle: every mod in it, and away with the local and legacy mods
+  // it does not carry (they would block the plan); set once, then the catalogue below can change it
+  let seeded = false;
+  function seed() {
+    if (!IS_STACK || seeded || !app.bundle) return;
+    seeded = true;
+    ({ selected: selectedLocal, remove } = stackDefaults(bundled, installed));
+  }
+  const updatedOf = (id: string) => facts.mods.find((m) => m.id === id)?.updated ?? null;
+  const planRows = $derived(bundled.map(({ manifest }) => {
+    const on = installed.find((mod) => mod.id === manifest.id);
+    const chosen = requested.includes(manifest.id);
+    const state = !chosen ? (on ? "keep" : "skip") : !on ? "new" : on.version === manifest.version ? "same" : "update";
+    return { id: manifest.id, name: manifest.name, from: on?.version ?? "", to: manifest.version, state, updated: updatedOf(manifest.id) };
+  }));
+  const platformState = $derived(!snapshot ? "new" : snapshot.version === app.bundle?.meta.version ? "same" : "update");
+  async function installAll() {
+    await prepare();
+    if (preview && !preview.downgrade && !preview.ramOnly && canPersistStack(preview.snapshot)) apply(false);
+  }
+
   async function loadInstalled() {
     snapshotLoading = true;
     snapshotError = "";
     try {
       if (IS_STACK) await app.loadBundle();
       snapshot = await app.installedSnapshot();
+      seed();
       notice = "";
       const trial = app.platformTrial;
       if (trial && snapshot?.ram && snapshot.version === trial.build.platform!.version) {
@@ -217,7 +242,39 @@
     <p class="small muted">Mods run with device privileges. Check each source before installing. Settings and data are kept.</p>
     {#if notice}<p class="note warn">{notice}</p>{/if}
   </header>
+  {#if IS_STACK && app.bundle && !snapshotLoading && !snapshotError}
+    <section class="panel plan1" aria-labelledby="h-plan1">
+      <div class="ph"><h2 id="h-plan1">This install</h2><span class="m">{app.bundle.meta.version}</span>
+        <span class="end m">{planRows.filter((r) => r.state === "new" || r.state === "update").length} to install, {remove.length} to remove</span></div>
+      <div class="tw"><table class="t tight">
+        <thead><tr><th>module</th><th class="hide-m">on goggles</th><th>this build</th><th class="hide-m">updated</th><th>action</th></tr></thead>
+        <tbody>
+          <tr><td class="nm"><b>Platform</b><span>tgd, core modules</span>{#if snapshot}<span class="onm">now {snapshot.version}</span>{/if}</td><td class="mn hide-m">{snapshot?.version ?? "--"}</td>
+            <td class="mn hi">{app.bundle.meta.version}</td><td class="mn hide-m">{stamp(facts.built)}</td>
+            <td><span class="st {platformState === 'same' ? 'idle' : 'live'}">{platformState === "same" ? "same" : platformState}</span></td></tr>
+          {#each planRows as r (r.id)}
+            <tr><td class="nm"><b>{r.name}</b><span>{r.id}</span>{#if r.from}<span class="onm">now {r.from}</span>{/if}</td><td class="mn hide-m">{r.from || "--"}</td><td class="mn hi">{r.to}</td>
+              <td class="mn hide-m">{stamp(r.updated)}<span class="dim ago">{ago(r.updated)}</span></td>
+              <td><span class="st {r.state === 'new' || r.state === 'update' ? 'live' : 'idle'}">{r.state}</span></td></tr>
+          {/each}
+          {#each remove as id (id)}
+            <tr><td class="nm"><b>{id}</b><span>not in this build</span></td><td class="mn hide-m">{installed.find((m) => m.id === id)?.version ?? "--"}</td>
+              <td class="mn">--</td><td class="hide-m"></td><td><span class="st warn">remove</span></td></tr>
+          {/each}
+        </tbody>
+      </table></div>
+      {#if remove.length}<p class="pf">Removed mods leave their settings on the goggles. Before removing a radio mod, select your DJI aircraft (not analog) and restart the goggles once.</p>{/if}
+      <div class="pb row go">
+        <button class="primary big" onclick={installAll} disabled={blocked || !!preview || !!app.legacy?.running}>
+          <Icon name="download" size={16} /> {busy ? "Preparing" : snapshot ? "Install update" : "Install"}</button>
+        <button class="ghost" onclick={prepare} disabled={blocked || !!preview}>Review plan first</button>
+        <span class="m muted">The goggles' menu restarts once. Settings stay. About a minute.</span>
+      </div>
+    </section>
+  {/if}
   <div hidden={!!preview}>
+  <details class="custom" open={!IS_STACK}>
+  <summary>{IS_STACK ? "Choose mods, keep or remove what is installed" : "Mods"}</summary>
   <section class="section" aria-label="Available mods">
     {#if !IS_STACK && installed.some(isLegacyMod)}
       <p class="note info">
@@ -289,6 +346,7 @@
       </DiscoverBuilds>
     {/if}
   </section>
+  </details>
   </div>
   {#if !preview}
     <section class="card options tray" aria-label="Selection">
@@ -300,7 +358,7 @@
           {#if app.status?.installed}<button class="ghost" disabled={blocked} onclick={() => {
             app.screen = "overview"; void goto(resolve("/app"));
           }}>Cancel</button>{/if}
-          <button class="primary" bind:this={reviewButton} onclick={prepare} disabled={blocked}>{busy ? "Preparing…" : "Review"}</button>
+          <button class:primary={!IS_STACK} bind:this={reviewButton} onclick={prepare} disabled={blocked}>{busy ? "Preparing…" : "Review"}</button>
         </div>
       </div>
       {#if tray}
@@ -418,6 +476,15 @@
 <style>
   .install-page, .section, .heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; overflow-wrap: anywhere; }
   .heading { gap: 6px; }
+  .plan1 .go { gap: 10px; }
+  .plan1 .ago { margin-left: 6px; }
+  .plan1 td { overflow-wrap: normal; }
+  .plan1 .nm b { white-space: nowrap; }
+  .plan1 .onm { display: none !important; }
+  @media (max-width: 760px) { .plan1 .onm { display: block !important; } .plan1 .mn { white-space: normal; overflow-wrap: anywhere; } }
+  .plan1 .st.live { color: var(--tx1); }
+  .custom > summary { padding: 6px 0; }
+  .custom:not([open]) { border-bottom: 1px solid var(--line); }
   .installed { border-block: 1px solid var(--line-strong); padding-block: 10px; }
   .installed .row { padding-top: 10px; }
   summary { cursor: pointer; }

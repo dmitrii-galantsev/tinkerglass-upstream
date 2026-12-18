@@ -469,8 +469,14 @@ class App {
     if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
     await this.loadBundle();
     await this.remember();
-    this.screen = this.status?.installed ? "overview" : "install";
+    this.screen = this.landing();
     return true;
+  }
+
+  /** Where a connect lands: the stack site offers its own build to goggles that run another one. */
+  private landing(): Screen {
+    if (!this.status?.installed) return "install";
+    return IS_STACK && !this.status.ram && this.bundle && this.status.version !== this.bundle.meta.version ? "install" : "overview";
   }
 
   private askFirmware(fw: FirmwareInfo, when: "connect" | "install"): Promise<boolean> {
@@ -498,7 +504,7 @@ class App {
     const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);
     this.legacy = legacy;
     await this.remember();
-    this.screen = this.status?.installed ? "overview" : "install";
+    this.screen = this.landing();
   }
 
   refresh = async () => {

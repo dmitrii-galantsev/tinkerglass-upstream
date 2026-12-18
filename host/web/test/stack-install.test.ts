@@ -5,7 +5,7 @@ import { device } from "#core/contract.ts";
 import { validateManifest } from "#core/mod/manifest.ts";
 import { type InstalledMods } from "#core/mod/installed.ts";
 import { localBuildRelease, localPlatformBundle, planMarketplace } from "#core/mod/plan.ts";
-import { stackChoices, stackLocalMods, stackRetention, toggleBundle, canPersistStack, withBundleDependencies } from "../src/lib/stack-install.ts";
+import { stackChoices, stackDefaults, stackLocalMods, stackRetention, toggleBundle, canPersistStack, withBundleDependencies } from "../src/lib/stack-install.ts";
 
 async function fixture(): Promise<Bundle> {
   const data = new TextEncoder().encode("fixture");
@@ -92,4 +92,23 @@ test("stack keeps exact local archives, requires review for a different build an
   assert.equal(replaced.changes[0].to?.localSha256, local.sha256);
   assert.deepEqual(toggleBundle("network", ["network"], []), { selected: [], removed: [] });
   assert.deepEqual(toggleBundle("network", [], ["analog", "network"]), { selected: ["network"], removed: ["analog"] });
+});
+
+test("stack defaults install the whole bundle over an earlier build and remove the local mods it does not carry", async () => {
+  const bundle = await fixture();
+  const old = await localBuildRelease(bundle, bundle.meta.mods.find((mod) => mod.manifest.id === "analog")!);
+  const gone = { id: "retired", version: "1.0.0", release: null, local: { sha256: "2".repeat(64), meta: { ...old.mod.meta, manifest: { ...old.mod.meta.manifest, id: "retired" } } } };
+  const release = { manifest: old.mod.meta.manifest, files: old.mod.meta.files, identity: {
+    schema: 1 as const, source: "https://github.com/owner/example", tag: "v1.0.0", releaseId: 1, assetId: 2, sha256: "1".repeat(64),
+  } };
+  const snapshot = { version: "0.4.0", dir: "old", mods: [
+    { id: "network", version: "0.9.0", release: null, local: { sha256: "0".repeat(64), meta: old.mod.meta } },
+    gone, { id: "legacy", version: "0.1.0", release: null }, { id: "market", version: "1.0.0", release } ] };
+  const chosen = stackDefaults(stackChoices(bundle), snapshot.mods);
+  assert.deepEqual(chosen, { selected: ["network", "screencast", "analog"], remove: ["retired", "legacy"] });
+  // a kept marketplace release is downloaded again by the plan; the rest needs nothing from the network
+  const changed = await plan(bundle, { ...snapshot, mods: snapshot.mods.filter((mod) => mod.id !== "market") }, chosen.selected, chosen.remove);
+  assert.deepEqual(Object.fromEntries(changed.changes.map((c) => [c.id, c.action])),
+    { network: "update", retired: "remove", legacy: "remove", screencast: "add", analog: "add" });
+  assert.deepEqual(stackDefaults(stackChoices(bundle), []), { selected: ["network", "screencast", "analog"], remove: [] });
 });
