@@ -1049,19 +1049,28 @@ class App {
   }));
 
   /** Change some settings of a mod. A change that is not live reloads the UI: over the link the
-   *  goggles start that themselves, over ADB the session is reloaded from here. */
-  setConfig = (mod: string, values: Record<string, string>) => this.guard("Saving", async () => {
-    const before = this.status?.session.info ?? "";
-    const r = await this.g!.setConfig(mod, values);
-    if (!r.reload || !this.status?.session.running) return;
-    await this.watched("save", "Applying the settings",
-      () => this.link ? this.reloaded(before) : reloadSession(this.dev!, this.session()));
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+   *  goggles start that themselves, over ADB the session is reloaded from here. The result is
+   *  local to this call, so a later operation cannot clear a failure before the caller reads it. */
+  setConfig = (mod: string, values: Record<string, string>) => {
+    let saved = false;
+    return this.guard("Saving", async () => {
+      const before = this.status?.session.info ?? "";
+      const r = await this.g!.setConfig(mod, values);
+      if (r.reload && this.status?.session.running)
+        await this.watched("save", "Applying the settings",
+          () => this.link ? this.reloaded(before) : reloadSession(this.dev!, this.session()));
+      saved = true;
+    }).then(() => { if (saved) this.flashSaved(mod); return saved; });
+  };
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
-  setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
-    await this.g!.writeFile(dataPath(mod, file), data);
-  }).then(() => { if (!this.error) this.flashSaved(mod); });
+  setData = (mod: string, file: string, data: Uint8Array) => {
+    let saved = false;
+    return this.guard("Uploading", async () => {
+      await this.g!.writeFile(dataPath(mod, file), data);
+      saved = true;
+    }).then(() => { if (saved) this.flashSaved(mod); return saved; });
+  };
 
   /** Say "Saved" in the mod card's pill for a moment. The card swaps the text in place, so no
    *  layout changes; there is no "saving…" line that appears and moves the page. */

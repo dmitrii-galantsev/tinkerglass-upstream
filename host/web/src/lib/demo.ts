@@ -1,8 +1,9 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
-import type { ConfigField, Manifest } from "#core/mod/manifest.ts";
+import type { Manifest } from "#core/mod/manifest.ts";
 import type { TgdStatus } from "#core/tgd.ts";
+import analogManifest from "../../test/fixtures/analog-mod.json" with { type: "json" };
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
@@ -131,33 +132,14 @@ export async function demo(name: string) {
       break;
     }
     case "stack-settings-sections": {
-      // Analog's mod.json as the sectioned picture-tuning schema shapes it: a collapsible
-      // "Picture tuning" panel with glyphs per row, tuning Off or On (?demo=stack-settings-sections-on)
+      // Exact public Analog manifest at ac6832a. The local fixture keeps demo builds
+      // independent of a sibling checkout. Tuning is Off or On (?demo=stack-settings-sections-on).
       connect();
+      const bundled = app.bundle?.meta.mods.find((m) => m.manifest.id === "analog");
+      if (bundled) bundled.manifest = structuredClone(analogManifest) as unknown as Manifest;
       const s = status();
       s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
       app.status = s;
-      type DemoField = ConfigField & { section?: string; glyph?: string };
-      type DemoManifest = Omit<Manifest, "config"> & {
-        sections?: Record<string, { label: string; glyph?: string; summary?: string }>;
-        config?: Record<string, DemoField>;
-      };
-      const bundled = app.bundle?.meta.mods.find((m) => m.manifest.id === "analog");
-      if (bundled) {
-        const original = bundled.manifest as unknown as DemoManifest;
-        const config: Record<string, DemoField> = { ...(original.config ?? {}) };
-        const glyphs: Record<string, string> = {
-          picture_tuning: "picture", saturation: "saturation", contrast: "contrast",
-          brightness: "brightness", gamma: "gamma", picture_calm: "calm",
-        };
-        for (const [key, glyph] of Object.entries(glyphs))
-          if (config[key]) config[key] = { ...config[key], section: "picture", glyph };
-        bundled.manifest = {
-          ...original,
-          config,
-          sections: { picture: { label: "Picture tuning", glyph: "picture", summary: "Your own picture adjustments." } },
-        } as unknown as Manifest;
-      }
       const analog: Record<string, string> = {
         bandwidth: "20 MHz", antennas: "All four", picture_shape: "4:3",
         picture_tuning: on ? "On" : "Off",

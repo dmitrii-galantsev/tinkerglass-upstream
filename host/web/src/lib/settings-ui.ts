@@ -2,14 +2,14 @@
 // `when`-revealed grouping and the debounced writer for live settings.
 import { settingShown, type ConfigField } from "#core/mod/manifest.ts";
 
-export type SettingValue = boolean | string | number;
-
 // The sections and per-setting glyph are an optional schema extension: read them without
 // requiring the core manifest types to carry them yet.
 export interface SectionInfo {
   label: string;
   glyph?: string;
   summary?: string;
+  hint?: string;
+  count?: boolean;
 }
 export interface ConfigFieldExt extends ConfigField {
   section?: string;
@@ -29,9 +29,13 @@ export interface SettingNode {
 export interface SectionGroup {
   id: string;
   info: SectionInfo;
+  /** A bool or Off/On enum in the header; the remaining visible fields are its adjustments. */
+  control?: { key: string; field: ConfigFieldExt };
   fields: { key: string; field: ConfigFieldExt }[];
-  /** the value of the section's first bool or enum setting, e.g. "On" */
-  hint: string;
+  /** the first shown enum value, or the number of shown settings that are active */
+  valueHint: string;
+  /** settings hidden by `when`; the section note is shown while this is nonzero */
+  hidden: number;
 }
 
 /** Segmented control for a few choices, a select when there are many. */
@@ -46,15 +50,22 @@ export function intBounds(field: ConfigField): { min: number; max: number; step:
   return { min, max, step };
 }
 
+function decimals(value: number): number {
+  const [coefficient, exponent = "0"] = String(value).toLowerCase().split("e");
+  return Math.max(0, (coefficient.split(".")[1]?.length ?? 0) - Number(exponent));
+}
+
 /** Clamp into the field's range and snap to its step, starting from `min`. */
 export function normalizeInt(raw: number, field: ConfigField): number {
   const { min, max, step } = intBounds(field);
-  if (!Number.isFinite(raw)) return Number(field.default);
-  const clamped = Math.min(max, Math.max(min, raw));
-  const snapped = min + Math.round((clamped - min) / step) * step;
+  const fallback = Number(field.default);
+  const value = Number.isFinite(raw) ? raw : Number.isFinite(fallback) ? fallback : min;
+  const clamped = Math.min(max, Math.max(min, value));
+  let snapped = min + Math.round((clamped - min) / step) * step;
+  if (snapped > max) snapped = min + Math.floor((max - min) / step) * step;
   const bounded = Math.min(max, Math.max(min, snapped));
-  const decimals = Math.max(0, Math.ceil(-Math.log10(step)));
-  return Number(bounded.toFixed(decimals));
+  const precision = Math.min(100, Math.max(decimals(min), decimals(max), decimals(step)));
+  return Number(bounded.toFixed(precision));
 }
 
 /**
@@ -94,10 +105,19 @@ export function settingGroups(
 }
 
 function sectionHint(fields: { key: string; field: ConfigFieldExt }[], values: Record<string, unknown>): string {
-  const first = fields.find(({ field }) => field.type === "bool" || field.type === "enum");
+  const first = fields.find(({ field }) => field.type === "enum");
   if (!first) return "";
-  const value = values[first.key] ?? first.field.default;
-  return first.field.type === "bool" ? (value ? "On" : "Off") : String(value);
+  return String(values[first.key] ?? first.field.default);
+}
+
+function activeHint(fields: { key: string; field: ConfigFieldExt }[], values: Record<string, unknown>): string {
+  let active = 0;
+  for (const { key, field } of fields) {
+    const value = values[key] ?? field.default;
+    if (field.type === "bool" && value === true) active++;
+    else if (field.type === "enum" && String(value) !== "Off") active++;
+  }
+  return `${active} active`;
 }
 
 /**
@@ -114,7 +134,13 @@ export function settingsLayout(
   if (sections && typeof sections === "object")
     for (const [id, info] of Object.entries(sections))
       if (info && typeof info === "object" && typeof info.label === "string" && info.label.trim())
-        defs.push([id, { label: info.label, ...(typeof info.glyph === "string" ? { glyph: info.glyph } : {}), ...(typeof info.summary === "string" ? { summary: info.summary } : {}) }]);
+        defs.push([id, {
+          label: info.label,
+          ...(typeof info.glyph === "string" ? { glyph: info.glyph } : {}),
+          ...(typeof info.summary === "string" ? { summary: info.summary } : {}),
+          ...(typeof info.hint === "string" ? { hint: info.hint } : {}),
+          ...(info.count === true ? { count: true } : {}),
+        }]);
   const known = new Map(defs);
   const bySection = new Map<string, [string, ConfigFieldExt][]>();
   const looseFields: [string, ConfigFieldExt][] = [];
@@ -135,7 +161,13 @@ export function settingsLayout(
     const shown = all.filter(([, field]) => settingShown(config, field, values))
       .map(([key, field]) => ({ key, field }));
     if (!shown.length) continue;
-    out.push({ id, info, fields: shown, hint: sectionHint(shown, values) });
+    const first = shown.find(({ field }) => field.type === "bool" || field.type === "enum");
+    const options = first?.field.type === "enum" ? first.field.options ?? [] : [];
+    const control = first && (first.field.type === "bool" ||
+      (options.length === 2 && options.includes("Off") && options.includes("On"))) ? first : undefined;
+    const fields = control ? shown.filter(({ key }) => key !== control.key) : shown;
+    const valueHint = info.count ? activeHint(shown, values) : control ? "" : sectionHint(shown, values);
+    out.push({ id, info, control, fields, valueHint, hidden: all.length - shown.length });
   }
   return { sections: out, loose: settingGroups(config, looseFields, values) };
 }

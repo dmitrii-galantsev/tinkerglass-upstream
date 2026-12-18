@@ -232,21 +232,21 @@
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
-  <div class="tabs" role="tablist">
-    <button role="tab" aria-selected={tab === "mods"} class:active={tab === "mods"} onclick={() => (tab = "mods")}><Icon name="puzzle" size={17} /> Mods</button>
-    <button role="tab" aria-selected={tab === "remote"} class:active={tab === "remote"} onclick={() => (tab = "remote")}><Icon name="cast" size={17} /> Remote</button>
-    <button role="tab" aria-selected={tab === "logs"} class:active={tab === "logs"} onclick={() => (tab = "logs")}><Icon name="log" size={17} /> Logs</button>
-    <button role="tab" aria-selected={tab === "more"} class:active={tab === "more"} onclick={() => (tab = "more")}><Icon name="settings" size={17} /> More</button>
+  <div class="tabs" role="group" aria-label="Goggles views">
+    <button aria-pressed={tab === "mods"} class:active={tab === "mods"} onclick={() => (tab = "mods")}><Icon name="puzzle" size={17} /> Mods</button>
+    <button aria-pressed={tab === "remote"} class:active={tab === "remote"} onclick={() => (tab = "remote")}><Icon name="cast" size={17} /> Remote</button>
+    <button aria-pressed={tab === "logs"} class:active={tab === "logs"} onclick={() => (tab = "logs")}><Icon name="log" size={17} /> Logs</button>
+    <button aria-pressed={tab === "more"} class:active={tab === "more"} onclick={() => (tab = "more")}><Icon name="settings" size={17} /> More</button>
   </div>
 
   {#if tab === "mods"}
     {#if marketplaceError}<p class="small" role="alert">Installed mod metadata: {marketplaceError}</p>{/if}
     {#if installedMods.length}
       <div class="mod-bar">
-        <div class="mods-list" role="listbox" aria-label="Installed mods">
+        <div class="mods-list" role="group" aria-label="Installed mods">
           {#each installedMods as m (m.id)}
             {@const active = m.id === selectedId}
-            <button type="button" class="mod-chip" class:active role="option" aria-selected={active}
+            <button type="button" class="mod-chip" class:active aria-pressed={active}
               onclick={() => (selectedId = m.id)}>
               <Icon name={modIcon(m.id, m.manifest)} size={15} />
               <span class="mod-name">{m.manifest?.name ?? m.id}</span>
@@ -313,10 +313,14 @@
         <table class="t tight"><tbody>
           <tr><td>platform</td><td class="hi">{s?.version ?? "--"}{#if s?.ram} <button class="link" onclick={app.endTry} disabled={!!app.busy}
             title="Ends the temporary install now, as a restart would: the stock UI comes back and the installed version on the goggles is current again.">End try</button>{/if}</td></tr>
+          <tr><td>DJI firmware</td><td>{app.fw?.version ?? "--"}, {fwOk ? "supported" : "untested"}</td></tr>
+          <tr><td>health</td><td>{health ? `${health.loaded} / ${health.expected} modules loaded` : "no report yet"}</td></tr>
+          <tr><td>link</td><td>{app.usbStock ? "DJI USB" : s?.usb?.active || app.link ? "USB mode" : "ADB"}</td></tr>
           {#if marketplace}<tr><td>from</td><td><OriginLinks origin={marketplace.origins?.platform}
             fallback={marketplace.ram ? "Temporary build, source not recorded" : "Source not recorded"} /></td></tr>{/if}
           <tr><td>mods</td><td class="hi">{installedMods.length ? installedMods.map((m) => `${m.manifest?.name ?? m.id} ${m.version}`).join(", ") : "core only"}</td></tr>
           {#if s?.battery}<tr><td>battery</td><td>{s.battery.soc}%{s.battery.charging ? ", charging" : ""}, {(s.battery.temp_c10 / 10).toFixed(1)} C</td></tr>{/if}
+          {#if sd}<tr><td>SD card</td><td>{formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}</td></tr>{/if}
           {#if app.usbStock}<tr><td>USB</td><td><span class="st warn">DJI USB mode</span> <button class="link" onclick={app.switchUsb} disabled={!!app.busy}
             title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart.">Switch for PC apps</button></td></tr>
           {:else if app.usbRestart}<tr><td>USB</td><td><span class="st warn">restart the goggles once to use the new USB mode</span></td></tr>{/if}
@@ -406,6 +410,17 @@
   .tabs button:hover:not(:disabled) { color: var(--ink); background: none; }
   .tabs button.active { color: var(--tx1); }
   .tabs button.active::after { transform: scaleX(1); }
+  @media (min-width: 900px) {
+    .pagehead h1 { font-size: 28px; }
+    .plate .ro { padding: 3px 9px 4px; }
+    .plate .ro > b { font-size: 17px; }
+    .tabs button { min-height: 32px; padding-block: 5px; }
+    .mod-chip, .add-mods { min-height: 28px; }
+  }
+  @media (max-width: 600px) {
+    .ov > .plate { display: none; }
+    .pagehead .sub .ver, .pagehead .sub > span:last-child { display: none; }
+  }
   @media (max-width: 480px) {
     .tabs button { flex: 1; padding-inline: 4px; font-size: 14px; }
     .tabs button :global(svg) { display: none; }

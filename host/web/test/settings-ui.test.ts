@@ -28,6 +28,9 @@ test("int values clamp to range, snap to the step grid and fall back on garbage"
   assert.equal(normalizeInt(Number.NaN, f), 100);
   assert.equal(normalizeInt(17, intField({ min: 3, max: 23, step: 4 })), 19);
   assert.equal(normalizeInt(0.3, intField({ default: 0, min: 0, max: 1, step: 0.1 })), 0.3);
+  assert.equal(normalizeInt(0.26, intField({ default: 0, min: 0, max: 1, step: 0.25 })), 0.25);
+  assert.equal(normalizeInt(10, intField({ default: 0, min: 0, max: 10, step: 3 })), 9);
+  assert.equal(normalizeInt(22, intField({ default: 3, min: 3, max: 22, step: 4 })), 19);
 });
 
 test("settings revealed by `when` nest under their parent; always-shown fields stay on top", () => {
@@ -57,7 +60,7 @@ test("settings revealed by `when` nest under their parent; always-shown fields s
   assert.equal(reordered.some((g) => g.key === "saturation"), false);
 });
 
-test("sections: each section is a panel with glyph, fields and the first bool/enum value as hint", () => {
+test("sections: a bool or Off/On enum owns the header and the other visible fields are adjustments", () => {
   const config: Record<string, ConfigFieldExt> = {
     bandwidth: { type: "enum", label: "Bandwidth", default: "20 MHz", options: ["10 MHz", "20 MHz"] },
     picture_tuning: { type: "enum", label: "Picture tuning", default: "Off", options: ["Off", "On"], section: "picture", glyph: "picture" },
@@ -67,7 +70,7 @@ test("sections: each section is a panel with glyph, fields and the first bool/en
     unknown: { ...intField({ label: "Loose" }), section: "nope", glyph: "gamma" },
   };
   const fields = Object.entries(config);
-  const sections = { picture: { label: "Picture tuning", glyph: "picture", summary: "Your own picture adjustments" } };
+  const sections = { picture: { label: "Picture tuning", glyph: "picture", summary: "Your own picture adjustments", hint: "On to adjust colour, contrast, brightness, gamma, calm" } };
 
   const off = settingsLayout(sections, config, fields, {});
   assert.equal(off.sections.length, 1);
@@ -76,30 +79,62 @@ test("sections: each section is a panel with glyph, fields and the first bool/en
   assert.equal(picture.info.label, "Picture tuning");
   assert.equal(picture.info.glyph, "picture");
   assert.equal(picture.info.summary, "Your own picture adjustments");
-  assert.equal(picture.hint, "Off");
-  assert.deepEqual(picture.fields.map((f) => f.key), ["picture_tuning"]);
-  assert.equal(picture.fields[0].field.glyph, "picture");
+  assert.equal(picture.control?.key, "picture_tuning");
+  assert.equal(picture.valueHint, "");
+  assert.equal(picture.hidden, 3);
+  assert.equal(picture.info.hint, "On to adjust colour, contrast, brightness, gamma, calm");
+  assert.deepEqual(picture.fields, []);
   // unknown section ids stay with the loose settings, with their glyph intact
   assert.deepEqual(off.loose.map((n) => n.key), ["bandwidth", "unknown"]);
 
   const on = settingsLayout(sections, config, fields, { picture_tuning: "On", saturation: 120 });
   const shown = on.sections[0];
-  assert.equal(shown.hint, "On");
-  assert.deepEqual(shown.fields.map((f) => f.key), ["picture_tuning", "saturation", "contrast", "picture_calm"]);
-  assert.deepEqual(shown.fields.map((f) => f.field.glyph), ["picture", "saturation", "contrast", "calm"]);
+  assert.equal(shown.control?.key, "picture_tuning");
+  assert.equal(shown.hidden, 0);
+  assert.equal(shown.valueHint, "");
+  assert.deepEqual(shown.fields.map((f) => f.key), ["saturation", "contrast", "picture_calm"]);
+  assert.deepEqual(shown.fields.map((f) => f.field.glyph), ["saturation", "contrast", "calm"]);
 
-  // bool first: hint is On/Off
   const boolConfig: Record<string, ConfigFieldExt> = {
     enabled: { type: "bool", label: "On", default: true, section: "s" },
     level: { ...intField({ label: "Level" }), section: "s" },
   };
   const bools = settingsLayout({ s: { label: "Controls", glyph: "settings" } }, boolConfig, Object.entries(boolConfig), {});
-  assert.equal(bools.sections[0].hint, "On");
+  assert.equal(bools.sections[0].control?.key, "enabled");
+  assert.deepEqual(bools.sections[0].fields.map((f) => f.key), ["level"]);
+
+  const enumConfig: Record<string, ConfigFieldExt> = {
+    mode: { type: "enum", label: "Mode", default: "A", options: ["A", "B"], section: "s" },
+    enabled: { type: "bool", label: "Enabled", default: true, section: "s" },
+  };
+  const enums = settingsLayout({ s: { label: "Mode" } }, enumConfig, Object.entries(enumConfig), {});
+  assert.equal(enums.sections[0].control, undefined);
+  assert.equal(enums.sections[0].valueHint, "A");
+  assert.deepEqual(enums.sections[0].fields.map((f) => f.key), ["mode", "enabled"]);
   // a section with no visible fields is omitted
   const empty = settingsLayout(sections, config, fields, {});
   const hiddenOnly: Record<string, ConfigFieldExt> = { x: { ...intField({ label: "X" }), section: "picture", when: { picture_tuning: ["On"] } } };
   assert.equal(settingsLayout(sections, hiddenOnly, Object.entries(hiddenOnly), { picture_tuning: "Off" }).sections.length, 0);
   assert.equal(empty.sections.length, 1);
+});
+
+test("section count includes only shown active bools and enums, and hidden drives the note", () => {
+  const config: Record<string, ConfigFieldExt> = {
+    click: { type: "enum", label: "Click", default: "Phase impulses", options: ["Off", "Phase impulses"], section: "signal" },
+    enabled: { type: "bool", label: "Enabled", default: true, section: "signal" },
+    disabled: { type: "bool", label: "Disabled", default: false, section: "signal" },
+    conditional: { type: "bool", label: "Conditional", default: false, section: "signal", when: { click: ["Off"] } },
+    level: { ...intField({ label: "Level" }), section: "signal" },
+  };
+  const sections = { signal: { label: "Signal filters", count: true, hint: "Shown while fields are hidden" } };
+  const initial = settingsLayout(sections, config, Object.entries(config), {}).sections[0];
+  assert.equal(initial.valueHint, "2 active");
+  assert.equal(initial.hidden, 1);
+  assert.equal(initial.info.hint, "Shown while fields are hidden");
+
+  const off = settingsLayout(sections, config, Object.entries(config), { click: "Off" }).sections[0];
+  assert.equal(off.valueHint, "1 active");
+  assert.equal(off.hidden, 0);
 });
 
 test("debouncer coalesces rapid calls, sends only the latest after the wait, and flushes or cancels", () => {
