@@ -53,7 +53,7 @@ export async function demo(name: string) {
   };
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
   const now = Date.now();
-  const base = name.replace(/-untested$/, "");
+  const base = name.replace(/-untested$/, "").replace(/^stack-settings-on$/, "stack-settings");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "needclick": app.needClick = true; break;
@@ -112,6 +112,18 @@ export async function demo(name: string) {
     }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
+    case "stack-settings": {
+      // every bundled mod installed, Analog FPV's settings as the owner keeps them (?demo=stack-settings-on: tuning On)
+      connect();
+      const s = status();
+      s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+      app.status = s;
+      const analog: Record<string, string> = { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges" };
+      if (name.endsWith("-on")) analog.picture_tuning = "On";
+      app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.screen = "overview";
+      break;
+    }
     case "stack-update": {
       // an earlier build with one mod this bundle does not carry: the stack site's install plan
       connect();
