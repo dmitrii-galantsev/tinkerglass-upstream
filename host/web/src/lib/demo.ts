@@ -1,6 +1,7 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`./tg web`, `?demo=<name>` on /app/); builds strip it.
 import { firmwareInfo } from "#core/contract.ts";
+import type { ConfigField, Manifest } from "#core/mod/manifest.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
 import { AdbGoggles } from "#core/goggles.ts";
@@ -20,7 +21,8 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 
 const fakeDev = {
   label: "USB demo",
-  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
+  // no on-goggles tgd for the metadata read: the demos seed status and settings themselves
+  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "TG_NO_TGD", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},
@@ -53,7 +55,8 @@ export async function demo(name: string) {
   };
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
   const now = Date.now();
-  const base = name.replace(/-untested$/, "").replace(/^stack-settings-on$/, "stack-settings");
+  const on = name.endsWith("-on");
+  const base = name.replace(/-untested$/, "").replace(/-on$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "needclick": app.needClick = true; break;
@@ -119,8 +122,52 @@ export async function demo(name: string) {
       s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
       app.status = s;
       const analog: Record<string, string> = { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges" };
-      if (name.endsWith("-on")) analog.picture_tuning = "On";
+      if (on) analog.picture_tuning = "On";
       app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false,
+      });
+      app.screen = "overview";
+      break;
+    }
+    case "stack-settings-sections": {
+      // Analog's mod.json as the sectioned picture-tuning schema shapes it: a collapsible
+      // "Picture tuning" panel with glyphs per row, tuning Off or On (?demo=stack-settings-sections-on)
+      connect();
+      const s = status();
+      s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+      app.status = s;
+      type DemoField = ConfigField & { section?: string; glyph?: string };
+      type DemoManifest = Omit<Manifest, "config"> & {
+        sections?: Record<string, { label: string; glyph?: string; summary?: string }>;
+        config?: Record<string, DemoField>;
+      };
+      const bundled = app.bundle?.meta.mods.find((m) => m.manifest.id === "analog");
+      if (bundled) {
+        const original = bundled.manifest as unknown as DemoManifest;
+        const config: Record<string, DemoField> = { ...(original.config ?? {}) };
+        const glyphs: Record<string, string> = {
+          picture_tuning: "picture", saturation: "saturation", contrast: "contrast",
+          brightness: "brightness", gamma: "gamma", picture_calm: "calm",
+        };
+        for (const [key, glyph] of Object.entries(glyphs))
+          if (config[key]) config[key] = { ...config[key], section: "picture", glyph };
+        bundled.manifest = {
+          ...original,
+          config,
+          sections: { picture: { label: "Picture tuning", glyph: "picture", summary: "Your own picture adjustments." } },
+        } as unknown as Manifest;
+      }
+      const analog: Record<string, string> = {
+        bandwidth: "20 MHz", antennas: "All four", picture_shape: "4:3",
+        picture_tuning: on ? "On" : "Off",
+        saturation: "120", contrast: "105", brightness: "100", gamma: "100", picture_calm: "Colour + edges",
+        hud_side: "Right", hud_size: "Small", hud_vpos: "Middle",
+      };
+      app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false,
+      });
       app.screen = "overview";
       break;
     }
