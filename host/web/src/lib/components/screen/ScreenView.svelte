@@ -1,16 +1,11 @@
 <script lang="ts">
-  // The main element of /screen: Screen Cast's H.264 player (player.ts, cast.ts, httpcast.ts,
-  // health.ts) over USB or the network, with a terse state and fps/latency bar and fullscreen.
+  // The main element of /screen: Screen Cast's shared H.264 session (session.ts) over USB or the
+  // network, with a terse state and fps/latency bar and fullscreen.
   import { onDestroy, onMount } from "svelte";
   import type { PanelClient } from "#tg/panel";
   import Icon from "../Icon.svelte";
-  import type { Cast } from "../../../../../../mods/screencast/web/cast.ts";
-  import { accessUnit } from "../../../../../../mods/screencast/web/h264.ts";
-  import { Health, type Snapshot } from "../../../../../../mods/screencast/web/health.ts";
-  import { openHttpCast, type HttpCast } from "../../../../../../mods/screencast/web/httpcast.ts";
-  import { startPanelCast } from "../../../../../../mods/screencast/web/panel-cast.ts";
-  import { canDecodeH264, H264_UNSUPPORTED, H264Player } from "../../../../../../mods/screencast/web/player.ts";
-  import type { Info } from "../../../../../../mods/screencast/web/wire.ts";
+  import { canDecodeH264, H264_UNSUPPORTED } from "../../../../../../mods/screencast/web/player.ts";
+  import { CastSession, type SessionState } from "../../../../../../mods/screencast/web/session.ts";
 
   type Source =
     | { kind: "usb"; client: PanelClient }
@@ -22,119 +17,13 @@
   const ok = canDecodeH264();
   let canvas: HTMLCanvasElement | undefined = $state();
   let frameEl: HTMLDivElement | undefined = $state();
-  let snap = $state<Snapshot | null>(null);
-  let info = $state<Info | null>(null);
-  let starting = $state(false);
-  let running = $state(false);
-  let note = $state("");
+  let view = $state<SessionState>({
+    ok, starting: false, running: false, info: null, note: ok ? "" : H264_UNSUPPORTED, snap: null,
+  });
   let full = $state(false);
   let demoReady = $state(false);
-
-  const h = new Health(true);
-  let player: H264Player | null = null;
-  let cast: Cast | null = null;
-  let http: HttpCast | null = null;
-  let pending: AbortController | null = null;
-  let tick: ReturnType<typeof setInterval> | undefined;
-  let attempt = 0;
+  let session: CastSession | null = null;
   let destroyed = false;
-
-  function refresh() {
-    if (player) h.decodeQueue(player.queue);
-    snap = h.snapshot();
-  }
-
-  async function start() {
-    if (starting || running || source.kind === "demo") return;
-    note = "";
-    if (!ok) { note = H264_UNSUPPORTED; return; }
-    const my = ++attempt;
-    starting = true;
-    h.reset();
-    refresh();
-    const ac = new AbortController();
-    pending = ac;
-    const p = new H264Player(canvas!, (why) => {
-      if (destroyed || my !== attempt) return;
-      void stop(why, why);
-    }, {
-      shown: (ptsUs) => { if (my === attempt) h.shown(ptsUs); },
-      skipped: () => { if (my === attempt) h.skipped(); },
-    });
-    player = p;
-    try {
-      if (source.kind === "lan") {
-        const started = await openHttpCast({
-          base: source.base,
-          init: { targetAddressSpace: "local" },
-          signal: ac.signal,
-          onFrame: (data, ptsUs) => {
-            if (my !== attempt || destroyed) return;
-            h.rx(data.length);
-            const au = accessUnit(data);
-            h.frame(data.length, au.key, ptsUs);
-            void p.push(data, ptsUs, au);
-          },
-          onStat: (stat) => { if (my === attempt) h.stat(stat); },
-        });
-        if (destroyed || my !== attempt) { await started.stop("page left"); return; }
-        http = started;
-        h.start(started.info);
-        info = started.info;
-        running = true;
-        void started.ended.then((why) => {
-          if (destroyed || my !== attempt) return;
-          note = why;
-          http = null; running = false; info = null; p.close(); if (player === p) player = null; refresh();
-        });
-      } else {
-        const started = await startPanelCast({
-          client: source.client, health: h, want: { format: "h264" },
-          onFrame: (data, _i, ptsUs, au) => {
-            if (my !== attempt || destroyed) return;
-            void p.push(data, ptsUs, au ?? accessUnit(data));
-          },
-          onLog: (line) => console.info(`screencast: ${line}`),
-          signal: ac.signal,
-        });
-        if (destroyed || my !== attempt) { await started.stop("page left"); return; }
-        cast = started;
-        h.start(started.info);
-        info = started.info;
-        running = true;
-        void started.ended.then((why) => {
-          if (destroyed || my !== attempt) return;
-          note = why;
-          cast = null; running = false; info = null; p.close(); if (player === p) player = null; refresh();
-        });
-      }
-      refresh();
-    } catch (e) {
-      if (!destroyed && my === attempt) {
-        note = e instanceof Error ? e.message : String(e);
-        p.close(); if (player === p) player = null;
-        refresh();
-      }
-    } finally {
-      if (my === attempt) { starting = false; pending = null; }
-    }
-  }
-
-  async function stop(why = "stopped", message = "") {
-    const my = ++attempt;
-    pending?.abort();
-    pending = null;
-    const c = cast, hc = http;
-    cast = null; http = null;
-    const p = player;
-    player = null;
-    starting = false; running = false; info = null; note = message;
-    p?.close();
-    refresh();
-    try { await (source.kind === "lan" ? hc?.stop(why) : c?.stop(why)); }
-    catch (e) { if (!destroyed && my === attempt) note = e instanceof Error ? e.message : String(e); }
-    refresh();
-  }
 
   function onFullscreenChange() {
     full = document.fullscreenElement === frameEl;
@@ -149,7 +38,6 @@
   }
 
   onMount(() => {
-    tick = setInterval(refresh, 250);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     if (source.kind === "demo") {
       const c = canvas;
@@ -164,50 +52,52 @@
         };
         img.src = source.frame;
       }
-    } else if (autostart && ok) {
-      void start();
+      return;
     }
+    const transport = source.kind === "lan" ? { kind: "lan" as const, base: source.base } : { kind: "usb" as const, client: source.client };
+    session = new CastSession(transport, {
+      getCanvas: () => canvas,
+      onChange: (state) => { if (!destroyed) view = state; },
+      log: (line) => console.info(`screencast: ${line}`),
+    });
+    view = session.state;
+    if (autostart && view.ok) void session.start();
   });
 
   onDestroy(() => {
     destroyed = true;
-    attempt++;
-    clearInterval(tick);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
-    pending?.abort();
-    if (source.kind === "lan") void http?.stop("page left");
-    else if (source.kind === "usb") { void cast?.stop("page left"); source.client.close(); }
-    cast = null; http = null;
-    player?.close();
-    player = null;
+    void session?.dispose();
+    if (source.kind === "usb") source.client.close();
   });
 
   const phase = $derived.by(() => {
     if (source.kind === "demo") return "live";
-    if (starting) return "connecting";
-    if (running && snap) {
-      if (snap.state === "live" || snap.state === "waiting" || snap.state === "stalled") return snap.state;
+    if (view.starting) return "connecting";
+    if (view.running && view.snap) {
+      if (view.snap.state === "live" || view.snap.state === "waiting" || view.snap.state === "stalled") return view.snap.state;
       return "connecting";
     }
-    if (note) return "ended";
-    return ok ? "idle" : "ended";
+    if (view.note) return "ended";
+    return view.ok ? "idle" : "ended";
   });
   const tone = $derived(phase === "live" ? "ok" : phase === "connecting" ? "accent" : phase === "waiting" ? "warn" :
-    phase === "stalled" ? "bad" : phase === "ended" && note ? "bad" : "idle");
+    phase === "stalled" ? "bad" : phase === "ended" && view.note ? "bad" : "idle");
   const label = $derived(phase === "live" ? "Live" : phase === "connecting" ? "Connecting" : phase === "waiting" ? "Waiting" :
     phase === "stalled" ? "Stalled" : phase === "ended" ? "Off" : "Ready");
-  const detail = $derived(source.kind === "demo" ? "" : note || snap?.detail || "");
+  const detail = $derived(source.kind === "demo" ? "" : view.note || view.snap?.detail || "");
   const stats = $derived.by(() => {
     if (source.kind === "demo") return { fps: source.fps as number | null, ms: source.latencyMs as number | null, w: source.w as number | null, h: source.h as number | null };
-    if (!running || !snap || snap.state !== "live") return null;
+    const snap = view.snap;
+    if (!view.running || !snap || snap.state !== "live") return null;
     const n = snap.now;
     const fps = n ? (n.shownFps > 0 ? n.shownFps : n.fps) : null;
     const ms = n?.shownMs ?? n?.linkMs ?? snap.rttMs;
     return { fps, ms, w: snap.info?.w ?? null, h: snap.info?.h ?? null };
   });
   const ratio = $derived.by(() => {
-    const w = source.kind === "demo" ? source.w : info?.w;
-    const ht = source.kind === "demo" ? source.h : info?.h;
+    const w = source.kind === "demo" ? source.w : view.info?.w;
+    const ht = source.kind === "demo" ? source.h : view.info?.h;
     return w && ht ? `${w} / ${ht}` : "16 / 9";
   });
 </script>
@@ -226,8 +116,8 @@
       <span class="detail" title={detail}>{detail}</span>
     {/if}
     <span class="grow"></span>
-    {#if source.kind !== "demo" && running}
-      <button class="act" type="button" onclick={() => void stop()} title="Stop the stream" aria-label="Stop the stream">
+    {#if source.kind !== "demo" && view.running}
+      <button class="act" type="button" onclick={() => void session?.stop()} title="Stop the stream" aria-label="Stop the stream">
         <Icon name="stop" size={15} /><span class="stop-lbl">Stop</span>
       </button>
     {/if}
@@ -240,19 +130,19 @@
     </button>
   </div>
   <div class="viewport">
-    <canvas bind:this={canvas} class:shown={(source.kind === "demo" && demoReady) || running} aria-label="The goggles' screen">The goggles' screen</canvas>
-    {#if source.kind !== "demo" && !running}
+    <canvas bind:this={canvas} class:shown={(source.kind === "demo" && demoReady) || view.running} aria-label="The goggles' screen">The goggles' screen</canvas>
+    {#if source.kind !== "demo" && !view.running}
       <div class="overlay">
-        {#if starting}
+        {#if view.starting}
           <span class="spin" aria-hidden="true"><Icon name="refresh" size={24} /></span>
           <p class="small">Connecting…</p>
-        {:else if !ok}
+        {:else if !view.ok}
           <p class="small">{H264_UNSUPPORTED}</p>
         {:else}
           <span class="ico" aria-hidden="true"><Icon name="cast" size={28} /></span>
-          {#if note}<p class="small fault" role="alert">{note}</p>{/if}
-          <button class="primary" type="button" onclick={() => void start()}>
-            {note ? "Try again" : source.kind === "usb" ? "Watch over USB" : "Watch over network"}
+          {#if view.note}<p class="small fault" role="alert">{view.note}</p>{/if}
+          <button class="primary" type="button" onclick={() => void session?.start()}>
+            {view.note ? "Try again" : source.kind === "usb" ? "Watch over USB" : "Watch over network"}
           </button>
         {/if}
       </div>

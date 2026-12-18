@@ -10,18 +10,19 @@
   import { connection } from "#web/connection.svelte.ts";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import Icon from "#web/components/Icon.svelte";
-  import type { RemoteState } from "#web/network-remote.ts";
+  import type { RemoteConfig, RemoteState } from "#web/network-remote.ts";
   import { NetworkRemote } from "#web/network-remote.ts";
   import {
     findNetworkGoggles, localNetworkPermission, NETWORK_CANDIDATES, normalizeGogglesBase, type NetworkGoggles,
   } from "#web/network-discovery.ts";
   import { screencastClient } from "#web/screen-usb.ts";
   import ModsPanel from "#web/components/screen/ModsPanel.svelte";
+  import RemoteModsPanel from "#web/components/screen/RemoteModsPanel.svelte";
   import RemotePad from "#web/components/screen/RemotePad.svelte";
   import ScreenView from "#web/components/screen/ScreenView.svelte";
   import networkContract from "../../../../../mods/network/contract.json" with { type: "json" };
 
-  interface ScreenDemo { frame: string; w: number; h: number; fps: number; latencyMs: number }
+  interface ScreenDemo { frame: string; w: number; h: number; fps: number; latencyMs: number; label?: string }
   interface StageAction { label: string; run?: () => void; href?: string }
   interface StageMessage { text: string; action?: StageAction }
 
@@ -44,7 +45,11 @@
   let snapshotError = $state("");
   let netBase = $state<string | null>(null);
   let netState = $state<RemoteState | null>(null);
+  let netConfig = $state<RemoteConfig | null>(null);
+  let netConfigError = $state("");
   let netError = $state("");
+  let netFormError = $state("");
+  let netActionBusy = $state(false);
   let netBusy = $state(false);
   let addressInput = $state("");
   let pinInput = $state("");
@@ -56,6 +61,7 @@
 
   let remote: NetworkRemote | null = null;
   let netTimer: ReturnType<typeof setInterval> | undefined;
+  let netRetry: ReturnType<typeof setTimeout> | undefined;
   let netPollBusy = false;
   let alive = true;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -75,7 +81,10 @@
   };
 
   const status = $derived.by(() => {
-    if (devDemo) return { tone: "live", text: "Connected, running", meta: "Demo mode" };
+    if (devDemo) return {
+      tone: "live", text: "Connected, running",
+      meta: demoFrame?.label ? `Demo mode, ${demoFrame.label}` : "Demo mode",
+    };
     if (mode === "usb") {
       if (app.lost) return { tone: "bad", text: "Lost the goggles", meta: "USB, no answer" };
       const running = app.running;
@@ -114,9 +123,10 @@
       const foundMod = snapshot?.mods.find((x) => x.id === m.id);
       let manifest: Manifest | undefined = foundMod?.release?.manifest ?? foundMod?.local?.meta.manifest ??
         app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest;
+      const panel = !!(foundMod?.release?.panel?.stored || foundMod?.local?.meta.panel || manifest?.web?.panel);
       // This page uses the shared generic fields for every mod, not custom panel iframes.
       if (manifest) manifest = { ...manifest, web: undefined };
-      return { id: m.id, version: m.version, manifest };
+      return { id: m.id, version: m.version, manifest, panel };
     });
   });
   const screencastEntry = $derived(installedMods.find((m) => m.id === "screencast"));
@@ -157,11 +167,23 @@
     if (saved && saved !== seenSaved) { seenSaved = saved; showToast("Saved", "ok"); }
     if (!saved) seenSaved = null;
   });
+  // Save failures are transient results (a toast beside Settings), never a persistent ErrorNote.
   $effect(() => {
     const err = app.error;
-    if (err && err !== seenError) { seenError = err; showToast(err, "bad"); }
+    if (err && app.errorFrom === "Saving" && err !== seenError) {
+      seenError = err;
+      showToast(err, "bad");
+      setTimeout(() => {
+        if (app.error === err && app.errorFrom === "Saving") { app.error = null; app.errorFrom = null; }
+      }, 900);
+    }
     if (!err) seenError = null;
   });
+  const persistentError = $derived(app.error && app.errorFrom !== "Saving" ? app.error : netError || null);
+  function dismissPersistentError() {
+    if (app.error && app.errorFrom !== "Saving") { app.error = null; app.errorFrom = null; }
+    else netError = "";
+  }
 
   const usbReady = $derived(mode === "usb" && !devDemo && !app.lost && !app.usbStock && !!app.usb &&
     !!app.status?.session.running && hasScreencast && hasNetwork);
@@ -193,12 +215,11 @@
     if (mode !== "net" || !netState || !netBase) return null;
     const gui = `${netBase}/gui`;
     if (!netState.network.up) return { text: "The network link is off.", action: { label: "Open goggle GUI", href: gui } };
-    if (!netState.screencast.running) return { text: "Screen Cast is off.", action: { label: "Open goggle GUI", href: gui } };
+    if (!netState.screencast.running) {
+      return { text: "Screen Cast is off.", action: { label: "Start Screen Cast", run: () => void screencastAction("on") } };
+    }
     if (!netState.screencast.network) {
-      return {
-        text: "Screen Cast is running over USB, not on the network. Stop it and start it on the network in the goggle GUI.",
-        action: { label: "Open goggle GUI", href: gui },
-      };
+      return { text: "Screen Cast is running over USB, not on the network.", action: { label: "Stop Screen Cast", run: () => void screencastAction("off") } };
     }
     if (!netCastBase) return { text: "The goggles report no network address." };
     return null;
@@ -280,11 +301,18 @@
   function stopNetPoll() {
     clearInterval(netTimer);
     netTimer = undefined;
+    clearTimeout(netRetry);
+    netRetry = undefined;
   }
 
   function startNetPoll() {
     stopNetPoll();
     netTimer = setInterval(() => { void pollNet(); }, 4500);
+  }
+
+  function pollNetSoon(ms = 900) {
+    clearTimeout(netRetry);
+    netRetry = setTimeout(() => { if (alive && remote) void pollNet(); }, ms);
   }
 
   async function pollNet() {
@@ -311,13 +339,91 @@
     remote = null;
     netBase = null;
     netState = null;
+    netConfig = null;
+    netConfigError = "";
+    netActionBusy = false;
     if (r) await r.logout().catch(() => {});
     return true;
   }
 
   async function closeNetwork() {
     netError = "";
+    netFormError = "";
     await endNetwork();
+  }
+
+  async function loadRemoteConfig(r: NetworkRemote) {
+    try {
+      const cfg = await r.config();
+      if (alive && remote === r) { netConfig = cfg; netConfigError = ""; }
+    } catch (e) {
+      if (alive && remote === r) netConfigError = failure(e);
+      if (!r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
+      }
+    }
+  }
+
+  async function refreshRemoteConfig() {
+    const r = remote;
+    if (!r || !r.connected) return;
+    try {
+      const cfg = await r.config();
+      if (alive && remote === r) { netConfig = cfg; netConfigError = ""; }
+    } catch (e) {
+      if (!r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
+      } else if (alive && remote === r) netConfigError = failure(e);
+    }
+  }
+
+  async function saveRemote(mod: string, values: Record<string, string>) {
+    const r = remote;
+    if (!r || !r.connected) throw new Error("Connect the goggles over the network first.");
+    let result;
+    try {
+      result = await r.setConfig(mod, values);
+    } catch (e) {
+      if (!r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
+      } else if (alive && remote === r) showToast(failure(e), "bad");
+      throw e;
+    }
+    if (alive && remote === r) showToast(result.reloading ? "Saved, reloading" : "Saved", "ok");
+    try {
+      const cfg = await r.config();
+      if (alive && remote === r) { netConfig = cfg; netConfigError = ""; }
+    } catch (e) {
+      if (alive && remote === r) netConfigError = failure(e);
+      if (!r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
+      }
+    }
+    return result;
+  }
+
+  async function screencastAction(state: "on" | "off") {
+    const r = remote;
+    if (!r || !r.connected || netActionBusy) return;
+    netActionBusy = true;
+    try {
+      await r.screencast(state);
+      if (alive && remote === r) {
+        await pollNet();
+        if (alive && remote === r) pollNetSoon();
+      }
+    } catch (e) {
+      if (!r.connected) {
+        const ended = await endNetwork(r);
+        if (ended && alive) netError = failure(e);
+      } else if (alive && remote === r) showToast(failure(e), "bad");
+    } finally {
+      if (alive) netActionBusy = false;
+    }
   }
 
   async function connectUsb() {
@@ -327,11 +433,12 @@
   async function connectNetwork() {
     if (netBusy) return;
     netError = "";
+    netFormError = "";
     const base = normalizeGogglesBase(addressInput);
-    if (!base) { netError = "Enter the goggles' IP address or a .local name."; return; }
+    if (!base) { netFormError = "Enter the goggles' IP address or a .local name."; return; }
     const digits = device.limits.settings_pin_digits;
     const pin = pinInput.trim();
-    if (!new RegExp(`^\\d{${digits}}$`).test(pin)) { netError = `Enter the ${digits}-digit control PIN.`; return; }
+    if (!new RegExp(`^\\d{${digits}}$`).test(pin)) { netFormError = `Enter the ${digits}-digit control PIN.`; return; }
     netBusy = true;
     const r = new NetworkRemote(base);
     try {
@@ -345,6 +452,7 @@
       saveRemembered(base);
       pinInput = "";
       startNetPoll();
+      void loadRemoteConfig(r);
     } catch (e) {
       if (alive) netError = failure(e);
       await r.logout().catch(() => {});
@@ -387,6 +495,7 @@
     const r = remote;
     remote = null;
     void r?.logout().catch(() => {});
+    if (app.error && app.errorFrom === "Saving") { app.error = null; app.errorFrom = null; }
   });
 </script>
 
@@ -407,8 +516,8 @@
     {/if}
   </div>
 
-  {#if app.error}
-    <ErrorNote text={app.error} ondismiss={() => { app.error = null; }} />
+  {#if persistentError}
+    <ErrorNote text={persistentError} ondismiss={dismissPersistentError} />
   {/if}
 
   {#if devDemo && demoPending}
@@ -471,8 +580,8 @@
             </div>
           {/if}
           {#if netPerm === "denied"}<p class="small err">Local network access is blocked for this site. Allow it in the browser's site settings.</p>{/if}
-          {#if netError}<p class="small err" role="alert">{netError}</p>{/if}
-          <p class="small muted">Settings open on the goggles' own GUI over the network. Only connect on trusted Wi-Fi: the PIN and buttons use unencrypted HTTP.</p>
+          {#if netFormError}<p class="small err" role="alert">{netFormError}</p>{/if}
+          <p class="small muted">Only connect on trusted Wi-Fi: the PIN, settings and commands use unencrypted HTTP.</p>
         </div>
       </section>
     </div>
@@ -509,6 +618,12 @@
                 <p class="state-text"><Icon name="alert" size={18} /> {netMessage.text}</p>
                 {#if netMessage.action?.href}
                   <div><a class="btn primary" href={netMessage.action.href} target="_blank" rel="noopener noreferrer">{netMessage.action.label}</a></div>
+                {:else if netMessage.action?.run}
+                  <div>
+                    <button class="primary" type="button" onclick={() => netMessage.action?.run?.()} disabled={netActionBusy}>
+                      {netActionBusy ? "Working…" : netMessage.action.label}
+                    </button>
+                  </div>
                 {/if}
               </div>
             </div>
@@ -516,6 +631,12 @@
             {#key netCastBase}
               <ScreenView source={{ kind: "lan", base: netCastBase }} />
             {/key}
+            <div class="row stream-actions">
+              <button type="button" class="sm" onclick={() => void screencastAction("off")} disabled={netActionBusy}>
+                <Icon name="stop" size={14} /> {netActionBusy ? "Stopping…" : "Stop Screen Cast"}
+              </button>
+              {#if netActionBusy}<span class="small muted" role="status">Working…</span>{/if}
+            </div>
           {/if}
         {/if}
         <section class="panel buttons-panel" aria-label="Goggles buttons">
@@ -553,12 +674,8 @@
               <ModsPanel mods={installedMods} snapshot={safeSnapshot} error={snapshotError} oninstall={openInstall} />
             {:else if mode === "net" && netBase}
               <div class="stack tight">
-                <p class="small muted">Settings over the network open on the goggles' own GUI.</p>
-                <div>
-                  <a class="btn" href={`${netBase}/gui`} target="_blank" rel="noopener noreferrer">
-                    <Icon name="settings" size={16} /> Open goggle GUI
-                  </a>
-                </div>
+                <RemoteModsPanel config={netConfig} error={netConfigError} onsave={saveRemote}
+                  onrefresh={() => void refreshRemoteConfig()} guiUrl={`${netBase}/gui`} />
                 {#if netState?.apps?.length}
                   <div class="stack tight apps">
                     <h3>Apps</h3>
@@ -571,6 +688,9 @@
                     </div>
                   </div>
                 {/if}
+                <div class="small">
+                  <a href={`${netBase}/gui`} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13} /> Open goggle GUI</a>
+                </div>
               </div>
             {/if}
           </div>
@@ -608,6 +728,7 @@
   .toast.ok { background: var(--ok-soft); color: var(--ok); }
   .toast.bad { background: var(--bad-soft); color: var(--bad); }
   .apps h3 { margin: 4px 0 0; font-size: 13px; color: var(--muted); font-weight: 650; }
+  .stream-actions { gap: 8px; }
   @media (max-width: 980px) {
     .layout { grid-template-columns: minmax(0, 1fr); }
     .stagecol { position: static; }

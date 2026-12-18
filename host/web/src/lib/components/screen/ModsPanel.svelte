@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import type { Manifest } from "#core/mod/manifest.ts";
   import { modIcon } from "#web/stack.ts";
@@ -6,7 +7,7 @@
   import ModCard from "../ModCard.svelte";
 
   let { mods, snapshot, error = "", oninstall }: {
-    mods: { id: string; version: string; manifest?: Manifest }[];
+    mods: { id: string; version: string; manifest?: Manifest; panel?: boolean }[];
     snapshot: InstalledMods | null;
     error?: string;
     oninstall: () => void;
@@ -15,6 +16,7 @@
   let selectedId = $state<string | null>(null);
   let dirtyMods = $state<Record<string, boolean>>({});
 
+  const selected = $derived(mods.find((m) => m.id === selectedId) ?? null);
   const hasConfig = (manifest?: Manifest) => !!manifest?.config && Object.keys(manifest.config).length > 0;
   $effect(() => {
     if (!mods.length) { selectedId = null; return; }
@@ -38,6 +40,12 @@
       </button>
     {/each}
   </div>
+  {#if selected?.panel}
+    <div class="panel-link small">
+      <span class="muted">Custom panel</span>
+      <a href={`${resolve("/app")}#mods`} title="Open this mod's custom panel in the App"><Icon name="external" size={13} /> Open in App</a>
+    </div>
+  {/if}
   {#if error}<p class="small err" role="alert">Installed mod metadata: {error}</p>{/if}
   <div class="panes">
     {#each mods as m (m.id)}
@@ -65,6 +73,8 @@
   .modtab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .modtab .name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .unsaved-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
+  .panel-link { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 6px; }
+  .panel-link a { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
   .panes { min-width: 0; }
   .pane { min-width: 0; }
   .pane.hidden { display: none; }

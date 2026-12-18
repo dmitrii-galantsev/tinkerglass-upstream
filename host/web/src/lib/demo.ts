@@ -61,7 +61,23 @@ function screenDemoFrame(): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-function screenDemo() {
+function screenConfig(manifest: Manifest): Record<string, string> {
+  const stored = (value: unknown) => typeof value === "boolean" ? (value ? "1" : "0") : String(value);
+  const out: Record<string, string> = {};
+  for (const [key, field] of Object.entries(manifest.config ?? {})) out[key] = stored(field.default);
+  // satisfy conditional fields from the manifest itself, so the demo shows every declared row
+  for (const field of Object.values(manifest.config ?? {})) {
+    for (const [ref, want] of Object.entries(field.when ?? {})) {
+      if (!manifest.config?.[ref]) continue;
+      const allowed = [want].flat().map(stored);
+      if (!allowed.includes(out[ref] ?? "")) out[ref] = allowed[0] ?? "";
+    }
+  }
+  return out;
+}
+
+async function screenDemo() {
+  await app.loadBundle().catch(() => {});
   const fw = firmwareInfo("01.00.1600");
   app.dev = fakeDev;
   app.g = new AdbGoggles(fakeDev);
@@ -69,9 +85,14 @@ function screenDemo() {
   connection.fw = fw;
   connection.connected = true;
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
-  const manifests = [analogJson, networkJson, screencastJson].map((raw) => {
-    const manifest = raw as unknown as Manifest;
-    return { ...manifest, web: undefined } as Manifest;
+  const ids = ["analog", "network", "screencast"] as const;
+  const fallback = [analogJson, networkJson, screencastJson] as unknown as Manifest[];
+  const bundled = app.bundle?.meta.mods ?? [];
+  let usedFallback = false;
+  const manifests = ids.map((id) => {
+    const fromBundle = bundled.find((m) => m.manifest.id === id)?.manifest;
+    if (!fromBundle) usedFallback = true;
+    return (fromBundle ?? fallback.find((m) => m.id === id) ?? fallback[0]) as Manifest;
   });
   const s = status();
   s.mods = manifests.map((m) => ({ id: m.id, version: m.version, kind: "mod" as const }));
@@ -96,11 +117,9 @@ function screenDemo() {
     })),
   } as unknown as InstalledMods;
   app.installedSnapshot = async () => snapshot;
-  const configs: Record<string, Record<string, string>> = {
-    analog: { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges", picture_tuning: "On" },
-    network: { mode: "hotspot", ap_ssid: "tinkerglass", ap_psk: "tinkerglass", band: "both", portal: "1", control_pin: "0000" },
-    screencast: { port: "47800", discovery: "1", discovery_port: "47801", http_port: "47802" },
-  };
+  const configs: Record<string, Record<string, string>> = Object.fromEntries(
+    manifests.map((m) => [m.id, screenConfig(m)]),
+  );
   app.g.getConfig = async (id: string) => configs[id] ?? {};
   app.g.setConfig = async (id: string, values: Record<string, string>) => {
     configs[id] = { ...configs[id], ...values };
@@ -108,11 +127,12 @@ function screenDemo() {
   };
   (globalThis as { __tgScreenDemo?: unknown }).__tgScreenDemo = {
     frame: screenDemoFrame(), w: 960, h: 540, fps: 30, latencyMs: 18,
+    ...(usedFallback ? { label: "fallback manifests (no pinned bundle)" } : {}),
   };
 }
 
 export async function demo(name: string) {
-  if (name === "screen") { screenDemo(); return; }
+  if (name === "screen") { await screenDemo(); return; }
   await app.loadBundle().catch(() => {});
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {
