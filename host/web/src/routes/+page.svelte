@@ -26,6 +26,7 @@
   const coreSize = core.reduce((n, m) => n + m.size, 0);
   const newest = mods.reduce<string | null>((a, m) => (m.updated && (!a || m.updated > a) ? m.updated : a), null);
   const short = (url: string) => url.replace("https://github.com/", "");
+  const upstream = (m: (typeof mods)[number]) => !!m.source?.url.startsWith("https://github.com/tinkerglass-org/");
   /** where a mod comes from, in a few characters */
   const origin = (m: (typeof mods)[number]) => !m.source ? { label: "this build", href: m.path ? `${repo}/tree/${facts.head ?? "HEAD"}/${m.path}` : repo }
     : m.source.url.startsWith("https://github.com/tinkerglass-org/") ? { label: `upstream ${m.source.ref ?? m.source.rev.slice(0, 7)}`, href: `${m.source.url}/tree/${m.source.rev}` }
@@ -126,7 +127,8 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
             <td class="mn">{stamp(facts.built)}</td><td class="n hide-m">{kb(coreSize)}</td></tr>
           {#each mods as m (m.id)}
             {@const o = origin(m)}
-            <tr><td class="nm"><b>{m.name}</b><span>{IS_STACK ? tagline(m) : m.id}</span></td><td class="mn hi">{m.version}</td>
+            <tr><td class="nm"><b>{m.name}</b><span>{IS_STACK ? tagline(m) : m.id}</span>
+              {#if m.last && !upstream(m)}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
               <td class="mn hide-m"><a href={o.href}>{o.label}</a></td>
               <td class="mn">{stamp(m.updated).slice(0, 5)}<span class="dim ago">{ago(m.updated)}</span></td><td class="n hide-m">{kb(m.size)}</td></tr>
           {/each}
@@ -247,6 +249,7 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
   .conn { border-bottom: 1px solid var(--line); }
   .cmd { margin: 0; padding: 10px 12px; background: var(--sunk); font: 400 var(--f-s)/1.6 var(--f-mono); color: var(--tx2); white-space: pre-wrap; overflow-wrap: anywhere; }
   .ago { margin-left: 6px; }
+  .t .nm .chg { color: var(--tx2); font: 400 var(--f-xs)/1.35 var(--f-ui); margin-top: 2px; max-width: 46ch; }
   .legal { border: 0; padding: 0 2px; }
   .sha { color: var(--tx3); }
   .stackbar { display: flex; height: 22px; background: var(--line); gap: 1px; }
