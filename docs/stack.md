@@ -17,8 +17,9 @@ pins forward, and keeps what it had whenever a step fails.
 | `stack: …` | this file, `stack.json`, `tg dev stack` and its page |
 
 Stock, from upstream's releases: Aircraft list, Background, OSD fonts, PC Display, Sounds. Analog
-FPV comes from the fork's `users/dgalants/analog-best` branch (upstream v0.6.0 with the NEON grade,
-`picture_calm` and on-request I/Q capture), pinned by commit in `stack.json`. The tracked copies of
+FPV comes from the fork's `users/dgalants/analog-best` branch (upstream v0.6.0 and its main's 2.4 GHz
+module sleep, PR #26, with the NEON grade, `picture_calm`, on-request I/Q capture and our checks of that
+sleep), pinned by commit in `stack.json`. The tracked copies of
 those in `mods/` are upstream's and older (Analog 0.3.2); nothing here edits them, and the build
 does not use them.
 
