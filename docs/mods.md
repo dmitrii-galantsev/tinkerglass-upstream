@@ -502,8 +502,9 @@ device-native mod code runs with device privileges.
   `hint` is a muted, non-selectable note on its page while some of its settings are hidden by `when`.
   A setting may also give its own `"glyph"` (one of the names in Home below); on a section page each
   row shows it left of the label. There are at most 8 sections (`contract/device.json`
-  `limits.settings_sections`). Unknown properties are ignored by older platforms, which accept the
-  manifest and show the settings flat on the mod page.
+  `limits.settings_sections`). Platforms without `sections` ignore these properties and show the
+  settings flat. Section-aware platforms ignore unknown properties such as `hint` and `count`, but
+  validate glyph names against their own contract, so a new glyph name needs a platform that includes it.
 - A mod has at most 33 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,

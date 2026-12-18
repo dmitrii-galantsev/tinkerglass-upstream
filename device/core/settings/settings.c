@@ -818,14 +818,15 @@ static int field_on_page(const modset_t *m, const field_t *f, int si) {
  * foot, and the Apply bar when it has staged (non-live) settings. */
 static void build_fields(frame_t *f, modset_t *m, int si) {
     const char *sid = si >= 0 ? m->sect[si].id : NULL;
-    int staged = 0, strings = 0;
-    int hidden = 0;
+    int staged = 0, strings = 0, hidden = 0;
     for (int i = 0; i < m->nf; i++) {
         const field_t *fd = &m->f[i];
         if (!field_on_page(m, fd, si)) continue;
-        if (fd->kind == TG_ITEM_ROW) { strings += shown(m, fd); continue; }
+        int visible = shown(m, fd);
+        hidden |= !visible;
+        if (fd->kind == TG_ITEM_ROW) { strings += visible; continue; }
         staged |= !fd->live;
-        if (!shown(m, fd)) { hidden = 1; continue; }
+        if (!visible) continue;
         page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind, .icon = fd->glyph ? tg_ui_icon_named(fd->glyph) : 0,
                                   .tag = strcmp(fd->value, fd->orig) ? "edited" : NULL,
                                   .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,

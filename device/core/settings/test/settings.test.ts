@@ -850,6 +850,7 @@ test("rows hidden below are counted right under the last row shown, not in the k
     return lines;
   };
   assert.deepEqual(marker(3), [], "all rows fit: no marker");
+  assert.deepEqual(marker(7), [], "seven rows fit with the compact gap: no marker");
   const lines = marker(12);
   assert.ok(lines.length > 5 && lines.at(-1)! < 940, `the marker sits above the key hints (${lines[0]}..${lines.at(-1)})`);
 });
@@ -1477,6 +1478,25 @@ test("a section page edits sliders with units and Back returns to the same secti
   const off = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,RIGHT,LEFT`);
   assert.deepEqual(off.items.map((i) => i.label), ["Picture tuning", "On to adjust colour, contrast, brightness, gamma, calm"]);
   assert.deepEqual(off.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"], "the hint row is not selectable");
+  const skipped = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,DOWN`);
+  assert.deepEqual(skipped.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"], "Down wraps past the hint");
+});
+
+test("section hints include hidden strings and stay out of focus", () => {
+  const text = validateManifest({
+    schema: 2, id: "text", name: "Text", version: "1", summary: "s", build: { preload: { src: ["t.c"] } },
+    sections: { note: { label: "Note", hint: "Turn on to edit the name" } },
+    config: {
+      enabled: { type: "enum", label: "Enabled", default: "Off", options: ["Off", "On"], live: true, section: "note" },
+      name: { type: "string", label: "Name", default: "x", section: "note", when: { enabled: ["On"] } },
+    },
+  });
+  const off = last(root(undefined, bundle(text)), `${RAIL},OK,OK`);
+  assert.deepEqual(off.items.map((i) => i.label), ["Enabled", "Turn on to edit the name"]);
+  const skipped = last(root(undefined, bundle(text)), `${RAIL},OK,OK,DOWN`);
+  assert.deepEqual(skipped.items.filter((i) => i.sel).map((i) => i.label), ["Enabled"]);
+  const on = last(root(undefined, bundle(text)), `${RAIL},OK,OK,RIGHT`);
+  assert.deepEqual(on.items.map((i) => i.label), ["Enabled", "SET IN THE WEB APP", "Name"]);
 });
 
 test("section rows show a count hint, and the count follows the settings", () => {
@@ -1771,8 +1791,12 @@ test("a burst past the toast cap shows 64+ settings changed", async () => {
     const ones = Array.from({ length: device.limits.settings_fields }, (_, i) => `f${i}=1\n`).join("");
     writeFileSync(join(r, "data/tinkerglass/config/aa.conf"), ones);
     writeFileSync(join(r, "data/tinkerglass/config/bb.conf"), ones);
-    const s = await live.step("poll");
+    let s = await live.step("poll");
     assert.equal(s[1], "64+ settings changed", "66 changed fields fill the 64-key list and mark the overflow");
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    writeFileSync(join(r, "data/tinkerglass/config/aa.conf"), "f0=0\n");
+    s = await live.step("poll");
+    assert.equal(s[1], "aa: 33 settings changed", "expiry clears the overflow before the next burst");
   } finally {
     await live.close();
   }
