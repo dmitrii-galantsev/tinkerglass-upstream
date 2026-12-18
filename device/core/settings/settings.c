@@ -14,12 +14,15 @@
 #include "tg_request.h"
 #include "tg_status.h"
 #include "tg_ui.h"
+#include "ui_internal.h"
 #include "tgc.h"
 
 #define MAX_MODS 32
 #define MAX_FIELDS TG_LIMIT_SETTINGS_FIELDS   /* the manifest check keeps a mod within it */
+#define MAX_SECTIONS TG_LIMIT_SETTINGS_SECTIONS
 #define MAX_OPTS 16
 #define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
+#define MAX_TOAST_KEYS 64
 #define TXT 64
 #define LOG_LINES 64
 #define TAIL_BYTES 32768
@@ -31,17 +34,24 @@ static int split(char *s, char sep, char **out, int max);
 typedef struct {
     const char *key, *label, *def, *unit, *opt[MAX_OPTS];
     const char *when_key[MAX_WHEN], *when_values[MAX_WHEN];   /* values: a|b|… */
+    const char *section, *glyph;
     char value[TGC_CFG_VALUE], orig[TGC_CFG_VALUE];
     int kind, nopt, min, max, step, live, secret, pin, nwhen;   /* kind TG_ITEM_ROW: a string, set in the web app only */
 } field_t;
+
+typedef struct { const char *id, *label, *glyph, *summary; } section_t;
 
 #define MAX_OPEN TG_LIMIT_MENU_ENTRIES
 typedef struct {
     const char *id, *name;
     const char *open_id[MAX_OPEN], *open_label[MAX_OPEN];   /* the menu entries its page starts (plan.ts, "open") */
     int app[MAX_OPEN], napp, nopen;                        /* app: those of them in this install's menu */
+    section_t sect[MAX_SECTIONS];
+    int nsect;
     field_t f[MAX_FIELDS];
     int nf;
+    struct stat conf_file;
+    int conf_stat;
 } modset_t;
 
 static modset_t g_mods[MAX_MODS];
@@ -91,6 +101,8 @@ static const uint32_t TONE_DOT[] = { TG_UI_DOT_GREY, TG_UI_DOT_GREEN, TG_UI_DOT_
 
 #define REFRESH_MS 1500
 #define PENDING_MS 400
+#define PAGE_MS 400
+#define TOAST_MS 2000
 #define WANT_MS 8000
 #define NOTE_MS 1500
 
@@ -429,15 +441,24 @@ static int load_schema(void) {
         } else if (!strcmp(t[0], "when") && m && n >= 5) {
             field_t *f = find_field(m, t[2]);
             if (f && f->nwhen < MAX_WHEN) { f->when_key[f->nwhen] = t[3]; f->when_values[f->nwhen++] = t[4]; }
+        } else if (!strcmp(t[0], "glyph") && m && n >= 4) {
+            field_t *f = find_field(m, t[2]);
+            if (f) f->glyph = t[3];
+        } else if (!strcmp(t[0], "section") && m && n >= 4) {
+            field_t *f = find_field(m, t[2]);
+            if (f) f->section = t[3];
         } else {
             modset_t *dst = mod_slot(m);
             if (!dst) continue;
-            if (!strcmp(t[0], "open") && n >= 4) {
+            if (!strcmp(t[0], "sect") && n >= 6) {
+                if (dst->nsect < MAX_SECTIONS)
+                    dst->sect[dst->nsect++] = (section_t){ .id = t[2], .label = t[3], .glyph = t[4], .summary = t[5] };
+            } else if (!strcmp(t[0], "open") && n >= 4) {
                 if (dst->nopen == MAX_OPEN) continue;
                 dst->open_id[dst->nopen] = t[2];
                 dst->open_label[dst->nopen++] = t[3];
             } else if (n >= 5) add_field(dst, t, n);
-            if (!m && (dst->nf || dst->nopen)) {
+            if (!m && (dst->nf || dst->nopen || dst->nsect)) {
                 m = dst; m->id = id; m->name = name;
                 g_nmods++;
             }
@@ -465,7 +486,7 @@ static void link_apps(void) {
                     break;
                 }
         const home_t *h = home_of(m);
-        if (!m->napp && !m->nf && !(h && h->page)) continue;
+        if (!m->napp && !m->nf && !m->nsect && !(h && h->page)) continue;
         if (kept != i) g_mods[kept] = *m;
         kept++;
     }
@@ -483,6 +504,19 @@ static void sort_mods(void) {
         }
 }
 
+static void conf_path(const modset_t *m, char *p, size_t n) {
+    char name[TXT + 16];
+    snprintf(name, sizeof name, "%s.conf", m->id);
+    tgc_join(p, n, TG_PATH_CONFIG, name);
+}
+
+static void remember_conf_stat(modset_t *m) {
+    char p[TGC_PATH_MAX];
+    conf_path(m, p, sizeof p);
+    m->conf_stat = stat(p, &m->conf_file) == 0;
+    if (!m->conf_stat) memset(&m->conf_file, 0, sizeof m->conf_file);
+}
+
 static void load_values(modset_t *m) {
     for (int i = 0; i < m->nf; i++) {
         field_t *f = &m->f[i];
@@ -490,6 +524,15 @@ static void load_values(modset_t *m) {
             snprintf(f->value, sizeof f->value, "%s", f->def);
         strcpy(f->orig, f->value);
     }
+}
+
+static int section_index(const modset_t *m, const char *sid) {
+    for (int i = 0; sid && i < m->nsect; i++) if (!strcmp(m->sect[i].id, sid)) return i;
+    return -1;
+}
+
+static int field_grouped(const modset_t *m, const field_t *f) {
+    return f->section && section_index(m, f->section) >= 0;
 }
 
 static int save_mod(modset_t *m, int *reload) {
@@ -570,22 +613,46 @@ static const char *field_value(const field_t *f) {
     return *f->unit ? strf("%s%s%s", f->value, strcmp(f->unit, "%") ? " " : "", f->unit) : f->value;
 }
 
-static int mod_changes(const modset_t *m) {
+/* A section row's value hint: the current value of the section's first shown bool or enum entry. */
+static const char *section_hint(modset_t *m, int si) {
+    const section_t *s = &m->sect[si];
+    for (int i = 0; i < m->nf; i++) {
+        const field_t *f = &m->f[i];
+        if (!f->section || strcmp(f->section, s->id) || !shown(m, f)) continue;
+        if (f->kind == TG_ITEM_TOGGLE) return f->value[0] == '1' ? "On" : "Off";
+        if (f->kind == TG_ITEM_CHOICE || f->kind == TG_ITEM_PICKER) return f->value;
+    }
+    return NULL;
+}
+
+static const char *field_toast_value(const field_t *f) {
+    if (f->kind == TG_ITEM_TOGGLE) return f->value[0] == '1' ? "On" : "Off";
+    if (f->kind == TG_ITEM_ROW) return string_value(f);
+    return field_value(f);
+}
+
+static int in_section(const field_t *f, const char *sid) { return sid && f->section && !strcmp(f->section, sid); }
+
+static int mod_changes_in(const modset_t *m, const char *sid) {
     int n = 0;
-    for (int i = 0; i < m->nf; i++) if (strcmp(m->f[i].value, m->f[i].orig)) n++;
+    for (int i = 0; i < m->nf; i++)
+        if ((!sid || in_section(&m->f[i], sid)) && strcmp(m->f[i].value, m->f[i].orig)) n++;
     return n;
 }
 
-static const char *change_preview(const modset_t *m) {
+static int mod_changes(const modset_t *m) { return mod_changes_in(m, NULL); }
+
+static const char *change_preview_in(const modset_t *m, const char *sid) {
     for (int i = 0; i < m->nf; i++) {
         const field_t *f = &m->f[i];
-        if (!strcmp(f->value, f->orig)) continue;
+        if ((sid && !in_section(f, sid)) || !strcmp(f->value, f->orig)) continue;
         if (f->kind == TG_ITEM_TOGGLE)
             return strf("%s  %s › %s", f->label, f->orig[0] == '1' ? "ON" : "OFF", f->value[0] == '1' ? "ON" : "OFF");
         return strf("%s  %s › %s", f->label, f->orig, f->value);
     }
     return NULL;
 }
+
 
 static const char *mod_preview(modset_t *m) {
     const field_t *f[2];
@@ -693,7 +760,7 @@ static const struct { int action, icon, danger; const char *label, *question, *c
 };
 
 /* What a page row is, for its keys */
-enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR };
+enum { ROW_INFO, ROW_APP, ROW_FIELD, ROW_BAR, ROW_SECT };
 typedef struct { int what, i; } page_row;
 static page_row g_rows[MAX_ROWS];
 
@@ -702,8 +769,49 @@ static void page_add(frame_t *f, tg_ui_item it, int what, int i) {
     add(f, it);
 }
 
+/* A field belongs to the main page (si < 0: no section) or to one section's page. */
+static int field_on_page(const modset_t *m, const field_t *f, int si) {
+    if (si >= 0) return in_section(f, m->sect[si].id);
+    return !field_grouped(m, f);
+}
+
+/* The settings of a page: its fields with their glyphs and sliders, its read-only strings pinned at the
+ * foot, and the Apply bar when it has staged (non-live) settings. */
+static void build_fields(frame_t *f, modset_t *m, int si) {
+    const char *sid = si >= 0 ? m->sect[si].id : NULL;
+    int staged = 0, strings = 0;
+    for (int i = 0; i < m->nf; i++) {
+        const field_t *fd = &m->f[i];
+        if (!field_on_page(m, fd, si)) continue;
+        if (fd->kind == TG_ITEM_ROW) { strings += shown(m, fd); continue; }
+        staged |= !fd->live;
+        if (!shown(m, fd)) continue;
+        page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind, .icon = fd->glyph ? tg_ui_icon_named(fd->glyph) : 0,
+                                  .tag = strcmp(fd->value, fd->orig) ? "edited" : fd->live ? "live" : NULL,
+                                  .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
+                                  .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
+                 ROW_FIELD, i);
+    }
+    if (strings) {   /* held at the pane's foot, above the bar */
+        page_add(f, (tg_ui_item){ .label = "SET IN THE WEB APP", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
+        f->pinned = strings + 1;
+    }
+    for (int i = 0; i < m->nf; i++) {
+        const field_t *fd = &m->f[i];
+        if (fd->kind == TG_ITEM_ROW && field_on_page(m, fd, si) && shown(m, fd))
+            page_add(f, (tg_ui_item){ .label = fd->label, .kind = TG_ITEM_ROW, .value = string_value(fd),
+                                      .icon = fd->glyph ? tg_ui_icon_named(fd->glyph) : TG_ICON_SETTINGS,
+                                      .dot = *fd->value ? TG_UI_DOT_GREY : TG_UI_DOT_AMBER }, ROW_INFO, 0);
+    }
+    if (staged) {
+        int n = mod_changes_in(m, sid);
+        page_add(f, (tg_ui_item){ .label = n ? "Apply changes" : "No unsaved changes", .value = n ? strf("%d", n) : NULL,
+                                  .detail = change_preview_in(m, sid), .kind = TG_ITEM_BAR }, ROW_BAR, 0);
+    }
+}
+
 /* A mod's page: its menu entries first (its switch, or what starts its app), then its status card (with a
- * `page` block), the settings it has, those only the web app sets, read-only at the foot, and the Apply bar. */
+ * `page` block), one row per section, and the settings that belong to the page itself. */
 static void build_page(frame_t *f, modset_t *m) {
     for (int k = 0; k < m->napp; k++) {
         const app_t *a = &g_apps[m->app[k]];
@@ -723,34 +831,16 @@ static void build_page(frame_t *f, modset_t *m) {
                                   .dot = TONE_DOT[h->live ? h->st.tone : TG_TONE_GREY],
                                   .tag = h->live && *h->st.tag ? h->st.tag : NULL, .level = h->live ? h->st.level : 0 },
                  ROW_INFO, 0);
-    int staged = 0, strings = 0;
-    for (int i = 0; i < m->nf; i++) {
-        const field_t *fd = &m->f[i];
-        if (fd->kind == TG_ITEM_ROW) { strings += shown(m, fd); continue; }
-        staged |= !fd->live;
-        if (!shown(m, fd)) continue;
-        page_add(f, (tg_ui_item){ .label = fd->label, .kind = fd->kind,
-                                  .tag = strcmp(fd->value, fd->orig) ? "edited" : fd->live ? "live" : NULL,
-                                  .value = fd->pin || fd->kind == TG_ITEM_SLIDER ? field_value(fd) : fd->value,
-                                  .pos = fd->kind == TG_ITEM_SLIDER ? integer(fd->value) : 0, .min = fd->min, .max = fd->max },
-                 ROW_FIELD, i);
+    for (int si = 0; si < m->nsect; si++) {
+        const section_t *s = &m->sect[si];
+        int icon = tg_ui_icon_named(s->glyph);
+        page_add(f, (tg_ui_item){ .label = s->label, .detail = *s->summary ? s->summary : NULL, .value = section_hint(m, si),
+                                  .kind = TG_ITEM_SUBMENU, .icon = icon ? icon : TG_ICON_SETTINGS }, ROW_SECT, si);
     }
-    if (strings) {   /* held at the pane's foot, above the bar */
-        page_add(f, (tg_ui_item){ .label = "SET IN THE WEB APP", .kind = TG_ITEM_HEADER }, ROW_INFO, 0);
-        f->pinned = strings + 1;
-    }
-    for (int i = 0; i < m->nf; i++) {
-        const field_t *fd = &m->f[i];
-        if (fd->kind == TG_ITEM_ROW && shown(m, fd))
-            page_add(f, (tg_ui_item){ .label = fd->label, .kind = TG_ITEM_ROW, .value = string_value(fd),
-                                      .icon = TG_ICON_SETTINGS, .dot = *fd->value ? TG_UI_DOT_GREY : TG_UI_DOT_AMBER }, ROW_INFO, 0);
-    }
-    if (staged) {
-        int n = mod_changes(m);
-        page_add(f, (tg_ui_item){ .label = n ? "Apply changes" : "No unsaved changes", .value = n ? strf("%d", n) : NULL,
-                                  .detail = change_preview(m), .kind = TG_ITEM_BAR }, ROW_BAR, 0);
-    }
+    build_fields(f, m, -1);
 }
+
+static void build_section(frame_t *f, modset_t *m, int si) { build_fields(f, m, si); }
 
 static const char *const LEVEL_NAMES[] = { "All levels", "Warnings + errors", "Errors" };
 static log_line g_log[LOG_LINES];
@@ -908,6 +998,7 @@ static void build_tabs(tg_ui_tab *tabs) {
 
 typedef struct {
     int tab, content, sel[NTABS], page, field, pill;   /* pill: the Logs filter the lines' Up returns to */
+    int sect, sect_row;                                /* a section page of the mod page, and the row to return to */
     int follow;                                        /* a page's field the focus stays on as rows come and go, or -1 */
     line_id anchor[NTABS];
     int reload, ready, action, failed, nafter;   /* ready: the reload and its apps are prepared */
@@ -916,6 +1007,9 @@ typedef struct {
     char launch[TG_REQUEST_PATH];          /* an app's request, published once the popup is gone */
     char after[MAX_AFTER * (TXT + 1)];     /* ids the reload at closing would stop: for the next UI */
     char after_req[TG_REQUEST_PATH];       /* their request to tgd, prepared */
+    struct { int mod, field; } toast[MAX_TOAST_KEYS];
+    int toast_n;
+    int64_t toast_until;
 } console_t;
 
 /* A page's menu entries. A toggle or an action starts at once; an app closes the console and starts once the popup
@@ -977,8 +1071,78 @@ static int save_live(modset_t *m, field_t *fd) {
     return 0;
 }
 
-static int refresh_interval(void) {
+static void toast_record(console_t *c, int mi, int fi, int64_t now) {
+    int seen = 0;
+    for (int i = 0; i < c->toast_n; i++)
+        if (c->toast[i].mod == mi && c->toast[i].field == fi) seen = 1;
+    if (!seen && c->toast_n < MAX_TOAST_KEYS) {
+        c->toast[c->toast_n].mod = mi;
+        c->toast[c->toast_n].field = fi;
+        c->toast_n++;
+    }
+    c->toast_until = now + TOAST_MS;
+}
+
+static int toast_visible(const console_t *c, int64_t now) {
+    return c->toast_n > 0 && now < c->toast_until;
+}
+
+static int toast_text(const console_t *c, char *buf, size_t n) {
+    if (!c->toast_n) return 0;
+    if (c->toast_n == 1) {
+        const modset_t *m = &g_mods[c->toast[0].mod];
+        const field_t *f = &m->f[c->toast[0].field];
+        snprintf(buf, n, "%s: %s %s", m->name, f->label, field_toast_value(f));
+        return 1;
+    }
+    int same = 1;
+    for (int i = 1; i < c->toast_n; i++) if (c->toast[i].mod != c->toast[0].mod) same = 0;
+    if (same) snprintf(buf, n, "%s: %d settings changed", g_mods[c->toast[0].mod].name, c->toast_n);
+    else snprintf(buf, n, "%d settings changed", c->toast_n);
+    return 1;
+}
+
+/* Changes made from outside the console (the web app, `tg config`, the link) show on the open page at
+ * once: each mod's config file is stamped here, and only a changed stamp is read. Own writes update
+ * orig, so the same pass sees no difference and raises no toast. */
+static int refresh_configs(console_t *c, int64_t now) {
+    int changed = 0;
+    if (c->toast_n && now >= c->toast_until) { c->toast_n = 0; c->toast_until = 0; changed = 1; }
+    for (int mi = 0; mi < g_nmods; mi++) {
+        modset_t *m = &g_mods[mi];
+        char p[TGC_PATH_MAX];
+        struct stat st;
+        conf_path(m, p, sizeof p);
+        int has = stat(p, &st) == 0;
+        struct stat cur;
+        memset(&cur, 0, sizeof cur);
+        if (has) cur = st;
+        int same = m->conf_stat == has && (!has || (m->conf_file.st_ino == cur.st_ino && m->conf_file.st_size == cur.st_size &&
+                    m->conf_file.st_mtim.tv_sec == cur.st_mtim.tv_sec && m->conf_file.st_mtim.tv_nsec == cur.st_mtim.tv_nsec));
+        if (same) continue;
+        m->conf_file = cur;
+        m->conf_stat = has;
+        int mod_changed = 0;
+        for (int i = 0; i < m->nf; i++) {
+            field_t *f = &m->f[i];
+            char nv[TGC_CFG_VALUE];
+            if (tgc_cfg_get(m->id, f->key, nv, sizeof nv) < 0) snprintf(nv, sizeof nv, "%s", f->def);
+            if (!strcmp(nv, f->orig)) continue;
+            snprintf(f->orig, sizeof f->orig, "%s", nv);
+            snprintf(f->value, sizeof f->value, "%s", nv);
+            mod_changed = 1;
+            changed = 1;
+            toast_record(c, mi, i, now);
+        }
+        if (mod_changed && c->page == mi && c->field >= 0 && c->field < MAX_ROWS && g_rows[c->field].what == ROW_FIELD)
+            c->follow = g_rows[c->field].i;
+    }
+    return changed;
+}
+
+static int refresh_interval(const console_t *c) {
     for (int i = 0; i < g_napps; i++) if (g_apps[i].want >= 0 && !g_apps[i].after) return PENDING_MS;
+    if (c->page >= 0) return PAGE_MS;
     return REFRESH_MS;
 }
 
@@ -987,6 +1151,7 @@ static uint64_t g_drawn;   /* the last frame's hash; 0: draw the next one (first
 static int refresh(tg_ui *ui, console_t *c) {
     int changed = tg_ui_load_palette(ui);
     if (changed) g_drawn = 0;
+    changed |= refresh_configs(c, tgc_mono_ms());
     changed |= refresh_home();
     changed |= refresh_logs();
     for (int i = 0; i < g_napps; i++) {
@@ -1084,12 +1249,20 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     const char *hint = "BACK  categories";
     if (c->page >= 0) {
         modset_t *m = &g_mods[c->page];
-        build_page(f, m);
+        if (c->sect >= m->nsect) c->sect = -1;
+        if (c->sect >= 0) {
+            build_section(f, m, c->sect);
+            head.title = m->sect[c->sect].label;
+            head.status = m->name;
+            hint = mod_changes_in(m, m->sect[c->sect].id) ? "BACK  apply & return" : "BACK  mod page";
+        } else {
+            build_page(f, m);
+            head.title = m->name;
+            hint = mod_changes(m) ? "BACK  apply & leave" : "BACK  mods";
+        }
         for (int i = 0; i < f->n && c->follow >= 0; i++)
             if (g_rows[i].what == ROW_FIELD && g_rows[i].i == c->follow) c->field = i;
         c->follow = -1;
-        head.title = m->name;
-        hint = mod_changes(m) ? "BACK  apply & leave" : "BACK  mods";
     } else switch (c->tab) {
     case TAB_HOME:
         build_home(f);
@@ -1107,13 +1280,19 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
         break;
     }
     restore_selection(c, f);
+    char toast[200];
+    int has_toast = toast_visible(c, tgc_mono_ms());
+    if (has_toast) toast_text(c, toast, sizeof toast);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
                         .head = head, .live = footer, .nlive = nfooter, .items = f->it, .n = f->n, .sel = *selection(c), .pinned = f->pinned, .hint = hint };
     /* a log or status change often shows nowhere (an info line on Home): a full redraw costs ~0.1 s of CPU */
     uint64_t h = screen_hash(&sc);
+    hash_int(&h, has_toast);
+    if (has_toast) hash_str(&h, toast);
     if (h == g_drawn) return;
     g_drawn = h;
     tg_ui_pane(ui, &sc);
+    if (has_toast) tg_ui_toast(ui, toast);
     tg_ui_present(ui);
 }
 
@@ -1220,13 +1399,25 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int i, int key) 
 static int page_key(tg_ui *ui, console_t *c, int key) {
     modset_t *m = &g_mods[c->page];
     page_row r = c->field >= 0 && c->field < MAX_ROWS ? g_rows[c->field] : (page_row){ ROW_INFO, 0 };
+    int in_sect = c->sect >= 0 && c->sect < m->nsect;
     if (key == TG_UI_BACK || (key == TG_UI_OK && r.what == ROW_BAR)) {
         if (apply_page(c, m) < 0) return 0;
-        if (key == TG_UI_BACK) c->page = -1;
+        if (key == TG_UI_BACK) {
+            if (in_sect) { c->sect = -1; c->field = c->sect_row; c->follow = -1; }
+            else c->page = -1;
+        }
+        return 0;
+    }
+    if (!in_sect && r.what == ROW_SECT && (key == TG_UI_OK || key == TG_UI_RIGHT)) {
+        if (r.i < 0 || r.i >= m->nsect) return 0;
+        c->sect = r.i;
+        c->sect_row = c->field;
+        c->field = 0;
+        c->follow = -1;
         return 0;
     }
     if (r.what == ROW_FIELD) return page_field_key(ui, c, m, r.i, key);
-    if (r.what != ROW_APP) return 0;
+    if (r.what != ROW_APP || in_sect) return 0;
     app_t *a = &g_apps[r.i];
     /* a switch takes Left and Right as a setting's switch does; an app or an action starts on OK or Right */
     if (key != TG_UI_OK && key != TG_UI_RIGHT && !(key == TG_UI_LEFT && a->kind == APP_TOGGLE)) return 0;
@@ -1336,10 +1527,11 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     if (c->tab == TAB_LOGS && key != TG_UI_OK) return 0;
     if (c->tab == TAB_LOGS) return *sel < log_pills() ? logs_key(ui, *sel) : log_detail(ui, f, *sel);
     if (c->tab == TAB_MODS) {
+        refresh_configs(c, tgc_mono_ms());
         c->page = *sel;
+        c->sect = -1;
         c->field = 0;
         c->follow = -1;
-        load_values(&g_mods[*sel]);
         return 0;
     }
     if (key != TG_UI_OK) return 0;
@@ -1392,20 +1584,28 @@ static void publish_close(const console_t *c) {
     if (*c->launch && tg_request_publish(c->launch) < 0) tgc_log('E', "settings", "cannot start the app: %s", strerror(errno));
 }
 
+static int init_state(void) {
+    int rc = load_schema();
+    for (int i = 0; i < g_nmods; i++) {
+        load_values(&g_mods[i]);
+        remember_conf_stat(&g_mods[i]);
+    }
+    load_apps();
+    link_apps();
+    sort_mods();
+    sort_home();
+    return rc;
+}
+
 int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;
-    if (load_schema() < 0) tgc_log('W', "settings", "no settings file in the installed version");
-    for (int i = 0; i < g_nmods; i++) load_values(&g_mods[i]);
-    load_apps();
-    link_apps();
-    sort_mods();
-    sort_home();
+    if (init_state() < 0) tgc_log('W', "settings", "no settings file in the installed version");
     tg_ui *ui = tg_ui_open_popup("settings");
     if (!ui) return 1;
-    console_t c = { .page = -1, .follow = -1, .action = ACT_NONE };
+    console_t c = { .page = -1, .sect = -1, .follow = -1, .action = ACT_NONE };
     tg_ui_key_sounds(ui);
     if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     remember_load(&c);
@@ -1415,9 +1615,11 @@ int main(int argc, char **argv) {
     int64_t polled = tgc_mono_ms();
     for (;;) {
         if (draw) render(ui, &c, &frame);
-        int interval = refresh_interval();
-        int64_t elapsed = tgc_mono_ms() - polled;
-        int timeout = c.note ? NOTE_MS : elapsed < interval ? interval - (int)elapsed : 0;
+        int interval = refresh_interval(&c);
+        int64_t now = tgc_mono_ms();
+        int64_t wake = polled + interval;
+        if (c.toast_n && c.toast_until < wake) wake = c.toast_until;
+        int timeout = c.note ? NOTE_MS : wake <= now ? 0 : (int)(wake - now);
         int key = tg_ui_key(ui, timeout);
         draw = c.note != NULL;
         c.note = NULL; c.failed = 0;

@@ -1117,6 +1117,32 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     hint_line(ui, px, hints_y, pw, line);
 }
 
+/* A small notice in the console's style, bottom-right inside the card and above the key hints. */
+void tg_ui_toast(tg_ui *ui, const char *text) {
+    if (!text || !*text) return;
+    pb c = cbox(ui);
+    int font = TG_FONT_STRONG, h = 64, inset = PAD;
+    int tw = tg_ui_text_width(ui, font, text);
+    int maxw = c.w - 2 * inset - 80;
+    int w = tw + 88;
+    if (w > maxw + 88) w = maxw + 88;
+    int x = c.x + c.w - inset - w;
+    int y = c.y + c.h - PAD - 37 - 12 - h;
+    if (x < c.x + inset) x = c.x + inset;
+    if (y < c.y + inset) y = c.y + inset;
+    tg_ui_rect(ui, x + 3, y + 5, w, h, 20, 0x40000000u);
+    tg_ui_rect(ui, x, y, w, h, 20, C_PANE_SEL);
+    tg_ui_outline(ui, x, y, w, h, 20, 2, C_ACCENT);
+    dot(ui, x + 24, y + (h - 20) / 2, C_ACCENT);
+    int lh = tg_ui_line_height(ui, font);
+    text_fit(ui, font, x + 58, y + (h - lh) / 2 + 2, text, w - 82, C_TEXT);
+#ifdef TG_HOST
+    const char *path = getenv("TG_UI_TEXT");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (f) { fprintf(f, "toast\t%s\n", text); fclose(f); }
+#endif
+}
+
 /* ---- the overlays ------------------------------------------------------- */
 
 static void restore(tg_ui *ui, const uint32_t *save, pb r) {

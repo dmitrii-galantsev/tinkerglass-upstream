@@ -104,5 +104,7 @@ void ui_state_flush(tg_ui *ui);
 void ui_state_poll(tg_ui *ui);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
+/* A small console-style notice over the bottom-right of the last pane or message (one line). */
+void tg_ui_toast(tg_ui *ui, const char *text);
 
 #endif

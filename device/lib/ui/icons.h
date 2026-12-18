@@ -8,7 +8,7 @@ enum tg_ui_icon {
     TG_ICON_NONE, TG_ICON_HOME, TG_ICON_APPS, TG_ICON_SETTINGS, TG_ICON_SYSTEM, TG_ICON_WIFI,
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
     TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_FILM, TG_ICON_REBOOT, TG_ICON_DISABLE,
-    TG_ICON_UNINSTALL,
+    TG_ICON_UNINSTALL, TG_ICON_SATURATION, TG_ICON_CONTRAST, TG_ICON_BRIGHTNESS, TG_ICON_GAMMA, TG_ICON_CALM,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -17,6 +17,8 @@ static inline int tg_ui_icon_named(const char *name) {
         { "cast", TG_ICON_CAST }, { "display", TG_ICON_DISPLAY }, { "picture", TG_ICON_PICTURE },
         { "person", TG_ICON_PERSON }, { "devices", TG_ICON_DEVICES }, { "fault", TG_ICON_FAULT },
         { "settings", TG_ICON_SETTINGS }, { "film", TG_ICON_FILM },
+        { "saturation", TG_ICON_SATURATION }, { "contrast", TG_ICON_CONTRAST }, { "brightness", TG_ICON_BRIGHTNESS },
+        { "gamma", TG_ICON_GAMMA }, { "calm", TG_ICON_CALM },
     };
     for (size_t i = 0; i < sizeof glyphs / sizeof glyphs[0]; i++)
         if (name && !strcmp(name, glyphs[i].name)) return glyphs[i].icon;
@@ -117,6 +119,25 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
         on = LINE(4, 5, 20, 5) || LINE(8, 5, 9, 3) || LINE(9, 3, 15, 3) || LINE(15, 3, 16, 5) ||
              LINE(6, 8, 7, 21) || LINE(7, 21, 17, 21) || LINE(17, 21, 18, 8) ||
              LINE(10, 9, 10, 18) || LINE(14, 9, 14, 18);
+        break;
+    case TG_ICON_SATURATION:
+        on = RING(12, 12, 8) || DISC(12, 12, 4);
+        break;
+    case TG_ICON_CONTRAST:
+        on = RING(12, 12, 8) || (DISC(12, 12, 6.5f) && x < 12);
+        break;
+    case TG_ICON_BRIGHTNESS:
+        on = RING(12, 12, 4.5f) || DISC(12, 12, 1.8f) ||
+             LINE(12, 2, 12, 5) || LINE(12, 19, 12, 22) || LINE(2, 12, 5, 12) || LINE(19, 12, 22, 12) ||
+             LINE(5, 5, 7, 7) || LINE(17, 17, 19, 19) || LINE(5, 19, 7, 17) || LINE(17, 7, 19, 5);
+        break;
+    case TG_ICON_GAMMA:
+        on = LINE(4, 4, 4, 20) || LINE(4, 20, 20, 20) ||
+             LINE(5, 19, 8, 12) || LINE(8, 12, 13, 7) || LINE(13, 7, 19, 5);
+        break;
+    case TG_ICON_CALM:
+        on = LINE(3, 9, 7, 7) || LINE(7, 7, 11, 9) || LINE(11, 9, 15, 7) || LINE(15, 7, 19, 9) ||
+             LINE(5, 14, 9, 12) || LINE(9, 12, 13, 14) || LINE(13, 14, 17, 12) || LINE(17, 12, 21, 14);
         break;
     default: break;
     }

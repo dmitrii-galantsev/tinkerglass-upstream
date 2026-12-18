@@ -8,6 +8,12 @@ Newest first.
 
 ### Added
 
+- `core.settings` 1.7.0: a mod's `sections` declare extra pages on the mod page (a row per section
+  with glyph, label, summary and value hint; the section page shows its fields with their `glyph`,
+  sliders with units, and Back returns to the same row). An open page follows setting changes made
+  from outside at once, keeps the cursor and shows a short toast that coalesces bursts. New
+  console/toolkit glyphs `saturation`, `contrast`, `brightness`, `gamma` and `calm`
+  (`contract/device.json` `home.glyphs`, limit `limits.settings_sections`).
 - A mod page holds 33 settings (limits `settings_fields`), as the earlier stack builds did, so goggles
   that ran one can read their installed mods here and remove the ones this build does not carry.
 - Network 0.5.7: the welcome page (captive portal and the PIN-guarded goggle GUI) is off on a
@@ -96,6 +102,12 @@ Newest first.
 - Platform contract: `files.screencast_req`, `network.id_file`, `adb_identity`, `temperature_log`
   and `limits.settings_pin_digits`.
 - Panel client: `writeRunFile`, `launch(..., { replace })`, `switchUsb()` and the `usb` status mark.
+
+#### core.settings 1.7.0
+
+- Section pages for a mod's `sections` (`section` and `glyph` on config entries), live refresh of
+  values changed from outside with a coalesced toast, and the `saturation`, `contrast`, `brightness`,
+  `gamma` and `calm` glyphs.
 
 #### core.settings 1.6.0
 

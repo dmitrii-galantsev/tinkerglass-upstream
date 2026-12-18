@@ -175,6 +175,7 @@
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 33
+#define TG_LIMIT_SETTINGS_SECTIONS 8
 #define TG_LIMIT_SETTINGS_STRINGS 6
 #define TG_LIMIT_SETTINGS_PIN_DIGITS 4
 #define TG_LIMIT_POPUP_SLIDE_MS 220
@@ -225,8 +226,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 11
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film" }
+#define TG_HOME_GLYPHS_COUNT 16
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film", "saturation", "contrast", "brightness", "gamma", "calm" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500

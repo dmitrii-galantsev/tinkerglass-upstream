@@ -84,6 +84,20 @@
         "hint": { "allOf": [{ "$ref": "#/$defs/homeText" }, { "maxLength": 64 }] }
       }
     },
+    "sections": {
+      "description": "Extra settings pages on the mod's page in the goggles' console: each config entry with section lives on that section's page. Runtime checks the number of sections against contract/device.json limits.settings_sections, section references and glyph names.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["label"],
+        "properties": {
+          "label": { "$ref": "#/$defs/configText" },
+          "glyph": { "type": "string" },
+          "summary": { "allOf": [{ "$ref": "#/$defs/homeText" }, { "maxLength": 64 }] }
+        }
+      }
+    },
     "web": {
       "type": "object",
       "properties": { "panel": { "$ref": "#/$defs/relativePath" } }
@@ -271,6 +285,15 @@
         "unit": { "type": "string", "pattern": "^[^\\t\\r\\n|\\u0000]{1,8}$" },
         "live": { "type": "boolean" },
         "secret": { "type": "boolean", "description": "A password: tg config and the app's form hide it. Strings only; checked at runtime." },
+        "section": {
+          "description": "The id of a top-level sections entry: the setting lives on that section's page in the goggles' console instead of the mod's main page. Checked at runtime.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "glyph": {
+          "description": "An icon left of the setting's row on the goggles; checked at runtime against contract/device.json home.glyphs.",
+          "type": "string"
+        },
         "help": { "type": "string" },
         "when": {
           "description": "Shown (on the goggles and in the app) only while every named setting holds the value or one of the values. Runtime checks that each names another bool, enum or int setting of this mod and that the values fit it.",

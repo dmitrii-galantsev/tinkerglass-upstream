@@ -49,6 +49,26 @@ const level = validateManifest({
   schema: 2, id: "level", name: "Level", version: "1", summary: "s", build: { preload: { src: ["l.c"] } },
   config: { volume: { type: "int", label: "Volume", default: 100, min: 10, max: 200, step: 10, unit: "%", live: true } },
 });
+const tune = validateManifest({
+  schema: 3, id: "tune", name: "Tune", version: "1.0.0", summary: "s", sdk: "^1.0.0", platforms: { zv902: "*" },
+  build: { preload: { src: ["t.c"] } },
+  sections: { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour, contrast, brightness and gamma" } },
+  config: {
+    picture_tuning: { type: "enum", label: "Picture tuning", default: "Off", options: ["Off", "On"], live: true,
+      section: "picture", glyph: "picture" },
+    saturation: { type: "int", label: "Saturation", default: 100, min: 0, max: 200, step: 5, unit: "%", live: true,
+      section: "picture", glyph: "saturation", when: { picture_tuning: ["On"] } },
+    contrast: { type: "int", label: "Contrast", default: 100, min: 0, max: 200, step: 5, unit: "%", live: true,
+      section: "picture", glyph: "contrast", when: { picture_tuning: ["On"] } },
+    brightness: { type: "int", label: "Brightness", default: 0, min: -100, max: 100, step: 5, unit: "%", live: true,
+      section: "picture", glyph: "brightness", when: { picture_tuning: ["On"] } },
+    gamma: { type: "int", label: "Gamma", default: 100, min: 50, max: 200, step: 5, unit: "%", live: true,
+      section: "picture", glyph: "gamma", when: { picture_tuning: ["On"] } },
+    calm: { type: "enum", label: "Picture calm", default: "Off", options: ["Off", "Colour"], live: true,
+      section: "picture", glyph: "calm", when: { picture_tuning: ["On"] } },
+    channel: { type: "enum", label: "Channel", default: "A", options: ["A", "B"], live: true },
+  },
+});
 const bundle = (...ms: Manifest[]) => ms.map((manifest) => ({ manifest, files: [] }) as BundleMod);
 
 function root(conf?: string, mods = bundle(background)) {
@@ -58,7 +78,7 @@ function root(conf?: string, mods = bundle(background)) {
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
   writeFileSync(join(ver, "settings"), settingsText(mods));
   for (const d of ["config", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
-  if (conf) writeFileSync(join(r, "data/tinkerglass/config/background.conf"), conf);
+  if (conf) writeFileSync(join(r, `data/tinkerglass/config/${mods[0].manifest.id}.conf`), conf);
   return r;
 }
 
@@ -555,7 +575,7 @@ const runDir = (r: string, id: string) => {
 const status = (r: string, id: string, ...lines: string[]) => writeFileSync(join(runDir(r, id), "status"), lines.join("\n") + "\n");
 
 // what each frame said (TG_UI_TEXT, device/lib/ui/draw.c)
-const K = { SUBMENU: 0, TOGGLE: 1, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
+const K = { SUBMENU: 0, TOGGLE: 1, CHOICE: 2, SLIDER: 3, HEADER: 5, HERO: 7, LIVE: 8, ROW: 9, ALERT: 10, NOTE: 11, FILTER: 12, BAR: 13, LOG: 14 } as const;
 interface Item { kind: number; label: string; value: string; detail: string; tag: string; dot: string; icon: number; level: number; sel: boolean }
 interface Screen { title: string; note: string; content: boolean; live: { label: string; value: string; dot: string }[]; items: Item[] }
 function screens(r: string, keys: string, remember = false): Screen[] {
@@ -1382,4 +1402,120 @@ test("a slider can cross zero and saturate at either 32-bit bound", () => {
   assert.equal(conf(r, "level"), "volume=2147483647\n");
   run(r, `${RAIL},OK,LEFT,LEFT,LEFT,EXIT`);
   assert.equal(conf(r, "level"), "volume=-2147483648\n");
+});
+
+test("sections: the schema lines, a row on the mod page with glyph and value hint, and its own page", () => {
+  const text = settingsText(bundle(tune));
+  assert.match(text, /^mod\ttune\tTune\nsect\ttune\tpicture\tPicture tuning\tpicture\tColour, contrast, brightness and gamma$/m);
+  assert.match(text, /^enum\ttune\tpicture_tuning\tOff\tPicture tuning\tOff\|On\nlive\ttune\tpicture_tuning\nglyph\ttune\tpicture_tuning\tpicture\nsection\ttune\tpicture_tuning\tpicture$/m);
+  assert.match(text, /^when\ttune\tcontrast\tpicture_tuning\tOn$/m);
+  const r = root(undefined, bundle(tune));
+  const page = last(r, `${RAIL},OK`);
+  const sectionRow = page.items.find((i) => i.label === "Picture tuning")!;
+  assert.deepEqual([sectionRow.kind, sectionRow.value, sectionRow.detail], [K.SUBMENU, "Off", "Colour, contrast, brightness and gamma"]);
+  assert.ok(sectionRow.icon > 0, "the section row has a glyph");
+  assert.equal(page.items.find((i) => i.label === "Channel")?.value, "A", "settings outside a section stay on the mod page");
+  assert.ok(!page.items.some((i) => i.label === "Contrast"), "a section's settings are not on the mod page");
+
+  const off = last(r, `${RAIL},OK,OK`);
+  assert.equal(off.title, "Picture tuning");
+  assert.deepEqual(off.items.map((i) => [i.kind, i.label, i.value]), [[K.CHOICE, "Picture tuning", "Off"]]);
+  const on = last(r, `${RAIL},OK,OK,RIGHT`);
+  assert.deepEqual(on.items.map((i) => [i.kind, i.label, i.value]), [
+    [K.CHOICE, "Picture tuning", "On"], [K.SLIDER, "Saturation", "100%"], [K.SLIDER, "Contrast", "100%"],
+    [K.SLIDER, "Brightness", "0%"], [K.SLIDER, "Gamma", "100%"], [K.CHOICE, "Picture calm", "Off"],
+  ]);
+  assert.deepEqual(on.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"], "the focus stays on the switch");
+  const icons = on.items.map((i) => i.icon);
+  assert.ok(icons.every((i) => i > 0) && new Set(icons).size === icons.length, "every row has its own glyph");
+  assert.equal(conf(r, "tune"), "picture_tuning=On\n");
+});
+
+test("a section page edits sliders with units and Back returns to the same section row", () => {
+  const r = root(undefined, bundle(tune));
+  const s = last(r, `${RAIL},OK,OK,RIGHT,DOWN,RIGHT`);
+  assert.deepEqual([s.title, s.items.find((i) => i.sel)?.label, s.items.find((i) => i.sel)?.value],
+    ["Picture tuning", "Saturation", "105%"]);
+  assert.match(conf(r, "tune"), /^saturation=105$/m);
+  const back = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,RIGHT,BACK`);
+  assert.equal(back.title, "Tune");
+  assert.deepEqual([back.items.find((i) => i.sel)?.label, back.items.find((i) => i.sel)?.value], ["Picture tuning", "On"]);
+  // toggling the when switch off hides its rows again, focus on the switch
+  const off = last(root(undefined, bundle(tune)), `${RAIL},OK,OK,RIGHT,LEFT`);
+  assert.deepEqual(off.items.map((i) => i.label), ["Picture tuning"]);
+  assert.deepEqual(off.items.filter((i) => i.sel).map((i) => i.label), ["Picture tuning"]);
+});
+
+function liveReader(r: string) {
+  const text = join(mkdtempSync(join(TMP, "live-")), "screens.txt");
+  const p = spawn(join(TMP, "render"), [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+  });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  return {
+    async step(cmd: string) {
+      p.stdin.write(`${cmd}\n`);
+      const line = (await lines.next()).value as string;
+      return line.split("\t");
+    },
+    async close() {
+      const exited = new Promise((done) => p.once("exit", done));
+      p.stdin.end();
+      if (p.exitCode === null && p.signalCode === null) await exited;
+    },
+  };
+}
+
+test("an open page follows outside changes at once, keeps the cursor, toasts and coalesces bursts", async () => {
+  const r = root(undefined, bundle(tune));
+  const path = join(r, "data/tinkerglass/config/tune.conf");
+  let stamp = Math.floor(Date.now() / 1000);
+  const setConf = (s: string) => {
+    writeFileSync(path, s);
+    const t = new Date((stamp += 2) * 1000);
+    utimesSync(path, t, t);
+  };
+  const live = liveReader(r);
+  try {
+    await live.step("key DOWN");   // Mods
+    await live.step("key OK");     // enter the Mods list
+    await live.step("key OK");     // the mod's page, on its section row
+    let s = await live.step("key OK");   // the section page, on the when switch
+    assert.deepEqual(s.slice(2), ["Picture tuning", "Picture tuning", "Off"]);
+    s = await live.step("key RIGHT");    // On: rows appear, focus stays on the switch
+    assert.equal(s[1], "", "the console's own live save raises no toast");
+    assert.deepEqual(s.slice(3), ["Picture tuning", "On"]);
+    await live.step("key DOWN");   // Saturation
+    s = await live.step("key DOWN");     // Contrast
+    assert.deepEqual(s.slice(3), ["Contrast", "100%"]);
+
+    setConf("picture_tuning=On\nsaturation=100\ncontrast=110\n");
+    s = await live.step("poll");
+    assert.equal(s[1], "Tune: Contrast 110%");
+    assert.deepEqual(s.slice(3), ["Contrast", "110%"], "the value updates in place and the cursor stays");
+
+    // a slider drag sends many writes: one row, the latest value, one toast
+    setConf("picture_tuning=On\nsaturation=100\ncontrast=115\n");
+    setConf("picture_tuning=On\nsaturation=100\ncontrast=120\n");
+    s = await live.step("poll");
+    assert.equal(s[1], "Tune: Contrast 120%");
+    assert.equal(s[4], "120%");
+    // a second setting in the same burst is counted
+    setConf("picture_tuning=On\nsaturation=100\ncontrast=120\nbrightness=10\n");
+    s = await live.step("poll");
+    assert.equal(s[1], "Tune: 2 settings changed");
+    assert.deepEqual(s.slice(3), ["Contrast", "120%"], "the cursor stays where it was");
+
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    s = await live.step("poll");
+    assert.equal(s[1], "", "the toast hides after about 2 s");
+
+    // a when switch flipped from outside hides the focused row; the focus lands on a sensible row
+    setConf("picture_tuning=Off\nsaturation=100\ncontrast=120\nbrightness=10\n");
+    s = await live.step("poll");
+    assert.equal(s[1], "Tune: Picture tuning Off");
+    assert.deepEqual(s.slice(3), ["Picture tuning", "Off"]);
+  } finally {
+    await live.close();
+  }
 });
