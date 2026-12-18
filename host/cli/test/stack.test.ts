@@ -34,7 +34,7 @@ function world() {
   const upstream = join(base, "upstream"), mod = join(base, "mod-sounds"), work = join(base, "work");
   for (const d of [upstream, mod]) { mkdirSync(d); git(d, "init", "-q", "-b", "main"); }
   commit(upstream, { "device/core/menu/mod.json": JSON.stringify({ schema: 2, id: "core.menu", name: "Menu", version: "1.0.0", summary: "core", build: { preload: { src: ["main.c"] } } }),
-    "README": "one\n", ".gitignore": "mods-external/\nout/\n" }, "upstream: start");
+    "README": "one\n", ".gitignore": "mods-external/\nout/\nstack.local.json\n" }, "upstream: start");
   const v1 = commit(mod, { "mod.json": manifest("sounds", "1.0.0"), "main.c": "" }, "sounds 1.0.0", "v1.0.0");
   git(base, "clone", "-q", upstream, work);
   const stack: Stack = { upstream: { url: upstream, branch: "main" }, verify: ["test ! -e BROKEN"],
@@ -88,7 +88,7 @@ test("a local checkout wins over stock, by symlink or under another name, and is
   git(w.base, "clone", "-q", local, join(w.work, "mods-external/my-sounds"));
   assert.deepEqual(syncStock(w.work, () => {}).map((s) => [s.state, s.dir]), [["local", join(w.work, "mods-external/my-sounds")]]);
   assert.ok(!existsSync(join(w.work, "mods-external/sounds")));
-  assert.throws(() => use(w.work, "nope", local), /not a stock mod/);
+  assert.throws(() => use(w.work, "nope", local), /holds mod sounds, not nope/);
   assert.throws(() => use(w.work, "sounds", w.upstream), /no mod\.json, not sounds/);
 });
 

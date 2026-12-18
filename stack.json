@@ -3,6 +3,7 @@
     "url": "https://github.com/tinkerglass-org/tinkerglass",
     "branch": "main"
   },
+  "fork": "https://github.com/dmitrii-galantsev/tinkerglass-upstream",
   "verify": [
     "node_modules/.bin/tsc -p tsconfig.json",
     "./tg dev build --experimental"

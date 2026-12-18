@@ -13,7 +13,7 @@ pins forward, and keeps what it had whenever a step fails.
 | `web: …` (14 commits) | try mods and platform PRs from GitHub builds, pick the goggles pair, the bench OSD look, the goggles dashboard |
 | `docs: record the Network, Screen Cast and Home temperature checks` | docs/safety.md rows for the above |
 | `network: default the hotspot and join band to 2.4 GHz` | Network 0.5.6 |
-| `stack: …` | this file, `stack.json`, `tg dev stack` |
+| `stack: …` | this file, `stack.json`, `tg dev stack` and its page |
 
 Stock, from upstream's releases: Analog FPV, Aircraft list, Background, OSD fonts, PC Display,
 Sounds. The tracked copies of those in `mods/` are upstream's and older (Analog 0.3.2); nothing here
@@ -32,25 +32,112 @@ The build's own rule does the rest: a checkout in `mods-external` replaces the t
 same id ([dev.md](dev.md), "Local mod checkouts"). If a pin cannot be fetched the build fails; it
 never falls back to the old tracked copy.
 
-## Your own checkout instead of stock
+## The page
 
 ```sh
-./tg dev stack use analog ../tinkerglass-mod-analog-grade   # a symlink in mods-external
-./tg dev stack use analog --stock                           # back to the pinned release
+./tg dev stack gui --open          # or the service below: http://127.0.0.1:8177/
 ```
 
-Any checkout in `mods-external` whose `mod.json` has a stock mod's id wins over stock, whether
-`use` linked it or you put it there, under any name. The stock checkout steps aside; `tg dev stack`
-and every build say which one is used. Your checkout is only read, with one exception that upstream's
+Everything in this file is also one local page: the base and each mod with its source and whether
+an update waits, the sources a mod could use instead, how each branch differs from upstream and
+why, bump and push, build, a try in RAM and a lasting install on a chosen pair, undo. The page has
+no logic of its own: every button runs the `tg` command named here and shows its output while it
+runs, one at a time, with Cancel (as Ctrl-C would: it ends `tg`; a step already sent to the goggles
+finishes). It listens on 127.0.0.1 only, refuses a foreign `Host` or `Origin`, and every call
+carries a token the page was served with. Nothing touches the goggles until a button is clicked;
+a try and an install first show their plan and run only the plan that was shown.
+
+The service is `deploy/tinkerglass-stack.service` (user unit `tinkerglass-stack`, port 8177), linked
+from `~/.config/systemd/user`. It runs from this worktree: `systemctl --user restart tinkerglass-stack`
+after changing the page or the server.
+
+## Where a mod comes from
+
+```sh
+./tg dev stack sources analog                               # what there is to pick from
+./tg dev stack pick analog release                          # upstream's newest release (stack.json's pin)
+./tg dev stack pick analog tag v0.5.0                       # one release, held
+./tg dev stack pick analog pr 21                            # an open upstream pull request
+./tg dev stack pick analog branch <fork URL> <branch>       # a branch of your fork, or of upstream
+./tg dev stack pick analog local ../tinkerglass-mod-analog-grade   # your checkout (use <id> <checkout> is the same)
+./tg dev stack pick network tree                            # back to the tracked copy, for a mod stack.json does not pin
+```
+
+`stack.json` is the branch's own, committed state: upstream's releases. A pick is this machine's
+choice and lives in `stack.local.json`, which git ignores: trying a pull request is not a commit, and
+the tree stays clean for `refresh`. A release, branch or pull request pick is pinned by commit and
+checked out into `mods-external/<id>` exactly like a stock pin, so nothing of yours is written.
+`refresh` moves a branch pick to the branch's head and a pull request pick to its newest commit,
+built first like any pin; a held release stays.
+
+A local pick is a symlink in `mods-external`. Any checkout there whose `mod.json` has the mod's id
+wins over the pin, whether `pick` linked it or you put it there, under any name; `tg dev stack` and
+every build say which one is used. Your checkout is only read, with one exception that upstream's
 build has for every mod: a changed `contract.json` makes it rewrite `gen/tg_<id>_contract.h` there.
 
 Keep your work in a sibling directory and link it. `git worktree remove` of this worktree deletes
-what is inside `mods-external` without asking. A stock checkout you edit in place is left alone
-from then on (the build says so); delete the directory to get stock back.
+what is inside `mods-external` without asking. A pinned checkout you edit in place is left alone
+from then on (the build says so); delete the directory to get the pin back.
 
-Mods with no stock pin (a new mod of yours) go into `mods-external` as upstream describes.
-Their tests run from their own checkout; through a symlink they need
+`sources` (and the page's Sources) lists upstream's releases, the checkouts of that mod next to
+this worktree with their branch and uncommitted state, the branches of your fork that upstream does
+not have, and upstream's open pull requests with their checks (through `gh`, read only). Each
+carries how many commits it is ahead of and behind upstream's `main`. The fork is the repository of
+the same name under the owner of `stack.json`'s `"fork"`.
+
+Mods with no pin and no repository upstream (a new mod of yours) go into `mods-external` as
+upstream describes. A mod's tests run from its own checkout; through a symlink they need
 `NODE_OPTIONS=--preserve-symlinks-main`.
+
+## How and why a branch differs
+
+```sh
+./tg dev stack platform                         # this repository's worktree branches, the fork, upstream's pull requests
+./tg dev stack diff analog <ours> <upstream>    # commit ids from sources or platform
+./tg dev stack hint analog <ours> <upstream>
+```
+
+`diff` (the page's Why) is git's own account: the commits on each side with their full messages,
+ours grouped by the area their subjects name, what ours changes by directory, the files both sides
+changed, and which of our commits have the identical patch upstream. For a pull request the page
+adds its description. Nothing is summarised or reworded.
+
+`hint` asks the decision model (the `decide` command) two things about the same facts: whether ours
+is already upstream in substance, and how risky a bump looks. `sources --hint` asks which source it
+would build from. The page shows the probability and marks an unsure answer. It is asked only when
+you click, once per pair of commits (`out/stack/hints.json`), and nothing acts on it; without
+`decide` or its server the hints are missing and nothing else changes.
+
+## Bumping what is ours
+
+```sh
+./tg dev stack bump platform                    # refresh's base step
+./tg dev stack bump analog local ../tinkerglass-mod-analog-grade
+./tg dev stack bump analog fork users/dgalants/analog-wifi-24
+./tg dev stack bump all                         # refresh, then every linked checkout and picked fork branch
+./tg dev stack push analog local ../tinkerglass-mod-analog-grade --confirm=<commit>
+./tg dev stack bumps                            # what was bumped; tg dev stack undo <n>
+```
+
+A bump rebases onto upstream's `main` (`bump --merge <id> on` makes it a merge for that mod) in a
+throwaway worktree of a cache repository under `out/stack`, builds the result alone against this
+tree, and only then moves anything:
+
+| Source | Moves | Refused when |
+|---|---|---|
+| a checkout next to this worktree | its branch, to the built result; the old commit stays as `refs/stack-backup/<date>/<branch>` in that repository | it has uncommitted changes, is on no branch, or changed while the bump ran |
+| a branch of the fork | nothing yet: the result waits in the cache until `push` | the branch is checked out in a sibling checkout (bump that, then push it) |
+| the platform branch | this worktree's branch, as `refresh` does, with the same backup ref | uncommitted changes |
+
+A conflict or a result that does not build leaves the source exactly as it was and says where it
+stopped. `bump all` goes on with the next one. `undo` puts a branch back on its backup, if the
+checkout is clean and still at the bumped commit.
+
+`push` is the only command here that writes to GitHub, and only to a repository of the owner of
+`stack.json`'s `"fork"`: a URL of upstream's owner is refused before git runs. It needs
+`--confirm=<the commit>` (the page's second click), pushes with `--force-with-lease`, and for a
+prepared fork bump refuses if the fork's branch moved since the bump. On GitHub it pushes as that
+owner (`gh auth token -u <owner>`), whichever account `gh` has active.
 
 ## Updating
 
@@ -68,13 +155,14 @@ Their tests run from their own checkout; through a symlink they need
 It refuses to start with uncommitted changes to tracked files, exits 1 when anything was kept back,
 and does nothing when run again. A mod under a local checkout still gets its pin moved; the checkout
 is not touched. Nothing is pushed or published, and no other worktree or repository is written.
+A rebased base keeps the old commit as `refs/stack-backup/<date>/<branch>` (`tg dev stack undo`).
 
 A pin is a commit id, so git checks what it fetches. Which commit a release tag names is upstream's
 word: read the compare links in the pin commit before installing.
 
-`"track"` in `stack.json` is `release`, or a branch name to follow that branch's head. To add a
-stock mod, add its entry with any `rev` and run `refresh`. To stop using one, delete the entry and
-its directory in `mods-external`.
+`"track"` is `release` (the highest `vX.Y.Z` tag), `tag` (stay at `ref`), `pr:<n>` or a branch name.
+To add a stock mod, add its entry to `stack.json` with any `rev` and run `refresh`. To stop using
+one, delete the entry; the next build removes its checkout.
 
 By hand, for a conflict: `git rebase <upstream commit>`, resolve, `./tg dev build --experimental`,
 commit a regenerated `device/sdk/tg_contract.h` (its merge driver keeps the base's copy).
@@ -85,14 +173,13 @@ commit a regenerated `device/sdk/tg_contract.h` (its merge driver keeps the base
 flow, with a core-only build of this branch and one archive per mod built from the same checkouts:
 
 ```sh
-./tg dev build --core-only --out=out/core
-./tg dev pack --dir=mods-external/analog      # writes out/tinkerglass-mod.zip: move it before the next pack
-./tg dev panel --dir=mods/network && ./tg dev pack --dir=mods/network --panel=out/panels/network
+./tg dev stack pack               # out/stack/install: the core bundle and one zip per mod (not those switched off)
 ./tg --goggles <pair> mod plan --bundle=<core zip> <mod zip>...   # then mod apply with its --confirm
 ```
 
-The three build steps were run here (2026-12-17). `mod plan` and `mod apply` with their output were
-not: no goggles were used for this branch.
+The page's Plan an install and Install do exactly this; `tg dev stack off <id>` (the row's checkbox)
+leaves a mod out of it and of a try. `pack` was run here (2026-12-17, 12 s for eight mods).
+`mod plan` and `mod apply` with its output were not: no goggles were used for this branch.
 
 ## Not in this branch
 
@@ -114,7 +201,12 @@ goes on top of the stock repository as a local checkout, or upstream as a PR.
 
 ## Open
 
-- Not validated on hardware as a whole: see [safety.md](safety.md).
+- Not validated on hardware as a whole: see [safety.md](safety.md). The page's goggles buttons have
+  only run against a stand-in `tg`.
+- Upstream's platform pull requests are listed, not usable as a base. `./tg dev push --pr=<n>` tries
+  one's CI bundle.
+- A push of a local checkout or of the platform takes its lease from what the fork holds when the
+  push starts. Only a prepared fork bump is tied to the commit it was made from.
 - Network and Screen Cast are the two mods still changed in the tree. Upstream's own repositories
   for them are at 0.3.2 and 0.4.1; when upstream drops the tracked copies, they move to branches of
   those repositories and get an entry in `stack.json` with that branch as `"track"`.

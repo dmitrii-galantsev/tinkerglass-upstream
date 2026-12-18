@@ -124,7 +124,12 @@ upstream's mod repositories at the releases `stack.json` pins: [docs/stack.md](d
 - `mods/analog` and the other tracked copies of stock mods are upstream's old ones and are not
   built. Never edit them; the built source is `mods-external/<id>` (`./tg dev stack` says which).
 - A change to a stock mod is made in a sibling checkout of its repository, selected with
-  `./tg dev stack use <id> <checkout>`. Never edit a stock checkout in `mods-external` in place.
+  `./tg dev stack pick <id> local <checkout>`. Never edit a pinned checkout in `mods-external` in place.
 - `./tg dev stack refresh` rebases onto upstream and moves the pins, verified, and keeps the last
-  good state on any failure. It never pushes. Use it instead of rebasing or editing `stack.json` by
-  hand; after a conflict, finish the rebase as docs/stack.md says.
+  good state on any failure. Use it instead of rebasing or editing `stack.json` by hand; after a
+  conflict, finish the rebase as docs/stack.md says.
+- `./tg dev stack bump` and `undo` rewrite a branch of the owner's (a clean sibling checkout, with a
+  backup ref), and `push` writes to his fork: run them only when he asked for that, never to try
+  something out. `sources`, `platform`, `diff`, `hint` and `pick` are safe to run.
+- The page at http://127.0.0.1:8177/ (`tinkerglass-stack.service`, `./tg dev stack gui`) is the same
+  commands. Its goggles buttons are the owner's to click.

@@ -1,18 +1,21 @@
 // Stock mods: upstream's standalone mod repositories at the revisions stack.json pins, checked out
 // into mods-external/<id> so the build's own local-checkout rule puts them over the tracked copies.
-// Any other checkout of the same mod id in mods-external (a symlink to a sibling worktree, a clone)
-// wins over stock and is never touched. Updating the pins is `tg dev stack refresh` (stack.ts).
+// stack.local.json (untracked) puts this machine's picks over those pins: another tag, a fork
+// branch or a pull request, pinned by commit the same way. Any other checkout of the same mod id in
+// mods-external (a symlink to a sibling worktree, a clone) wins over both and is never touched.
+// Updating the pins is `tg dev stack refresh` (stack.ts).
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
 export const STACK_FILE = "stack.json";
+export const LOCAL_FILE = "stack.local.json";
 /** In a stock checkout's .git: the revision we checked out. Its absence means the checkout is not ours. */
 const MARKER = "tinkerglass-stock";
 
 export interface StockMod {
   url: string;
-  /** "release": the highest vX.Y.Z tag; anything else: that branch */
+  /** "release": the highest vX.Y.Z tag. "tag": stays at `ref`. "pr:<n>": that pull request's head. Anything else: that branch */
   track: string;
   /** the tag or branch `rev` was resolved from */
   ref: string;
@@ -20,9 +23,20 @@ export interface StockMod {
 }
 export interface Stack {
   upstream: { url: string; branch: string };
+  /** the owner's fork of the platform: the only owner anything is ever pushed to */
+  fork?: string;
   /** shell commands, run in the tree after a rebase; all must pass */
   verify: string[];
   mods: Record<string, StockMod>;
+}
+/** This machine's choices, never committed. */
+export interface Local {
+  /** picks over stack.json's pins, and pins for mods it does not name */
+  mods: Record<string, StockMod>;
+  /** mods left out of a try or an install */
+  off: string[];
+  /** mods whose branches are bumped by a merge instead of a rebase */
+  merge: string[];
 }
 export interface StockState {
   id: string;
@@ -48,6 +62,21 @@ export function readStack(root: string): Stack | null {
 
 export function writeStack(root: string, stack: Stack): void {
   writeFileSync(join(root, STACK_FILE), JSON.stringify(stack, null, 2) + "\n");
+}
+
+export function readLocal(root: string): Local {
+  const file = join(root, LOCAL_FILE);
+  const l = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as Partial<Local> : {};
+  return { mods: l.mods ?? {}, off: l.off ?? [], merge: l.merge ?? [] };
+}
+
+export function writeLocal(root: string, local: Local): void {
+  writeFileSync(join(root, LOCAL_FILE), JSON.stringify(local, null, 2) + "\n");
+}
+
+/** What the build checks out: stack.json's pins with this machine's picks over them. */
+export function pins(root: string): Record<string, StockMod> {
+  return { ...(readStack(root)?.mods ?? {}), ...readLocal(root).mods };
 }
 
 export function modId(dir: string): string | null {
@@ -86,6 +115,7 @@ export function pristine(dir: string): string | null {
 }
 
 const said = new Set<string>();
+const word = (mod: StockMod) => mod.track === "release" ? "stock" : "pinned";
 
 /** Bring mods-external in line with the pins: fetch what is missing or behind, step aside for local
  *  checkouts. Needs the network only when a pin is not checked out yet. */
@@ -104,8 +134,15 @@ export function syncStock(root: string, log: (s: string) => void = (s) => proces
     const dir = join(ext, e.name), id = (e.isDirectory() || e.isSymbolicLink()) && modId(dir);
     if (id) provided.set(id, [...(provided.get(id) ?? []), dir]);
   }
+  const wanted = pins(root);
+  // a checkout of ours whose pin is gone would shadow the tracked mod
+  for (const [id, dirs] of provided) for (const dir of dirs) {
+    if (wanted[id] || !isOurs(dir)) continue;
+    if (pristine(dir)) rmSync(dir, { recursive: true, force: true });
+    else say(`${id}: ${relative(root, dir)} has no pin any more but was changed by hand; it is still built. Delete it to get the tracked mod back`);
+  }
   const out: StockState[] = [];
-  for (const [id, mod] of Object.entries(stack.mods)) {
+  for (const [id, mod] of Object.entries(wanted)) {
     const own = join(ext, id), rel = (d: string) => relative(root, d);
     const ours = isOurs(own);
     const others = (provided.get(id) ?? []).filter((d) => d !== own || !ours);
@@ -114,19 +151,19 @@ export function syncStock(root: string, log: (s: string) => void = (s) => proces
         if (pristine(own)) rmSync(own, { recursive: true, force: true });
         else say(`${id}: both ${rel(own)} (stock, changed by hand) and ${rel(others[0])} provide it; remove one`);
       }
-      say(`${id}: local checkout ${rel(others[0])} is used, not stock ${mod.ref}`);
+      say(`${id}: local checkout ${rel(others[0])} is used, not ${word(mod)} ${mod.ref}`);
       out.push({ id, state: "local", dir: others[0] });
     } else if (ours && !pristine(own)) {
-      say(`${id}: ${rel(own)} was changed by hand and is left alone (stock is ${mod.ref}; delete the directory to get stock back)`);
+      say(`${id}: ${rel(own)} was changed by hand and is left alone (${word(mod)} is ${mod.ref}; delete the directory to get it back)`);
       out.push({ id, state: "modified", dir: own });
     } else {
       if (!ours && (existsSync(own) || isLink(own))) throw new Error(`${rel(own)} is in the way of stock ${id}: it holds no checkout of that mod. Move it away`);
       if (pristine(own) !== mod.rev) {
         try { checkout(mod.url, mod.rev, own); } catch (e) {
-          throw new Error(`stock ${id} ${mod.ref}: ${e instanceof Error ? e.message : e}. The pin is in ${STACK_FILE}; ./tg dev stack shows the state`);
+          throw new Error(`${word(mod)} ${id} ${mod.ref}: ${e instanceof Error ? e.message : e}. The pin is in ${STACK_FILE}; ./tg dev stack shows the state`);
         }
         if (modId(own) !== id) throw new Error(`stock ${id}: ${mod.url} at ${mod.rev} holds mod ${JSON.stringify(modId(own))}`);
-        log(`${id}: stock ${mod.ref} (${mod.rev.slice(0, 8)}) checked out in ${rel(own)}`);
+        log(`${id}: ${word(mod)} ${mod.ref} (${mod.rev.slice(0, 8)}) checked out in ${rel(own)}`);
       }
       out.push({ id, state: "stock", dir: own });
     }

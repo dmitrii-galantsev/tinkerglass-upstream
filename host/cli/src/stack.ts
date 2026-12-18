@@ -1,27 +1,48 @@
-// tg dev stack: keep this branch on upstream's main and its stock mods on upstream's releases.
-// `refresh` rebases the branch and moves the pins in stack.json, each step only when it verifies;
-// whatever fails stays where it was. Nothing is pushed, and no other checkout is written.
+// tg dev stack: keep this branch on upstream's main and its mods on the sources picked for them.
+// `refresh` rebases the branch and moves the pins, each step only when it verifies; whatever fails
+// stays where it was. `pick` chooses where a mod comes from on this machine. Nothing is pushed
+// except by `push`, to the owner's fork, and no checkout of the owner's is written except by a
+// `bump` or `undo` of that checkout.
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
-import { checkout, git, modId, pristine, readStack, STACK_FILE, syncStock, writeStack, type Stack, type StockMod } from "./stock.ts";
+import { bumpMod, diff, forkUrl, hint, hintSource, journal, modUrl, ownerOf, platform, push, recordPlatform, siblings, sources, undo, type BumpResult, type Source } from "./stack-src.ts";
+import { checkout, git, LOCAL_FILE, modId, pins, pristine, readLocal, readStack, STACK_FILE, syncStock, writeLocal, writeStack, type Stack, type StockMod } from "./stock.ts";
 
-const HELP = `tg dev stack: this branch's upstream base and stock mods (pins in ${STACK_FILE})
+const HELP = `tg dev stack: this branch's upstream base and where each mod comes from
+(pins in ${STACK_FILE}; this machine's picks in ${LOCAL_FILE}, untracked)
 
-  tg dev stack                      the base and what the build uses for each stock mod (offline)
-  tg dev stack refresh              rebase onto upstream's main, move each stock mod to upstream's
-                                    newest release; every step is verified, a failed one changes nothing
-      --dry-run                     only say what would change
-      --no-base | --no-mods         leave the base or the mods alone
-  tg dev stack use <id> <checkout>  build mod <id> from that checkout instead of stock (a symlink
-                                    in mods-external; the checkout is never written)
-  tg dev stack use <id> --stock     back to stock
+  tg dev stack                         the base and what the build uses for each mod (offline)
+  tg dev stack refresh [--dry-run] [--no-base] [--no-mods]
+                                       rebase onto upstream's main, move every pin to its newest
+                                       commit; each step is verified, a failed one changes nothing
+  tg dev stack pick <id> release | tag <vX.Y.Z> | pr <n> | branch <url> <name> | local <checkout> | tree
+                                       where mod <id> comes from: upstream's newest release, one
+                                       release, a pull request, a branch (upstream's or the fork's),
+                                       a checkout of yours (a symlink, never written), the tracked copy
+  tg dev stack use <id> <checkout> | --stock      short for pick local, and back
+  tg dev stack off <id> [--undo]       leave a mod out of pack, and of a try or install from the page
+  tg dev stack sources <id>            every source of a mod and its distance from upstream (fetches; gh for pull requests)
+  tg dev stack platform                the worktrees' branches against upstream, the fork, upstream's pull requests
+  tg dev stack diff <id|platform> <ours> <theirs>   commits on each side, what ours changes, files both changed
+  tg dev stack hint <id|platform> <ours> <theirs>   the decision model's reading of that comparison (decide)
+  tg dev stack bump platform | all | <id> local <checkout> | <id> fork <branch>
+                                       rebase onto upstream; a checkout must be clean and moves only
+                                       when the result builds (backup in refs/stack-backup); a fork
+                                       branch is prepared and waits for push. --merge <id> on|off: merge instead
+  tg dev stack push platform | <id> local <checkout> | <id> fork <branch> --confirm=<commit>
+                                       to the fork of ${STACK_FILE}, with a lease; never to upstream
+  tg dev stack undo <n> [--confirm=<commit>]      take bump n back (tg dev stack bumps lists them)
+  tg dev stack pack [id...]            a core-only bundle and one archive per mod, for mod plan and mod apply
+  tg dev stack gui [--port=8177] [--open]         all of the above as a page on 127.0.0.1
 
 Examples:
   ./tg dev stack refresh --dry-run
+  ./tg dev stack pick analog pr 21
   ./tg dev stack use analog ../tinkerglass-mod-analog-grade
-  ./tg dev stack --json`;
+  ./tg dev stack bump analog local ../tinkerglass-mod-analog-grade
+  ./tg dev stack sources analog --json`;
 
 export interface Step {
   what: string;
@@ -34,6 +55,11 @@ export interface Step {
 
 const short = (rev: string) => rev.slice(0, 8);
 const tail = (s: string, n = 15) => s.trim().split("\n").slice(-n).join("\n");
+const need = (root: string): Stack => {
+  const stack = readStack(root);
+  if (!stack) throw new Error(`no ${STACK_FILE} in ${root}`);
+  return stack;
+};
 
 function sh(root: string, cmd: string): { ok: boolean; output: string } {
   const r = spawnSync(cmd, { cwd: root, shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -44,8 +70,8 @@ const dirty = (root: string) => git(root, "status", "--porcelain", "--untracked-
 
 function rebase(root: string, stack: Stack, dryRun: boolean, log: (s: string) => void): Step {
   const what = `base ${stack.upstream.branch}`;
-  git(root, "fetch", "-q", stack.upstream.url, stack.upstream.branch);
-  const up = git(root, "rev-parse", "FETCH_HEAD"), head = git(root, "rev-parse", "HEAD");
+  git(root, "fetch", "-q", "--no-tags", stack.upstream.url, `+refs/heads/${stack.upstream.branch}:refs/stack/upstream`);
+  const up = git(root, "rev-parse", "refs/stack/upstream"), head = git(root, "rev-parse", "HEAD");
   const from = git(root, "merge-base", head, up);
   if (from === up) return { what, result: "current", to: up };
   const news = git(root, "rev-list", "--count", `${from}..${up}`), mine = git(root, "rev-list", "--count", `${up}..${head}`);
@@ -74,16 +100,20 @@ function rebase(root: string, stack: Stack, dryRun: boolean, log: (s: string) =>
   const generated = changed.filter((f) => f === "device/sdk/tg_contract.h" || /^mods\/[^/]+\/gen\/[^/]+\.h$/.test(f));
   if (generated.length !== changed.length) return back(`verify changed tracked files: ${changed.join(", ")}`);
   if (generated.length) git(root, "commit", "-q", "-m", "sdk: regenerate the contract headers", "-m", "The rebase kept the base's copies; the build rewrote them.", "--", ...generated);
-  return { what, result: "updated", from, to: up, detail: `${mine} commit(s) rebased, ${news} new upstream` };
+  const branch = git(root, "rev-parse", "--abbrev-ref", "HEAD");
+  const entry = branch === "HEAD" ? null : recordPlatform(root, branch, head, git(root, "rev-parse", "HEAD"));
+  return { what, result: "updated", from, to: up, detail: `${mine} commit(s) rebased, ${news} new upstream${entry ? `; backup ${entry.backup}` : ""}` };
 }
 
-/** Upstream's newest revision for a stock mod: the highest vX.Y.Z tag, or the tracked branch. */
+/** The newest commit a pin's track names: the highest vX.Y.Z tag, a pull request's head, a branch; a "tag" pin stays. */
 export function resolveMod(mod: StockMod): { ref: string; rev: string } {
+  if (mod.track === "tag") return { ref: mod.ref, rev: mod.rev };
   const refs = new Map(git(".", "ls-remote", mod.url).split("\n").map((l) => l.split("\t").reverse() as [string, string]));
-  if (mod.track !== "release") {
-    const rev = refs.get(`refs/heads/${mod.track}`);
-    if (!rev) throw new Error(`${mod.url} has no branch ${mod.track}`);
-    return { ref: mod.track, rev };
+  const pr = /^pr:(\d+)$/.exec(mod.track);
+  if (pr || mod.track !== "release") {
+    const rev = refs.get(pr ? `refs/pull/${pr[1]}/head` : `refs/heads/${mod.track}`);
+    if (!rev) throw new Error(`${mod.url} has no ${pr ? `pull request ${pr[1]}` : `branch ${mod.track}`}`);
+    return { ref: pr ? `#${pr[1]}` : mod.track, rev };
   }
   const tags = [...refs.keys()].map((r) => /^refs\/tags\/(v(\d+)\.(\d+)\.(\d+))$/.exec(r)).filter((m) => !!m)
     .sort((a, b) => Number(a[2]) - Number(b[2]) || Number(a[3]) - Number(b[3]) || Number(a[4]) - Number(b[4]));
@@ -108,115 +138,296 @@ export interface RefreshOptions {
 
 export async function refresh(root: string, opts: RefreshOptions = {}): Promise<Step[]> {
   const log = opts.log ?? (() => {});
-  const stack = readStack(root);
-  if (!stack) throw new Error(`no ${STACK_FILE} in ${root}`);
+  const stack = need(root), local = readLocal(root);
   if (!opts.dryRun && dirty(root)) throw new Error(`the tree has uncommitted changes; commit them first:\n${dirty(root)}`);
   const steps: Step[] = [];
   if (opts.base !== false) steps.push(rebase(root, stack, !!opts.dryRun, log));
   if (opts.mods === false) return steps;
-  const moved: Step[] = [];
-  for (const [id, mod] of Object.entries(stack.mods)) {
-    const what = `mod ${id}`;
-    let to: { ref: string; rev: string };
-    try { to = resolveMod(mod); } catch (e) { steps.push({ what, result: "kept", from: mod.ref, detail: (e as Error).message }); continue; }
-    if (to.rev === mod.rev) { steps.push({ what, result: "current", to: mod.ref }); continue; }
-    if (opts.dryRun) { steps.push({ what, result: "pending", from: mod.ref, to: to.ref }); continue; }
-    const dir = join(root, "out/stack", `${id}-${short(to.rev)}`);
-    try {
-      log(`${id}: checking ${to.ref} (${short(to.rev)})`);
-      checkout(mod.url, to.rev, dir);
-      if (modId(dir) !== id) throw new Error(`it holds mod ${JSON.stringify(modId(dir))}`);
-      await (opts.verifyMod ?? buildAlone)(root, dir);
-    } catch (e) {
-      steps.push({ what, result: "kept", from: mod.ref, to: to.ref, detail: `${to.ref} (${short(to.rev)}) does not build here:\n${tail((e as Error).message)}` });
-      continue;
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-    const step: Step = { what, result: "updated", from: mod.ref, to: to.ref, detail: `${mod.url}/compare/${short(mod.rev)}...${short(to.rev)}` };
-    stack.mods[id] = { ...mod, ...to };
-    steps.push(step);
-    moved.push(step);
-  }
+  // stack.json's pins move and are committed; this machine's picks move in their own file
+  const move = async (kind: "mod" | "pick", mods: Record<string, StockMod>): Promise<Step[]> => {
+    const moved: Step[] = [];
+    for (const [id, mod] of Object.entries(mods)) {
+      const what = `${kind} ${id}`;
+      let to: { ref: string; rev: string };
+      try { to = resolveMod(mod); } catch (e) { steps.push({ what, result: "kept", from: mod.ref, detail: (e as Error).message }); continue; }
+      if (to.rev === mod.rev) { steps.push({ what, result: "current", to: mod.ref }); continue; }
+      const names = to.ref === mod.ref ? [`${mod.ref} ${short(mod.rev)}`, `${to.ref} ${short(to.rev)}`] : [mod.ref, to.ref];
+      if (opts.dryRun) { steps.push({ what, result: "pending", from: names[0], to: names[1] }); continue; }
+      const dir = join(root, "out/stack", `${id}-${short(to.rev)}`);
+      try {
+        log(`${id}: checking ${to.ref} (${short(to.rev)})`);
+        checkout(mod.url, to.rev, dir);
+        if (modId(dir) !== id) throw new Error(`it holds mod ${JSON.stringify(modId(dir))}`);
+        await (opts.verifyMod ?? buildAlone)(root, dir);
+      } catch (e) {
+        steps.push({ what, result: "kept", from: names[0], to: names[1], detail: `${to.ref} (${short(to.rev)}) does not build here:\n${tail((e as Error).message)}` });
+        continue;
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+      const step: Step = { what, result: "updated", from: names[0], to: names[1], detail: `${mod.url}/compare/${short(mod.rev)}...${short(to.rev)}` };
+      mods[id] = { ...mod, ...to };
+      steps.push(step);
+      moved.push(step);
+    }
+    return moved;
+  };
+  const moved = await move("mod", stack.mods);
   if (moved.length) {
     writeStack(root, stack);
     const ids = moved.map((s) => s.what.slice(4));
     git(root, "commit", "-q", "-m", `mods: update stock ${ids.join(", ")}`.slice(0, 72),
       "-m", moved.map((s) => `${s.what.slice(4)} ${s.from} to ${s.to}: ${s.detail}`).join("\n"), "--", STACK_FILE);
-    syncStock(root, log);
   }
+  const picks = await move("pick", local.mods);
+  if (picks.length) writeLocal(root, { ...readLocal(root), mods: local.mods });
+  if (moved.length || picks.length) syncStock(root, log);
   return steps;
 }
 
-/** Put a symlink to `checkout` at mods-external/<id>, or (no checkout) take it away again. */
-export function use(root: string, id: string, target: string | null): string {
-  const stack = readStack(root);
-  if (!stack?.mods[id]) throw new Error(`${id} is not a stock mod of ${STACK_FILE} (${Object.keys(stack?.mods ?? {}).join(", ")}); put other checkouts in mods-external yourself`);
+export type Choice = { kind: "release" } | { kind: "tree" } | { kind: "tag"; ref: string } | { kind: "pr"; number: number }
+  | { kind: "branch"; url: string; ref: string } | { kind: "local"; path: string };
+
+/** Choose where mod `id` comes from on this machine. Only a symlink in mods-external and stack.local.json change. */
+export function pick(root: string, id: string, choice: Choice): string {
+  const stack = need(root), local = readLocal(root);
+  if (!/^[a-z][a-z0-9_]{1,31}$/.test(id)) throw new Error(`${id} is not a mod id`);
   const link = join(root, "mods-external", id);
   const kind = (() => { try { return lstatSync(link).isSymbolicLink() ? "link" : "dir"; } catch { return "none"; } })();
-  if (target === null) {
+  const was = local.mods[id];
+  if (choice.kind === "local") {
+    const dir = resolve(choice.path);
+    if (modId(dir) !== id) throw new Error(`${choice.path} holds ${modId(dir) ? `mod ${modId(dir)}` : "no mod.json"}, not ${id}`);
+    if (dir.startsWith(join(root, "mods-external") + "/")) throw new Error(`${choice.path} is already in mods-external and is used as it is`);
     if (kind === "link") unlinkSync(link);
-    const state = syncStock(root).find((s) => s.id === id)!;
-    if (state.state !== "stock") throw new Error(`${id} still comes from ${relative(root, state.dir)} (${state.state}); move or delete that directory to get stock`);
-    return `${id}: stock ${stack.mods[id].ref}`;
+    // a stock checkout nobody changed is ours to delete, anything else is someone's work
+    else if (kind === "dir" && !pristine(link)) throw new Error(`${relative(root, link)} is not an unchanged stock checkout; move or delete it first`);
+    else rmSync(link, { recursive: true, force: true });
+    mkdirSync(dirname(link), { recursive: true });
+    // relative for a sibling of this worktree (the pair can move together), absolute elsewhere
+    const to = dir.startsWith(dirname(root) + "/") ? relative(dirname(link), dir) : dir;
+    symlinkSync(to, link);
+    if (was) { delete local.mods[id]; writeLocal(root, local); }   // one choice at a time
+    return `${id}: ${relative(root, link)} -> ${to}`;
   }
-  const dir = resolve(target);
-  if (modId(dir) !== id) throw new Error(`${target} holds ${modId(dir) ? `mod ${modId(dir)}` : "no mod.json"}, not ${id}`);
-  if (dir.startsWith(join(root, "mods-external") + "/")) throw new Error(`${target} is already in mods-external and is used as it is`);
+  const url = modUrl(root, id);
+  const remote = () => new Map(git(".", "ls-remote", choice.kind === "branch" ? choice.url : url).split("\n").map((l) => l.split("\t").reverse() as [string, string]));
+  if (choice.kind === "release") {
+    if (!stack.mods[id]) throw new Error(`${STACK_FILE} pins no release of ${id}; pick a tag, or add it there`);
+    delete local.mods[id];
+  } else if (choice.kind === "tree") {
+    if (stack.mods[id]) throw new Error(`${id} is pinned in ${STACK_FILE}: its tracked copy is not built`);
+    delete local.mods[id];
+  } else if (choice.kind === "tag") {
+    const rev = remote().get(`refs/tags/${choice.ref}^{}`) ?? remote().get(`refs/tags/${choice.ref}`);
+    if (!rev) throw new Error(`${url} has no tag ${choice.ref}`);
+    local.mods[id] = { url, track: "tag", ref: choice.ref, rev };
+  } else if (choice.kind === "pr") {
+    const rev = remote().get(`refs/pull/${choice.number}/head`);
+    if (!rev) throw new Error(`${url} has no pull request ${choice.number}`);
+    local.mods[id] = { url, track: `pr:${choice.number}`, ref: `#${choice.number}`, rev };
+  } else {
+    if (![url, forkUrl(stack, url)].includes(choice.url.replace(/\.git$/, ""))) throw new Error(`${choice.url} is neither upstream's repository of ${id} nor the fork's`);
+    const rev = remote().get(`refs/heads/${choice.ref}`);
+    if (!rev) throw new Error(`${choice.url} has no branch ${choice.ref}`);
+    local.mods[id] = { url: choice.url, track: choice.ref, ref: choice.ref, rev };
+  }
   if (kind === "link") unlinkSync(link);
-  // a stock checkout nobody changed is ours to delete, anything else is someone's work
-  else if (kind === "dir" && !pristine(link)) throw new Error(`${relative(root, link)} is not an unchanged stock checkout; move or delete it first`);
-  else rmSync(link, { recursive: true, force: true });
-  mkdirSync(dirname(link), { recursive: true });
-  // relative for a sibling of this worktree (the pair can move together), absolute elsewhere
-  const to = dir.startsWith(dirname(root) + "/") ? relative(dirname(link), dir) : dir;
-  symlinkSync(to, link);
-  return `${id}: ${relative(root, link)} -> ${to}`;
+  writeLocal(root, local);
+  let state;
+  try { state = syncStock(root).find((s) => s.id === id); } catch (e) {
+    // a pick that cannot be checked out is not kept
+    if (was) local.mods[id] = was; else delete local.mods[id];
+    writeLocal(root, local);
+    throw e;
+  }
+  if (state && state.state !== "stock") throw new Error(`${id} still comes from ${relative(root, state.dir)} (${state.state}); move or delete that directory`);
+  const now = pins(root)[id];
+  return now ? `${id}: ${label(stack, now)}` : `${id}: the tracked copy`;
 }
 
-export function status(root: string) {
-  const stack = readStack(root);
-  if (!stack) throw new Error(`no ${STACK_FILE} in ${root}`);
+/** Short for pick local, and back to the pin (or the tracked copy). */
+export const use = (root: string, id: string, target: string | null): string =>
+  pick(root, id, target !== null ? { kind: "local", path: target } : readStack(root)?.mods[id] ? { kind: "release" } : { kind: "tree" });
+
+const kindOf = (mod: StockMod) => mod.track === "release" ? "release" : mod.track === "tag" ? "tag" : mod.track.startsWith("pr:") ? "pr" : "branch";
+const label = (stack: Stack, mod: StockMod) => ({ release: `stock ${mod.ref}`, tag: `release ${mod.ref}`, pr: `pull request ${mod.ref}`,
+  branch: `${mod.ref} of ${ownerOf(mod.url) === ownerOf(stack.upstream.url) ? "upstream" : "the fork"}` })[kindOf(mod)];
+
+export async function status(root: string) {
+  const stack = need(root), local = readLocal(root);
   const states = syncStock(root, () => {});
-  const mods = Object.entries(stack.mods).map(([id, mod]) => {
-    const s = states.find((x) => x.id === id)!;
-    const link = (() => { try { return readlinkSync(s.dir); } catch { return undefined; } })();
-    return { id, stock: mod.ref, rev: mod.rev, state: s.state, dir: relative(root, s.dir), ...(link ? { link } : {}),
-      version: (JSON.parse(readFileSync(join(s.dir, "mod.json"), "utf8")) as { version?: string }).version ?? "" };
+  const { selectBuildMods, trackedBuildModDirs } = await import("./build.ts");
+  const tracked = new Set(trackedBuildModDirs(root).map(modId));
+  const mods = selectBuildMods(root, {}).filter(({ manifest }) => !manifest.id.startsWith("core.")).map(({ dir, manifest }) => {
+    const id = manifest.id, pin = pins(root)[id], st = states.find((x) => x.id === id);
+    const inTree = dir.startsWith(join(root, "mods") + "/");
+    const link = (() => { try { return readlinkSync(dir); } catch { return undefined; } })();
+    const kind = st ? (st.state === "stock" ? kindOf(pin) : st.state) : inTree ? "tree" : "local";
+    return { id, name: manifest.name, version: manifest.version, kind, source: kind === "tree" ? "tracked copy" : kind === "local" || kind === "modified" ? link ?? relative(root, dir) : label(stack, pin),
+      ...(st?.state === "stock" ? { ref: pin.ref, rev: pin.rev, url: pin.url } : {}), dir: relative(root, dir), path: realpathSync(dir), ...(link ? { link } : {}),
+      stock: stack.mods[id]?.ref ?? null, picked: !!local.mods[id], tracked: tracked.has(id), off: local.off.includes(id) };
   });
-  // offline: upstream as the remote with stack.json's URL last saw it
-  const remote = git(root, "remote").split("\n").find((r) => r && git(root, "remote", "get-url", r).replace(/\.git$/, "") === stack.upstream.url.replace(/\.git$/, ""));
-  const seen = remote ? `refs/remotes/${remote}/${stack.upstream.branch}` : "";
-  const base = (() => { try { return seen ? git(root, "merge-base", "HEAD", seen) : undefined; } catch { return undefined; } })();
-  return { branch: git(root, "rev-parse", "--abbrev-ref", "HEAD"), head: git(root, "rev-parse", "HEAD"), upstream: stack.upstream,
-    ...(base ? { base, ahead: Number(git(root, "rev-list", "--count", `${base}..HEAD`)), behind: Number(git(root, "rev-list", "--count", `${base}..${seen}`)) } : {}), mods };
+  // offline: upstream as the last refresh or platform check saw it
+  const seen = (() => { try { return git(root, "rev-parse", "--verify", "-q", "refs/stack/upstream"); } catch { return ""; } })();
+  const base = seen ? git(root, "merge-base", "HEAD", seen) : undefined;
+  return { branch: git(root, "rev-parse", "--abbrev-ref", "HEAD"), head: git(root, "rev-parse", "HEAD"), upstream: stack.upstream, fork: stack.fork ?? null,
+    dirty: !!dirty(root), ...(base ? { base, seen, ahead: Number(git(root, "rev-list", "--count", `${base}..HEAD`)), behind: Number(git(root, "rev-list", "--count", `${base}..${seen}`)) } : {}),
+    mods, merge: local.merge, bumps: journal(root).filter((b) => !b.undone).slice(-12) };
 }
 
-register(`${DEV}stack`, {
-  summary: "this branch's upstream base and stock mods: show them, refresh both (verified, last good kept on failure), or build a mod from a local checkout instead of stock; tg dev stack help",
-  usage: "tg dev stack [refresh [--dry-run] [--no-base] [--no-mods] | use <id> <checkout> | use <id> --stock | help]",
-  run: async (a, out) => {
-    const [verb = "status", id, target] = a.pos;
-    if (verb === "help") { out(HELP, { ok: true, help: HELP }); return 0; }
-    if (verb === "status") {
-      const s = status(ROOT);
-      out([`${s.branch} ${short(s.head)}: ${s.base ? `${s.ahead} commit(s) on ${short(s.base)} of` : "on"} ${s.upstream.url} ${s.upstream.branch}${s.behind ? `, ${s.behind} behind as last fetched` : ""}`,
-        ...s.mods.map((m) => `  ${m.id.padEnd(14)} ${m.state.padEnd(8)} ${m.state === "stock" ? `${m.stock} ${short(m.rev)}` : `${m.version} from ${m.link ?? m.dir} (stock is ${m.stock})`}`)].join("\n"), { ok: true, ...s });
-      return 0;
-    }
-    if (verb === "use") {
-      const stock = a.flags.has("stock");
-      if (!id || (!target && !stock) || (target && stock)) throw new Error("usage: tg dev stack use <id> <checkout>, or tg dev stack use <id> --stock\n  ./tg dev stack use analog ../tinkerglass-mod-analog-grade");
-      const message = use(ROOT, id, stock ? null : target);
-      out(message, { ok: true, message });
-      return 0;
-    }
-    if (verb !== "refresh") throw new Error(`unknown: tg dev stack ${verb}\n${HELP}`);
-    const steps = await refresh(ROOT, { dryRun: a.flags.has("dry-run"), base: !a.flags.has("no-base"), mods: !a.flags.has("no-mods"), log: a.json ? undefined : (s) => out(s) });
-    const failed = steps.some((s) => s.result === "kept");
-    const line = (s: Step) => `${s.what}: ${{ current: `current (${s.to?.length === 40 ? short(s.to) : s.to})`, updated: `updated ${fmt(s.from)} -> ${fmt(s.to)}`,
-      kept: `KEPT at ${fmt(s.from)}`, pending: `would move ${fmt(s.from)} -> ${fmt(s.to)}` }[s.result]}${s.detail ? `\n    ${s.detail.replaceAll("\n", "\n    ")}` : ""}`;
-    out(steps.map(line).join("\n"), { ok: !failed, steps });
-    return failed ? 1 : 0;
-  },
-});
+/** A core-only bundle and one archive per mod under out/stack/install: what mod plan and mod apply take. */
+export async function pack(root: string, ids: string[], log: (s: string) => void = () => {}) {
+  const { build, packMod, selectBuildMods } = await import("./build.ts");
+  const { buildPanel } = await import("./panel-build.ts");
+  const out = join(root, "out/stack/install");
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const wanted = ids.length ? ids : (await status(root)).mods.filter((m) => !m.off).map((m) => m.id);
+  log("building the core-only bundle");
+  const core = await build(root, { coreOnly: true, out: join(out, "core") });
+  const mods = [];
+  for (const { dir, manifest } of selectBuildMods(root, { only: wanted }).filter(({ manifest: m }) => !m.id.startsWith("core."))) {
+    log(`packing ${manifest.id} ${manifest.version} from ${relative(root, dir)}`);
+    const r = await packMod(root, dir, manifest.web?.panel ? await buildPanel(root, dir) : undefined);
+    const zip = join(out, `${manifest.id}.zip`);
+    renameSync(join(root, r.zip), zip);
+    mods.push({ id: manifest.id, version: manifest.version, zip });
+  }
+  return { core: resolve(root, core.zip), version: core.version, mods };
+}
+
+/** refresh, then a bump of every source of ours that is in use: a linked sibling checkout, a picked fork branch. Each on its own. */
+export async function bumpAll(root: string, opts: RefreshOptions = {}): Promise<{ steps: Step[]; bumps: BumpResult[] }> {
+  const stack = need(root), log = opts.log ?? (() => {});
+  let steps: Step[];
+  try { steps = await refresh(root, opts); } catch (e) { steps = [{ what: "base and pins", result: "kept", detail: (e as Error).message }]; }
+  const bumps: BumpResult[] = [];
+  for (const m of (await status(root)).mods) {
+    const pin = readLocal(root).mods[m.id];
+    const src: Source | null = m.kind === "local" && siblings(root, m.id).some((s) => s.path === m.path) ? { local: m.path }
+      : m.kind === "branch" && pin && ownerOf(pin.url) === ownerOf(stack.fork ?? "") ? { fork: pin.track } : null;
+    if (!src) continue;
+    try { bumps.push(await bumpMod(root, m.id, src, opts.verifyMod ?? buildAlone, log)); }
+    catch (e) { bumps.push({ what: m.id, result: "kept", detail: (e as Error).message }); }
+  }
+  return { steps, bumps };
+}
 
 const fmt = (v?: string) => (v?.length === 40 ? short(v) : v ?? "?");
+const stepLine = (s: Step) => `${s.what}: ${{ current: `current (${fmt(s.to)})`, updated: `updated ${fmt(s.from)} -> ${fmt(s.to)}`,
+  kept: `KEPT at ${fmt(s.from)}`, pending: `would move ${fmt(s.from)} -> ${fmt(s.to)}` }[s.result]}${s.detail ? `\n    ${s.detail.replaceAll("\n", "\n    ")}` : ""}`;
+const bumpLine = (b: BumpResult) => `${b.what}: ${b.result}${b.after ? ` ${fmt(b.before)} -> ${fmt(b.after)}` : ""}${b.detail ? `\n    ${b.detail.replaceAll("\n", "\n    ")}` : ""}`;
+
+register(`${DEV}stack`, {
+  summary: "this branch's upstream base and where each mod comes from: show, refresh (verified, last good kept), pick a release, branch, pull request or local checkout per mod, compare and bump branches, or serve it all as a local page; tg dev stack help",
+  usage: "tg dev stack [refresh | pick | use | sources | platform | diff | hint | bump | push | undo | pack | gui | help] ...",
+  run: async (a, out) => {
+    const [verb = "status", ...rest] = a.pos;
+    const log = a.json ? (s: string) => out("", { log: s }) : (s: string) => out(s);
+    const flag = (name: string) => { const v = a.flags.get(name); return typeof v === "string" ? v : ""; };
+    const done = (message: string, data: object = {}) => { out(message, { ok: true, message, ...data }); return 0; };
+    const srcOf = (kind: string, value: string): Source => {
+      if (kind === "local" && value) return { local: resolve(value) };
+      if (kind === "fork" && value) return { fork: value };
+      throw new Error(`name the source: <id> local <checkout>, or <id> fork <branch>\n  ./tg dev stack ${verb} analog local ../tinkerglass-mod-analog-grade`);
+    };
+    switch (verb) {
+      case "help": return done(HELP, { help: HELP });
+      case "status": {
+        const s = await status(ROOT);
+        out([`${s.branch} ${short(s.head)}: ${s.base ? `${s.ahead} commit(s) on ${short(s.base)} of` : "on"} ${s.upstream.url} ${s.upstream.branch}${s.behind ? `, ${s.behind} behind as last fetched` : ""}`,
+          ...s.mods.map((m) => `  ${m.id.padEnd(14)} ${m.kind.padEnd(8)} ${m.version.padEnd(10)} ${m.source}${m.rev ? ` ${short(m.rev)}` : ""}${m.kind === "local" && m.stock ? ` (stock is ${m.stock})` : ""}${m.off ? "  [off]" : ""}`)].join("\n"), { ok: true, ...s });
+        return 0;
+      }
+      case "refresh": {
+        const steps = await refresh(ROOT, { dryRun: a.flags.has("dry-run"), base: !a.flags.has("no-base"), mods: !a.flags.has("no-mods"), log });
+        const failed = steps.some((s) => s.result === "kept");
+        out(steps.map(stepLine).join("\n"), { ok: !failed, steps });
+        return failed ? 1 : 0;
+      }
+      case "use": {
+        const [id, target] = rest, stock = a.flags.has("stock");
+        if (!id || (!target && !stock) || (target && stock)) throw new Error("usage: tg dev stack use <id> <checkout>, or tg dev stack use <id> --stock\n  ./tg dev stack use analog ../tinkerglass-mod-analog-grade");
+        return done(use(ROOT, id, stock ? null : target));
+      }
+      case "pick": {
+        const [id, kind, x, y] = rest;
+        const choice: Choice | null = kind === "release" || kind === "tree" ? { kind } : kind === "tag" && x ? { kind, ref: x } : kind === "pr" && /^\d+$/.test(x ?? "") ? { kind, number: Number(x) }
+          : kind === "branch" && x && y ? { kind, url: x, ref: y } : kind === "local" && x ? { kind, path: x } : null;
+        if (!id || !choice) throw new Error("usage: tg dev stack pick <id> release | tag <vX.Y.Z> | pr <n> | branch <url> <name> | local <checkout> | tree\n  ./tg dev stack pick analog pr 21");
+        return done(pick(ROOT, id, choice));
+      }
+      case "off": {
+        const local = readLocal(ROOT), [id] = rest;
+        if (!id) throw new Error("usage: tg dev stack off <id> [--undo]");
+        writeLocal(ROOT, { ...local, off: a.flags.has("undo") ? local.off.filter((x) => x !== id) : [...new Set([...local.off, id])] });
+        return done(`${id}: ${a.flags.has("undo") ? "part of a try or install again" : "left out of a try or install"}`);
+      }
+      case "sources": {
+        if (!rest[0]) throw new Error("usage: tg dev stack sources <id>\n  ./tg dev stack sources analog");
+        const s = sources(ROOT, rest[0]);
+        const model = a.flags.has("hint") ? hintSource(ROOT, rest[0], s) : undefined;
+        const ab = (c: { ahead?: number; behind?: number }) => c.ahead === undefined ? "" : `  ${c.ahead} ahead, ${c.behind} behind`;
+        out([`${s.id}: ${s.url}${s.main ? ` main ${short(s.main)}` : " (not reachable)"}`, `  releases: ${s.tags.slice(0, 6).map((t) => t.ref).join(" ") || "none"}`,
+          ...s.locals.map((l) => `  local  ${l.name} ${l.branch ?? "(detached)"} ${short(l.rev)}${l.dirty ? " dirty" : ""}${ab(l)}`),
+          ...s.branches.map((b) => `  fork   ${b.name} ${short(b.rev)}${ab(b)}`),
+          ...s.prs.map((p) => `  pr     #${p.number} ${p.title} (${p.author}, checks ${p.ci})${ab(p)}`), ...(s.prsError ? [`  pull requests: ${s.prsError}`] : [])].join("\n"), { ok: true, ...s, ...(model ? { model } : {}) });
+        return 0;
+      }
+      case "platform": {
+        const p = platform(ROOT);
+        out([`upstream ${short(p.upstream)}; fork ${p.fork ?? "none"}${p.onFork ? ` has ${short(p.onFork)}` : ""}`,
+          ...p.branches.map((b) => `  ${b.current ? "*" : " "} ${b.branch} ${short(b.rev)}  ${b.ahead} ahead, ${b.behind} behind${b.dirty ? ", dirty" : ""}  ${b.worktree}`),
+          ...p.prs.map((x) => `  pr #${x.number} ${x.title} (${x.author}, checks ${x.ci})`), ...(p.prsError ? [`  pull requests: ${p.prsError}`] : [])].join("\n"), { ok: true, ...p });
+        return 0;
+      }
+      case "diff": case "hint": {
+        const [key, ours, theirs] = rest;
+        if (!key || !ours || !theirs) throw new Error(`usage: tg dev stack ${verb} <id|platform> <ours commit> <theirs commit>`);
+        if (verb === "hint") { const h = hint(ROOT, key, ours, theirs); out(JSON.stringify(h), { ok: !("error" in h), ...h }); return "error" in h ? 1 : 0; }
+        const d = diff(ROOT, key, ours, theirs);
+        out([`${d.ahead} ahead, ${d.behind} behind; ours changes ${d.stat.files} file(s) +${d.stat.add} -${d.stat.del}; ${d.overlap.length} file(s) changed on both sides`,
+          ...d.areas.map((x) => `  ${x.area}: ${x.commits}`), ...d.mine.map((c) => `  ${short(c.sha)} ${c.subject}${c.upstreamed ? "  [same patch upstream]" : ""}`)].join("\n"), { ok: true, ...d });
+        return 0;
+      }
+      case "bump": {
+        const [first, kind, value] = rest;
+        if (a.flags.has("merge")) {
+          const local = readLocal(ROOT);
+          if (!first || !["on", "off"].includes(kind)) throw new Error("usage: tg dev stack bump --merge <id> on|off");
+          writeLocal(ROOT, { ...local, merge: kind === "on" ? [...new Set([...local.merge, first])] : local.merge.filter((x) => x !== first) });
+          return done(`${first}: bumped by ${kind === "on" ? "merge" : "rebase"}`);
+        }
+        if (!first) throw new Error("usage: tg dev stack bump platform | all | <id> local <checkout> | <id> fork <branch>");
+        const r = first === "all" ? await bumpAll(ROOT, { log })
+          : first === "platform" ? { steps: await refresh(ROOT, { mods: false, log }), bumps: [] }
+          : { steps: [], bumps: [await bumpMod(ROOT, first, srcOf(kind, value), buildAlone, log)] };
+        const failed = r.steps.some((s) => s.result === "kept") || r.bumps.some((b) => b.result === "kept" || b.result === "refused");
+        out([...r.steps.map(stepLine), ...r.bumps.map(bumpLine)].join("\n"), { ok: !failed, ...r });
+        return failed ? 1 : 0;
+      }
+      case "push": {
+        const [first, kind, value] = rest;
+        if (!first) throw new Error("usage: tg dev stack push platform | <id> local <checkout> | <id> fork <branch> --confirm=<commit>");
+        return done(push(ROOT, first === "platform" ? "platform" : { id: first, src: srcOf(kind, value) }, flag("confirm")));
+      }
+      case "bumps": { const all = journal(ROOT); out(all.map((b) => `${b.n} ${b.repo} ${b.branch} ${short(b.before)} -> ${short(b.after)}${b.pushed ? " pushed" : ""}${b.undone ? " undone" : ""}`).join("\n") || "no bumps", { ok: true, bumps: all }); return 0; }
+      case "undo": {
+        if (!/^\d+$/.test(rest[0] ?? "")) throw new Error("usage: tg dev stack undo <n> [--confirm=<commit>]   (tg dev stack bumps lists them)");
+        return done(undo(ROOT, Number(rest[0]), flag("confirm")));
+      }
+      case "pack": {
+        const p = await pack(ROOT, rest, log);
+        out([p.core, ...p.mods.map((m) => m.zip)].join("\n"), { ok: true, ...p });
+        return 0;
+      }
+      case "gui": {
+        const { serve } = await import("./stack-gui.ts");
+        const url = await serve(ROOT, { port: flag("port") ? Number(flag("port")) : 0 });
+        out(url, { ok: true, url });
+        if (a.flags.has("open")) spawnSync("xdg-open", [url], { stdio: "ignore" });
+        return new Promise<number>(() => {});
+      }
+      default: throw new Error(`unknown: tg dev stack ${verb}\n${HELP}`);
+    }
+  },
+});
