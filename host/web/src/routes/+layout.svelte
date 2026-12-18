@@ -39,7 +39,7 @@
     ? `${app.link || app.dev ? "USB" : "net"}, ${app.running ? "healthy" : app.status?.installed ? "stopped" : "no mods"}`
     : p.usb ? "USB" : "Wi-Fi";
   const nav: { href: "/" | "/connect" | "/app" | "/mods" | "/about"; label: string; match: string; hide?: boolean }[] = [
-    { href: "/", label: "Build", match: "/" },
+    { href: "/", label: "Install", match: "/" },
     { href: "/connect", label: "Connect", match: "/connect" },
     { href: "/app", label: "Goggles", match: "/app" },
     { href: "/mods", label: "Get mods", match: "/mods" },
@@ -122,7 +122,6 @@
     {#if STACK_SHA && SOURCE_URL}
       <span data-testid="stack-commit">
         <a href="{SOURCE_URL}/commit/{STACK_SHA}" target="_blank" rel="noopener" title="The stack commit this page was built from"><b>{STACK_SHA.slice(0, 7)}</b></a>
-        <a href="{SOURCE_URL}/releases/tag/stack-latest" target="_blank" rel="noopener" title="Latest stack release and its contents">release</a>
       </span>
     {/if}
   {/if}

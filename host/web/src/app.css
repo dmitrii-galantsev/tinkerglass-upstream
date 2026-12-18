@@ -1,5 +1,5 @@
-/* tinkerglass, bench OSD: dark only. An olive-black field with a faint 32 px grid, fox orange for
-   action, selection and the hunted signal, lime for healthy; state is a shape plus a word (dot ok,
+/* tinkerglass, bench OSD: dark only. An olive-black field with a faint 32 px grid, signal orange for
+   action and selection, lime for healthy; state is a shape plus a word (dot ok,
    ring warn, diamond bad), never colour alone. Every text/background pair is WCAG AA.
    lib/pwa.ts copies bg, accent, accent-ink, warn and warn-soft (a test keeps them equal).
    The older names (--surface, --ink, --muted, --accent...) stay as aliases: components use them. */
