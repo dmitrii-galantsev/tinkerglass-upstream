@@ -13,6 +13,7 @@ import device from "../../../contract/device.json" with { type: "json" };
 import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
+import { syncStock } from "./stock.ts";
 
 const API = 28;
 const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
@@ -159,6 +160,7 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
 }
 
 export function localBuildModDirs(root: string): string[] {
+  syncStock(root);   // the stock mods stack.json pins, unless a local checkout provides the id
   const dir = join(root, "mods-external");
   if (!existsSync(dir)) return [];
   return modDirsAt([dir], true);

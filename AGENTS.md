@@ -115,3 +115,16 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
   `users/<username>/<feature>`.
 - Code comments say what the code cannot: why, a constraint, a measured fact, a source. Don't
   restate the code, its arguments or the call sequence; a few lines at most, details in `docs/`.
+
+## This branch
+
+It is upstream's `main` plus a few commits, and takes unchanged mods (Analog FPV among them) from
+upstream's mod repositories at the releases `stack.json` pins: [docs/stack.md](docs/stack.md).
+
+- `mods/analog` and the other tracked copies of stock mods are upstream's old ones and are not
+  built. Never edit them; the built source is `mods-external/<id>` (`./tg dev stack` says which).
+- A change to a stock mod is made in a sibling checkout of its repository, selected with
+  `./tg dev stack use <id> <checkout>`. Never edit a stock checkout in `mods-external` in place.
+- `./tg dev stack refresh` rebases onto upstream and moves the pins, verified, and keeps the last
+  good state on any failure. It never pushes. Use it instead of rebasing or editing `stack.json` by
+  hand; after a conflict, finish the rebase as docs/stack.md says.
