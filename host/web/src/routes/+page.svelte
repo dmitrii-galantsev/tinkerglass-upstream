@@ -100,12 +100,12 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
       <h1>Mods for your goggles, <span class="grad-text">installed from the browser.</span></h1>
       <p class="lede">
         {#if IS_STACK}
-          A separate build of tinkerglass, not <a href={SITE_URL}>tinkerglass.org</a>: upstream TinkerGlass plus
-          the newest Analog FPV picture work, Network and Screen Cast, before tinkerglass.org ships them.
+          Upstream TinkerGlass plus the newest Analog FPV picture work, Network and Screen Cast. A separate build,
+          not <a href={SITE_URL}>tinkerglass.org</a>.
         {:else}
           Plug the goggles in, click Install, and find new entries in their menu.
         {/if}
-        Review what gets installed and click Install. Nothing to download, no account, and everything can be removed again.
+        Nothing to download, no account, and everything can be removed again.
       </p>
       <div class="row cta">
         <a class="btn primary big" href="#install"><Icon name="usb" /> Install</a>
