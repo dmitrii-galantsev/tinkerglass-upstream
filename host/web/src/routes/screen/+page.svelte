@@ -384,7 +384,9 @@
     if (!r || !r.connected) throw new Error("Connect the goggles over the network first.");
     let result;
     try {
-      result = await r.setConfig(mod, values);
+      const fields = netConfig?.mods.find((m) => m.id === mod)?.fields ?? [];
+      const apply = Object.keys(values).every((key) => fields.find((f) => f.key === key)?.live === true);
+      result = await r.setConfig(mod, values, apply);
     } catch (e) {
       if (!r.connected) {
         const ended = await endNetwork(r);
@@ -392,7 +394,7 @@
       } else if (alive && remote === r) showToast(failure(e), "bad");
       throw e;
     }
-    if (alive && remote === r) showToast(result.reloading ? "Saved, reloading" : "Saved", "ok");
+    if (alive && remote === r) showToast(result.reloading ? "Saved, reloading" : result.reload_needed ? "Saved, reload on goggles" : "Saved", "ok");
     try {
       const cfg = await r.config();
       if (alive && remote === r) { netConfig = cfg; netConfigError = ""; }
@@ -422,7 +424,7 @@
         if (ended && alive) netError = failure(e);
       } else if (alive && remote === r) showToast(failure(e), "bad");
     } finally {
-      if (alive) netActionBusy = false;
+      if (alive && remote === r) netActionBusy = false;
     }
   }
 

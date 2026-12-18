@@ -3,6 +3,7 @@
   import type { RemoteConfig, RemoteConfigField, RemoteConfigMod } from "#web/network-remote.ts";
   import { modIcon } from "#web/stack.ts";
   import Icon from "../Icon.svelte";
+  import networkMod from "../../../../../../mods/network/mod.json" with { type: "json" };
 
   let { config, error = "", saving = false, onsave, onrefresh, guiUrl }: {
     config: RemoteConfig | null;
@@ -27,7 +28,7 @@
   $effect(() => {
     if (!mods.length) { selectedId = null; return; }
     if (selectedId && mods.some((m) => m.id === selectedId)) return;
-    const pick = mods.find((m) => m.id === "analog") ?? mods.find((m) => m.id !== "network" && m.fields.length) ?? mods[0];
+    const pick = mods.find((m) => m.id === "analog") ?? mods.find((m) => m.id !== networkMod.id && m.fields.length) ?? mods[0];
     selectedId = pick.id;
     changed = [];
   });
@@ -48,7 +49,7 @@
   });
 
   function editable(mod: RemoteConfigMod, field: RemoteConfigField) {
-    return mod.id !== "network" && !field.secret && field.type !== "pin";
+    return mod.id !== networkMod.id && !field.secret && field.type !== "pin";
   }
 
   function shown(field: RemoteConfigField) {
@@ -57,6 +58,7 @@
   }
 
   function pickMod(id: string) {
+    if (locked || (hasDirty && id !== selectedId)) return;
     selectedId = id;
     changed = [];
   }
@@ -72,7 +74,8 @@
       savedValues = { ...savedValues, ...payload };
       changed = changed.filter((key) => !keys.includes(key));
     } catch {
-      /* the page shows the transient save result toast; keep the edit for another try */
+      // The page shows the transient result; a failed live edit also needs a manual retry.
+      changed = [...new Set([...changed, ...keys])];
     } finally {
       busy = false;
     }
@@ -109,15 +112,17 @@
   <div class="mods-list" role="group" aria-label="Installed mods">
     {#each mods as mod (mod.id)}
       {@const active = mod.id === selectedId}
-      <button type="button" class="modtab" class:active aria-pressed={active} onclick={() => pickMod(mod.id)}>
+      <button type="button" class="modtab" class:active aria-pressed={active} disabled={locked || (hasDirty && !active)}
+        title={hasDirty && !active ? "Save or discard changes before switching mods" : undefined} onclick={() => pickMod(mod.id)}>
         <Icon name={modIcon({ id: mod.id })} size={15} />
         <span class="name">{mod.name}</span>
       </button>
     {/each}
   </div>
+  {#if hasDirty}<p class="small muted switch-note">Save or discard changes before switching mods.</p>{/if}
   {#if error}<p class="small err" role="alert">{error}</p>{/if}
   {#if current}
-    {#if current.id === "network"}
+    {#if current.id === networkMod.id}
       <p class="blocked small muted">
         Network settings stay on the goggles' GUI.
         {#if guiUrl}<a href={guiUrl} target="_blank" rel="noopener noreferrer">Open goggle GUI</a>{/if}
@@ -194,6 +199,7 @@
   .modtab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
   .modtab .name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .blocked { margin: 0 0 8px; }
+  .switch-note { margin: 0 0 8px; }
   .err { margin: 0 0 8px; color: var(--bad); }
   .fields.compact { gap: 0; }
   .fields.compact .field {
