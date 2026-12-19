@@ -8,6 +8,9 @@ Newest first.
 
 ### Added
 
+- Screen Cast 0.8.0: with Analog FPV's Audience grid running, the viewer page labels its tiles and a
+  tap picks one (`GET /cast/audience`, `POST /cast/audience/pick?slot=N`). Needs Analog FPV 0.6.0+tg.12
+  with the Audience.
 - Network 0.5.10: the goggle GUI's Version is read from the running platform's index on the goggles, so the
   Network archive stays the same across platform builds.
 - `tg clock`: show and set the goggles' time.
