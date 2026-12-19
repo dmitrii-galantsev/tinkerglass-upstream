@@ -17,42 +17,124 @@ export interface GogglesClock {
 /** Local-time offset of this computer at `epoch`, in minutes east of UTC (DST included). */
 export const hostOffsetMinutes = (epoch: number): number => -new Date(epoch * 1000).getTimezoneOffset();
 
-/** "+05:30", "-06:00" or whole minutes ("-360") → minutes east of UTC. */
-export function parseOffset(text: string): number {
-  const t = text.trim();
-  const m = /^([+-]?)(\d{1,2}):(\d{2})$/.exec(t);
-  const minutes = m ? (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : /^[+-]?\d+$/.test(t) ? Number(t) : NaN;
-  if (!Number.isInteger(minutes) || Math.abs(minutes) > C.offset_limit_minutes)
-    throw new Error(`bad UTC offset ${JSON.stringify(text)} (use ±HH:MM, up to ±${Math.floor(C.offset_limit_minutes / 60)}:00)`);
-  return minutes;
+// Date and offset math below follows mods/clock/web/clock.ts of the Clock mod (the same words and
+// forms), so `tg clock` reads the same with or without that mod.
+
+export interface DateParts { year: number; month: number; day: number; hour: number; minute: number; second: number }
+
+const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+
+/** Minutes east from a UTC offset: "+05:30", "-06:00", "-0600", "GMT-6", "UTC", "Z"; null when not one. */
+export function parseOffset(value: string): number | null {
+  const s = value.trim();
+  if (!s) return null;
+  if (/^(?:GMT|UTC|Z)$/i.test(s)) return 0;
+  const m = /^(?:GMT|UTC)?([+-])(\d{1,2})(?::?(\d{2}))?$/i.exec(s);
+  if (!m) return null;
+  const hours = Number(m[2]), minutes = m[3] === undefined ? 0 : Number(m[3]);
+  if (minutes > 59) return null;
+  const total = (hours * 60 + minutes) * (m[1] === "-" ? -1 : 1);
+  return Math.abs(total) <= C.offset_limit_minutes ? total : null;
 }
 
-export const formatOffset = (minutes: number): string => {
-  const a = Math.abs(minutes);
-  return `${minutes < 0 ? "-" : "+"}${String(Math.floor(a / 60)).padStart(2, "0")}:${String(a % 60).padStart(2, "0")}`;
-};
+export function formatOffset(minutes: number): string {
+  const abs = Math.abs(minutes);
+  return `${minutes < 0 ? "-" : "+"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/** "GMT-6", "GMT+5:30" */
+export function formatOffsetLabel(minutes: number): string {
+  const abs = Math.abs(minutes);
+  const h = Math.floor(abs / 60), m = abs % 60;
+  return `GMT${minutes < 0 ? "-" : "+"}${h}${m ? `:${pad(m)}` : ""}`;
+}
+
+export function partsOf(epoch: number, offsetMinutes: number): DateParts {
+  const d = new Date((epoch + offsetMinutes * 60) * 1000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes(), second: d.getUTCSeconds() };
+}
+
+function validDay(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+}
+
+export function validateParts(p: DateParts): string | null {
+  if (!Number.isInteger(p.year) || p.year < C.year_min || p.year > C.year_max) return `year must be ${C.year_min} to ${C.year_max}`;
+  if (!Number.isInteger(p.month) || p.month < 1 || p.month > 12) return "month must be 1 to 12";
+  if (!Number.isInteger(p.day) || !validDay(p.year, p.month, p.day)) return "day is not in that month";
+  if (!Number.isInteger(p.hour) || p.hour < 0 || p.hour > 23) return "hour must be 0 to 23";
+  if (!Number.isInteger(p.minute) || p.minute < 0 || p.minute > 59) return "minute must be 0 to 59";
+  if (!Number.isInteger(p.second) || p.second < 0 || p.second > 59) return "second must be 0 to 59";
+  return null;
+}
 
 /** `YYYY-MM-DD HH:MM:SS` of `epoch` in a zone `offsetMinutes` east of UTC. */
 export function formatLocal(epoch: number, offsetMinutes: number): string {
-  return new Date((epoch + offsetMinutes * 60) * 1000).toISOString().slice(0, 19).replace("T", " ");
+  const p = partsOf(epoch, offsetMinutes);
+  return `${pad(p.year, 4)}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`;
+}
+
+export const formatUtc = (epoch: number): string => formatLocal(epoch, 0);
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const weekday = (epoch: number, offsetMinutes: number): string => WEEKDAYS[new Date((epoch + offsetMinutes * 60) * 1000).getUTCDay()] ?? "?";
+
+/** "Wed 2026-12-16 13:59:20 GMT-6" */
+export const describeTime = (epoch: number, offsetMinutes: number): string =>
+  `${weekday(epoch, offsetMinutes)} ${formatLocal(epoch, offsetMinutes)} ${formatOffsetLabel(offsetMinutes)}`;
+
+/** "YYYY-MM-DD[ T]HH:MM[:SS][Z|±HH:MM]" (a date alone is midnight). */
+export function parseDateTime(value: string): { parts: DateParts; offsetMinutes?: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
+  if (!m) return null;
+  const parts: DateParts = {
+    year: Number(m[1]), month: Number(m[2]), day: Number(m[3]),
+    hour: m[4] === undefined ? 0 : Number(m[4]), minute: m[5] === undefined ? 0 : Number(m[5]), second: m[6] === undefined ? 0 : Number(m[6]),
+  };
+  if (validateParts(parts)) return null;
+  let offsetMinutes: number | undefined;
+  if (m[7] === "Z") offsetMinutes = 0;
+  else if (m[7] !== undefined) {
+    const parsed = parseOffset(m[7]);
+    if (parsed === null) return null;
+    offsetMinutes = parsed;
+  }
+  return { parts, offsetMinutes };
+}
+
+const partsEpoch = (p: DateParts, offsetMinutes: number): number =>
+  Math.floor(Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000) - offsetMinutes * 60;
+
+/** `--utc`: a timestamp without a zone is UTC; Z or an explicit offset is honoured. */
+export function parseUtc(value: string): number | null {
+  const d = parseDateTime(value);
+  return d ? partsEpoch(d.parts, d.offsetMinutes ?? 0) : null;
+}
+
+/** `--local`: a local time in the given zone; the value itself carries none. */
+export function parseLocal(value: string, offsetMinutes: number): number | null {
+  const d = parseDateTime(value);
+  return !d || d.offsetMinutes !== undefined ? null : partsEpoch(d.parts, offsetMinutes);
 }
 
 /** The 9 bytes of sys_event_set_date: local time (year u16 LE, month, day, hour, min, sec) and
  *  the UTC offset as int16 LE minutes east. */
 export function clockPayload(epoch: number, offsetMinutes: number): Uint8Array {
-  if (!Number.isInteger(epoch) || epoch < 0) throw new Error(`bad time ${epoch}`);
-  if (!Number.isInteger(offsetMinutes) || Math.abs(offsetMinutes) > C.offset_limit_minutes) throw new Error(`bad UTC offset ${offsetMinutes} minutes`);
-  const t = new Date((epoch + offsetMinutes * 60) * 1000);
-  const year = t.getUTCFullYear();
-  if (year < C.year_min || year > C.year_max) throw new Error(`year ${year} is outside ${C.year_min} to ${C.year_max}`);
+  if (!Number.isInteger(epoch) || epoch < 0) throw new Error("epoch must be a non-negative integer");
+  if (!Number.isInteger(offsetMinutes) || Math.abs(offsetMinutes) > C.offset_limit_minutes) throw new Error(`bad UTC offset ${offsetMinutes} minutes (within ${C.offset_limit_minutes})`);
+  const t = partsOf(epoch, offsetMinutes);
+  const why = validateParts(t);
+  if (why) throw new Error(why);
   const p = new Uint8Array(9);
   const v = new DataView(p.buffer);
-  v.setUint16(0, year, true);
-  p[2] = t.getUTCMonth() + 1;
-  p[3] = t.getUTCDate();
-  p[4] = t.getUTCHours();
-  p[5] = t.getUTCMinutes();
-  p[6] = t.getUTCSeconds();
+  v.setUint16(0, t.year, true);
+  p[2] = t.month;
+  p[3] = t.day;
+  p[4] = t.hour;
+  p[5] = t.minute;
+  p[6] = t.second;
   v.setInt16(7, offsetMinutes, true);
   return p;
 }

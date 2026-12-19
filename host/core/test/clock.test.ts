@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { clockPayload, formatLocal, formatOffset, hostOffsetMinutes, parseDussOutput, parseOffset, readClock, setClock } from "../src/clock.ts";
+import { clockPayload, describeTime, formatLocal, formatOffset, hostOffsetMinutes, parseDussOutput, parseLocal, parseOffset, parseUtc, readClock, setClock } from "../src/clock.ts";
 import { device } from "../src/contract.ts";
-import type { Device, ShellResult } from "../src/device.ts";
+import { ClockGoggles, utc } from "./clock-goggles.ts";
 
 const C = device.clock;
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-const utc = (y: number, mo: number, d: number, h: number, mi: number, s: number) => Date.UTC(y, mo - 1, d, h, mi, s) / 1000;
 
 const tz = process.env.TZ;
 afterEach(() => { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; });
@@ -22,8 +21,8 @@ test("payload: local time, then the offset as int16 LE minutes east", () => {
   assert.throws(() => clockPayload(utc(2026, 6, 1, 0, 0, 0), 841), /bad UTC offset/);
   assert.throws(() => clockPayload(utc(2026, 6, 1, 0, 0, 0), -841), /bad UTC offset/);
   assert.throws(() => clockPayload(utc(2026, 6, 1, 0, 0, 0), 1.5), /bad UTC offset/);
-  assert.throws(() => clockPayload(utc(2100, 1, 1, 0, 0, 0), 0), /year 2100/);
-  assert.throws(() => clockPayload(-1, 0), /bad time/);
+  assert.throws(() => clockPayload(utc(2100, 1, 1, 0, 0, 0), 0), /year must be/);
+  assert.throws(() => clockPayload(-1, 0), /non-negative/);
 });
 
 test("the host's offset follows DST", () => {
@@ -41,17 +40,27 @@ test("the host's offset follows DST", () => {
   assert.equal(hostOffsetMinutes(utc(2026, 7, 15, 12, 0, 0)), 330);
 });
 
-test("offset text and formatting", () => {
+test("offset text, formatting and the date forms, as the Clock mod reads them", () => {
   assert.equal(parseOffset("-06:00"), -360);
   assert.equal(parseOffset("+05:30"), 330);
+  assert.equal(parseOffset("-0600"), -360);
+  assert.equal(parseOffset("GMT-6"), -360);
+  assert.equal(parseOffset("UTC"), 0);
   assert.equal(parseOffset("-0:30"), -30);
-  assert.throws(() => parseOffset("-1000"), /bad UTC offset/);
-  assert.equal(parseOffset("-360"), -360);
-  assert.throws(() => parseOffset("+15:00"), /bad UTC offset/);
-  assert.throws(() => parseOffset("six"), /bad UTC offset/);
+  for (const bad of ["+15:00", "six", "-360", "", "+05:60"]) assert.equal(parseOffset(bad), null, bad);
   assert.equal(formatOffset(-360), "-06:00");
   assert.equal(formatOffset(330), "+05:30");
-  assert.equal(formatLocal(utc(2026, 12, 16, 19, 38, 39), -360), "2026-12-16 13:38:39");
+  const t = utc(2026, 12, 16, 19, 38, 39);
+  assert.equal(formatLocal(t, -360), "2026-12-16 13:38:39");
+  assert.equal(describeTime(t, -360), "Wed 2026-12-16 13:38:39 GMT-6");
+  assert.equal(describeTime(t, 330), "Thu 2026-12-17 01:08:39 GMT+5:30");
+  assert.equal(parseUtc("2026-12-16T19:38:39Z"), t);
+  assert.equal(parseUtc("2026-12-16 13:38:39-06:00"), t);
+  assert.equal(parseUtc("2026-12-16T19:38"), t - 39);
+  assert.equal(parseLocal("2026-12-16 13:38:39", -360), t);
+  assert.equal(parseLocal("2026-12-16 13:38:39Z", -360), null);
+  assert.equal(parseLocal("2026-02-30 10:00", 0), null);
+  assert.equal(parseLocal("2026-12-16 25:00", 0), null);
 });
 
 test("duss_shell's answer", () => {
@@ -60,59 +69,6 @@ test("duss_shell's answer", () => {
   assert.throws(() => parseDussOutput("failed count: 0/1\nresp_len 1\nresp_data: 01\n"), /result 1/);
   assert.throws(() => parseDussOutput("failed count: 0/1\nresp_len 3\nresp_data: 00 00 00\n"), /3 bytes/);
 });
-
-const OK_OUT = "failed count: 0/1\nresp_len 1\nresp_data: 00\n";
-
-/** A goggles whose shell understands the commands setClock sends. */
-class ClockGoggles implements Device {
-  readonly label = "fake";
-  readonly commands: string[] = [];
-  epoch = utc(2026, 9, 20, 12, 0, 0);
-  /** the config duss_shell reads; null: none */
-  conf: string | null = null;
-  saved: string | null = null;
-  flocks = 0;
-  log: string[] = ["01-01 00:00:01.000 I/X: unrelated", "09-20 12:00:00.000 I/TIME_SYNC: TIME_SYNC: sync time to GFSK success"];
-  configFails = false;
-  sendOut = OK_OUT;
-  /** what the call does to the RTC log and clock when it succeeds */
-  writesRtc = true;
-  sent: string | null = null;
-
-  async sh(cmd: string): Promise<ShellResult> {
-    this.commands.push(cmd);
-    if (cmd.startsWith("date +%s")) return { out: `${this.epoch}\n+0000\nUTC\n`, code: 0 };
-    if (cmd.startsWith("logcat")) return { out: `${this.log.filter((l) => l.includes(C.sync_log)).at(-1) ?? ""}\n`, code: 0 };
-    if (cmd.startsWith("if [ -e") && cmd.includes(" cp -p ")) {
-      if (this.conf !== null) this.saved = this.conf;
-      return { out: "", code: 0 };
-    }
-    if (cmd.includes(" config ")) {
-      if (this.configFails) return { out: "duss_shell: cannot open\n", code: 1 };
-      this.conf = "temporary";
-      this.flocks++;
-      return { out: "", code: 0 };
-    }
-    if (cmd.includes(" msg_send ")) {
-      this.sent = /data=0x([0-9a-f]+)/.exec(cmd)![1];
-      this.flocks++;
-      if (this.sendOut === OK_OUT && this.writesRtc) {
-        this.log.push(`12-19 12:00:00.${this.log.length} I/TIME_SYNC: ${C.sync_log}`);
-        this.epoch = utc(2026, 12, 19, 12, 0, 0);
-      }
-      return { out: this.sendOut, code: 0 };
-    }
-    if (cmd.startsWith("rm -f")) {
-      this.conf = null;
-      this.flocks = 0;
-      if (this.saved !== null) { this.conf = this.saved; this.saved = null; }
-      return { out: "", code: 0 };
-    }
-    return { out: "", code: 127 };
-  }
-  async push(): Promise<void> {}
-  async pull(): Promise<Uint8Array> { return new Uint8Array(); }
-}
 
 const target = utc(2026, 12, 19, 12, 0, 0);
 const fast = { confirmPollMs: 1, confirmS: 0.05 };
