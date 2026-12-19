@@ -1175,7 +1175,7 @@ static int serve_gui(const control_request_t *req, control_reply_t *out) {
     snprintf(out->extra, sizeof out->extra,
              "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n"
              "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-             "connect-src 'self'; frame-src http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n",
+             "connect-src 'self'; img-src 'self'; frame-src http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n",
              req->o->address, port);
     return 1;
 }

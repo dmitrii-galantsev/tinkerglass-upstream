@@ -897,6 +897,7 @@ test("control: the GUI page is served at /gui and /control on the link's address
       assert.equal(headerOf(r, "Access-Control-Allow-Origin"), "", path);
       assert.equal(headerOf(r, "X-Frame-Options"), "DENY", path);
       assert.match(headerOf(r, "Content-Security-Policy"), /frame-ancestors 'none'/, path);
+      assert.match(headerOf(r, "Content-Security-Policy"), /img-src 'self';/, `${path}: the page's own icon, no other image source`);
       assert.match(headerOf(r, "Content-Security-Policy"), new RegExp(`frame-src http://${ADDRESS}:47802`), path);
       assert.match(bodyOf(r), /Tinkerglass/, path);
       assert.match(bodyOf(r), /role="tablist"/, path);

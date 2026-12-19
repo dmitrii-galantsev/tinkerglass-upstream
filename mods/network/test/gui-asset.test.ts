@@ -32,7 +32,8 @@ test("the GUI page fits network.gui_max_bytes and is a self-contained HTTP page"
   assert.match(html, /<use href="#i-cast"\/>/);
   assert.match(html, /inputmode="numeric"/);
   assert.match(html, /env\(safe-area-inset-top\)/);
-  assert.match(html, /@media \(min-width: 760px\)/);
+  assert.match(html, /@media \(min-width: 900px\)/);
+  assert.match(html, /@media \(orientation: landscape\) and \(max-height: 520px\)/, "a phone on its side has its own layout");
   assert.equal((html.match(/<script/g) ?? []).length, 1, "one inlined script");
   assert.ok(!/<script[^>]+src=/.test(html), "nothing to fetch for the script");
   assert.ok(!/<link[^>]+rel="stylesheet"/.test(html), "no external stylesheet");

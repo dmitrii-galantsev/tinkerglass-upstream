@@ -15,7 +15,7 @@
 #include <stdatomic.h>
 
 #define BYTES_PER_S(r) ((int64_t)(r)->kbps * 1000 / 8)
-#define BUDGET(r) (BYTES_PER_S(r) / TG_JPEG_FPS)
+#define BUDGET(r) (BYTES_PER_S(r) / (r)->fps)
 #define BURST(r) (BYTES_PER_S(r) * TG_JPEG_BURST_MS / 1000)
 
 static atomic_int g_congested;
@@ -38,7 +38,42 @@ static void judge_link(rate_t *r, uint64_t now_us) {
     if (r->kbps > TG_JPEG_MAX_KBPS) r->kbps = TG_JPEG_MAX_KBPS;
 }
 
-void rate_init(rate_t *r, uint64_t now_us) {
+void rtt_watch_init(rtt_watch_t *w) {
+    w->best_us = w->best_prev_us = UINT32_MAX;
+    w->window_us = 0;
+}
+
+/* The best round trip ages out over rtt_window_ms (two halves, the older dropped as a new one begins):
+ * a viewer that walks away or a link that slows has a longer path, not a queue. The slack follows the
+ * link's own jitter, so a jittery link is not read as queueing either. */
+int rtt_queued(rtt_watch_t *w, uint64_t now_us, uint32_t rtt_us, uint32_t rttvar_us) {
+    if (!rtt_us) return 0;
+    const uint64_t half = (uint64_t)TG_JPEG_RTT_WINDOW_MS * 1000u / 2;
+    if (!w->window_us) w->window_us = now_us;
+    if (now_us >= w->window_us + half) {
+        w->best_prev_us = w->best_us;
+        w->best_us = UINT32_MAX;
+        w->window_us = now_us;
+    }
+    if (rtt_us < w->best_us) w->best_us = rtt_us;
+    uint32_t best = w->best_us;
+    if (w->best_prev_us < best) best = w->best_prev_us;
+    uint64_t slack = (uint64_t)TG_JPEG_RTT_SLACK_MS * 1000u;
+    const uint64_t jitter = (uint64_t)rttvar_us * TG_JPEG_RTT_VAR_MULT;
+    if (jitter > slack) slack = jitter;
+    return (uint64_t)rtt_us > best + slack;
+}
+
+int pace_take(uint64_t *last_us, uint64_t pts_us, int fps) {
+    if (fps <= 0) return 1;
+    const uint64_t period = 1000000u / (uint64_t)fps, half_field = 1000000u / 120u;
+    if (*last_us && pts_us + half_field < *last_us + period) return 0;
+    *last_us = pts_us;
+    return 1;
+}
+
+void rate_init(rate_t *r, uint64_t now_us, int fps) {
+    r->fps = fps > 0 ? fps : TG_JPEG_FPS;
     r->quality = TG_JPEG_QUALITY_START;
     r->half = 0;
     r->over = 0;

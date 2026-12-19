@@ -231,11 +231,14 @@ at 640x480 (4:3) or 640x360 (16:9), as baseline JPEG frames (`bridge/jpeg.c`; IN
   carry; the page then plays a slideshow seconds behind. Every JPEG frame stands alone, so a frame lost
   to the link costs one frame, never the picture until the next key frame.
 - **Rate** (`bridge/rate.c`, contract `jpeg`): the bitrate starts at `start_kbps`, falls by a fifth when
-  a viewer's link queues (a frame dropped on a full socket, or the round trip `rtt_slack_ms` above its
-  best) and climbs back while it stays calm, between `min_kbps` and `max_kbps`. Quality follows it; a
+  a viewer's link queues (a frame dropped on a full socket, or the round trip above its best of the last
+  `rtt_window_ms` by more than `rtt_slack_ms` or `rtt_var_mult` times its variation) and climbs back while it stays calm, between `min_kbps` and `max_kbps`. Quality follows it; a
   grainy picture that does not fit at `quality_floor` goes to half size (which also averages grain away),
   and one that does not fit there either, such as snow, loses frames instead of shape. Snow therefore
-  shows, at a few to ten frames a second, never above the bitrate.
+  shows, at a few to ten frames a second, never above the bitrate. The best round trip ages: one kept
+  for good read a longer path (a viewer walking away) as queueing and cut to `min_kbps`; in a simulation
+  of a link that drops from loopback to 3 Mbit/s with 100 ms and jitter, JPEG now holds about 28 fps and
+  1.7 Mbit/s there instead of 13 fps at 0.55 Mbit/s.
 - **Sending**: an analog viewer gets the newest frame once the last one is nearly out of its socket
   (`TCP_NOTSENT_LOWAT`), so a slow link drops frames rather than queueing them.
 - **Browser**: frames are decoded with `createImageBitmap` and drawn on a canvas at the stream's size
@@ -265,7 +268,14 @@ at 640x480 (4:3) or 640x360 (16:9), as baseline JPEG frames (`bridge/jpeg.c`; IN
   `h264.switch_fps` frames per second for `h264.switch_ms` and fewer reached it (a slow picture such as
   snow does not count). A viewer that asks for H.264 ends a JPEG analog source with `h264.switch_why`;
   its viewers come back at once and get H.264. A source that was asked for H.264 and runs JPEG is never
-  restarted, so it cannot flap. The page's corner shows the codec.
+  restarted, so it cannot flap. The page's corner shows the codec and rate.
+- **Picks and 60 fps**: a gear by the readout sets Codec (Auto, JPEG, H.264) and Frame rate (30, 60),
+  kept per page. A picked codec is sent with `pick=1` and moves the source to it, unless another viewer
+  picked the running codec first. The analog source runs at the highest rate a viewer asked (`fps=30|60`,
+  60 from the page); at 60 Analog publishes every field, each at its own height. JPEG viewers that asked
+  30 get every second frame. An unpicked 60 falls back to 30 for the page's session when its JPEG link
+  delivers fewer than `jpeg.fps_fallback` frames for `h264.switch_ms`; H.264 keeps its bitrate at 60
+  (half a second between key frames, `h264.key_ms`).
 
 ## Phones in the browser
 

@@ -288,6 +288,7 @@ function updateTabs(): void {
   const sections: [Tab, HTMLElement][] = [["control", viewControl], ["settings", viewSettings], ["info", viewInfo]];
   for (const [name, node] of sections) node.classList.toggle("hidden", name !== activeTab);
   for (const b of tabButtons) b.setAttribute("aria-selected", b.dataset.tab === activeTab ? "true" : "false");
+  appEl.dataset.tab = activeTab;
   renderLive();
 }
 
@@ -311,21 +312,19 @@ function renderLive(): void {
   const s = current.screencast;
   const { address, up } = current.network;
   const live = s.running && s.network && up && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(address);
-  const preview = activeTab !== "live";
-  viewLive.classList.toggle("hidden", preview && !live);
-  viewLive.classList.toggle("preview", preview);
+  viewLive.classList.toggle("hidden", activeTab !== "live");
   const sig = live ? `http://${address}:${s.http_port}/` : `${s.running}|${s.network}|${up}`;
-  const reuse = sig === liveSig && viewLive.firstChild;
-  if (!reuse) viewLive.classList.remove("folded");
-  appEl.classList.toggle("split", activeTab === "control" && live && !viewLive.classList.contains("folded"));
-  if (reuse) {
+  if (sig === liveSig && viewLive.firstChild) {
     if (liveDetailEl) liveDetailEl.textContent = s.detail || s.value || "";
     return;
   }
   liveSig = sig;
   viewLive.replaceChildren();
   liveDetailEl = null;
-  const card = el("div", "card");
+  // the picture and, beside or under it, the stream's buttons and the key pad: one screen, no tab switch
+  const stage = el("div", "stage");
+  const pic = el("div", "card stage-pic");
+  const side = el("div", "stage-side");
   if (live) {
     const wrap = el("div", "frame-wrap");
     const frame = el("iframe");
@@ -336,68 +335,76 @@ function renderLive(): void {
     frame.setAttribute("allowfullscreen", "");
     frame.setAttribute("referrerpolicy", "no-referrer");
     wrap.append(frame);
-    card.append(wrap);
-    const bar = el("div", "livebar");
+    pic.append(wrap);
+    const bar = el("div", "card livebar");
     liveDetailEl = el("span", "muted small detail", s.detail || s.value || "Live over the network");
-    const stop = labelButton("Stop", "stop", "danger btn-sm", () => void act("screencast", "state=off"));
+    const stop = labelButton("Stop", "stop", "danger", () => void act("screencast", "state=off"));
     stop.setAttribute("aria-label", "Stop Screen Cast");
-    const restart = labelButton("Restart", "refresh", "btn-sm", async () => {
+    const restart = labelButton("Restart", "refresh", "", async () => {
       await act("screencast", "state=off");
       await new Promise((ok) => window.setTimeout(ok, 1800));
       await act("screencast", "state=on");
     });
     restart.title = "Stop and restart Screen Cast";
+    restart.setAttribute("aria-label", "Restart Screen Cast");
+    for (const b of [stop, restart]) {
+      // a phone on its side keeps only the icons
+      b.classList.add("lbl-btn");
+      const txt = el("span", "txt", b.lastChild?.textContent ?? "");
+      b.lastChild?.replaceWith(txt);
+    }
     bar.append(liveDetailEl, stop, restart);
-    const tools = el("div", "tools");
-    const toggle = button("Hide preview", "", () => {
-      toggle.textContent = viewLive.classList.toggle("folded") ? "Show preview" : "Hide preview";
-      renderLive();
-    });
-    tools.append(labelButton("Expand", "cast", "", () => selectTab("live")), toggle);
-    card.append(bar, tools);
+    side.append(bar);
   } else if (s.running) {
-    card.append(el("p", "muted small node", s.network ? "Network link lost. Check Network on the goggles." :
+    pic.classList.add("msgcard");
+    pic.append(el("p", "muted node", s.network ? "Network link lost. Check Network on the goggles." :
       "Screen Cast is running, but not on the network link. Stop it, then start it on the network to watch here."));
     liveDetailEl = el("p", "small mono muted node", s.value || s.detail || "");
-    card.append(liveDetailEl);
-    const stop = labelButton("Stop Screen Cast", "stop", "danger btn-sm", () => void act("screencast", "state=off"));
-    card.append(stop);
+    pic.append(liveDetailEl);
+    const stop = labelButton("Stop Screen Cast", "stop", "danger", () => void act("screencast", "state=off"));
+    pic.append(stop);
   } else {
-    card.append(el("p", "muted small node", current.network.up
+    pic.classList.add("msgcard");
+    pic.append(el("p", "muted node", current.network.up
       ? "Screen Cast is off. Start it on the network link to watch the goggles here."
       : "The network link is off. Start the Network switch on the goggles first."));
     const start = labelButton("Start Screen Cast", "play", "primary", () => void act("screencast", "state=on"));
     start.disabled = !current.network.up;
-    card.append(start);
+    pic.append(start);
   }
-  viewLive.append(card);
+  side.append(buildPad());
+  stage.append(pic, side);
+  viewLive.append(stage);
+}
+
+/** The goggles' keys: a direction pad, OK and Back. */
+function buildPad(): HTMLElement {
+  const padCard = el("div", "card padcard");
+  const heading = el("h2", "row between", "Buttons");
+  const sent = el("output");
+  sent.id = "sent";
+  heading.append(sent);
+  padCard.append(heading);
+  const pad = el("div", "pad");
+  const blank = () => el("span", "blank");
+  const keyButton = (iconName: string, rot: string, label: string, key: string): HTMLButtonElement => {
+    const b = button("", "", () => void act("key", `key=${key}`));
+    b.append(icon(iconName, rot));
+    b.setAttribute("aria-label", label);
+    return b;
+  };
+  pad.append(blank(), keyButton("chevron", "r270", "Up", "UP"), blank());
+  pad.append(keyButton("chevron", "r180", "Left", "LEFT"), labelButton("OK", "check", "ok", () => void act("key", "key=OK")), keyButton("chevron", "", "Right", "RIGHT"));
+  pad.append(blank(), keyButton("chevron", "r90", "Down", "DOWN"), blank());
+  pad.append(labelButton("Back", "chevron", "back", () => void act("key", "key=BACK"), "r180"));
+  padCard.append(pad);
+  return padCard;
 }
 
 function renderControl(): void {
   if (!controlBuilt) {
     controlBuilt = true;
     viewControl.replaceChildren();
-    const padCard = el("div", "card");
-    const heading = el("h2", "row between", "Buttons");
-    const sent = el("output");
-    sent.id = "sent";
-    heading.append(sent);
-    padCard.append(heading);
-    const pad = el("div", "pad");
-    const blank = () => el("span", "blank");
-    const keyButton = (iconName: string, rot: string, label: string, key: string): HTMLButtonElement => {
-      const b = button("", "", () => void act("key", `key=${key}`));
-      b.append(icon(iconName, rot));
-      b.setAttribute("aria-label", label);
-      return b;
-    };
-    pad.append(blank(), keyButton("chevron", "r270", "Up", "UP"), blank());
-    pad.append(keyButton("chevron", "r180", "Left", "LEFT"), labelButton("OK", "check", "ok", () => void act("key", "key=OK")), keyButton("chevron", "", "Right", "RIGHT"));
-    pad.append(blank(), keyButton("chevron", "r90", "Down", "DOWN"), blank());
-    pad.append(labelButton("Back", "chevron", "back", () => void act("key", "key=BACK"), "r180"));
-    padCard.append(pad);
-    viewControl.append(padCard);
-
     const appCard = el("div", "card");
     appCard.append(el("h2", "", "Apps"));
     const appsWrap = el("div", "apps");

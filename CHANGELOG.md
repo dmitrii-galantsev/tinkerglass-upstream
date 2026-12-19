@@ -8,6 +8,10 @@ Newest first.
 
 ### Added
 
+- Screen Cast 0.7.0: the analog picture at up to 60 fps while a viewer asks for it, and the viewer page
+  picks the codec and frame rate itself; its labels clear a phone's notch and grow with the screen.
+  Needs Analog FPV 0.6.0+tg.11 for 60 fps.
+- Network 0.5.9 goggle GUI: fills a phone on its side and a big screen.
 - Network 0.5.9: the control PIN is asked once per browser. A browser that asks to be remembered
   (the goggle GUI's Remember box, the connect page) gets a 30-day token the goggles keep only as a
   hash in the mod's data folder, with nothing derived from the PIN: it survives a portal restart, a

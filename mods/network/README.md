@@ -377,7 +377,7 @@ does not accept for network streams; USB Remote uses its separate video interfac
   `run/power.req`). There is no shell or arbitrary command endpoint. Bodies are limited to
   `network.control_body_max` bytes and oversized requests are refused with `413`.
 - **Headers**: the page has a strict CSP (`default-src 'none'`, inline styles/scripts only,
-  `connect-src 'self'`, `frame-src` the Screen Cast port, `frame-ancestors 'none'`, `base-uri 'none'`,
+  `connect-src 'self'`, `img-src 'self'` (the page's icon), `frame-src` the Screen Cast port, `frame-ancestors 'none'`, `base-uri 'none'`,
   `form-action 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and no CORS.
 - **Hardware status**: host-tested only; key injection from `network_portal`, live view inside the
   iOS captive-portal sheet, Screen Cast launch requests and power requests have not been tried on
