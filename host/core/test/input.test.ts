@@ -44,6 +44,10 @@ test("pressKeys sends one shell command for any number of keys", async () => {
   const dev = { label: "stub", sh: async (c: string) => { commands.push(c); return { out: "", code: 0 }; } } as unknown as Device;
   await pressKeys(dev, [], {});
   assert.equal(commands.length, 0);
-  await pressKeys(dev, ["BACK", "BACK", "OK"], { holdMs: 20, gapMs: 20 });
+  await pressKeys(dev, ["BACK", "BACK", "OK"], { holdMs: 20, gapMs: 20, oneProcess: true });
   assert.equal(commands.length, 1);
+  assert.doesNotMatch(commands[0], /sendevent/);
+  // the web remote and a plain tg dev key keep the sendevent path validated on hardware
+  await pressKeys(dev, ["OK"]);
+  assert.match(commands[1], /sendevent/);
 });

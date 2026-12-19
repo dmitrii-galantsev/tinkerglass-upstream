@@ -52,7 +52,11 @@ export function keysScript(keys: KeyName[], opts: { holdMs?: number; gapMs?: num
   return lines.join("\n");
 }
 
-/** Press keys one after another, e.g. ["DOWN", "DOWN", "OK"], in one process on the goggles. */
-export async function pressKeys(dev: Device, keys: KeyName[], opts: { holdMs?: number; gapMs?: number } = {}): Promise<void> {
-  if (keys.length) await shOk(dev, keysScript(keys, opts));
+/** Press keys one after another, e.g. ["DOWN", "DOWN", "OK"]. `oneProcess` writes them all from one shell
+ *  (keysScript); without it each change is a `sendevent`, the path validated on the goggles. */
+export async function pressKeys(dev: Device, keys: KeyName[], opts: { holdMs?: number; gapMs?: number; oneProcess?: boolean } = {}): Promise<void> {
+  if (!keys.length) return;
+  if (opts.oneProcess) { await shOk(dev, keysScript(keys, opts)); return; }
+  const gap = Math.max(0, opts.gapMs ?? 250) / 1000;
+  await shOk(dev, keys.map((k) => keyScript(k, "tap", opts.holdMs)).join(` && sleep ${gap.toFixed(2)} && `));
 }

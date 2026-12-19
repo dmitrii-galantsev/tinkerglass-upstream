@@ -754,14 +754,14 @@ register(`${DEV}snap`, {
 });
 
 register(`${DEV}key`, {
-  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --hold=ms: how long each is held; --gap=ms: from one release to the next press (default 250; all presses run in one process on the goggles, so 100 makes a double press); --snap=file.png screenshots afterwards`,
+  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --hold=ms: how long each is held; --gap=ms: from one release to the next press (default 250, one sendevent per change, ~1 s apart in practice); with --gap all presses run in one process on the goggles, so --gap=100 makes a double press (not yet tried on hardware); --snap=file.png screenshots afterwards`,
   usage: "tg dev key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4] [--ui]",
   run: async (a, out) => {
     const keys = a.pos.map((k) => k.toUpperCase());
     const bad = keys.filter((k) => !isKey(k));
     if (!keys.length || bad.length) throw new Error(`usage: tg dev key <KEY>... (keys: ${KEYS.join(", ")})${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`);
     const dev = await connect(a);
-    await pressKeys(dev, keys as KeyName[], { holdMs: Number(flagStr(a, "hold") ?? device.key_hold_ms), gapMs: Number(flagStr(a, "gap") ?? 250) });
+    await pressKeys(dev, keys as KeyName[], { holdMs: Number(flagStr(a, "hold") ?? device.key_hold_ms), gapMs: Number(flagStr(a, "gap") ?? 250), oneProcess: a.flags.has("gap") });
     const snap = flagStr(a, "snap");
     if (!snap) { out(`pressed ${keys.join(" ")}`, { ok: true, keys }); return 0; }
     await sleep(Number(flagStr(a, "settle") ?? 400));
