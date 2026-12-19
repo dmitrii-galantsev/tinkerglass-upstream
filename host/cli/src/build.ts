@@ -296,7 +296,7 @@ export async function build(
   copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));
   files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime, with their licence
-  for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || n === "OFL.txt").sort()) {
+  for (const f of readdirSync(join(root, "device/lib/ui/font")).filter((n) => n.endsWith(".tgf") || /^OFL.*\.txt$/.test(n)).sort()) {
     const rel = `${device.files.ui_fonts}/${f}`;
     mkdirSync(dirname(join(stage, rel)), { recursive: true });
     copyFileSync(join(root, "device/lib/ui/font", f), join(stage, rel));
