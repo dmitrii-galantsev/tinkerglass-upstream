@@ -134,7 +134,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 ### The goggles' clock
 
 The goggles keep the time in the GFSK RTC (no `/dev/rtc`). A bare `date` changes system time but
-not the RTC, so the next boot goes back to the old time (13b7 had drifted 90 days that way).
+not the RTC, so the next boot goes back to the old time (one pair had drifted 90 days that way).
 `./tg clock set` sends DJI's own `sys_event_set_date` (DUSS) through `duss_shell`, which writes
 the RTC and the timezone, and checks logcat for `TIME_SYNC: sync time to GFSK success`; no `date`
 step and no reboot. The temporary `duss_shell.conf` routes through the GFSK
