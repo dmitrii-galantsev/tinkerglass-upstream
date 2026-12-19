@@ -398,3 +398,28 @@ table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
   .pb { padding: 14px 15px; }
   .pf { padding: 10px 15px; }
 }
+
+/* --------------------------------------------------------------------------
+   Sizing: the page grows with a big screen and reads at 100 % on a phone.
+   --z is the page zoom; heights taken from dvh are divided by it.
+   -------------------------------------------------------------------------- */
+:root { --z: 1; }
+/* a 4K screen at 100 % scaling: 15 px text on 3840 px is unreadable, so the whole page scales 1.5x and 2x */
+@supports (zoom: 2) {
+  @media (min-width: 2400px) { :root { zoom: 1.5; --z: 1.5; } }
+  @media (min-width: 3200px) { :root { zoom: 2; --z: 2; } }
+}
+/* phones, touch screens and narrow windows: body text 16 px, captions 14 px, buttons 16 px */
+@media (pointer: coarse), (max-width: 600px) {
+  body { font-size: 16px; }
+  :root { --f-xs: 14px; --f-s: 16px; --f-m: 16px; }
+  .small { font-size: 16px; }
+  .m, .ph .m, .ph .muted, .pagehead .sub .m, .pf, .ro > i, .ro > b small, .lg, .kv { font-size: 14px; }
+  .ro > span, .kv dt, .cells span, .t th { font-size: 13px; }
+  button, .btn { font-size: 16px; }
+  .btn.sm, button.sm { min-height: 44px; font-size: 15px; padding-inline: 14px; }
+  .seg button { font-size: 15px; }
+  .tag, .pill { font-size: 14px; }
+  input.sm, .in.sm { min-height: 44px; font-size: 16px; }
+  input[type="checkbox"] { width: 22px; height: 22px; margin-top: 0; }
+}

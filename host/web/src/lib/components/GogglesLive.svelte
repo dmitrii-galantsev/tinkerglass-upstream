@@ -239,9 +239,9 @@
       {:else}not reachable{/if}
     </span>
     <span class="spacer"></span>
-    {#if base}<a class="btn sm" href={`${base}/gui`} target="_blank" rel="noopener noreferrer"><Icon name="external" size={14} /> Goggle GUI</a>{/if}
+    {#if base}<a class="btn sm" href={`${base}/gui`} target="_blank" rel="noopener noreferrer" aria-label="Goggle GUI"><Icon name="external" size={14} /><span class="lbl">Goggle GUI</span></a>{/if}
     {#if phase === "live"}
-      <button class="sm" onclick={forgetThisBrowser} title="Sign out and make the goggles forget this browser"><Icon name="unlink" size={14} /> Forget</button>
+      <button class="sm" onclick={forgetThisBrowser} aria-label="Forget" title="Sign out and make the goggles forget this browser"><Icon name="unlink" size={14} /><span class="lbl">Forget</span></button>
     {/if}
     <button class="sm" onclick={disconnect}>{phase === "live" ? "Disconnect" : "Close"}</button>
   </div>
@@ -276,16 +276,16 @@
     </form>
   {:else if status}
     <div class="layout">
-      <div class="stage">
+      <div class="pic">
         {#if !status.network.up}
-          <div class="card"><p class="small"><Icon name="alert" size={16} /> The network link is off on the goggles.</p></div>
+          <div class="card shot"><p class="small"><Icon name="alert" size={16} /> The network link is off on the goggles.</p></div>
         {:else if !status.screencast.running}
-          <div class="card stack">
+          <div class="card stack shot">
             <p class="small"><Icon name="cast" size={16} /> Screen Cast is off.</p>
             <div><button class="primary" onclick={() => castAction(true)} disabled={castBusy}><Icon name="play" size={14} /> {castBusy ? "Starting…" : "Start Screen Cast"}</button></div>
           </div>
         {:else if !status.screencast.network}
-          <div class="card stack">
+          <div class="card stack shot">
             <p class="small"><Icon name="alert" size={16} /> Screen Cast runs over USB, not on the network.</p>
             <div><button onclick={() => castAction(false)} disabled={castBusy}><Icon name="stop" size={14} /> Stop Screen Cast</button></div>
           </div>
@@ -295,8 +295,9 @@
             <button class:on={source === "player"} onclick={() => (source = "player")} aria-pressed={source === "player"}>Player</button>
             <span class="spacer"></span>
             <a class="btn sm" href={`${castBase}/`} target="_blank" rel="noopener noreferrer" title="The viewer in its own tab"><Icon name="external" size={13} /></a>
-            <button class="sm" onclick={() => castAction(false)} disabled={castBusy}><Icon name="stop" size={13} /> Stop</button>
+            <button class="sm" onclick={() => castAction(false)} disabled={castBusy} aria-label="Stop"><Icon name="stop" size={13} /><span class="lbl">Stop</span></button>
           </div>
+          <div class="shot">
           {#key `${source}:${castBase}`}
             {#if source === "viewer"}
               <div class="frame"><iframe src={`${castBase}/`} title="Screen Cast viewer" sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen" allowfullscreen referrerpolicy="no-referrer"></iframe></div>
@@ -304,9 +305,10 @@
               <ScreenView source={{ kind: "lan", base: castBase }} />
             {/if}
           {/key}
+          </div>
         {/if}
-        <section class="card" aria-label="Goggles buttons"><RemotePad onpress={press} /></section>
       </div>
+      <section class="card padbox" aria-label="Goggles buttons"><RemotePad onpress={press} /></section>
       <aside class="side">
         <div class="card">
           <RemoteModsPanel {config} error={configError} onsave={saveConfig} onrefresh={() => void loadConfig()} guiUrl={`${base}/gui`} />
@@ -338,19 +340,23 @@
   .live { overflow: visible; }
   .ph { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
   .ph h2 { display: inline-flex; align-items: center; gap: 7px; }
-  .m { color: var(--muted); font: 400 12px/1.4 var(--f-ui); display: inline-flex; align-items: center; gap: 4px; }
+  .m { color: var(--muted); font: 400 14px/1.4 var(--f-ui); display: inline-flex; align-items: center; gap: 4px; }
   .kept { color: var(--ok); display: inline-flex; align-items: center; gap: 3px; }
   .spacer { flex: 1; }
-  .sm { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+  .sm { min-height: 40px; padding: 4px 12px; font-size: 15px; }
   .pad { padding: 12px 14px; }
   .stack { display: grid; gap: 8px; align-content: start; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 14px; padding: 12px 14px; align-items: start; }
-  .stage, .side { display: grid; gap: 10px; min-width: 0; align-content: start; }
+  /* --ph is how tall the picture may be (the page sets it); the picture, the keys and the settings are grid areas:
+     stacked on a phone, the keys and settings beside the picture on a wide screen */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 12px 14px; align-items: start; }
+  .pic, .side { display: grid; gap: 10px; min-width: 0; align-content: start; }
   .card { border: 1px solid var(--line); border-radius: var(--r); padding: 10px; background: var(--surface); min-width: 0; }
-  .card h3 { margin: 0; font-size: 13px; color: var(--muted); font-weight: 650; }
-  .frame { position: relative; aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+  .card h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 650; }
+  .frame { position: relative; aspect-ratio: 16 / 9; width: min(100%, calc(var(--ph, 4000px) * 16 / 9)); margin-inline: auto; background: #000; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
   .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-  .seg { display: flex; align-items: center; gap: 6px; }
+  .seg { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  @media (pointer: coarse) { .sm { min-height: 44px; min-width: 44px; } }
+  .seg button { min-height: 44px; font-size: 15px; }
   .seg button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   label { display: grid; gap: 4px; font-weight: 560; }
   label.check { display: flex; align-items: center; gap: 6px; font-weight: 500; }
@@ -358,6 +364,25 @@
   .err { color: var(--bad); margin: 0; }
   .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr) 380px; grid-template-areas: "pic pad" "pic side"; grid-template-rows: auto 1fr; }
+    .pic { grid-area: pic; }
+    .padbox { grid-area: pad; }
+    .side { grid-area: side; }
+  }
+  /* a phone on its side: the picture takes the height, the source switch and the keys sit beside it, the settings scroll under */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .layout { grid-template-columns: minmax(0, 1fr) 264px; grid-template-areas: "shot seg" "shot pad" "side side"; grid-template-rows: auto 1fr auto; gap: 8px; padding: 8px; }
+    .pic { display: contents; }
+    .shot { grid-area: shot; align-self: start; }
+    .seg { grid-area: seg; }
+    .padbox { grid-area: pad; padding: 6px; align-self: start; }
+    .side { grid-area: side; }
+    .ph { padding: 4px 10px; flex-wrap: nowrap; }
+    .ph .lbl, .seg .lbl { display: none; }
+    .ph .sm, .seg .sm { min-width: 44px; padding-inline: 0; }
+    .seg { flex-wrap: nowrap; }
+    .frame { margin-inline: 0; }
+  }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 </style>

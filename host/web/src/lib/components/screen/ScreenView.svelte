@@ -100,9 +100,14 @@
     const ht = source.kind === "demo" ? source.h : view.info?.h;
     return w && ht ? `${w} / ${ht}` : "16 / 9";
   });
+  const aspect = $derived.by(() => {
+    const w = source.kind === "demo" ? source.w : view.info?.w;
+    const ht = source.kind === "demo" ? source.h : view.info?.h;
+    return w && ht ? w / ht : 16 / 9;
+  });
 </script>
 
-<div class="frame" class:full bind:this={frameEl} style:--ratio={ratio}>
+<div class="frame" class:full bind:this={frameEl} style:--ratio={ratio} style:--ar={aspect}>
   <div class="bar">
     <span class="pill {tone}">{label}</span>
     <span class="src">{source.kind === "demo" ? "Demo" : source.kind === "usb" ? "USB" : "Network"}</span>
@@ -151,26 +156,29 @@
 </div>
 
 <style>
+  /* the frame is as wide as its picture may be: the page's --ph (the picture's height) times the picture's shape, so the
+     picture grows with the screen up to the height that is left and never sits in a black box */
   .frame {
+    --barw: 0px; width: min(100%, calc(var(--ph, 4000px) * var(--ar, 1.778) + var(--barw))); margin-inline: auto;
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden;
     box-shadow: var(--shadow), inset 0 1px 0 rgb(255 255 255 / 0.05); display: flex; flex-direction: column; min-width: 0;
   }
-  .bar { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; border-bottom: 1px solid var(--line); min-height: 46px; flex-wrap: wrap; }
-  .src { font: 650 11.5px/1 var(--f-ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
-  .stats { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 12.5px; margin-left: 2px; }
+  .bar { display: flex; flex: none; align-items: center; gap: 10px; padding: 7px 10px 7px 14px; border-bottom: 1px solid var(--line); min-height: 50px; flex-wrap: wrap; }
+  .src { font: 650 13px/1 var(--f-ui); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .stats { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 14px; margin-left: 2px; }
   .stats > span + span::before { content: "·"; margin-right: 8px; color: var(--line-strong); }
-  .detail { font-size: 12.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+  .detail { font-size: 14px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
   .grow { flex: 1; }
   .act {
-    min-height: 32px; padding: 0 10px; font-size: 13px; border-radius: 8px; gap: 6px;
+    min-height: 40px; padding: 0 12px; font-size: 15px; border-radius: 8px; gap: 6px;
     background: transparent; border-color: var(--line-strong); color: var(--muted);
   }
   .act:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
-  .act.icon { padding: 0 7px; }
-  .act :global(svg), .act svg { width: 16px; height: 16px; }
+  .act.icon { padding: 0 9px; }
+  .act :global(svg), .act svg { width: 18px; height: 18px; }
   .act svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .viewport {
-    position: relative; background: #000; width: 100%; aspect-ratio: var(--ratio, 16 / 9); max-height: 62vh;
+    position: relative; background: #000; width: 100%; aspect-ratio: var(--ratio, 16 / 9);
     display: flex; align-items: center; justify-content: center; overflow: hidden;
   }
   canvas { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; opacity: 0; transition: opacity 0.15s; }
@@ -187,9 +195,9 @@
   }
   .spin { display: inline-flex; color: #7fd9cf; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .frame:fullscreen { width: 100vw; height: 100vh; border: 0; border-radius: 0; background: #000; }
+  .frame:fullscreen { width: 100vw; height: 100vh; border: 0; border-radius: 0; background: #000; display: flex; flex-direction: column; }
   .frame:fullscreen .viewport { flex: 1; width: 100%; aspect-ratio: auto; max-height: none; min-height: 0; }
-  .frame:fullscreen .bar { background: #0b1416; border-bottom-color: #1f3034; }
+  .frame:fullscreen .bar { background: #0b1416; border-bottom-color: #1f3034; flex-direction: row; }
   .frame:fullscreen .bar .src, .frame:fullscreen .bar .stats, .frame:fullscreen .bar .detail { color: #91a6a8; }
   .frame:fullscreen .bar .act { color: #c4d6d6; border-color: #35494d; }
   @media (max-width: 600px) {
@@ -203,5 +211,18 @@
     .act.icon { grid-column: 5; }
     .stats, .detail { grid-column: 1 / -1; grid-row: 2; max-width: none; }
     .stop-lbl { display: none; }
+  }
+  @media (pointer: coarse) { .act { min-width: 44px; min-height: 44px; } .stop-lbl { display: none; } .src { font-size: 14px; } }
+  /* a phone on its side: the bar becomes a strip beside the picture, which then has the whole height */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .frame:not(:fullscreen) { --barw: 56px; display: grid; grid-template-columns: minmax(0, 1fr) var(--barw); margin-inline: 0; }
+    .frame:not(:fullscreen) .viewport { grid-column: 1; grid-row: 1; }
+    .frame:not(:fullscreen) .bar {
+      grid-column: 2; grid-row: 1; flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 6px;
+      padding: 6px 4px; border-bottom: 0; border-left: 1px solid var(--line); display: flex; min-height: 0; height: auto;
+    }
+    .frame:not(:fullscreen) .bar .src, .frame:not(:fullscreen) .bar .stats, .frame:not(:fullscreen) .bar .detail, .frame:not(:fullscreen) .bar .grow { display: none; }
+    .frame:not(:fullscreen) .bar .pill { padding: 3px 7px; font-size: 14px; }
+    .frame:not(:fullscreen) .bar .act { width: 44px; min-width: 44px; padding: 0; grid-column: auto; grid-row: auto; }
   }
 </style>

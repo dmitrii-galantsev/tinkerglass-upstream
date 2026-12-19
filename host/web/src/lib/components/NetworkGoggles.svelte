@@ -165,7 +165,8 @@
   .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (pointer: coarse), (max-width: 600px) {
-    .host input, .host button { min-height: 40px; font-size: 15px; }
+    .host input, .host button { min-height: 44px; font-size: 16px; }
+    .item a:not(.btn), .net .row.small a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 6px; }
   }
   @media (max-width: 600px) {
     .item .btn { width: 100%; }

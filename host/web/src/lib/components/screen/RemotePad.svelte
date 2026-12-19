@@ -74,27 +74,28 @@
 </div>
 
 <style>
-  .padwrap { display: grid; gap: 6px; justify-items: center; border-radius: var(--r-sm); }
+  .padwrap { display: grid; gap: 6px; justify-items: center; border-radius: var(--r-sm); container: pad / inline-size; }
   .padwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-  .controls { --pad: 144px; display: flex; align-items: center; justify-content: center; gap: 14px; }
+  /* --ph is the picture's height where the page sets it: the pad never outgrows its picture */
+  .controls { --pad: clamp(128px, calc(var(--ph, 999px) - 90px), 176px); display: flex; align-items: center; justify-content: center; gap: 14px; }
   .controls button { padding: 0; color: var(--ink); cursor: pointer; min-height: 44px; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .controls svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
   .controls .back {
-    width: 76px; height: 46px; border-radius: 10px; display: inline-flex; gap: 6px;
-    background: var(--surface-2); border: 1px solid var(--line-strong); font: 650 13px/1 var(--f-ui);
+    width: 84px; height: 48px; border-radius: 10px; display: inline-flex; gap: 6px;
+    background: var(--surface-2); border: 1px solid var(--line-strong); font: 650 16px/1 var(--f-ui);
     box-shadow: 0 2px 6px rgb(6 50 52 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.35);
     transition: transform 0.08s, color 0.15s, background-color 0.15s;
   }
-  .back svg { width: 18px; height: 18px; }
+  .back svg { width: 20px; height: 20px; }
   .pad {
-    position: relative; width: var(--pad); height: var(--pad); border-radius: 50%;
+    position: relative; width: var(--pad); height: var(--pad); border-radius: 50%; flex: none;
     background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--ink) 8%, transparent), transparent 62%), var(--surface-2);
     border: 1px solid var(--line-strong);
     box-shadow: 0 6px 16px rgb(6 50 52 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.28);
   }
   .dir {
-    position: absolute; width: 36%; height: 36%; display: grid; place-items: center; border-radius: 10px;
+    position: absolute; width: 36%; height: 36%; min-height: 0 !important; display: grid; place-items: center; border-radius: 10px;
     background: var(--surface); border: 1px solid var(--line) !important;
     box-shadow: 0 1px 3px rgb(6 50 52 / 0.12);
     transition: transform 0.08s, color 0.15s, background-color 0.15s;
@@ -106,8 +107,8 @@
   .left { left: 2%; top: 32%; }
   .right { right: 2%; top: 32%; }
   .ok {
-    position: absolute; inset: 32%; border-radius: 50%; display: grid; place-items: center;
-    font: 720 13px/1 var(--f-ui); letter-spacing: 0.02em; color: var(--ink);
+    position: absolute; inset: 32%; min-height: 0 !important; border-radius: 50%; display: grid; place-items: center;
+    font: 720 16px/1 var(--f-ui); letter-spacing: 0.02em; color: var(--ink);
     background: color-mix(in srgb, var(--accent) 10%, var(--surface));
     border: 1px solid var(--line-strong) !important;
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 1px 4px rgb(0 0 0 / 0.14);
@@ -122,7 +123,7 @@
   .disabled button { opacity: 0.45; cursor: default; }
   .hint { margin: 0; text-align: center; }
   .err { margin: 0; color: var(--bad); }
-  @media (max-width: 600px) {
-    .controls { --pad: 156px; }
-  }
+  /* a narrow column (a phone on its side): Back goes under the pad */
+  @container pad (max-width: 215px) { .controls { flex-direction: column; gap: 8px; } .controls .back { width: 100%; } }
+  @media (pointer: coarse), (orientation: landscape) and (max-height: 520px) { .hint { display: none; } }
 </style>

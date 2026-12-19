@@ -308,10 +308,29 @@
     .pair small { display: none; }
     .hide-sm { display: none !important; }
   }
-  @media (pointer: coarse) { .pair { min-height: 44px; } }
+  @media (pointer: coarse) {
+    .pair { min-height: 44px; }
+    .col ul { gap: 0; }
+    .col a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+    nav a, .brand { min-height: 44px; display: inline-flex; align-items: center; }
+    .fine a.plain { display: inline-block; padding-block: 12px; margin-block: -12px; }
+  }
+  @media (pointer: coarse), (max-width: 600px) {
+    .buildbar-in, .pair { font-size: 14px; }
+    .col h3, .fine { font-size: 14px; }
+    nav a { font-size: 15px; }
+  }
+  /* a phone on its side has about 360 px of height: the build bar goes, the header slims */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .buildbar { display: none; }
+    .top-in { padding-block: 3px; }
+    .preview { padding-block: 2px; font-size: 14px; }
+    .preview .pv-body, .preview .pv-title { display: none; }
+    main { min-height: 0; }
+  }
   @media (max-width: 480px) {
     .brand small { display: none; }
-    nav a { padding-inline: 7px; font-size: 13px; }
+    nav a { padding-inline: 6px; font-size: 14px; }
     .app { padding-inline: 14px; }
   }
   @media (max-width: 400px) { .hide-xs { display: none !important; } }

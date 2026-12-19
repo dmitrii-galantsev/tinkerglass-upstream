@@ -247,10 +247,18 @@ sudo udevadm control --reload</pre>
     .net-col { border-left: 0; border-top: 1px solid var(--line); }
     .stages { grid-template-columns: minmax(0, 1fr); }
   }
-  @media (pointer: coarse) {
-    .actions button, .live-row button, .live-row .btn { min-height: 44px; padding-inline: 14px; }
+  @media (pointer: coarse), (max-width: 600px) {
+    .actions button, .live-row button, .live-row .btn { min-height: 44px; padding-inline: 14px; font-size: 16px; }
     fieldset label { min-height: 44px; }
-    .help summary { min-height: 36px; }
+    fieldset input { width: 22px; height: 22px; }
+    .help summary { min-height: 44px; font-size: 15px; }
+    .col-head h3 { font-size: 17px; }
+    .col-head .m, .live-meta .m, .tiny, legend { font-size: 14px; }
+    .live-meta strong { font-size: 16px; }
+    .note.slim, .hint, .expect, .help p { font-size: 15px; }
+    fieldset label strong, .help code, .cmd { font-size: 14px; }
+    .stages strong { font-size: 14px; }
+    .stages small { font-size: 13px; }
   }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 </style>

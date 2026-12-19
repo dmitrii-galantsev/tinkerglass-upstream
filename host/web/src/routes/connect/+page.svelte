@@ -28,7 +28,7 @@
 
 <svelte:head><title>tinkerglass: connect</title></svelte:head>
 
-<div class="wrap page">
+<div class="wrap page" class:wide={!!live}>
   {#if live}
     {#key live.id}
       <GogglesLive saved={live.saved} found={live.found} close={() => (live = null)} />
@@ -38,5 +38,11 @@
 </div>
 
 <style>
-  .page { padding-block: 16px 28px; display: grid; gap: 14px; }
+  .page { padding-block: 16px 28px; display: grid; gap: 14px; --ph: max(220px, calc(100dvh / var(--z) - 300px)); }
+  /* with goggles live the page opens up to the picture's size and the screen's height */
+  .page.wide { max-width: max(1080px, calc(var(--ph) * 16 / 9 + 430px)); }
+  @media (orientation: landscape) and (max-height: 520px) {
+    .page { --ph: max(200px, calc(100dvh / var(--z) - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); padding-block: 6px 20px; gap: 8px; }
+    .page.wide { max-width: none; }
+  }
 </style>

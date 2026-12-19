@@ -592,7 +592,7 @@
     </div>
   {:else}
     <div class="layout">
-      <div class="stagecol">
+      <div class="stage">
         {#if mode === "usb"}
           {#if devDemo}
             {#if demoFrame}
@@ -644,7 +644,8 @@
             </div>
           {/if}
         {/if}
-        <section class="panel buttons-panel" aria-label="Goggles buttons">
+      </div>
+      <section class="panel buttons-panel" aria-label="Goggles buttons">
           <div class="pb stack tight">
             {#if mode === "usb"}
               <RemotePad onpress={(k) => enqueue(() => sendUsbKey(k))} disabled={!app.dev || !!app.busy || app.lost} />
@@ -661,8 +662,7 @@
               <RemotePad onpress={(k) => enqueue(() => sendNetKey(k))} disabled={!netState || netBusy} />
             {/if}
           </div>
-        </section>
-      </div>
+      </section>
 
       <aside class="sidecol">
         <section class="panel settings-panel" aria-labelledby="screen-settings">
@@ -688,6 +688,13 @@
                     </div>
                   </div>
                 {/if}
+                {#if netCastBase}
+                  <div class="ls-only">
+                    <button type="button" class="sm" onclick={() => void screencastAction("off")} disabled={netActionBusy}>
+                      <Icon name="stop" size={14} /> {netActionBusy ? "Stopping…" : "Stop Screen Cast"}
+                    </button>
+                  </div>
+                {/if}
                 <div class="small">
                   <a href={`${netBase}/gui`} target="_blank" rel="noopener noreferrer"><Icon name="external" size={13} /> Open goggle GUI</a>
                 </div>
@@ -701,16 +708,22 @@
 </div>
 
 <style>
-  .screenwrap { max-width: 1400px; margin: 0 auto; padding: 12px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px)); }
+  /* --ph: how tall the picture may be, from what the screen leaves under the page's own bars; the picture, the pad and the
+     settings are grid areas so the pad sits under the picture on a phone and beside it on a wide screen */
+  .screenwrap {
+    --ph: max(220px, calc(100dvh / var(--z) - 330px));
+    max-width: max(1100px, calc(var(--ph) * 16 / 9 + 430px)); margin: 0 auto;
+    padding: 12px max(16px, env(safe-area-inset-left, 0px)) 40px max(16px, env(safe-area-inset-right, 0px));
+  }
   .screenwrap .pagehead { padding: 0; align-items: center; }
   .screenwrap .pagehead .t { gap: 4px; }
   .pagehead h1 { font-size: clamp(25px, 2.4vw, 30px); }
   .stack { gap: 10px; }
   .stack.tight { gap: 8px; }
-  .layout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 16px; align-items: start; }
-  .stagecol { min-width: 0; position: sticky; top: 14px; display: grid; gap: 12px; align-content: start; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+  .stage { min-width: 0; display: grid; gap: 10px; align-content: start; }
   .sidecol { display: grid; gap: 14px; align-content: start; min-width: 0; }
-  .buttons-panel .pb { padding: 10px 14px; }
+  .buttons-panel .pb { padding: 12px 14px; }
   .settings-panel .ph { padding: 10px 14px; }
   .settings-panel .pb { padding: 10px 14px 12px; }
   .statecard .pb { padding: 22px 20px; }
@@ -721,16 +734,35 @@
   .connect-grid label { display: grid; gap: 5px; font-weight: 560; }
   .connect-grid input { width: 100%; }
   .err { margin: 0; color: var(--bad); }
-  .apps h3 { margin: 4px 0 0; font-size: 13px; color: var(--muted); font-weight: 650; }
+  .apps h3 { margin: 4px 0 0; font-size: 14px; color: var(--muted); font-weight: 650; }
   .stream-actions { gap: 8px; }
-  @media (max-width: 980px) {
-    .layout { grid-template-columns: minmax(0, 1fr); }
-    .stagecol { position: static; }
+  .ls-only { display: none; }
+  @media (pointer: coarse) { .sidecol a { display: inline-flex; align-items: center; min-height: 44px; } }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr) 380px; grid-template-areas: "stage pad" "stage side"; grid-template-rows: auto 1fr; }
+    .stage { grid-area: stage; }
+    .buttons-panel { grid-area: pad; }
+    .sidecol { grid-area: side; }
   }
   @media (max-width: 760px) {
     .connect-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 480px) {
     .netrow { grid-template-columns: minmax(0, 1fr); }
+  }
+  /* a phone on its side: the heading goes, the picture takes the height, the keys sit beside it and the settings scroll under */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .screenwrap { --ph: max(200px, calc(100dvh / var(--z) - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); max-width: none; padding: 4px max(10px, env(safe-area-inset-left, 0px)) 24px max(10px, env(safe-area-inset-right, 0px)); }
+    .screenwrap { gap: 6px; }
+    .screenwrap .pagehead h1 { display: none; }
+    .screenwrap .pagehead .t { flex: 1 1 auto; }
+    .layout { grid-template-columns: minmax(0, 1fr) 196px; grid-template-areas: "stage pad" "side side"; gap: 8px; }
+    .stage { grid-area: stage; }
+    .buttons-panel { grid-area: pad; }
+    .sidecol { grid-area: side; }
+    .buttons-panel .pb { padding: 8px; }
+    .stream-actions { display: none; }
+    .ls-only { display: block; }
+    .connect-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

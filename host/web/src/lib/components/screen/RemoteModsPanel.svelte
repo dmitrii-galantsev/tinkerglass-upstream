@@ -192,8 +192,8 @@
 <style>
   .mods-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
   .modtab {
-    min-height: 32px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--line);
-    background: var(--surface-2); color: var(--ink); font: 620 13px/1.1 var(--f-ui); gap: 6px;
+    min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--surface-2); color: var(--ink); font: 620 15px/1.1 var(--f-ui); gap: 6px;
   }
   .modtab:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--surface); }
   .modtab.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
@@ -209,28 +209,28 @@
   .fields.compact .field:last-of-type { border-bottom: 0; }
   .fields.compact .field > label {
     flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 44%); align-items: center;
-    gap: 8px; margin: 0; font-size: 13px; line-height: 1.25;
+    gap: 8px; margin: 0; font-size: 15px; line-height: 1.25;
   }
   .fields.compact .field > label:has(> span) { grid-template-columns: minmax(0, 1fr) minmax(100px, 38%) auto; }
   .fields.compact .field > label > select,
   .fields.compact .field > label > input[type="text"],
   .fields.compact .field > label > input[type="password"] {
-    grid-column: 2; grid-row: 1; width: 100%; min-width: 0; min-height: 34px; padding: 5px 8px; font-size: 13px;
+    grid-column: 2; grid-row: 1; width: 100%; min-width: 0; min-height: 38px; padding: 5px 8px; font-size: 15px;
   }
   .fields.compact .field > label > span {
     grid-column: 3; grid-row: 1; min-width: 52px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums;
-    color: var(--muted); font-size: 12px;
+    color: var(--muted); font-size: 14px;
   }
   .fields.compact .field > label > input[type="range"] { grid-column: 2; grid-row: 1; width: 100%; height: 34px; margin: 0; }
   .fields.compact .field > label.check { grid-template-columns: minmax(0, 1fr) auto 34px; padding-block: 0; cursor: pointer; }
   .fields.compact .field > label.check > input { grid-column: 2; grid-row: 1; margin: 0; }
-  .fields.compact .field > label.check::after { content: "Off"; grid-column: 3; grid-row: 1; color: var(--muted); font-size: 12px; text-align: right; }
+  .fields.compact .field > label.check::after { content: "Off"; grid-column: 3; grid-row: 1; color: var(--muted); font-size: 14px; text-align: right; }
   .fields.compact .field > label.check:has(input:checked)::after { content: "On"; color: var(--ink); }
   .fields.compact .field.readonly { justify-content: space-between; gap: 10px; }
   .fields.compact .field.readonly > label, .fields.compact .field.readonly input, .fields.compact .field.readonly select { opacity: 0.65; }
   .fields.compact .field.readonly > label.check { cursor: default; }
-  .fields.compact .flabel { font-size: 13px; line-height: 1.25; min-width: 0; }
-  .fields.compact .fval { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .fields.compact .flabel { font-size: 15px; line-height: 1.25; min-width: 0; }
+  .fields.compact .fval { margin-left: auto; color: var(--muted); font-size: 14px; white-space: nowrap; }
   .fields.compact .save-bar { margin-top: 8px; }
   .save-bar {
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
@@ -240,12 +240,20 @@
   @media (pointer: coarse), (max-width: 600px) {
     .modtab { min-height: 44px; }
     .fields.compact .field { min-height: 46px; }
-    .fields.compact .field > label { grid-template-columns: minmax(0, 1fr) minmax(140px, 52%); font-size: 14px; }
+    .fields.compact .field > label { grid-template-columns: minmax(0, 1fr) minmax(140px, 52%); font-size: 16px; }
+    .fields.compact .flabel { font-size: 16px; }
+    .modtab { font-size: 16px; }
     .fields.compact .field > label:has(> span) { grid-template-columns: minmax(0, 1fr) minmax(100px, 42%) auto; }
     .fields.compact .field > label.check { grid-template-columns: minmax(0, 1fr) auto 34px; }
     .fields.compact .field > label > select,
     .fields.compact .field > label > input[type="text"],
     .fields.compact .field > label > input[type="password"] { min-height: 44px; font-size: 16px; }
+    .fields.compact .field > label > span, .fields.compact .field > label.check::after { font-size: 14px; }
     .fields.compact .field > label > input[type="range"] { height: 44px; }
+  }
+  /* a phone on its side has the width for two columns of settings */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .fields.compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+    .fields.compact .save-bar { grid-column: 1 / -1; }
   }
 </style>
