@@ -117,6 +117,67 @@ not started. The one write that could stop a boot is damage to `/vendor` during 
 (first-stage init loads the SELinux policy from `/vendor/etc/selinux`), which is why rw windows
 stay short and verified.
 
+## Remembered browsers (Network 0.5.9)
+
+The goggle GUI and the hosted connect page ask for the control PIN once per browser. The portal keeps what lets
+it recognise that browser again in `data/network/control_devices` (mode 0600, written whole, fsynced and renamed).
+
+- **What is kept.** Per browser: the SHA-256 of a random 192-bit token (the token itself only in the browser), a
+  label, the scope (local GUI or the hosted origin), the generation of the PIN it was made under and two times.
+  **Nothing is derived from the PIN**: a copy of the file shows no PIN, no verifier for it and no key to guard.
+  A store that another user owns or that anyone can write is refused (it could add a browser); a readable one is fine.
+- **PIN generation.** The store and `control_devices_generation` carry a generation and a floor; a PIN change
+  starts a new one with no records and ends every PIN session, and a record below the floor is never honoured. Forget all advances the floor
+  before reporting success, so even the exact pre-forget backup stays revoked. The PIN and stat come from one open
+  file description, including ctime, and login reconciles them before creating a credential. A restored store
+  below the floor is revoked; a missing store after restart is conservatively a new generation. An unverifiable
+  floor blocks generation changes instead of being replaced; a refused browser store can still be removed by an
+  authenticated local Forget all when the floor is valid. **Limits:** a PIN written while the portal is not running
+  cannot be told from another Network setting written then, so it signs everyone out (never in). The floor covers a
+  file-level restore; a backup of the whole directory can roll back both files, so do not restore an older directory
+  over a newer one. Normal `tgd rollback` swaps `/vendor` and leaves the shared config and data untouched. Delete the
+  store, or Forget all in the GUI, to sign everyone out whenever no older backup is restored.
+- **Revocation retries.** A failed Forget all stays pending until the advanced floor is durable. Only a failed
+  operation creates a RAM-only receipt; immediate success leaves none. A login alone does not clear the receipt, which
+  has a fixed session-lifetime expiry on the monotonic clock. Only the same credential receives the completed
+  idempotent response; a PIN-session receipt also keeps the original client-address binding and is superseded by a
+  later enrollment or generation. An authenticated local helper can finish a pending operation without replacing the
+  original receipt. An unauthenticated request cannot finish it.
+  The portal's own tries at a pending write back off 250 ms, 500, 1000, 2000, then every 4 s, so a full or read-only
+  data folder is not written to on every packet; a request that asks for the retry still tries at once.
+- **Time.** Expiry is 30 days after the last use, on a scale the portal keeps itself:
+  1. While running, time follows `CLOCK_MONOTONIC` from the moment the wall clock was trusted; later jumps of the
+     wall clock, forward or back, are ignored.
+  2. The wall clock is trusted when it is at or after Nov 2023 (`clock_floor_s`) and not earlier than the newest time
+     in the store. Until then **nothing expires**, and a browser that is used gets no time (its old one no longer
+     stands for the use) but the moment of the use, kept in RAM.
+  3. A browser in use, or a PIN login, also trusts a set clock that is earlier than the store's newest time: that
+     clock, not the store, is followed from then on, and timestamps in the future are moved to it.
+  4. When the scale starts, a record with no time is dated by the moment it was used (if this process saw it) or by
+     now; idle records are judged by their own times. No record is ever kept past 30 days from its next use, and a
+     record that is not used is never extended.
+  5. Across a reboot nothing is known but the wall clock and the stored times. A clock set forward expires
+     records (the safe way: a PIN again); one set back expires nothing until a browser is used. With a clock that is
+     never set, nothing expires by time at all, and Forget all or a new PIN are the only ways out.
+  6. The periodic portal tick also anchors a trustworthy clock, so an undated record does not get a fresh expiry
+     window merely because no control request arrived.
+  Tested with a fake wall clock in `mods/network/test/portal.test.ts` ("clock policy"). **Not validated** on hardware:
+  what the goggles' clock does after boot.
+- **Hosted token and script on tg.popi.tech.** The hosted token sits in `localStorage` for its goggles id and is
+  readable by any script running in the app's origin. It is scoped to the hosted origin (keys, apps, Screen Cast,
+  non-secret settings, never reload, power or Network), works only from the LAN and is revocable on the goggles.
+  The app has no way to turn text into markup or code and loads no third-party script (`token-isolation.test.ts`
+  checks the source). Mod panels, which run code from elsewhere, are `sandbox="allow-scripts"` iframes without
+  `allow-same-origin`, so their code has an opaque origin and cannot read this storage; they reach the app only through
+  the message port the panel host hands them. **Not done:** a strict `Content-Security-Policy` for the app. A
+  `srcdoc` iframe inherits its parent's policy (measured in Chromium 157: a parent `script-src 'self'` blocks a
+  sandboxed panel's inline script), so a policy strict enough to matter breaks the panels; one that lets them run
+  (`'unsafe-inline'`) says nothing about the token. A meta policy added by one route cannot be taken back
+  (the document keeps it after the element is removed), so a route-only policy leaks into client-side navigation
+  and breaks panels there. SvelteKit's own `kit.csp` in hash mode does work for the app (`script-src 'self'` plus
+  the hash of its bootstrap: no violations on `/connect/`, `/screen/`, `/mods/`); the way to use it is to load panel
+  pages from URLs with their own policy (a service-worker response header) instead of `srcdoc`.
+
 ## Validated vs. not yet validated
 
 Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
@@ -297,6 +358,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Network mod 0.5.0, goggle GUI (`network_portal` `/gui` and `/control`, also `/api/state`, `/api/config`, `/gui/manifest.webmanifest`, `/gui/icon-*.png`): PIN sessions (HttpOnly SameSite cookie plus same-address token fallback), CSRF header and Origin checks, no CORS, CSP with `frame-src` only for the Screen Cast port, state-change actions (buttons, launch, Screen Cast start/stop, UI reload, power off/reboot), settings read/write under the config lock, portal root opening the GUI (`GET /` 302 to `/gui`, so a phone's captive portal lands on it), mDNS `tinkerglass.local` on UDP 5353, CORS preflight and private-network headers on `/api/services` for the web app's local network discovery, live view via the existing Screen Cast viewer iframe and home-screen web-app manifest and icons; `control_pin` type `pin` on-goggles keypad | Host-tested (`mods/network/test/portal.test.ts`, `network.test.ts`, `settings.test.ts`; `device/core/settings/test`, `host/core/test`, `host/cli/test`; GUI asset test and headless Chromium/WebKit checks). **Validated on hardware** (Goggles 3 fw `01.00.1600`, Pixel 6 Pro Android 17 Vanadium over the hotspot, 2026-12-15): PIN login, status/Info, live Screen Cast view and stop, Settings live edit/save/reload, Control keys (OK/Back), UI reload restart, manifest and icons served (Chrome on the HTTP link reported not installable, shortcut only). **Not yet validated on hardware**: live view in the iOS captive-portal webview and iOS Safari on a real iPhone, power requests from the GUI and the PIN keypad on the goggles' console |
 | Network mod 0.5.1, per-goggles id and unique mDNS name: last two MAC bytes as `id=`, `/api/services` `id`/`hostname`, `tinkerglass-<id>.local` plus legacy `tinkerglass.local`, accepted host and GUI Info row, control API CSRF accepts the portal's own mDNS names as Origin; port 80 phone paths unchanged | host-tested (`mods/network/test/portal.test.ts`, `network.test.ts`, `gui-asset.test.ts`; web `network-discovery.test.ts`). On hardware before this fix, the Android phone opened `tinkerglass.local/gui` and login returned 403 "Not allowed." because Origin was refused; after the fix, Pixel 6 Pro login succeeded using both the shared and unique names. Two goggles on one network and iOS mDNS remain untested |
 | Network mod 0.5.8, hosted web app (`https://tg.popi.tech`) reads and writes other mods' settings and starts or stops Screen Cast over the control API; hosted reads omit Network, hosted writes refuse secrets, PINs, every Network key and a write that needs a reload; power and reload stay forbidden | host-tested (`mods/network/test/portal.test.ts`; web `network-remote.test.ts`); **not validated** on hardware from the hosted site |
+| Network mod 0.5.9, remembered browsers: a 30-day token per browser kept as a SHA-256 in `data/network/control_devices` with the PIN generation, nothing derived from the PIN; not bound to the client address; scoped local or hosted for session and remembered tokens alike; sliding expiry on the portal's own time scale (see Remembered browsers above); the list and forgetting are local-only and a failed revocation is an error | host-tested (`mods/network/test/portal.test.ts`, also under ASan; web `goggles-remote.test.ts`, `token-isolation.test.ts`) and in Chromium 157 against a host-run portal (`host/web/e2e`), including sandboxed viewers; **not validated** on hardware (the data folder under SELinux, the clock after boot) |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
 | `tg dev stack gui` ([stack.md](stack.md)): the page's Try, Install, End the try and Roll back run `tg dev push --preview` then `--confirm`, `tg dev stack pack` with `mod plan` then `mod apply --confirm`, `dev push --undo` and `rollback` on the pair chosen from `tg goggles`; nothing reaches for the goggles before a click, and a try or install runs only the plan the preview returned | host-tested with a stand-in `tg` (`host/cli/test/stack-gui.test.ts`: the exact commands and confirmations, one operation at a time, cancel); **not validated on hardware**. Cancel ends `tg` as Ctrl-C would, also in the middle of an upload |
 | This branch's set of mods ([stack.md](stack.md)): upstream's releases of Analog FPV 0.6.0, Aircraft list 1.1.3, Background 4.6.1, OSD fonts 0.4.1, PC Display 0.5.3 and Sounds 1.3.1, built from `mods-external` against this tree's platform with Network 0.5.6 and Screen Cast 0.5.1 | built with the NDK (ELF and size checks); **not validated on hardware** as this set. Goggles that ran the earlier stack (Radio Manager, Fox Hunt, the fork's Analog) have not been moved to it: what an upstream `tgd` does with the radio journal those builds left is untested |

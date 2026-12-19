@@ -486,3 +486,13 @@ reported as skipped, with the reason, where it can't run.
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
 - Each extracted mod repository runs its own tests separately.
+
+The connect page against a real browser is `host/web/e2e/connect.mjs` (not part of `pnpm test`: it
+needs Chromium and `playwright-core`). It runs the Network portal as a host build on a private
+address and port 80, a stand-in for Screen Cast's viewer, and the site's dev server behind a
+self-signed `https://tg.popi.tech`, inside `unshare -Urn --map-root-user` so nothing leaves the
+machine: `TG_VERSION_SUFFIX=dev-e2e PLAYWRIGHT_CORE=<node_modules/playwright-core> CHROMIUM=<chromium> unshare -Urn --map-root-user sh host/web/e2e/run.sh <out dir>`
+(the suffix also lets a mirrored tree without `.git` build its version). It checks discovery over
+local network access, the PIN once, the sandboxed embedded viewer, a key reaching
+the input device, a reload and a portal restart with no PIN, a second browser, forgetting, a
+denied permission, and what Firefox does; screenshots and `matrix.json` land in the out dir.

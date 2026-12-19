@@ -8,6 +8,15 @@ Newest first.
 
 ### Added
 
+- Network 0.5.9: the control PIN is asked once per browser. A browser that asks to be remembered
+  (the goggle GUI's Remember box, the connect page) gets a 30-day token the goggles keep only as a
+  hash in the mod's data folder, with nothing derived from the PIN: it survives a portal restart, a
+  UI reload and a reboot, is not bound to the client address, can be listed and forgotten in the
+  GUI's Info tab, and ends when the PIN changes or Forget all advances its persisted generation floor,
+  or after 30 idle days on a time scale the portal keeps itself. Every session token, short or remembered, keeps its local or
+  hosted origin scope. PIN sessions slide while used instead of ending an hour after login, end when the PIN changes, and
+  the cookie is scoped to `/` and named for the goggles. The connect page shows the goggles' screen
+  in a sandboxed viewer, buttons and settings after one PIN, in Chrome and Edge.
 - Screen Cast 0.6.0: with Analog FPV showing a picture, browsers get Analog's clean decoded picture
   (no DJI UI or HUD) as JPEG from the goggles' hardware JPEG core, or as H.264 from a second H.264 core
   session, at a bitrate that follows each viewer's link. The plain-HTTP page starts with JPEG and
