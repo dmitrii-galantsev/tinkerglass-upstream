@@ -636,7 +636,7 @@
             </div>
           {:else if netCastBase}
             {#key netCastBase}
-              <ScreenView source={{ kind: "lan", base: netCastBase }} />
+              <ScreenView source={{ kind: "lan", base: netCastBase }} picks />
             {/key}
             <div class="row stream-actions">
               <button type="button" class="sm" onclick={() => void screencastAction("off")} disabled={netActionBusy}>
