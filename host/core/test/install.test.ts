@@ -9,7 +9,7 @@ import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { device, firmwareInfo } from "../src/contract.ts";
 import { isHealthy, status, tgdOk } from "../src/tgd.ts";
-import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
+import { install, installedForPersistentPlan, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
 import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
@@ -588,6 +588,23 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.ok(!dev.commands.some((c) => /mount -t tmpfs|mkdir -p '?\/vendor/.test(c)), "host code mounts nothing on /vendor");
   await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
+});
+
+test("a persistent plan over a RAM try is refused naming --undo-ram; with it the try is ended and the /vendor set is read", async () => {
+  const dev = await goggles();
+  const first = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(first.ok, true, first.error);
+  const ram = await install(dev, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
+  assert.equal(ram.ok, true, ram.error);
+  await assert.rejects(installedForPersistentPlan(dev), /--undo-ram/);
+  assert.equal((await status(dev))?.ram, true, "the refusal changed nothing");
+  const lines: string[] = [];
+  const set = await installedForPersistentPlan(dev, { undoRam: true, log: (l) => lines.push(l) });
+  assert.equal(set?.ram, false);
+  assert.equal(set?.version, "0.1.0");
+  assert.equal((await status(dev))?.ram, false);
+  assert.equal(lines.length, 1);
+  assert.equal((await installedForPersistentPlan(dev, { undoRam: true }))?.version, "0.1.0", "nothing to end is fine");
 });
 
 test("a quick RAM try is done when the mods run; tgd's check still follows; a real install cannot skip it", async () => {

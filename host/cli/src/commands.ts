@@ -10,7 +10,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, installedForPersistentPlan, leaveRam, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
@@ -149,9 +149,11 @@ register(`${MOD}installed`, {
 
 async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number> {
     for (const flag of a.flags.keys())
-      if (!["bundle", "remove", "mod-proxy", "updates", "temporary", "serial", "goggles", "json", "allow-untrusted", "id", "tag", "sha256", ...(apply ? ["confirm", "yes"] : [])].includes(flag))
+      if (!["bundle", "remove", "mod-proxy", "updates", "temporary", "undo-ram", "serial", "goggles", "json", "allow-untrusted", "id", "tag", "sha256", ...(apply ? ["confirm", "yes"] : [])].includes(flag))
         throw new Error(`unknown marketplace option --${flag}`);
     if (typeof a.flags.get("temporary") === "string") throw new Error("--temporary takes no value");
+    if (typeof a.flags.get("undo-ram") === "string") throw new Error("--undo-ram takes no value");
+    if (a.flags.has("undo-ram") && a.flags.has("temporary")) throw new Error("--undo-ram ends the temporary install first: it cannot be combined with --temporary");
     const temporary = a.flags.has("temporary");
     const confirmation = a.flags.get("confirm");
     if (apply && confirmation !== undefined && (typeof confirmation !== "string" || !/^[0-9a-f]{64}$/.test(confirmation)))
@@ -187,8 +189,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
     const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
     const dev = await connect(a);
     const firmware = await deviceFirmware(dev);
-    const snapshot = await readInstalledMods(dev);
-    if (snapshot?.ram && !temporary) throw new Error("end the temporary install before previewing a persistent marketplace install");
+    const snapshot = temporary ? await readInstalledMods(dev) : await installedForPersistentPlan(dev, { undoRam: a.flags.has("undo-ram"), log: progress(a, out) });
     const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
       read(source, identity.tag, { sha256: identity.sha256 });
     const readLatest = (source: ModSource, selection?: { id: string; tag?: string; sha256?: string; installed?: { tag: string; sha256: string } }) =>
@@ -267,14 +268,14 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
 }
 
 register(`${MOD}plan`, {
-  summary: "preview a complete marketplace mod set without installing it",
-  usage: "tg mod plan --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted] [--serial=S]",
+  summary: "preview a complete marketplace mod set without installing it (--undo-ram: end a temporary install that is in the way first, as tg dev push --undo does)",
+  usage: "tg mod plan --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary | --undo-ram] [--mod-proxy=<url>] [--allow-untrusted] [--serial=S]",
   run: (a, out) => marketplaceCmd(a, out, false),
 });
 
 register(`${MOD}apply`, {
   summary: "install a marketplace mod set: shows the plan and asks first (--yes: no question; --confirm=<hash>: install exactly the plan mod plan showed)",
-  usage: "tg mod apply --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary] [--mod-proxy=<url>] [--allow-untrusted] [--yes | --confirm=<confirmation>] [--serial=S]",
+  usage: "tg mod apply --bundle=<core-only zip> [repository URL or mod ZIP ... | --updates] [--id=<id> --tag=<tag> --sha256=<digest>] [--remove=<id,...>] [--temporary | --undo-ram] [--mod-proxy=<url>] [--allow-untrusted] [--yes | --confirm=<confirmation>] [--serial=S]",
   run: (a, out) => marketplaceCmd(a, out, true),
 });
 
@@ -516,8 +517,7 @@ register(`${DEV}push`, {
       throw new Error("--undo cannot be combined with --preview or --confirm");
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connect(a);
-    requirePermissive(dev);   // unmounts the temporary install
-    const r = await tgdOk(dev, "leave-ram");
+    const r = await leaveRam(dev);
     out(r.ram ? "temporary install ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no temporary install was running", r);
     return 0;

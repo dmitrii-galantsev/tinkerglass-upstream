@@ -5,6 +5,7 @@ import { device, devPath, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
+import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
 import { dirName } from "./mod/manifest.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
@@ -405,6 +406,24 @@ export interface ConfigResult {
   config: Record<string, string>;
   /** a changed setting is not live: the UI shows it after a reload */
   reload: boolean;
+}
+
+/** End a RAM try now, as a restart would (tgd leave-ram); the version on /vendor, if any, is current again. */
+export async function leaveRam(dev: Device) {
+  requirePermissive(dev);   // unmounts the temporary install
+  return tgdOk(dev, "leave-ram");
+}
+
+/** The installed set a persistent plan starts from. A RAM try in the way is refused, naming the flag
+ *  that ends it (`undoRam`), or ended first. */
+export async function installedForPersistentPlan(dev: Device, opts: { undoRam?: boolean; log?: (s: string) => void } = {}): Promise<InstalledMods | null> {
+  const snapshot = await readInstalledMods(dev);
+  if (!snapshot?.ram) return snapshot;
+  if (!opts.undoRam)
+    throw new Error("end the temporary install before previewing a persistent marketplace install: add --undo-ram (or run ./tg dev push --undo, or restart the goggles)");
+  opts.log?.("ending the temporary install…");
+  await leaveRam(dev);
+  return readInstalledMods(dev);
 }
 
 /** A mod's settings over ADB (`tgd config get`; the control link has GetConfig). */
