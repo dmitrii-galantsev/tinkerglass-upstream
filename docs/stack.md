@@ -19,7 +19,9 @@ pins forward, and keeps what it had whenever a step fails.
 Stock, from upstream's releases: Aircraft list, Background, OSD fonts, PC Display, Sounds. Analog
 FPV comes from the fork's `users/dgalants/analog-best` branch (upstream main, with its 2.4 GHz module
 sleep #26, calm weak picture #14 and NTSC black #29, plus the Picture tuning switch with the NEON grade and
-`picture_calm`, on-request I/Q capture and our checks of that sleep), pinned by commit in `stack.json`. The tracked copies of
+`picture_calm`, on-request I/Q capture and our checks of that sleep), pinned by commit in `stack.json`.
+Themes comes from the fork's `users/dgalants/dji-theme-squash` (0.3.0, the DJI theme), also pinned by
+commit; upstream has no tracked copy of it. The tracked copies of
 those in `mods/` are upstream's and older (Analog 0.3.2); nothing here edits them, and the build
 does not use them.
 

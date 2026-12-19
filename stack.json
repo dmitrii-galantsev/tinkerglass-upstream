@@ -44,6 +44,12 @@
       "track": "release",
       "ref": "v1.3.1",
       "rev": "7763cc82fa8933df03bbaebe04cb3a4de3b63eb1"
+    },
+    "themes": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
+      "track": "users/dgalants/dji-theme-squash",
+      "ref": "users/dgalants/dji-theme-squash",
+      "rev": "34e42f9094499c4c0f11939ac63571645db9318b"
     }
   }
 }
