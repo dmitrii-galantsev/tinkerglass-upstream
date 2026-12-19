@@ -5,7 +5,7 @@
 // mods-external (a symlink to a sibling worktree, a clone) wins over both and is never touched.
 // Updating the pins is `tg dev stack refresh` (stack.ts).
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
 export const STACK_FILE = "stack.json";
@@ -151,13 +151,15 @@ export function syncStock(root: string, log: (s: string) => void = (s) => proces
         if (pristine(own)) rmSync(own, { recursive: true, force: true });
         else say(`${id}: both ${rel(own)} (stock, changed by hand) and ${rel(others[0])} provide it; remove one`);
       }
-      say(`${id}: local checkout ${rel(others[0])} is used, not ${word(mod)} ${mod.ref}`);
+      say(`${id}: local checkout ${rel(others[0])} is used, not ${word(mod)} ${mod.ref}${isLink(others[0]) ? `; a symlink of your own: ./tg dev stack pick ${id} local <dir> sets it up the way the stack tools expect` : ""}`);
       out.push({ id, state: "local", dir: others[0] });
     } else if (ours && !pristine(own)) {
       say(`${id}: ${rel(own)} was changed by hand and is left alone (${word(mod)} is ${mod.ref}; delete the directory to get it back)`);
       out.push({ id, state: "modified", dir: own });
     } else {
-      if (!ours && (existsSync(own) || isLink(own))) throw new Error(`${rel(own)} is in the way of stock ${id}: it holds no checkout of that mod. Move it away`);
+      if (!ours && (existsSync(own) || isLink(own)))
+        throw new Error(`${rel(own)}${isLink(own) ? ` (a symlink to ${readlinkSync(own)}, ${existsSync(own) ? "without a mod.json for it" : "dangling"})` : ""} is in the way of stock ${id}: it holds no checkout of that mod. `
+          + `Move it away, or point it at one: ./tg dev stack pick ${id} local <dir>`);
       if (pristine(own) !== mod.rev) {
         try { checkout(mod.url, mod.rev, own); } catch (e) {
           throw new Error(`${word(mod)} ${id} ${mod.ref}: ${e instanceof Error ? e.message : e}. The pin is in ${STACK_FILE}; ./tg dev stack shows the state`);

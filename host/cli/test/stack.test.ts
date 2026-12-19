@@ -3,7 +3,7 @@
 // checkout holding a file named BROKEN, and the base's verify command does the same for the tree.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { tmpDir } from "../../leftovers.ts";
@@ -90,6 +90,20 @@ test("a local checkout wins over stock, by symlink or under another name, and is
   assert.ok(!existsSync(join(w.work, "mods-external/sounds")));
   assert.throws(() => use(w.work, "nope", local), /holds mod sounds, not nope/);
   assert.throws(() => use(w.work, "sounds", w.upstream), /no mod\.json, not sounds/);
+});
+
+test("a symlinked checkout is named as used, a dangling one fails naming stack pick", () => {
+  const w = world();
+  const local = join(w.base, "sounds-grade");
+  git(w.base, "clone", "-q", w.mod, local);
+  mkdirSync(join(w.work, "mods-external"), { recursive: true });
+  symlinkSync("../../sounds-grade", join(w.work, "mods-external/sounds"));
+  const lines: string[] = [];
+  assert.deepEqual(syncStock(w.work, (s) => lines.push(s)).map((s) => s.state), ["local"]);
+  assert.match(lines.join("\n"), /local checkout mods-external\/sounds is used, not stock v1\.0\.0; a symlink of your own: .\/tg dev stack pick sounds local <dir>/);
+  rmSync(join(w.work, "mods-external/sounds"));
+  symlinkSync("../../gone", join(w.work, "mods-external/sounds"));
+  assert.throws(() => syncStock(w.work, () => {}), /\(a symlink to \.\.\/\.\.\/gone, dangling\) is in the way of stock sounds.*stack pick sounds local <dir>/);
 });
 
 test("a stock checkout changed by hand is left alone, also by use", () => {
