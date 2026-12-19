@@ -76,6 +76,26 @@ Newest first.
 
 ### SDK and core modules
 
+#### SDK 1.5.0
+
+- `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), the file `<run>/ui/style_ext` (`files.ui_style_ext`) and
+  `tg_ui_set_style_ext`: a theme can give the console a ring around the focused row and tab, a pill switch of its own
+  colors, rail tabs with the icon over the label, values with up/down arrows, a centered page title, row, rail and tab
+  sizes and a font set. The file is separate from the palette file, which keeps its versions 1 and 2: a console without
+  `tg_style_ext` reads the palette and the style and ignores the rest, and a theme without the file renders as before,
+  pixel for pixel (`device/core/settings/test/style.test.ts`). `tg_ui_load_palette` reads both files.
+- The style file names the palette file it goes with (`palette_hash`, `tg_style_pair_hash` in tg_palette.h, FNV-1a 64 of
+  that file's bytes), because two renames are not one step: `tg_ui_load_palette` uses a style file only beside the palette
+  file it names, reads again when it catches a pair between its renames, and keeps what it shows while a pair is half
+  installed. A writer installs the style file first.
+- The humanist font set `humanist-*.tgf`, derived from Adobe's Source Sans 3 (SIL OFL 1.1, `font/OFL-SourceSans3.txt`), is
+  installed beside the toolkit's own, 118 KB: only the glyphs the UI draws, and a character a face lacks is drawn from the
+  toolkit's own face. `font/gen_font.py --set=sourcesans` makes it.
+
+#### core.settings 1.9.0
+
+- Follows `<run>/ui/style_ext` with the palette and the style.
+
 #### SDK 1.4.0
 
 - `tg_style` in [tg_palette.h](device/sdk/tg_palette.h) and `tg_ui_set_style`: a theme can change the

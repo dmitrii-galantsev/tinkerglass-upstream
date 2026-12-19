@@ -63,16 +63,49 @@ uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us) {
 
 int tg_ui_key_repeat(const tg_ui *ui) { return ui->repeat; }
 
+/* The layout and control looks file, if it is a valid one (zeros otherwise), and its stamp. Only meaningful
+ * beside a palette file. */
+static uint64_t read_style_ext(tg_style_ext *out, int *valid) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STYLE_EXT);
+    *out = (tg_style_ext){ 0 };
+    *valid = 0;
+    struct stat st;
+    if (stat(p, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
+    uint64_t stamp = (uint64_t)st.st_ino * UINT64_C(1000003) + (uint64_t)st.st_size * UINT64_C(7919) +
+                     (uint64_t)st.st_mtim.tv_sec * UINT64_C(1000000000) + (uint64_t)st.st_mtim.tv_nsec;
+    if (!stamp) stamp = 1;
+    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return stamp;
+    tg_style_ext_file f = { 0 };
+    size_t got = 0;
+    while (got < sizeof f) {
+        ssize_t n = read(fd, (uint8_t *)&f + got, sizeof f - got);
+        if (n > 0) { got += (size_t)n; continue; }
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+    char extra;
+    ssize_t more = 0;
+    if (got == sizeof f) do { more = read(fd, &extra, 1); } while (more < 0 && errno == EINTR);
+    close(fd);
+    if (got != sizeof f || more != 0 || f.magic != TG_STYLE_EXT_MAGIC || f.version != TG_STYLE_EXT_VERSION) return stamp;
+    *out = f.ext;
+    *valid = 1;
+    return stamp;
+}
+
 int tg_ui_load_palette(tg_ui *ui) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_PALETTE);
     struct stat st;
     if (stat(p, &st) < 0) {
         ui->pal_warned = 0;
-        if (!ui->pal_loaded && !ui->style_loaded) return 0;
+        if (!ui->pal_loaded && !ui->style_loaded && !ui->ext_loaded) return 0;
         if (ui->pal_loaded) ui->palette = NULL;
         if (ui->style_loaded) ui->style = NULL;
-        ui->pal_loaded = ui->style_loaded = 0;
+        if (ui->ext_loaded) { ui->ext = NULL; ui_font_set(ui, 0); }
+        ui->pal_loaded = ui->style_loaded = ui->ext_loaded = 0;
         ui->pal_stamp = 0;
         return 1;
     }
@@ -83,44 +116,67 @@ int tg_ui_load_palette(tg_ui *ui) {
         }
         return 0;
     }
-    long long stamp = (long long)st.st_ino * 1000003LL + (long long)st.st_size * 7919LL +
-                      (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
-    if (!stamp) stamp = 1;
-    if (stamp == ui->pal_stamp) return 0;
-    tg_style_file f = { .style = { 0 } };
-    int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return 0;
-    struct stat fst;
-    if (fstat(fd, &fst) < 0 || !S_ISREG(fst.st_mode)) {
-        close(fd);
-        if (!ui->pal_warned) {
-            ui_log(ui, 'E', "palette path %s is not a regular file", p);
-            ui->pal_warned = 1;
-        }
-        return 0;
-    }
-    ssize_t n = read(fd, &f, sizeof f);
+    /* The two files are installed one after the other (the style file first): a style file read beside a palette file
+     * it does not name is a pair caught between the two renames, so read again; 2 ms are far more than the writer's
+     * gap, and a pair is whole at the second read unless the writer publishes again within those 2 ms. */
+    tg_style_ext ext;
+    int ext_valid, ext_ok;
+    uint64_t stamp;
+    tg_style_file f;
+    ssize_t n;
     char extra;
-    ssize_t more_r = n == (ssize_t)sizeof f ? read(fd, &extra, 1) : 0;
-    close(fd);
-    if (n < 0 || more_r < 0) return 0;
-    ui->pal_stamp = stamp;
-    int plain = n == (ssize_t)sizeof f.head && f.head.version == TG_PALETTE_VERSION;
-    int styled = n == (ssize_t)sizeof f && f.head.version == TG_PALETTE_VERSION_STYLED;
-    if (!(plain || styled) || more_r > 0 || f.head.magic != TG_PALETTE_MAGIC) {
-        if (!ui->pal_warned) {
-            ui_log(ui, 'E', "invalid palette file %s", p);
-            ui->pal_warned = 1;
+    ssize_t more_r;
+    for (int attempt = 0;; attempt++) {
+        if (attempt && stat(p, &st) < 0) return 0;
+        uint64_t ext_stamp = read_style_ext(&ext, &ext_valid);
+        stamp = (uint64_t)st.st_ino * UINT64_C(1000003) + (uint64_t)st.st_size * UINT64_C(7919) +
+                (uint64_t)st.st_mtim.tv_sec * UINT64_C(1000000000) + (uint64_t)st.st_mtim.tv_nsec;
+        if (!stamp) stamp = 1;
+        if (ext_stamp) stamp = stamp * 31 + ext_stamp;
+        if (!attempt && stamp == ui->pal_stamp) return 0;
+        f = (tg_style_file){ .style = { 0 } };
+        int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) return 0;
+        struct stat fst;
+        if (fstat(fd, &fst) < 0 || !S_ISREG(fst.st_mode)) {
+            close(fd);
+            if (!ui->pal_warned) {
+                ui_log(ui, 'E', "palette path %s is not a regular file", p);
+                ui->pal_warned = 1;
+            }
+            return 0;
         }
-        return 0;
+        n = read(fd, &f, sizeof f);
+        more_r = n == (ssize_t)sizeof f ? read(fd, &extra, 1) : 0;
+        close(fd);
+        if (n < 0 || more_r < 0) return 0;
+        ui->pal_stamp = stamp;
+        int plain = n == (ssize_t)sizeof f.head && f.head.version == TG_PALETTE_VERSION;
+        int styled = n == (ssize_t)sizeof f && f.head.version == TG_PALETTE_VERSION_STYLED;
+        if (!(plain || styled) || more_r > 0 || f.head.magic != TG_PALETTE_MAGIC) {
+            if (!ui->pal_warned) {
+                ui_log(ui, 'E', "invalid palette file %s", p);
+                ui->pal_warned = 1;
+            }
+            return 0;
+        }
+        uint64_t named = (uint64_t)ext.palette_hash_hi << 32 | ext.palette_hash_lo;
+        ext_ok = ext_valid && named == tg_style_pair_hash(&f, (size_t)n);
+        if (!ext_valid || ext_ok || attempt >= 4) break;
+        usleep(2000);
     }
+    int plain = n == (ssize_t)sizeof f.head && f.head.version == TG_PALETTE_VERSION;
+    int styled = !plain;
     ui->pal_warned = 0;
     /* A file without a style takes back only a style that came from a file: one that the
      * program set stays. */
     int same_style = styled ? ui->style_loaded && memcmp(&ui->style_buf, &f.style, sizeof f.style) == 0
                             : !ui->style_loaded;
-    if (ui->pal_loaded && memcmp(&ui->pal_buf, &f.head.palette, sizeof f.head.palette) == 0 && same_style)
-        return 0;
+    int same_ext = ext_ok ? ui->ext_loaded && memcmp(&ui->ext_buf, &ext, sizeof ext) == 0 : !ui->ext_loaded;
+    int same_palette = ui->pal_loaded && memcmp(&ui->pal_buf, &f.head.palette, sizeof f.head.palette) == 0 && same_style;
+    /* A style file that does not belong to the palette file shown (left from another theme, or the writer's first
+     * half of the next pair) is not used, and does not take away the one that does. */
+    if (same_palette && (same_ext || !ext_ok)) return 0;
     ui->pal_buf = f.head.palette;
     ui->pal_loaded = 1;
     ui->palette = &ui->pal_buf;
@@ -129,6 +185,15 @@ int tg_ui_load_palette(tg_ui *ui) {
         ui->style = &ui->style_buf;
     } else if (ui->style_loaded) ui->style = NULL;
     ui->style_loaded = styled;
+    if (ext_ok) {
+        ui->ext_buf = ext;
+        ui->ext = &ui->ext_buf;
+        ui_font_set(ui, ext.font);
+    } else if (ui->ext_loaded) {
+        ui->ext = NULL;
+        ui_font_set(ui, 0);
+    }
+    ui->ext_loaded = ext_ok;
     return 1;
 }
 
@@ -1058,6 +1123,16 @@ int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n) {
     snprintf(p, sizeof p, pat, ui->dump_n++);
     FILE *f = fopen(p, "wb");
     if (!f) return -1;
+    size_t pl = strlen(p);
+    if (pl > 4 && !strcmp(p + pl - 4, ".pam")) {   /* a PAM keeps the alpha (straight), for what a popup shows over the video */
+        fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", TG_UI_W, TG_UI_H);
+        for (size_t i = 0; i < (size_t)TG_UI_W * TG_UI_H; i++) {
+            uint8_t rgba[4] = { (uint8_t)(ui->px[i] >> 16), (uint8_t)(ui->px[i] >> 8), (uint8_t)ui->px[i], (uint8_t)(ui->px[i] >> 24) };
+            fwrite(rgba, 1, 4, f);
+        }
+        fclose(f);
+        return 0;
+    }
     fprintf(f, "P6\n%d %d\n255\n", TG_UI_W, TG_UI_H);
     for (size_t i = 0; i < (size_t)TG_UI_W * TG_UI_H; i++) {
         uint8_t rgb[3] = { (uint8_t)(ui->px[i] >> 16), (uint8_t)(ui->px[i] >> 8), (uint8_t)ui->px[i] };

@@ -247,7 +247,7 @@ export async function demo(name: string) {
       // an earlier build with one mod this bundle does not carry: the stack site's install plan
       connect();
       const local = (id: string, version: string) => ({ id, version, release: null, local: { sha256: "0".repeat(64),
-        meta: { schema: 1 as const, sdk: "1.4.0", files: [], manifest: { schema: 3, id, name: id, version, summary: "demo", platforms: {} } } } });
+        meta: { schema: 1 as const, sdk: "1.5.0", files: [], manifest: { schema: 3, id, name: id, version, summary: "demo", platforms: {} } } } });
       const old = { dir: "v0.5.0-dev-0123abcd-00000000", version: "0.5.0-dev-0123abcd",
         mods: [local("analog", "0.6.1"), local("network", "0.5.6"), local("oldmod", "1.0.0")] };
       app.installedSnapshot = async () => old as unknown as Awaited<ReturnType<typeof app.installedSnapshot>>;

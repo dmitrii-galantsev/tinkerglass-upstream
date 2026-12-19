@@ -126,7 +126,7 @@ static void clear_run(void) {
     static const char *files[] = { TG_FILE_HEALTH, TG_FILE_BREADCRUMB, TG_FILE_CRASH, TG_FILE_SESSION,
                                    TG_FILE_RESTART_REQ, TG_FILE_RELOAD_REQ, TG_FILE_POWER_REQ, TG_FILE_GUI_HIDE,
                                    TG_FILE_GUI_HIDDEN, TG_FILE_UI_BUSY, TG_FILE_SCREENCAP_REQ, TG_FILE_SCREENCAP,
-                                   TG_FILE_UI_PALETTE };
+                                   TG_FILE_UI_PALETTE, TG_FILE_UI_STYLE_EXT };
     char p[TGC_PATH_MAX];
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         runf(p, sizeof p, files[i]);
@@ -137,7 +137,7 @@ static void clear_run(void) {
 }
 
 static void clear_child_files(void) {
-    static const char *files[] = { TG_FILE_HEALTH, TG_FILE_BREADCRUMB, TG_FILE_CRASH, TG_FILE_UI_PALETTE };
+    static const char *files[] = { TG_FILE_HEALTH, TG_FILE_BREADCRUMB, TG_FILE_CRASH, TG_FILE_UI_PALETTE, TG_FILE_UI_STYLE_EXT };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         char p[TGC_PATH_MAX];
         runf(p, sizeof p, files[i]);

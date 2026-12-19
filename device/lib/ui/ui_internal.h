@@ -10,12 +10,16 @@
 
 #include "tg_ui.h"
 
-typedef struct {
+typedef struct ui_font {
     uint8_t *blob;
     size_t size;
     int line_h, count;
     const uint8_t *table, *data;
+    int shared;                      /* the blob belongs to another set */
+    const struct ui_font *fallback;  /* where a glyph this set lacks is looked for next: the toolkit's own face */
 } ui_font;
+
+#define UI_FONT_SETS 2               /* 0: the toolkit's own, 1: tg_style_ext.font 1 */
 
 #define UI_FRAMES 3
 #define UI_DIRTY_MAX 32
@@ -40,9 +44,14 @@ struct tg_ui {
     tg_palette pal_buf;
     const tg_style *style;
     tg_style style_buf;
-    int pal_loaded, style_loaded, pal_warned;   /* loaded: that part came from the palette file */
-    long long pal_stamp;
-    ui_font font[TG_FONT_COUNT];
+    const tg_style_ext *ext;
+    tg_style_ext ext_buf;
+    int pal_loaded, style_loaded, ext_loaded, pal_warned;   /* loaded: that part came from a palette or style_ext file */
+    uint64_t pal_stamp;
+    ui_font fonts[UI_FONT_SETS][TG_FONT_COUNT];
+    ui_font *font;                   /* the font set in use: fonts[0], or fonts[1] when the style asks and it is installed */
+    char font_dir[512];
+    int font_set_tried;              /* set 1 was looked for */
     /* buttons */
     int key_fd[2];
     int64_t opened_ms, back_down_ms;
@@ -105,6 +114,7 @@ void ui_state_flush(tg_ui *ui);
 void ui_state_poll(tg_ui *ui);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
+void ui_font_set(tg_ui *ui, unsigned set);
 /* A small console-style notice above the last pane's footer, at its bottom-right (one line). */
 void tg_ui_toast(tg_ui *ui, const char *text);
 

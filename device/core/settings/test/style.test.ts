@@ -1,0 +1,433 @@
+// The console's look under themes: every theme that existed before the layout and control looks
+// (tg_style_ext) renders pixel for pixel as it did, an old toolkit still reads what a new theme
+// publishes, and the new toolkit reads what an old theme published. Frames are hashed; the hashes in
+// fixtures/theme-frames.json were recorded from the toolkit before tg_style_ext (UPDATE_GOLDEN=1
+// writes them again), from the palettes in fixtures/theme-palettes.json (a theme's values only).
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { linuxC } from "../../../../host/testing.ts";
+import { settingsText } from "../../../../host/core/src/plan.ts";
+import { validateManifest } from "../../../../host/core/src/mod/manifest.ts";
+import type { BundleMod } from "../../../../host/core/src/bundle.ts";
+import { tmpDir } from "../../../../host/leftovers.ts";
+
+const { after, before, test } = linuxC;
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, "../../../..");
+const TMP = tmpDir("style-");
+const BASE = "7b06291a";          // the toolkit before tg_style_ext
+const NEW_BIN = join(TMP, "console-new");
+const OLD_BIN = join(TMP, "console-old");
+const LIVE_BIN = join(TMP, "console-live");   // the console one step per line, to change files between refreshes
+const FIXTURES = join(HERE, "fixtures");
+const palettes: Record<string, { colors: number[]; style: number[] | null }> =
+  JSON.parse(readFileSync(join(FIXTURES, "theme-palettes.json"), "utf8"));
+const goldenPath = join(FIXTURES, "theme-frames.json");
+
+const CFLAGS = ["-DTG_HOST", "-O1", "-w", "-std=gnu11",
+  ...(process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [])];
+function build(root: string, bin: string) {
+  execFileSync("cc", [...CFLAGS, "-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"), "-I", join(root, "device/lib/ui"),
+    "-o", bin, join(root, "device/core/settings/settings.c"), join(root, "device/lib/ui/ui.c"), join(root, "device/lib/ui/draw.c"),
+    join(root, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+}
+
+let haveBase = false;
+before(() => {
+  build(REPO, NEW_BIN);
+  execFileSync("cc", [...CFLAGS, "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+    "-o", LIVE_BIN, join(REPO, "device/core/settings/test/render_driver.c"), join(REPO, "device/lib/ui/ui.c"), join(REPO, "device/lib/ui/draw.c"),
+    join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+  const old = join(TMP, "base");
+  mkdirSync(old);
+  const archive = spawnSync("git", ["-C", REPO, "archive", BASE, "device/sdk", "device/lib/ui", "device/runtime/common", "device/core/settings"], { maxBuffer: 1 << 28 });
+  if (archive.status !== 0) return;      // a checkout without the base commit: the compatibility tests are skipped
+  execFileSync("tar", ["-x", "-C", old], { input: archive.stdout });
+  build(old, OLD_BIN);
+  haveBase = true;
+});
+after(() => rmSync(TMP, { recursive: true, force: true }));
+
+const mod = (m: unknown) => ({ manifest: validateManifest(m), files: [] }) as BundleMod;
+const background = mod({
+  schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
+  config: {
+    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Aurora", "Stars", "Contours", "My picture", "DJI picture"] },
+    screensaver: { type: "enum", label: "Screensaver", default: "DJI pictures", options: ["DJI pictures", "Background", "My picture"], live: true },
+  },
+});
+const sounds = mod({
+  schema: 2, id: "sounds", name: "Sounds", version: "1", summary: "s", build: { preload: { src: ["s.c"] } },
+  config: {
+    sound: { type: "enum", label: "Melody / Mute", default: "Tick", options: ["Original", "Soft click", "Chime", "Bubble", "Wood", "Tick", "Off"], live: true },
+    volume: { type: "int", label: "Buzzer volume", default: 50, min: 10, max: 200, step: 10, unit: "%", live: true },
+    all: { type: "bool", label: "Apply to all sounds", default: true, live: true },
+    ch: { type: "enum", label: "Channel", default: "A", options: ["A", "B"], live: true },
+  },
+});
+const tune = mod({
+  schema: 3, id: "tune", name: "Tune", version: "1.0.0", summary: "s", sdk: "^1.0.0", platforms: { zv902: "*" },
+  build: { preload: { src: ["t.c"] } },
+  sections: { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour and contrast", hint: "On to adjust colour" } },
+  config: {
+    picture_tuning: { type: "enum", label: "Picture tuning", default: "Off", options: ["Off", "On"], live: true, section: "picture", glyph: "picture" },
+    contrast: { type: "int", label: "Contrast", default: 100, min: 0, max: 200, step: 5, unit: "%", live: true, section: "picture", glyph: "contrast", when: { picture_tuning: ["On"] } },
+    channel: { type: "enum", label: "Channel", default: "A", options: ["A", "B"], live: true },
+  },
+});
+
+function root(relabel?: [string, string]): string {
+  const r = mkdtempSync(join(TMP, "root-"));
+  const ver = join(r, "vendor/tinkerglass/v1");
+  mkdirSync(ver, { recursive: true });
+  symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
+  const text = settingsText([background, sounds, tune]);
+  writeFileSync(join(ver, "settings"), relabel ? text.replaceAll(relabel[0], relabel[1]) : text);
+  for (const d of ["config", "run/display", "run/ui", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
+  mkdirSync(join(r, "proc"));
+  writeFileSync(join(r, "proc/uptime"), "93784.35 1.0\n");      // Home shows the uptime
+  return r;
+}
+
+const SOUNDS = "DOWN,OK,DOWN,OK";
+// Home is not among them: it shows the host's uptime
+export const SCREENS: Record<string, string> = {
+  mods: "DOWN,OK",
+  mods_second: "DOWN,OK,DOWN",
+  background: "DOWN,OK,OK",
+  sounds: SOUNDS,
+  sounds_slider: `${SOUNDS},DOWN`,
+  sounds_switch: `${SOUNDS},DOWN,DOWN`,
+  dropdown: `${SOUNDS},OK`,
+  sections: "DOWN,OK,DOWN,DOWN,OK",
+  logs: "DOWN,DOWN,OK",
+  dialog: "DOWN,DOWN,DOWN,OK,DOWN,OK",
+};
+
+export function palette(colors: number[], style?: number[] | null): Buffer {
+  const words = [...colors, ...(style ?? [])];
+  const buf = Buffer.alloc(8 + words.length * 4);
+  buf.writeUInt32LE(0x5447504c, 0);
+  buf.writeUInt32LE(style ? 2 : 1, 4);
+  words.forEach((c, i) => buf.writeUInt32LE(c >>> 0, 8 + i * 4));
+  return buf;
+}
+/** a tg_style_ext_file with these at most 13 words after magic and version */
+export function styleExt(words: number[]): Buffer {
+  assert.ok(words.length <= 13);
+  const buf = Buffer.alloc(8 + 52);
+  buf.writeUInt32LE(0x58534754, 0);
+  buf.writeUInt32LE(1, 4);
+  words.forEach((c, i) => buf.writeUInt32LE(c >>> 0, 8 + i * 4));
+  return buf;
+}
+
+/** FNV-1a, 64 bit, of the palette file's bytes: tg_style_pair_hash */
+function pairHash(b: Buffer): bigint {
+  let h = 14695981039346656037n;
+  for (const x of b) h = ((h ^ BigInt(x)) * 1099511628211n) & 0xffffffffffffffffn;
+  return h || 1n;
+}
+/** a style_ext file for this palette file: the words after flags, then the palette's hash in the last two */
+export function pairedExt(pal: Buffer, words: number[]): Buffer {
+  const w = [...words, ...new Array(13 - words.length).fill(0)];
+  const h = pairHash(pal);
+  w[11] = Number(h & 0xffffffffn);
+  w[12] = Number(h >> 32n);
+  return styleExt(w);
+}
+
+/** ext: the words of a style_ext file made for this palette file, or the bytes of one as they are */
+export interface Render { bin?: string; palette?: Buffer; ext?: Buffer | number[]; keys: string; alpha?: boolean; fonts?: string; conf?: string; relabel?: [string, string] }
+/** the last frame the console draws for these keys: a PPM, or a PAM with the alpha when asked */
+export function render(o: Render): Buffer {
+  const r = root(o.relabel);
+  if (o.palette) writeFileSync(join(r, "data/tinkerglass/run/ui/palette"), o.palette);
+  if (o.ext) writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), Array.isArray(o.ext) ? pairedExt(o.palette!, o.ext) : o.ext);
+  if (o.conf) writeFileSync(join(r, "data/tinkerglass/config/sounds.conf"), o.conf);
+  const out = mkdtempSync(join(TMP, "frames-"));
+  const p = spawnSync(o.bin ?? NEW_BIN, [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: o.keys, TG_UI_FONTS: o.fonts ?? join(REPO, "device/lib/ui/font"),
+      TG_UI_DUMP: join(out, o.alpha ? "f-%02d.pam" : "f-%02d.ppm") },
+    encoding: "utf8", timeout: 20000,
+  });
+  assert.equal(p.status, 0, p.stderr);
+  const frames = readdirSync(out).filter((f) => f.startsWith("f-")).sort();
+  const last = readFileSync(join(out, frames[frames.length - 1]));
+  rmSync(r, { recursive: true, force: true });
+  rmSync(out, { recursive: true, force: true });
+  return last;
+}
+
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+
+test("themes without layout and control looks render as they did before tg_style_ext", () => {
+  const variants: [string, Buffer | undefined][] = [["stock", undefined],
+    ...Object.entries(palettes).map(([k, v]) => [k, palette(v.colors, v.style)] as [string, Buffer])];
+  const got: Record<string, string> = {};
+  const record = process.env.UPDATE_GOLDEN === "1";      // from the toolkit before tg_style_ext
+  for (const [name, buf] of variants)
+    for (const [screen, keys] of Object.entries(SCREENS)) got[`${name}/${screen}`] = sha(render({ bin: record ? OLD_BIN : NEW_BIN, palette: buf, keys }));
+  if (record) {
+    writeFileSync(goldenPath, JSON.stringify(got).replace(/,"/g, ',\n"') + "\n");
+    return;
+  }
+  const want = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
+  assert.deepEqual(Object.keys(got), Object.keys(want));
+  assert.deepEqual(Object.keys(want).filter((k) => got[k] !== want[k]), [], "frames that changed");
+});
+
+test("zero, truncated, garbage, oversized and wrong-version style_ext files change nothing", () => {
+  const pal = palette(palettes["ember.dark"].colors);
+  const wrongVersion = pairedExt(pal, [1, 4]);
+  wrongVersion.writeUInt32LE(2, 4);
+  const bad = [Buffer.from("not a style"), Buffer.alloc(60, 0xa5), pairedExt(pal, [1, 4]).subarray(0, 30),
+    Buffer.concat([pairedExt(pal, [1, 4]), Buffer.alloc(1024 * 1024)]), wrongVersion];
+  for (const keys of [SCREENS.mods, SCREENS.sounds_switch]) {
+    const plain = render({ palette: pal, keys });
+    assert.ok(render({ palette: pal, ext: [], keys }).equals(plain));
+    for (const ext of bad) assert.ok(render({ palette: pal, ext, keys }).equals(plain));
+  }
+});
+
+test("without a palette file a style_ext file is not used", () => {
+  const stock = render({ keys: SCREENS.sounds_switch });
+  assert.ok(render({ ext: styleExt([1 | 2 | 4 | 8 | 16, 4]), keys: SCREENS.sounds_switch }).equals(stock));
+});
+
+test("a style_ext file that names another palette file, or none, is not used", () => {
+  const pal = palette(colors());
+  const other = palette(colors({ 8: 0xff010203 }));
+  for (const keys of [SCREENS.mods_second, SCREENS.sounds_switch]) {
+    const plain = render({ palette: pal, keys });
+    const mine = render({ palette: pal, ext: [RING | SWITCH, 4], keys });
+    assert.ok(!mine.equals(plain), "its own palette file: used");
+    assert.ok(render({ palette: pal, ext: pairedExt(other, [RING | SWITCH, 4]), keys }).equals(plain), "another palette file's");
+    assert.ok(render({ palette: pal, ext: styleExt([RING | SWITCH, 4]), keys }).equals(plain), "no palette file named");
+    assert.ok(render({ palette: pal, ext: styleExt([RING | SWITCH, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xffffffff, 0xffffffff]), keys }).equals(plain));
+  }
+  // the palette file's bytes are what is named: a style of its own changes them
+  const styled = palette(colors(), palettes["windows_98.dark"].style);
+  assert.ok(render({ palette: styled, ext: pairedExt(pal, [RING, 4]), keys: SCREENS.mods_second }).equals(render({ palette: styled, keys: SCREENS.mods_second })));
+});
+
+test("an old toolkit reads a theme with a style_ext file as the theme without it", (t) => {
+  if (!haveBase) return t.skip("the base commit is not in this checkout");
+  const pal = palette(palettes["windows_xp.dark"].colors, palettes["windows_xp.dark"].style);
+  const ext = styleExt([1 | 2 | 4 | 8 | 16, 4, 106, 0, 236, 128, 10, 0xff1f1f20, 0xff00ee8b, 0xffffffff, 1]);
+  for (const keys of [SCREENS.mods, SCREENS.sounds_switch]) {
+    const plain = render({ bin: OLD_BIN, palette: pal, keys });
+    assert.ok(render({ bin: OLD_BIN, palette: pal, ext, keys }).equals(plain), "the old toolkit ignores the file");
+    assert.ok(!plain.equals(render({ bin: OLD_BIN, keys })), "and uses the palette");
+  }
+});
+
+test("the toolkit reads palette files that older themes wrote, version 1 and 2, as the old toolkit did", (t) => {
+  if (!haveBase) return t.skip("the base commit is not in this checkout");
+  for (const name of ["ember.dark", "windows_98.dark", "windows_7.dark"]) {
+    const buf = palette(palettes[name].colors, palettes[name].style);
+    for (const keys of [SCREENS.mods, SCREENS.sounds_switch, SCREENS.dialog])
+      assert.ok(render({ palette: buf, keys }).equals(render({ bin: OLD_BIN, palette: buf, keys })), `${name}: ${keys}`);
+  }
+});
+
+// ---- what the layout and control looks draw -------------------------------------------------------------------
+
+const ACCENT = 0xff12ab34, LINE = 0xff654321, SEL = 0xff0a0b0c, SWON = 0xff00ee8b;
+const colors = (over: Record<number, number> = {}) => {
+  const c = [...palettes["ember.dark"].colors];
+  // role order: bg_bottom line text muted accent accent_ink mark_end off card card_edge rail rail_row tile selection chip deep
+  Object.entries({ 1: LINE, 4: ACCENT, 13: SEL, ...over }).forEach(([i, v]) => { c[Number(i)] = v; });
+  return c;
+};
+const RING = 1, SWITCH = 2, STACKED = 4, STEPPER = 8, CENTER = 16;
+// flags ring row_h row_gap rail_w tab_h tab_gap switch_off switch_on switch_knob font
+const ext = (flags: number, more: number[] = []) => [flags, ...more];
+
+function reader(buf: Buffer) {
+  const pam = buf.subarray(0, 2).toString() === "P7";
+  const head = pam ? buf.indexOf("ENDHDR\n") + 7 : 17;
+  const n = pam ? 4 : 3;
+  return (x: number, y: number) => {
+    const i = head + (y * 1920 + x) * n;
+    return pam ? [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]] : [buf[i], buf[i + 1], buf[i + 2]];
+  };
+}
+const rgb = (c: number) => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+const same = (a: number[], c: number) => rgb(c).every((v, i) => a[i] === v);
+/** the lengths of the runs of a color down a column */
+function runs(buf: Buffer, x: number, c: number, y0 = 0, y1 = 1080) {
+  const at = reader(buf), out: number[] = [];
+  let len = 0;
+  for (let y = y0; y < y1; y++) {
+    if (same(at(x, y), c)) len++;
+    else { if (len) out.push(len); len = 0; }
+  }
+  return out;
+}
+const along = (buf: Buffer, y: number, c: number, x0 = 0, x1 = 1920) => {
+  const at = reader(buf);
+  for (let x = x0; x < x1; x++) if (same(at(x, y), c)) return x;
+  return -1;
+};
+const count = (buf: Buffer, c: number) => {
+  const at = reader(buf);
+  let n = 0;
+  for (let y = 0; y < 1080; y++) for (let x = 340; x < 1580; x++) if (same(at(x, y), c)) n++;
+  return n;
+};
+
+test("a ring is the focus of a row: its width, no accent bar", () => {
+  const pal = palette(colors());
+  const plain = render({ palette: pal, keys: SCREENS.mods_second });
+  const ringed = render({ palette: pal, ext: ext(RING, [4]), keys: SCREENS.mods_second });
+  assert.deepEqual(runs(plain, 1450, ACCENT, 200, 1000), [2, 2], "the toolkit's own: 2 px");
+  assert.deepEqual(runs(ringed, 1450, ACCENT, 200, 1000), [4, 4]);
+  assert.deepEqual(runs(render({ palette: pal, ext: ext(RING, [6]), keys: SCREENS.mods_second }), 1450, ACCENT, 200, 1000), [6, 6]);
+  assert.deepEqual(runs(render({ palette: pal, ext: ext(RING, [0]), keys: SCREENS.mods_second }), 1450, ACCENT, 200, 1000), [4, 4], "0 is 4 px");
+  // the accent bar inside the row's left edge, 40 px tall, is the toolkit's; a ring has none
+  assert.ok(Math.max(0, ...runs(plain, 695, ACCENT, 300, 440)) >= 35, "a bar in the toolkit's own");
+  assert.ok(Math.max(0, ...runs(ringed, 695, ACCENT, 300, 440)) < 30, "no bar with a ring");
+});
+
+test("a row's height and the gap below it, and the rail's width, come from the style", () => {
+  const pal = palette(colors());
+  const sel = (b: Buffer) => runs(b, 1450, SEL, 200, 1000);
+  assert.deepEqual(sel(render({ palette: pal, keys: SCREENS.mods_second })), [92], "96 px less a 2 px outline each side");
+  assert.deepEqual(sel(render({ palette: pal, ext: ext(RING, [4, 106, 0]), keys: SCREENS.mods_second })), [98], "106 less 4 px rings");
+  // the next row starts where the gap ends: the header rule and the first row's detail are not what moves, the list's length is
+  const gap0 = render({ palette: pal, ext: ext(RING, [4, 106, 0]), keys: `${SCREENS.mods},DOWN,DOWN,DOWN,DOWN,DOWN,DOWN` });
+  const gap20 = render({ palette: pal, ext: ext(RING, [4, 106, 20]), keys: `${SCREENS.mods},DOWN,DOWN,DOWN,DOWN,DOWN,DOWN` });
+  assert.ok(!gap0.equals(gap20));
+  // the pane starts after the rail: PAD 26 + rail + PANE_GAP 24 from the card's left edge, 340
+  const rule = (b: Buffer, rail: number) => along(b, 211, LINE, 340 + 26 + rail + 4, 1500);
+  assert.equal(rule(render({ palette: pal, keys: SCREENS.mods }), 300), 340 + 26 + 300 + 24);
+  assert.equal(rule(render({ palette: pal, ext: ext(0, [0, 0, 0, 244]), keys: SCREENS.mods }), 244), 340 + 26 + 244 + 24);
+  assert.equal(rule(render({ palette: pal, ext: ext(0, [0, 0, 0, 9999]), keys: SCREENS.mods }), 400), 340 + 26 + 400 + 24, "a width is limited");
+  render({ palette: pal, ext: ext(RING | SWITCH | STACKED | STEPPER | CENTER, [99, 9999, 9999, 9999, 9999, 9999, 0, 0, 0, 77]), keys: SCREENS.sounds_slider });
+});
+
+test("a switch is a pill of the style's colors", () => {
+  const pal = palette(colors());
+  const on = render({ palette: pal, ext: ext(SWITCH, [0, 0, 0, 0, 0, 0, 0xff1f1f20, SWON, 0xffffffff]), keys: SCREENS.sounds_switch });
+  const plain = render({ palette: pal, keys: SCREENS.sounds_switch });
+  assert.equal(count(plain, SWON), 0);
+  const n = count(on, SWON);
+  assert.ok(n > 1500 && n < 72 * 40, `a 72 x 40 pill less its knob: ${n}`);
+  const off = render({ palette: pal, ext: ext(SWITCH, [0, 0, 0, 0, 0, 0, 0xff1f1f20, SWON, 0xffffffff]), keys: SCREENS.sounds_switch, conf: "all=0\n" });
+  assert.equal(count(off, SWON), 0);
+  assert.ok(count(off, 0xff1f1f20) > 1500, "an off switch's track");
+  assert.ok(count(render({ palette: pal, ext: ext(SWITCH), keys: SCREENS.sounds_switch }), SWON) === 0, "without colors, the accent and the off color");
+});
+
+test("a ring around the focused rail tab, and stacked tabs", () => {
+  const pal = palette(colors());
+  const plain = render({ palette: pal, ext: ext(0), keys: "" });
+  const stacked = render({ palette: pal, ext: ext(RING | STACKED, [4, 0, 0, 244, 124, 8]), keys: "" });
+  assert.ok(!stacked.equals(plain));
+  // the focused tab: a ring in the accent, 4 px, around a box the width of the rail less its 12 px margins
+  assert.deepEqual(runs(stacked, 420, ACCENT, 180, 330).slice(0, 2), [4, 4]);
+});
+
+test("translucent colors reach the frame as alpha", () => {
+  const pal = palette(colors({ 8: 0xf2151718, 12: 0x00151718, 13: 0xb3000000 }));
+  const frame = render({ palette: pal, keys: SCREENS.mods, alpha: true });
+  const at = reader(frame);
+  assert.equal(at(900, 900)[3], 0xf2, "the card");
+  assert.equal(at(100, 100)[3], 0, "the screen around it");
+});
+
+test("a font set the style asks for, and the toolkit's own where it is not installed", () => {
+  const pal = palette(colors());
+  const own = render({ palette: pal, ext: ext(STEPPER), keys: SCREENS.sounds });
+  const humanist = render({ palette: pal, ext: ext(STEPPER, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), keys: SCREENS.sounds });
+  assert.ok(!humanist.equals(own), "the humanist set draws other glyphs");
+  const only = mkdtempSync(join(TMP, "fonts-"));
+  for (const f of readdirSync(join(REPO, "device/lib/ui/font")).filter((n) => /^(body|strong|small|title|mono)\.tgf$/.test(n)))
+    writeFileSync(join(only, f), readFileSync(join(REPO, "device/lib/ui/font", f)));
+  const fallback = render({ palette: pal, ext: ext(STEPPER, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), keys: SCREENS.sounds, fonts: only });
+  assert.ok(fallback.equals(own), "set 1 is not there: set 0");
+  writeFileSync(join(only, "humanist-body.tgf"), "TGF1 broken");
+  assert.ok(render({ palette: pal, ext: ext(STEPPER, [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), keys: SCREENS.sounds, fonts: only }).equals(own), "a broken file too");
+  rmSync(only, { recursive: true, force: true });
+});
+
+test("a character the humanist set lacks is drawn from the toolkit's own face, not as a question mark", () => {
+  const pal = palette(colors());
+  const humanist = [STEPPER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  // "~" is left out of every humanist face (no label uses it); the page title is in the title face, which lacks more
+  for (const [label, keys] of [["a~b|c", SCREENS.sounds], ["Q$#", SCREENS.sounds]] as const) {
+    const lack = render({ palette: pal, ext: ext(humanist[0], humanist.slice(1)), keys, relabel: ["Melody / Mute", label] });
+    const question = render({ palette: pal, ext: ext(humanist[0], humanist.slice(1)), keys, relabel: ["Melody / Mute", label.replace(/[~|$#]/g, "?")] });
+    assert.ok(!lack.equals(question), `${label} is drawn, not replaced by ?`);
+  }
+});
+
+test("every flag on screens of every kind draws without crashing, with hostile sizes too", () => {
+  const pal = palette(colors({ 8: 0xf2151718, 12: 0 }), palettes["windows_xp.dark"].style);
+  const all = RING | SWITCH | STACKED | STEPPER | CENTER;
+  for (const words of [[4, 106, 0, 244, 124, 8, 0xff1f1f20, SWON, 0xffffffff, 1], [255, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 0xffffffff], [1, 1, 1, 1, 1, 1, 1]])
+    for (const keys of Object.values(SCREENS)) render({ palette: pal, ext: ext(all, words), keys });
+});
+
+// ---- the two files are not one transaction -------------------------------------------------------------------
+
+/** the console of render_driver.c, one step per line: files can be changed between the steps */
+async function live(r: string, run: (step: (cmd?: string) => Promise<Buffer>) => Promise<void>) {
+  const dir = mkdtempSync(join(TMP, "live-"));
+  const p = spawn(LIVE_BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_DUMP: join(dir, "f-%02d.ppm") } });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  const step = async (cmd = "poll") => {
+    p.stdin.write(`${cmd}\n`);
+    assert.equal((await lines.next()).done, false);
+    const frames = readdirSync(dir).filter((f) => f.startsWith("f-")).sort();
+    return readFileSync(join(dir, frames[frames.length - 1]));
+  };
+  try { await run(step); } finally {
+    const exited = new Promise((done) => p.once("exit", done));
+    p.stdin.end();
+    if (p.exitCode === null && p.signalCode === null) await exited;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const put = (r: string, name: "palette" | "style_ext", b: Buffer) => writeFileSync(join(r, "data/tinkerglass/run/ui", name), b);
+
+test("an open console shows a palette file with its own style file only, whichever file of a pair lands first", async () => {
+  const A = palette(colors()), B = palette(colors({ 8: 0xff010203 })), C = palette(colors({ 8: 0xff030201 }));
+  const eA = pairedExt(A, [RING | SWITCH, 4]), eB = pairedExt(B, [RING | SWITCH | STACKED, 4, 0, 0, 244, 124, 8]);
+  const refs: Record<string, Buffer> = {};
+  for (const [name, pal, x] of [["A", A, eA], ["B", B, eB], ["B plain", B, undefined], ["C plain", C, undefined], ["C with B's", C, eB]] as const) {
+    const r = root();
+    put(r, "palette", pal);
+    if (x) put(r, "style_ext", x);
+    await live(r, async (step) => { refs[name] = await step(); });
+    rmSync(r, { recursive: true, force: true });
+  }
+  assert.ok(!refs.A.equals(refs["B"]) && !refs.B.equals(refs["B plain"]) && !refs["B plain"].equals(refs["C plain"]), "the looks differ");
+  assert.ok(refs["C with B's"].equals(refs["C plain"]), "a style file left from another theme is not used at the first read");
+  const r = root();
+  put(r, "palette", A);
+  put(r, "style_ext", eA);
+  await live(r, async (step) => {
+    assert.ok((await step()).equals(refs.A));
+    put(r, "style_ext", eB);                                   // a writer's first half of A -> B
+    assert.ok((await step()).equals(refs.A), "the new style file beside the old palette file: nothing changes");
+    put(r, "palette", B);
+    assert.ok((await step()).equals(refs.B), "the pair is whole");
+    unlinkSync(join(r, "data/tinkerglass/run/ui/style_ext"));   // B -> C, a theme without a style file: it goes first
+    assert.ok((await step()).equals(refs.B), "the old palette file without a style file: nothing changes");
+    put(r, "palette", C);
+    assert.ok((await step()).equals(refs["C plain"]));
+    put(r, "style_ext", eB);
+    assert.ok((await step()).equals(refs["C plain"]), "a style file that names another palette file is not used");
+    unlinkSync(join(r, "data/tinkerglass/run/ui/palette"));
+    assert.ok(!(await step()).equals(refs["C plain"]), "no palette file: the toolkit's own");
+  });
+  rmSync(r, { recursive: true, force: true });
+});

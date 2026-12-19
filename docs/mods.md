@@ -554,6 +554,23 @@ device-native mod code runs with device privileges.
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
+  A theme can also change the console's layout and controls: `<run>/ui/style_ext`
+  (`tg_style_ext_file`, installed by atomic rename before the palette file) turns on a ring around the
+  focused row and tab instead of an outline and an accent bar (`TG_STYLEX_RING`), a pill switch with
+  its own track and knob colors and no ON/OFF word (`TG_STYLEX_SWITCH`), rail tabs with the icon over
+  the label (`TG_STYLEX_STACKED`), values with up/down arrows and a thin chevron for sub-pages
+  (`TG_STYLEX_STEPPER`), a centered page title (`TG_STYLEX_CENTER`), row, rail and tab sizes (clamped
+  to `limits.ui_style_*`), and the humanist font set (`font` 1: `humanist-*.tgf`, derived from Adobe's
+  Source Sans 3 under the SIL OFL, 118 KB, holding only the glyphs the UI draws: another character
+  comes from the toolkit's own face; a console without the files keeps its own set). The set loads on
+  first use and stays cached until the UI closes. The two files are each installed whole but not as a
+  pair, so the style file names the palette file it goes with (`palette_hash`, `tg_style_pair_hash` of
+  that file's bytes): a loader uses it only beside that palette file, and while a pair is half
+  installed it keeps what it shows. A writer installs the style file first and removes it before a
+  palette file that has none. It is a file of its own so that a console without it still reads the
+  palette file as before. Without a palette file it is not used, and a missing or invalid file is all
+  zeros, the toolkit's own look. `tg_ui_set_style_ext()` sets it from a program. A `TG_UI_DUMP`
+  pattern ending in `.pam` writes the canvas with its alpha, to see a translucent card over a picture.
 - `tg_ui_present` converts and copies the whole canvas. An app that redraws only part of it
   calls `tg_ui_present_rects(ui, boxes, n)` with the boxes that changed since its last present
   (clipped, grown to even coordinates); only those rows are converted and copied. Host builds run
