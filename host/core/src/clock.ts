@@ -211,7 +211,7 @@ export async function setClock(dev: Device, time: number | (() => number), offse
       dev.sh(`${sh} ${C.msg_config_id} msg_send host_id=${C.target_host} cmd_set=${C.cmd_set} cmd_id=${C.cmd_id} data=0x${payload}`),
       C.timeout_s * 1000, "duss_shell msg_send");
     if (sent.code !== 0) {
-      const down = /host no response|Connection refused/.test(sent.out) ? `; the GFSK agent (${C.route_host}) is not running: Analog's 2.4 GHz sleep stops it while Analog is active (restart the goggles and set the clock before opening Analog)` : "";
+      const down = /host no response|Connection refused/.test(sent.out) ? `; the GFSK agent (${C.route_host}) is not running: Analog puts the 2.4 GHz module to sleep and stops it about a minute after the goggles' start. Power-cycle the goggles and run this again within 60 s of the start, or leave Analog (a digital aircraft in DJI's list, or close the camera view), wait a few seconds for the agent to restart, and run it again` : "";
       throw new Error(`duss_shell msg_send failed: ${sent.out.trim().slice(-200)}${down}`);
     }
     parseDussOutput(sent.out);

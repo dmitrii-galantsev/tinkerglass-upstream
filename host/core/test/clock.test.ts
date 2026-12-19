@@ -111,7 +111,7 @@ test("set: a stopped GFSK agent is named, and cleanup still runs", async () => {
   const g = new ClockGoggles();
   g.sendCode = 160;
   g.sendOut = "connector execute fail, ret=duss host no response\n";
-  await assert.rejects(setClock(g, target, -360, fast), /GFSK agent \(0x0e03\) is not running.*Analog/);
+  await assert.rejects(setClock(g, target, -360, fast), /GFSK agent \(0x0e03\) is not running.*Analog.*Power-cycle.*within 60 s.*or leave Analog/);
   cleaned(g);
 });
 

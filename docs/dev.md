@@ -139,7 +139,7 @@ not the RTC, so the next boot goes back to the old time (one pair had drifted 90
 the RTC and the timezone, and checks logcat for `TIME_SYNC: sync time to GFSK success`; no `date`
 step and no reboot. The temporary `duss_shell.conf` routes through the GFSK
 agent host: a config targeting dji_sys itself fails with -1007. The config and flock files are
-removed after every attempt, failed ones included. The ids, paths and payload layout are
+removed after every attempt, failed ones included. While Analog is on, its 2.4 GHz sleep stops the agent about a minute after the start and the call fails with "host no response": set the clock in that first minute, or after leaving Analog. The ids, paths and payload layout are
 `contract/clock.json`; tests in `host/core/test/clock.test.ts`.
 
 ### Local mod checkouts
