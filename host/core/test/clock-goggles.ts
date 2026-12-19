@@ -1,7 +1,7 @@
-import { device } from "../src/contract.ts";
+import clockContract from "../../../contract/clock.json" with { type: "json" };
 import type { Device, ShellResult } from "../src/device.ts";
 
-const C = device.clock;
+const C = clockContract.clock;
 export const utc = (y: number, mo: number, d: number, h: number, mi: number, s: number) => Date.UTC(y, mo - 1, d, h, mi, s) / 1000;
 
 export const OK_OUT = "failed count: 0/1\nresp_len 1\nresp_data: 00\n";

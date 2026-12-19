@@ -140,7 +140,7 @@ the RTC and the timezone, and checks logcat for `TIME_SYNC: sync time to GFSK su
 step and no reboot. The temporary `duss_shell.conf` routes through the GFSK
 agent host: a config targeting dji_sys itself fails with -1007. The config and flock files are
 removed after every attempt, failed ones included. The ids, paths and payload layout are
-`contract/device.json` `clock`; tests in `host/core/test/clock.test.ts`.
+`contract/clock.json`; tests in `host/core/test/clock.test.ts`.
 
 ### Local mod checkouts
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { clockPayload, describeTime, formatLocal, formatOffset, hostOffsetMinutes, parseDussOutput, parseLocal, parseOffset, parseUtc, readClock, setClock } from "../src/clock.ts";
-import { device } from "../src/contract.ts";
+import clockContract from "../../../contract/clock.json" with { type: "json" };
 import { ClockGoggles, utc } from "./clock-goggles.ts";
 
-const C = device.clock;
+const C = clockContract.clock;
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
 const tz = process.env.TZ;

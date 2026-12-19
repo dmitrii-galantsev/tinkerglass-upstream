@@ -1,10 +1,10 @@
 // The goggles' clock. It lives in the GFSK RTC (there is no /dev/rtc), which only DJI's DUSS
 // sys_event_set_date writes; a bare `date` changes system time but not the RTC, so the next boot
-// restores the old time. contract/device.json "clock" has the call and why it is routed so.
-import { device } from "./contract.ts";
+// restores the old time. contract/clock.json has the call and why it is routed so.
+import clockContract from "../../../contract/clock.json" with { type: "json" };
 import { retrying, shq, sleep, type Device } from "./device.ts";
 
-const C = device.clock;
+const C = clockContract.clock;
 
 export interface GogglesClock {
   /** seconds since the epoch (UTC) */
