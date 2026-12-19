@@ -13,6 +13,7 @@ import { install, installedForPersistentPlan, reloadSession, setBootMode, startS
 import { isRunning, kv, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
+import { changeConfig, installedSchema } from "../../cli/src/config-cmd.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
 import { planLocalMods, planMarketplace } from "../src/mod/plan.ts";
@@ -605,6 +606,25 @@ test("a persistent plan over a RAM try is refused naming --undo-ram; with it the
   assert.equal((await status(dev))?.ram, false);
   assert.equal(lines.length, 1);
   assert.equal((await installedForPersistentPlan(dev, { undoRam: true }))?.version, "0.1.0", "nothing to end is fine");
+});
+
+test("tg config: the schema comes from the goggles, a non-live change says it restarts the mod, --unset deletes the line", async () => {
+  const dev = await goggles();
+  const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(await installedSchema(dev, "background"), { enabled: { type: "bool", live: false, secret: false } });
+  const lines: string[] = [];
+  const set = await changeConfig(dev, "background", { enabled: "0" }, [], (l) => lines.push(l));
+  assert.equal(set.reload, true);
+  assert.ok(lines.some((l) => /^enabled is not live: restarting background/.test(l)), lines.join("|"));
+  const conf = join(dev.root, "data/tinkerglass/config/background.conf");
+  assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+  const gone = await changeConfig(dev, "background", {}, ["enabled", "nosuch"], () => {});
+  assert.deepEqual(gone.removed, ["enabled"]);
+  assert.doesNotMatch(readFileSync(conf, "utf8"), /enabled/);
+  assert.equal(gone.config.enabled, "1", "reads as its default again");
+  assert.equal(gone.reload, true);
+  assert.deepEqual((await changeConfig(dev, "background", {}, ["enabled"], () => {})).removed, [], "a key that is not there is not an error");
 });
 
 test("a quick RAM try is done when the mods run; tgd's check still follows; a real install cannot skip it", async () => {

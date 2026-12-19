@@ -10,7 +10,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, installedForPersistentPlan, leaveRam, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, installedForPersistentPlan, leaveRam, maybeEnterUsbMode, reloadSession, setBootMode, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
@@ -39,6 +39,7 @@ import { toConfig } from "./network-settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
 import { enablePlan } from "../../core/src/duml.ts";
+import { changeConfig } from "./config-cmd.ts";
 
 const connect = (a: Args) => connectDevice(target(a));
 /** A bare switch such as --show-secrets; `--show-secrets=false` is refused, not taken as yes */
@@ -657,51 +658,52 @@ register("start", {
 
 /** Show a mod's settings, or change some through the goggles' one writer (`tgd config set`:
  *  checked against the installed schema); a change that is not live reloads the session. */
-async function config(a: Args, out: Out, mod: string, values: Record<string, string>) {
-  const dev = await connect(a);
-  if (!Object.keys(values).length) return { config: await getConfig(dev, mod), reload: false };
-  const r = await setConfig(dev, mod, values);
-  if (r.reload) {
-    const s = await reloadSession(dev, { log: progress(a, out) });
-    if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
-  }
-  return r;
+async function config(a: Args, out: Out, mod: string, values: Record<string, string>, unset: string[] = []) {
+  return changeConfig(await connect(a), mod, values, unset, progress(a, out));
 }
 
-/** This checkout's manifest of a mod; undefined (everything hidden) when the checkout cannot say. */
+/** This checkout's manifest of a mod; undefined when the checkout cannot say. */
 function localManifest(mod: string): Manifest | undefined {
   try { return discoverMods(ROOT).find((m) => m.manifest.id === mod)?.manifest; }
   catch { return undefined; }   // a broken mod.json elsewhere must not fail a change already made
 }
 
 register("config", {
-  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods); passwords, and settings this checkout's mod.json does not declare, show only with --show-secrets",
-  usage: "tg config <mod> [key=value ...] [--show-secrets]",
+  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live restarts the mods and says so); --unset=key[,key]: delete the key from the mod's conf file, so it reads as its default; passwords show only with --show-secrets, as do settings neither the installed mod nor this checkout's mod.json declares",
+  usage: "tg config <mod> [key=value ...] [--unset=key[,key...]] [--show-secrets]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
-    if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
+    if (!mod) throw new Error("usage: tg config <mod> [key=value ...] [--unset=key,...]");
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
-      if (i < 1) throw new Error(`expected key=value, got ${s}`);
+      if (i < 1) throw new Error(`expected key=value (to delete a key: --unset=key), got ${s}`);
       values[s.slice(0, i)] = s.slice(i + 1);
     }
+    const unsetFlag = a.flags.get("unset");
+    if (unsetFlag === true) throw new Error("--unset needs the keys: --unset=key[,key...]");
+    const unset = typeof unsetFlag === "string" ? unsetFlag.split(",").filter(Boolean) : [];
+    const both = unset.filter((k) => Object.hasOwn(values, k));
+    if (both.length) throw new Error(`${both.join(", ")}: set and unset in one command`);
     const showAll = shows(a, "show-secrets");
     if (mod === "network") {
       const enums = Object.entries(values).filter(([k]) => ["mode", "band", "channel_5g", "hotspot_5g", "country"].includes(k));
       if (values.channel_5g === "off") delete values.channel_5g;
       Object.assign(values, toConfig(networkChanges(new Map(enums))));
     }
-    const r = await config(a, out, mod, values);
-    const manifest = localManifest(mod);
-    const hidden = showAll ? [] : hiddenSettings(manifest, r.config);
+    const r = await config(a, out, mod, values, unset);
+    // the installed version's schema describes the values; this checkout's mod.json only when the goggles cannot
+    const declared = r.schema && Object.keys(r.schema).length ? r.schema : localManifest(mod)?.config;
+    const hidden = showAll ? [] : hiddenSettings({ config: declared }, r.config);
     const shown = Object.fromEntries(Object.entries(r.config).filter(([k]) => !hidden.includes(k)));
     const text = Object.entries(r.config).map(([k, v]) => {
       if (!hidden.includes(k)) return `${k}=${v}`;
-      const unknown = !(manifest?.config && Object.hasOwn(manifest.config, k));
-      return `${k}=(hidden: ${unknown ? "not in this checkout's mod.json; " : ""}--show-secrets shows it)`;
+      const unknown = !(declared && Object.hasOwn(declared, k));
+      return `${k}=(hidden: ${unknown ? "no schema for it, installed or in this checkout; " : ""}--show-secrets shows it)`;
     });
-    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload });
+    for (const k of r.removed) text.push(`(${k} deleted: it reads as its default)`);
+    for (const k of unset.filter((k) => !r.removed.includes(k))) text.push(`(${k} was not set)`);
+    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload, removed: r.removed });
     return 0;
   },
 });
