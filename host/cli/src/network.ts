@@ -1,5 +1,6 @@
 // `tg network`: the network mod's settings from the command line, checked as the goggles' program checks them
 // (network-settings.ts); the password is shown only when asked for.
+import { device } from "../../core/src/contract.ts";
 import { AP_ADDRESS, apChannel, bandOf, BANDS, CHANNELS_5G, DEFAULTS, FALLBACK_COUNTRY, FIELDS, fromConfig, invalid, LIMITS, MODES, problems, pskState, type Band, type Mode, type Network } from "./network-settings.ts";
 
 /** Flags the command takes besides the settings. */
@@ -90,3 +91,11 @@ export function networkJson(n: Network, showPsk: boolean) {
 }
 
 export const NETWORK_USAGE = `tg network [--mode=${MODES.join("|")}] [--ssid=JOIN_NAME] [--psk=JOIN_PASSWORD] [--ap_ssid=HOTSPOT_NAME] [--ap_psk=HOTSPOT_PASSWORD] [--hotspot_5g=on|off] [--channel=${LIMITS.channelMin}..${LIMITS.channelMax}] [--channel_5g=${CHANNELS_5G.join("|")}] [--band=${BANDS.join("|")}] [--country=CC] [--portal=on|off] [--control_pin=NNNN] [--show-psk]`;
+
+/** A session restart (install, push, undo) stops the Network mod's holder, and nothing stored says the link was up, so
+ *  it stays off until the switch is pressed. A line to print when the mod is in the install; `undone`: the mods are not
+ *  running at all until ./tg start. */
+export function networkLinkHint(modIds: readonly string[], undone = false): string | null {
+  if (!modIds.includes(device.network.mod)) return null;
+  return `the Network link is off: ${undone ? "./tg start, then " : ""}./tg dev open network`;
+}

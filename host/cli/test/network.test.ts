@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installedNetwork, networkChanges, networkJson, networkText } from "../src/network.ts";
+import { installedNetwork, networkChanges, networkLinkHint, networkJson, networkText } from "../src/network.ts";
 import { tgd } from "../../core/src/tgd.ts";
 import type { Device } from "../../core/src/device.ts";
 import { DEFAULTS } from "../src/network-settings.ts";
@@ -94,4 +94,10 @@ test("a tgd config answer that is not JSON is not echoed: it can carry the passw
     assert.equal(r.ok, false);
     assert.doesNotMatch(JSON.stringify(r), /my secret pass/);
   }
+});
+
+test("a session restart says the Network link is off, only when the mod is installed", () => {
+  assert.equal(networkLinkHint(["analog", "network"]), "the Network link is off: ./tg dev open network");
+  assert.equal(networkLinkHint(["network"], true), "the Network link is off: ./tg start, then ./tg dev open network");
+  assert.equal(networkLinkHint(["analog", "background"]), null);
 });

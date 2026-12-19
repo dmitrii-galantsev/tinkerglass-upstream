@@ -34,7 +34,7 @@ import { ciBundle } from "./web.ts";
 import { writeGui, writeViewer } from "./genviewer.ts";
 import { pickGoggles, screencast } from "./screencast.ts";
 import { serveNetwork, stopServing } from "./serve.ts";
-import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
+import { installedNetwork, NETWORK_USAGE, networkLinkHint, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "./network-settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { modReader, modSelection } from "./mod-reader.ts";
@@ -258,6 +258,7 @@ async function marketplaceCmd(a: Args, out: Out, apply: boolean): Promise<number
       out(result.ok ? `${result.plan.dir} installed and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`, {
         ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect,
       });
+      if (result.ok) linkHint(result.plan.mods.map((m) => m.manifest.id), a, out);
       return result.ok ? 0 : 1;
     }
     out(lines.join("\n"), {
@@ -387,6 +388,12 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
   return maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connect(a) });
 }
 
+/** The Network link is off after any session restart; say so once, as text (the JSON answer is already printed). */
+function linkHint(ids: string[], a: Args, out: Out, undone = false) {
+  const hint = networkLinkHint(ids, undone);
+  if (hint && !a.json) out(hint);
+}
+
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const localMods = target === "ram" && !a.flags.has("bundle") && !a.flags.has("pr")
     ? [...trackedBuildModDirs(ROOT), ...localBuildModDirs(ROOT)] : [];
@@ -467,6 +474,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
     });
     out(result.ok ? `${result.plan.dir} running from RAM and healthy` : `failed: ${result.error}${result.rolledBack ? " (rolled back)" : ""}`,
       { ok: result.ok, dir: result.plan.dir, rolledBack: result.rolledBack, error: result.error, suspect: result.suspect });
+    if (result.ok) linkHint(result.plan.mods.map((m) => m.manifest.id), a, out);
     return result.ok ? 0 : 1;
   }
   if (installedSnapshot?.mods.length)
@@ -500,6 +508,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
   { ok: res.ok, unchecked: !!res.unchecked, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
   if (res.ok && !a.json) await framesNote(live, out);
+  if (res.ok) linkHint(res.plan.mods.map((m) => m.manifest.id), a, out);
   return res.ok ? 0 : 1;
 }
 
@@ -520,6 +529,7 @@ register(`${DEV}push`, {
     const r = await leaveRam(dev);
     out(r.ram ? "temporary install ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no temporary install was running", r);
+    if (r.ram) linkHint(((await status(dev).catch(() => null))?.mods ?? []).map((m) => m.id), a, out, true);
     return 0;
   },
 });
