@@ -19,7 +19,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
       "track": "users/dgalants/analog-best",
       "ref": "users/dgalants/analog-best",
-      "rev": "ac6832aaedd92874739655ced7e75bafdbf1df0e"
+      "rev": "cf041dad84567d6041e68bca8fab9f5adf982c00"
     },
     "background": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
@@ -49,7 +49,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
       "track": "users/dgalants/dji-theme-squash",
       "ref": "users/dgalants/dji-theme-squash",
-      "rev": "34e42f9094499c4c0f11939ac63571645db9318b"
+      "rev": "4bad0c7a9a17c71004da036e033bc5ef6609ba69"
     }
   }
 }
