@@ -31,8 +31,10 @@ const HELP = `tg dev stack: this branch's upstream base and where each mod comes
                                        rebase onto upstream; a checkout must be clean and moves only
                                        when the result builds (backup in refs/stack-backup); a fork
                                        branch is prepared and waits for push. --merge <id> on|off: merge instead
-  tg dev stack push platform | <id> local <checkout> | <id> fork <branch> --confirm=<commit>
-                                       to the fork of ${STACK_FILE}, with a lease; never to upstream
+  tg dev stack push platform | <id> local <checkout> [--as=<branch>] | <id> fork <branch> --confirm=<commit>
+                                       to the fork of ${STACK_FILE}, with a lease; never to upstream. platform also
+                                       fast-forwards and pushes the other branches of stack.publish.json platform.branches;
+                                       --as names a new fork branch; the commits' messages and added lines pass the privacy scan
   tg dev stack undo <n> [--confirm=<commit>]      take bump n back (tg dev stack bumps lists them)
   tg dev stack pack [id...]            a core-only bundle and one archive per mod, for mod plan and mod apply
   tg dev stack gui [--port=8177] [--open]         all of the above as a page on 127.0.0.1
@@ -45,14 +47,21 @@ Publishing (host details in stack.publish.json, untracked; nothing pushes or pub
                                        cherry-pick a platform branch's missing commits here, one by one
   tg dev stack sync <id> [--repo=<checkout>] [--to=<commit>] [--base=<commit>] [--confirm]
                                        bring mods/<id> to the fork's commit and rebuild its web pages here
+  tg dev stack merge <id> <branch>... --name=<new branch> [--into=<commit>] [--version=<v>] [--repo=<checkout>] [--confirm]
+                                       merge feature branches onto --into (default the checkout's HEAD) in a scratch
+                                       worktree; --version sets it everywhere it is asserted and resolves conflicts that
+                                       differ only in versions; lists files where the merge differs from a text merge
+  tg dev stack version <id> <version> [--repo=<checkout>] [--message=<msg>] [--confirm]
+                                       set a mod's version in mod.json, tests, headers and the README; commit
   tg dev stack squash <branch> <base> [--name=<branch>] [--message=<msg>] [--dry-run]
                                        one commit on base with the same change; checks tree or patch equality
-  tg dev stack release <id> --zip=<mod zip> [--commit=<c>] [--repo=<checkout>] [--notes=<file>] [--confirm]
+  tg dev stack release <id> --zip=<mod zip> [--commit=<c>] [--repo=<checkout>] [--notes=<file>] [--title=<template>] [--not-latest] [--confirm]
                                        tag and GitHub release on the fork, Actions off around the tag push,
-                                       asset downloaded back and compared
-  tg dev stack site [build|stage|upload|publish|verify ...] [--confirm]
-                                       the site release: build and stage with the privacy scan; with
-                                       --confirm also upload, publish (live tree backed up) and verify
+                                       asset downloaded back and compared; titled "{name} {version}", marked latest
+  tg dev stack site [build|stage|upload|publish|verify ...] [--work=<dir>] [--confirm]
+                                       the site release: build and stage with the privacy scan (files and our
+                                       commits); with --confirm also upload, publish (live tree backed up) and
+                                       verify; --work keeps a variant's build and stage apart
 
 Examples:
   ./tg dev stack refresh --dry-run
@@ -340,7 +349,7 @@ const bumpLine = (b: BumpResult) => `${b.what}: ${b.result}${b.after ? ` ${fmt(b
 
 register(`${DEV}stack`, {
   summary: "this branch's upstream base and where each mod comes from: show, refresh (verified, last good kept), pick a release, branch, pull request or local checkout per mod, compare and bump branches, or serve it all as a local page; tg dev stack help",
-  usage: "tg dev stack [refresh | pick | use | sources | platform | diff | hint | bump | push | undo | pack | gui | tracks | apply | sync | squash | release | site | help] ...",
+  usage: "tg dev stack [refresh | pick | use | sources | platform | diff | hint | bump | push | undo | pack | gui | tracks | apply | sync | merge | version | squash | release | site | help] ...",
   run: async (a, out) => {
     const [verb = "status", ...rest] = a.pos;
     const log = a.json ? (s: string) => out("", { log: s }) : (s: string) => out(s);
@@ -437,7 +446,9 @@ register(`${DEV}stack`, {
       case "push": {
         const [first, kind, value] = rest;
         if (!first) throw new Error("usage: tg dev stack push platform | <id> local <checkout> | <id> fork <branch> --confirm=<commit>");
-        return done(push(ROOT, first === "platform" ? "platform" : { id: first, src: srcOf(kind, value) }, flag("confirm")));
+        const P = await import("./stack-publish.ts");
+        return done(push(ROOT, first === "platform" ? "platform" : { id: first, src: srcOf(kind, value) }, flag("confirm"),
+          { also: P.readPublish(ROOT).platform?.branches, as: flag("as") || undefined }));
       }
       case "bumps": { const all = journal(ROOT); out(all.map((b) => `${b.n} ${b.repo} ${b.branch} ${short(b.before)} -> ${short(b.after)}${b.pushed ? " pushed" : ""}${b.undone ? " undone" : ""}`).join("\n") || "no bumps", { ok: true, bumps: all }); return 0; }
       case "undo": {
@@ -471,6 +482,7 @@ register(`${DEV}stack`, {
         const s = await P.syncMod(ROOT, rest[0], { repo: flag("repo") || undefined, to: flag("to") || undefined, base: flag("base") || undefined, confirm: a.flags.has("confirm") });
         out([`${s.id}: tree ${s.version.tree} (fork ${short(s.from)}) to ${s.version.fork} (fork ${short(s.to)}); ${s.files.length} file(s); mod.json ${s.manifest}; ${s.applies ? "applies" : "DOES NOT APPLY"}`,
           ...(s.detail ? [s.detail] : []), ...s.files.map((f) => `  ${f}`), ...(s.assets ?? []).map((x) => `  rebuilt ${x.asset}${x.changed ? " (changed)" : ""}`),
+          ...(s.writeBack ? [`  fork copy: ${short(s.writeBack.commit)} on ${short(s.to)}; ${s.writeBack.detail}`] : []),
           s.commit ? `committed ${short(s.commit)}` : a.flags.has("confirm") ? "nothing to commit" : "plan only: --confirm applies it and commits"].join("\n"), { ok: s.applies, ...s });
         return s.applies ? 0 : 1;
       }
@@ -486,18 +498,41 @@ register(`${DEV}stack`, {
         if (!rest[0] || !flag("zip")) throw new Error("usage: tg dev stack release <id> --zip=<mod zip> [--commit=<c>] [--repo=<checkout>] [--notes=<file>] [--confirm]");
         const P = await import("./stack-publish.ts");
         const r = P.releaseMod(ROOT, rest[0], { zip: resolve(flag("zip")), commit: flag("commit") || undefined, repo: flag("repo") || undefined,
-          notes: flag("notes") ? readFileSync(flag("notes"), "utf8") : undefined, confirm: a.flags.has("confirm") });
+          notes: flag("notes") ? readFileSync(flag("notes"), "utf8") : undefined, title: flag("title") || undefined, latest: !a.flags.has("not-latest"), confirm: a.flags.has("confirm") });
         out([`${r.id} ${r.tag} at ${short(r.commit)} on ${r.repo}: ${r.state}${r.detail ? ` (${r.detail})` : ""}`,
           ...(r.result ?? (r.state === "ready" ? [...r.steps.map((s) => `  ${s}`), "plan only: --confirm releases"] : []))].join("\n"), { ok: r.state !== "refused", ...r });
         return r.state === "refused" ? 1 : 0;
       }
       case "site": {
         const P = await import("./stack-publish.ts");
-        const steps = P.publishSite(ROOT, { confirm: a.flags.has("confirm"), steps: rest.length ? rest : undefined, log });
+        const steps = P.publishSite(ROOT, { confirm: a.flags.has("confirm"), steps: rest.length ? rest : undefined, log, work: flag("work") || undefined });
         out(steps.map((s) => `${s.step}: ${s.ran ? (s.ok ? "ok" : "FAILED") : "not run"}\n    ${s.detail.replaceAll("\n", "\n    ")}`).join("\n"), { ok: steps.every((s) => s.ok), steps });
         return steps.every((s) => s.ok) ? 0 : 1;
       }
-      default: throw new Error(`unknown: tg dev stack ${verb}\n${HELP}`);
+      case "merge": {
+        const [id, ...branches] = rest;
+        if (!id || !branches.length || !flag("name")) throw new Error("usage: tg dev stack merge <id> <branch>... --name=<new branch> [--into=<commit>] [--version=<v>] [--repo=<checkout>] [--confirm]\n  ./tg dev stack merge analog users/<you>/a users/<you>/b --name=users/<you>/analog-next --version=0.6.0+tg.15");
+        const P = await import("./stack-publish.ts");
+        const m = P.mergeMod(ROOT, id, branches, { name: flag("name"), into: flag("into") || undefined, version: flag("version") || undefined, repo: flag("repo") || undefined, confirm: a.flags.has("confirm") });
+        out([m.state === "conflict" ? `conflict merging ${m.conflict!.branch} in ${m.conflict!.files.join(", ")}: nothing made` : `${branches.length} branch(es) on ${short(m.into)}${m.version ? `, version ${m.version}` : ""}: ${short(m.result!)}`,
+          ...(m.contained.length ? [`  already contained: ${m.contained.join(", ")}`] : []),
+          ...(m.resolved.length ? [`  version conflicts resolved: ${m.resolved.join(", ")}`] : []),
+          ...m.checks.map((c) => `  read ${c.file}: ${c.why} (${short(c.merge)})`),
+          m.state === "made" ? `branch ${m.name} at ${short(m.result!)} in ${m.repo}` : m.state === "merged" ? `plan only: --confirm makes branch ${m.name}` : ""].filter(Boolean).join("\n"), { ok: m.state !== "conflict", ...m });
+        return m.state === "conflict" ? 1 : 0;
+      }
+      case "version": {
+        const [id, version] = rest;
+        if (!id || !version) throw new Error("usage: tg dev stack version <id> <version> [--repo=<checkout>] [--message=<msg>] [--confirm]\n  ./tg dev stack version analog 0.6.0+tg.15");
+        const P = await import("./stack-publish.ts");
+        const v = P.setVersion(ROOT, id, version, { repo: flag("repo") || undefined, message: flag("message") || undefined, confirm: a.flags.has("confirm") });
+        out([`${id} ${v.from} to ${v.to} in ${v.repo}:`, ...v.edits.map((e) => `  ${e.file}:${e.lines.join(",")}`),
+          ...(v.readme ?? []).map((l) => `  README status, check its words: ${l.trim()}`),
+          v.commit ? `committed ${short(v.commit)}` : "plan only: --confirm edits and commits"].join("\n"), { ok: true, ...v });
+        return 0;
+      }
+      // a verb this tree's tg lacks may come with the branch being applied: apply runs this tree's code
+      default: throw new Error(`unknown: tg dev stack ${verb} (if a branch adds it, bring that commit here by hand first: git cherry-pick or merge --ff-only; apply cannot install itself)\n${HELP}`);
     }
   },
 });

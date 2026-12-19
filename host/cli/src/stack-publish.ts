@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { assertOwn, forkUrl, modUrl, ownerOf } from "./stack-src.ts";
+import { assertOwn, forkUrl, hitsText, modUrl, ownerOf, privacyPatterns, scanCommits } from "./stack-src.ts";
 import { git, readStack, STACK_FILE, type Stack } from "./stock.ts";
 
 export const PUBLISH_FILE = "stack.publish.json";
@@ -253,7 +253,36 @@ export function applyBranch(root: string, branch: string, opts: { base?: string;
 // ---------- sync: a mod kept in the tree, from its fork ----------
 
 export interface SyncPlan { id: string; from: string; to: string; version: { tree: string; fork: string }; files: string[]; applies: boolean; detail?: string;
-  manifest: "same" | "patched" | "rewritten"; assets?: { asset: string; changed: boolean }[]; commit?: string }
+  manifest: "same" | "patched" | "rewritten"; assets?: { asset: string; changed: boolean }[]; commit?: string; writeBack?: WriteBack | null }
+
+export interface WriteBack { commit: string; branch: string | null; moved: boolean; detail: string }
+
+/** A commit on `to` in the mod's checkout holding `files` as they are here, without touching its working tree. Its branch
+ *  moves only when nobody holds it elsewhere: not checked out, or checked out clean at `to`. Null when nothing differs. */
+export function writeBack(repo: string, to: string, branch: string | null, files: { path: string; abs: string }[], message: string): WriteBack | null {
+  if (!files.length) return null;
+  const tmp = mkdtempSync(join(tmpdir(), "tg-writeback-"));
+  const env = { GIT_INDEX_FILE: join(tmp, "index") };
+  const g = (...a: string[]) => { const r = exec("git", ["-C", repo, ...a], { env }); if (r.code) throw new Error(`git ${a.join(" ")}: ${r.err}`); return r.out; };
+  let commit: string;
+  try {
+    g("read-tree", to);
+    for (const f of files) g("update-index", "--add", "--cacheinfo", `100644,${g("hash-object", "-w", f.abs)},${f.path}`);
+    const tree = g("write-tree");
+    if (tree === git(repo, "rev-parse", `${to}^{tree}`)) return null;
+    commit = git(repo, "commit-tree", tree, "-p", to, "-m", message);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  const push = `git -C ${repo} push fork ${short(commit)}:refs/heads/${branch ?? "<branch>"}`;
+  if (!branch) return { commit, branch, moved: false, detail: `no fork branch named for it: ${push}` };
+  const head = tryGit(repo, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+  const wt = (tryGit(repo, "worktree", "list", "--porcelain") ?? "").split("\n\n").find((b) => b.includes(`\nbranch refs/heads/${branch}`))?.match(/^worktree (.*)$/m)?.[1];
+  if (head && head !== to) return { commit, branch, moved: false, detail: `${branch} is at ${short(head)}, not ${short(to)}: not moved; ${push}` };
+  if (wt) {
+    if (tryGit(wt, "status", "--porcelain", "--untracked-files=no")) return { commit, branch, moved: false, detail: `${wt} has uncommitted changes: ${branch} not moved; ${push}` };
+    git(wt, "merge", "-q", "--ff-only", commit);
+  } else git(repo, "update-ref", `refs/heads/${branch}`, commit, head ?? "");
+  return { commit, branch, moved: true, detail: `${branch} moved to ${short(commit)}; push it: ${push}` };
+}
 
 /** Bring mods/<id> from fork commit `base` (default: the tag of the tree's version) to `to` by applying that
  *  diff, then rebuild the committed web pages (gui.html, viewer.html) here, where the platform's tsconfig applies. */
@@ -308,16 +337,152 @@ export async function syncMod(root: string, id: string, opts: { repo?: string; t
     if (existsSync(join(dir, "web/gui/main.ts"))) { const r = await writeGui(dir, root); assets.push({ asset: relative(root, r.asset), changed: r.changed }); }
     if (existsSync(join(dir, "web/viewer/main.ts"))) { const r = await writeViewer(dir, root); assets.push({ asset: relative(root, r.asset), changed: r.changed }); }
     plan.assets = assets;
+    // the fork carries the pages as the platform builds them, or the two copies drift
+    plan.writeBack = writeBack(repo, to, t.branch ?? null, assets.map((x) => ({ path: relative(dir, resolve(root, x.asset)), abs: resolve(root, x.asset) })),
+      `${id}: rebuild ${assets.map((x) => basename(x.asset)).join(" and ")} on the platform`);
     git(root, "add", "-A", "--", `mods/${id}`);
     if (!git(root, "diff", "--cached", "--name-only")) return plan;
     const name = (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { name: string }).name;
     git(root, "commit", "-q", "-m", `mods: sync ${name} ${forkVersion}`.slice(0, 72),
-      "-m", `The in-tree copy follows ${slug(t.branch ? forkUrl(need(root), modUrl(root, id)) ?? "" : repo)} at ${short(to)}; web pages rebuilt here.`);
+      "-m", `The in-tree copy follows ${slug(t.branch ? forkUrl(need(root), modUrl(root, id)) ?? "" : repo)} at ${short(plan.writeBack?.commit ?? to)}; web pages rebuilt here.`);
     plan.commit = git(root, "rev-parse", "HEAD");
   } catch (e) {
     git(root, "reset", "-q", "--hard", start);
     throw e;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
+  return plan;
+}
+
+// ---------- version: one mod version, everywhere it is asserted ----------
+
+export interface VersionEdit { file: string; lines: number[] }
+export interface VersionPlan { id: string; repo: string; from: string; to: string; edits: VersionEdit[]; readme?: string[]; commit?: string }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** the exact version, not a longer one it is part of (0.8.1 is not 0.8.10 or 10.8.1) */
+const versionRe = (v: string) => new RegExp(`(?<![0-9A-Za-z.+-])${escapeRe(v)}(?![0-9A-Za-z+-]|\\.[0-9])`, "g");
+
+/** Replace `from` by `to` in every tracked file of `dir` that names it (mod.json, tests, headers, the README's status
+ *  line); a changelog keeps its history. Without write: the files and lines it would change. */
+function versionEdits(dir: string, from: string, to: string, write: boolean): VersionEdit[] {
+  const files = (tryGit(dir, "grep", "-l", "-F", "-e", from, "HEAD", "--") ?? "").split("\n").filter(Boolean).map((f) => f.replace(/^HEAD:/, ""))
+    .filter((f) => !/(^|\/)CHANGELOG[^/]*$/i.test(f));
+  const edits: VersionEdit[] = [];
+  for (const file of files) {
+    const text = readFileSync(join(dir, file), "utf8");
+    const lines = text.split("\n").flatMap((l, i) => versionRe(from).test(l) ? [i + 1] : []);
+    if (!lines.length) continue;
+    edits.push({ file, lines });
+    if (write) writeFileSync(join(dir, file), text.replace(versionRe(from), to));
+  }
+  return edits;
+}
+
+const checkoutOf = (root: string, id: string, repo?: string) => {
+  const t = readPublish(root).tracks?.[id] ?? {};
+  const dir = repo ? resolve(repo) : t.repo ? repoDir(root, t.repo) : null;
+  if (!dir || !existsSync(dir)) throw new Error(`no checkout of ${id}: pass --repo=<checkout> or set tracks.${id}.repo in ${PUBLISH_FILE}`);
+  return dir;
+};
+
+/** Set mod `id`'s version in its checkout and commit it. The README's status line is shown: its words are the author's. */
+export function setVersion(root: string, id: string, version: string, opts: { repo?: string; message?: string; confirm?: boolean } = {}): VersionPlan {
+  const repo = checkoutOf(root, id, opts.repo);
+  const from = versionAt(repo, "HEAD");
+  if (!from) throw new Error(`${repo} has no mod.json at HEAD`);
+  if (from === version) throw new Error(`${id} is already ${version}`);
+  const edits = versionEdits(repo, from, version, false);
+  if (!edits.some((e) => e.file === "mod.json")) throw new Error(`mod.json of ${repo} does not name ${from} as expected`);
+  const readmeLines = (rev: string) => (tryGit(repo, "show", `${rev}:README.md`) ?? "").split("\n");
+  const plan: VersionPlan = { id, repo, from, to: version, edits };
+  const readme = edits.find((e) => e.file === "README.md");
+  if (readme) plan.readme = readme.lines.map((n) => readmeLines("HEAD")[n - 1]);
+  if (!opts.confirm) return plan;
+  if (git(repo, "status", "--porcelain", "--untracked-files=no")) throw new Error(`${repo} has uncommitted changes; commit them first`);
+  versionEdits(repo, from, version, true);
+  git(repo, "commit", "-q", "-m", opts.message ?? `${id}: ${version}`, "--", ...edits.map((e) => e.file));
+  plan.commit = git(repo, "rev-parse", "HEAD");
+  return plan;
+}
+
+// ---------- merge: feature branches into a new mod branch ----------
+
+export interface MergeCheck { file: string; merge: string; why: "text merge conflicts" | "differs from a text merge" }
+export interface MergePlan { id: string; repo: string; into: string; branches: string[]; name: string; result?: string; version?: string;
+  state: "merged" | "conflict" | "made"; conflict?: { branch: string; files: string[] }; checks: MergeCheck[]; resolved: string[]; contained: string[] }
+
+const VERSION_TOKEN = /\b\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]*[0-9A-Za-z])?/g;
+
+/** Resolve conflict hunks whose sides differ only in a version: both become `version`. Null when any other hunk is left. */
+function resolveVersions(text: string, version: string): string | null {
+  let left = false;
+  const out = text.replace(/^<{7}[^\n]*\n([\s\S]*?)(?:^\|{7}[^\n]*\n[\s\S]*?)?^={7}\n([\s\S]*?)^>{7}[^\n]*\n/gm, (hunk, ours: string, theirs: string) => {
+    const a = ours.replace(VERSION_TOKEN, version), b = theirs.replace(VERSION_TOKEN, version);
+    if (a === b) return a;
+    left = true;
+    return hunk;
+  });
+  return left ? null : out;
+}
+
+/** Files both parents of merge `m` changed, where a plain text merge would conflict or give other bytes than `m` holds
+ *  (the merge driver, mergiraf, joined them its own way): those are the files to read. */
+function mergeChecks(repo: string, m: string): MergeCheck[] {
+  const [p1, p2] = git(repo, "rev-list", "--parents", "-n", "1", m).split(" ").slice(1);
+  const base = git(repo, "merge-base", p1, p2);
+  const changed = (a: string) => new Set(git(repo, "diff", "--name-only", "--no-renames", base, a).split("\n").filter(Boolean));
+  const theirs = changed(p2);
+  const tmp = mkdtempSync(join(tmpdir(), "tg-merge-"));
+  const checks: MergeCheck[] = [];
+  try {
+    for (const file of [...changed(p1)].filter((f) => theirs.has(f))) {
+      const blob = (rev: string, name: string) => { const p = join(tmp, name); writeFileSync(p, exec("git", ["-C", repo, "show", `${rev}:${file}`]).out); return p; };
+      const r = exec("git", ["merge-file", "-p", blob(p1, "ours"), blob(base, "base"), blob(p2, "theirs")]);
+      const merged = exec("git", ["-C", repo, "show", `${m}:${file}`]).out;
+      if (r.code !== 0) checks.push({ file, merge: m, why: "text merge conflicts" });
+      else if (r.out !== merged) checks.push({ file, merge: m, why: "differs from a text merge" });
+    }
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  return checks;
+}
+
+/** Merge feature `branches` of mod `id` onto `into` in a scratch worktree of its checkout, one merge commit each, and with
+ *  `version` set that version everywhere it is asserted (a conflict only in version strings resolves to it). The owner's
+ *  checkout is not touched; with confirm the result becomes branch `name` there. */
+export function mergeMod(root: string, id: string, branches: string[], opts: { name: string; into?: string; version?: string; repo?: string; confirm?: boolean }): MergePlan {
+  const repo = checkoutOf(root, id, opts.repo);
+  const into = git(repo, "rev-parse", `${opts.into ?? "HEAD"}^{commit}`);
+  if (tryGit(repo, "rev-parse", "--verify", "-q", `refs/heads/${opts.name}`)) throw new Error(`branch ${opts.name} exists in ${repo}; pick another --name`);
+  const plan: MergePlan = { id, repo, into, branches, name: opts.name, state: "merged", checks: [], resolved: [], contained: [], version: opts.version };
+  const work = join(root, "out/stack/merge", id);
+  const drop = () => { tryGit(repo, "worktree", "remove", "--force", work); rmSync(work, { recursive: true, force: true }); tryGit(repo, "worktree", "prune"); };
+  drop();
+  mkdirSync(dirname(work), { recursive: true });
+  try {
+    git(repo, "worktree", "add", "-q", "--detach", work, into);
+    for (const b of branches) {
+      if (tryGit(work, "merge-base", "--is-ancestor", b, "HEAD") !== null) { plan.contained.push(b); continue; }
+      const r = exec("git", ["-C", work, "merge", "--no-ff", "--no-edit", "-m", `${id}: merge ${b.replace(/^(refs\/)?(remotes\/)?/, "")}`, b]);
+      if (r.code === 0) { plan.checks.push(...mergeChecks(work, git(work, "rev-parse", "HEAD"))); continue; }
+      const files = (tryGit(work, "diff", "--name-only", "--diff-filter=U") ?? "").split("\n").filter(Boolean);
+      const fixed = opts.version && files.length ? files.map((f) => [f, resolveVersions(readFileSync(join(work, f), "utf8"), opts.version!)] as const) : [];
+      if (!files.length || fixed.length !== files.length || fixed.some(([, t]) => t === null)) {
+        tryGit(work, "merge", "--abort");
+        return { ...plan, state: "conflict", conflict: { branch: b, files: files.length ? files : [r.err.split("\n").at(-1) ?? "merge failed"] } };
+      }
+      for (const [f, t] of fixed) { writeFileSync(join(work, f), t!); git(work, "add", "--", f); }
+      plan.resolved.push(...files);
+      git(work, "-c", "core.editor=true", "commit", "-q", "--no-edit");
+      plan.checks.push(...mergeChecks(work, git(work, "rev-parse", "HEAD")));
+    }
+    const now = versionAt(work, "HEAD");
+    if (opts.version && now && now !== opts.version) {
+      const edits = versionEdits(work, now, opts.version, true);
+      git(work, "commit", "-q", "-m", `${id}: ${opts.version}`, "--", ...edits.map((e) => e.file));
+    }
+    plan.result = git(work, "rev-parse", "HEAD");
+  } finally { drop(); }
+  if (opts.confirm) { git(repo, "branch", opts.name, plan.result!); plan.state = "made"; }
   return plan;
 }
 
@@ -360,7 +525,9 @@ export interface ReleasePlan { id: string; repo: string; tag: string; commit: st
 /** The fork's release of mod `id` at `commit` with `zip` as its asset. Refuses a tag that exists at another commit
  *  (the version was not bumped). With confirm: disable the CI workflow and Actions, push the tag, create the release,
  *  download the asset back and compare, put Actions back as they were and cancel any run the tag queued. */
-export function releaseMod(root: string, id: string, opts: { commit?: string; zip: string; repo?: string; notes?: string; confirm?: boolean; exec?: Exec; workflow?: string }): ReleasePlan {
+export function releaseMod(root: string, id: string, opts: { commit?: string; zip: string; repo?: string; notes?: string; confirm?: boolean; exec?: Exec; workflow?: string;
+  /** {name} {version} {id} {tag}; default "{name} {version}" */
+  title?: string; latest?: boolean }): ReleasePlan {
   const x = opts.exec ?? exec, stack = need(root), cfg = readPublish(root);
   const pinned = stack.mods[id];
   const url = pinned && stack.fork && ownerOf(pinned.url) === ownerOf(stack.fork) ? pinned.url : forkUrl(stack, modUrl(root, id));
@@ -372,6 +539,9 @@ export function releaseMod(root: string, id: string, opts: { commit?: string; zi
   const version = versionAt(repoPath, commit);
   if (!version) throw new Error(`${short(commit)} has no mod.json`);
   const tag = `v${version}`, repo = slug(url);
+  const name = (JSON.parse(tryGit(repoPath, "show", `${commit}:mod.json`) ?? "{}") as { name?: string }).name ?? id;
+  const title = (opts.title ?? "{name} {version}").replace(/\{(name|version|id|tag)\}/g, (_m, k: string) => ({ name, version, id, tag })[k]!);
+  const latest = opts.latest !== false;
   if (!existsSync(opts.zip)) throw new Error(`${opts.zip} does not exist (tg dev stack site build, or tg dev stack pack)`);
   const zipSha = sha256(readFileSync(opts.zip));
   // the zip must be this version of this mod
@@ -386,7 +556,7 @@ export function releaseMod(root: string, id: string, opts: { commit?: string; zi
   const steps = [
     `gh api -X PUT repos/${repo}/actions/workflows/<${wf}>/disable; gh api -X PUT repos/${repo}/actions/permissions -F enabled=false`,
     `git push ${url} ${short(commit)}:refs/tags/${tag} (annotated)`,
-    `gh release create ${tag} tinkerglass-mod.zip (sha256 ${zipSha.slice(0, 16)}) -R ${repo} --verify-tag`,
+    `gh release create ${tag} tinkerglass-mod.zip (sha256 ${zipSha.slice(0, 16)}) -R ${repo} --verify-tag --title "${title}" --latest=${latest}`,
     `gh release download ${tag} -R ${repo}, compare bytes`,
     `Actions and the workflow back as they were; cancel runs on ${tag}`,
   ];
@@ -420,7 +590,7 @@ export function releaseMod(root: string, id: string, opts: { commit?: string; zi
     copyFileSync(opts.zip, asset);
     const notes = join(tmp, "notes.md");
     writeFileSync(notes, opts.notes ?? `${id} ${version}`);
-    gh("release", "create", tag, asset, "-R", repo, "--verify-tag", "--title", `${id} ${version}`, "--notes-file", notes);
+    gh("release", "create", tag, asset, "-R", repo, "--verify-tag", "--title", title, `--latest=${latest}`, "--notes-file", notes);
     result.push(`release ${tag} created`);
     const back = join(tmp, "back");
     mkdirSync(back);
@@ -448,12 +618,13 @@ export interface SiteStep { step: string; ran: boolean; ok: boolean; detail: str
 const TOOLS = (root: string) => join(root, "tools/site");
 
 /** The whole site release: build and stage (local, always), then upload, publish and verify (with confirm). */
-export function publishSite(root: string, opts: { confirm?: boolean; steps?: string[]; exec?: Exec; log?: (s: string) => void } = {}): SiteStep[] {
+export function publishSite(root: string, opts: { confirm?: boolean; steps?: string[]; exec?: Exec; log?: (s: string) => void; work?: string } = {}): SiteStep[] {
   const x = opts.exec ?? exec, cfg = readPublish(root), log = opts.log ?? (() => {});
   const site = cfg.site;
   if (!site?.url) throw new Error(`no site in ${PUBLISH_FILE}: {"site": {"url", "ssh", "stage", "www", "backup", "nginx", "addresses", "work"}}`);
   const rev = git(root, "rev-parse", "--short=8", "HEAD");
-  const work = resolve((site.work ?? join(root, "out/site")).replace(/^~/, process.env.HOME ?? "~"));
+  // --work keeps a variant's build and stage apart from the publishing worktree's
+  const work = resolve((opts.work ?? site.work ?? join(root, "out/site")).replace(/^~/, process.env.HOME ?? "~"));
   const conf = join(work, `config-${rev}.json`);
   mkdirSync(work, { recursive: true });
   writeFileSync(conf, JSON.stringify({ ...site, root, rev, work, tracks: Object.fromEntries(Object.entries(cfg.tracks ?? {}).map(([k, v]) => [k, v.repo ? repoDir(root, v.repo) : null])),
@@ -461,6 +632,15 @@ export function publishSite(root: string, opts: { confirm?: boolean; steps?: str
   const want = opts.steps ?? ["build", "stage", "upload", "publish", "verify"];
   const remoteSteps = new Set(["upload", "publish", "verify"]);
   const out: SiteStep[] = [];
+  // the site links our commits: those on top of upstream as last fetched that no remote has yet (what is on the fork is
+  // public already, and a line it added and a later commit removed cannot be taken back here)
+  if (want.includes("stage") || want.includes("publish")) {
+    const upstream = tryGit(root, "rev-parse", "--verify", "-q", "refs/stack/upstream");
+    const hits = upstream ? scanCommits(root, ["HEAD", "--not", upstream, "--remotes"], privacyPatterns(root)) : [];
+    out.push({ step: "commits", ran: !!upstream, ok: !hits.length, detail: !upstream ? "upstream not fetched yet (tg dev stack platform): commit messages not scanned"
+      : hits.length ? `the privacy scan found these in commits on upstream:\n${hitsText(hits)}` : "privacy scan of our commits: clean" });
+    if (hits.length) return out;
+  }
   const cmds: Record<string, [string, string[]]> = {
     build: ["python3", [join(TOOLS(root), "build.py"), conf]],
     stage: ["python3", [join(TOOLS(root), "stage.py"), conf]],

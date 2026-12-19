@@ -5,8 +5,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from "node:path";
 import { test } from "node:test";
 import { tmpDir } from "../../leftovers.ts";
-import { applyBranch, releaseMod, squash, syncMod, tracks, type Exec } from "../src/stack-publish.ts";
+import { applyBranch, mergeMod, publishSite, releaseMod, setVersion, squash, syncMod, tracks, writeBack, type Exec } from "../src/stack-publish.ts";
 import { exec as realExec } from "../src/stack-publish.ts";
+import { push } from "../src/stack-src.ts";
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
   GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
@@ -150,6 +151,7 @@ test("release: a plan calls no gh write; with confirm Actions go off before the 
   assert.ok(at(/^release create v1\.1\.0/) > at(/-F enabled=false/));
   assert.ok(at(/-F enabled=true/) > at(/^release download/));
   assert.ok(at(/workflows\/7\/enable/) > at(/-F enabled=true/));
+  assert.match(calls[at(/^release create/)], /--title Cast 1\.1\.0 --latest=true/, "titled by the mod's name and marked latest");
   assert.equal(git(w.modFork, "rev-parse", "v1.1.0^{commit}"), to);
   assert.ok(r.result!.includes("asset downloaded back: identical"), r.result!.join("\n"));
   // a tag that exists at another commit: the version was not bumped
@@ -179,4 +181,118 @@ test("tracks flags an unpushed checkout, a version that was not bumped, and a re
   assert.ok(cast.flags.includes("asset differs from site"), cast.flags.join());
   const plat = rows.find((r) => r.kind === "platform")!;
   assert.ok(plat.flags.includes("site serves 12345678"), plat.flags.join());
+});
+
+test("version sets the version in every file that asserts it, not in a changelog or a longer version; a plan writes nothing", () => {
+  const w = world();
+  commit(w.modRepo, { "test/service.test.ts": `assert.equal(mod.version, "1.0.0");\n`, "README.md": "Status: works, as 1.0.0.\nNeeds 1.0.0.1 or 11.0.0\n",
+    "CHANGELOG.md": "## 1.0.0\n", "bridge/http.h": `#define VERSION "1.0.0"\n` }, "cast: files that name the version");
+  const plan = setVersion(w.work, "cast", "1.0.1");
+  assert.deepEqual(plan.edits.map((e) => e.file).sort(), ["README.md", "bridge/http.h", "mod.json", "test/service.test.ts"]);
+  assert.deepEqual(plan.readme, ["Status: works, as 1.0.0."]);
+  assert.equal(git(w.modRepo, "status", "--porcelain"), "");
+  const done = setVersion(w.work, "cast", "1.0.1", { confirm: true });
+  assert.ok(done.commit);
+  assert.equal(git(w.modRepo, "log", "-1", "--format=%s"), "cast: 1.0.1");
+  assert.equal(readFileSync(join(w.modRepo, "README.md"), "utf8"), "Status: works, as 1.0.1.\nNeeds 1.0.0.1 or 11.0.0\n");
+  assert.equal(readFileSync(join(w.modRepo, "CHANGELOG.md"), "utf8"), "## 1.0.0\n");
+  assert.match(readFileSync(join(w.modRepo, "bridge/http.h"), "utf8"), /"1\.0\.1"/);
+  assert.equal(JSON.parse(readFileSync(join(w.modRepo, "mod.json"), "utf8")).version, "1.0.1");
+});
+
+test("merge joins feature branches in a scratch worktree, resolves version-only conflicts, names files a text merge would not give, and stops on a real conflict", () => {
+  const w = world();
+  const start = git(w.modRepo, "rev-parse", "HEAD");
+  commit(w.modRepo, { "shared.c": "a\nb\nc\nd\ne\nf\n" }, "cast: shared");
+  const base = git(w.modRepo, "rev-parse", "HEAD");
+  git(w.modRepo, "checkout", "-q", "-b", "one");
+  commit(w.modRepo, { "mod.json": manifest("1.1.0"), "shared.c": "A\nb\nc\nd\ne\nf\n" }, "one");
+  git(w.modRepo, "checkout", "-q", "-b", "two", base);
+  commit(w.modRepo, { "mod.json": manifest("1.2.0"), "shared.c": "a\nb\nc\nd\ne\nF\n", "two.c": "2\n" }, "two");
+  git(w.modRepo, "checkout", "-q", "main");
+  const head = git(w.modRepo, "rev-parse", "HEAD");
+  const plan = mergeMod(w.work, "cast", ["one", "two"], { name: "next", version: "1.3.0" });
+  assert.equal(plan.state, "merged");
+  assert.deepEqual(plan.resolved, ["mod.json"]);
+  assert.deepEqual(plan.checks.map((c) => [c.file, c.why]), [["mod.json", "text merge conflicts"]], "shared.c merged as text would");
+  assert.equal(JSON.parse(git(w.modRepo, "show", `${plan.result}:mod.json`)).version, "1.3.0");
+  assert.equal(git(w.modRepo, "show", `${plan.result}:shared.c`), "A\nb\nc\nd\ne\nF");
+  assert.equal(git(w.modRepo, "rev-parse", "HEAD"), head, "the checkout is not touched");
+  assert.throws(() => git(w.modRepo, "rev-parse", "--verify", "-q", "next"), "a plan makes no branch");
+  const made = mergeMod(w.work, "cast", ["one", "two"], { name: "next", version: "1.3.0", confirm: true });
+  assert.equal(made.state, "made");
+  const again = mergeMod(w.work, "cast", ["one"], { name: "again", into: "next" });
+  assert.deepEqual([again.contained, again.result], [["one"], made.result], "a branch already in it is named, not merged");
+  assert.equal(git(w.modRepo, "rev-parse", "next"), made.result);
+
+  git(w.modRepo, "checkout", "-q", "-b", "three", base);
+  commit(w.modRepo, { "shared.c": "X\nb\nc\nd\ne\nf\n" }, "three");
+  git(w.modRepo, "checkout", "-q", "main");
+  const c = mergeMod(w.work, "cast", ["one", "three"], { name: "clash", version: "1.3.0", into: start });
+  assert.equal(c.state, "conflict");
+  assert.deepEqual(c.conflict, { branch: "three", files: ["shared.c"] });
+  assert.throws(() => git(w.modRepo, "rev-parse", "--verify", "-q", "clash"));
+});
+
+test("sync's write-back: a commit on the fork's commit with the rebuilt page; the branch moves only when nobody holds it elsewhere", () => {
+  const w = world();
+  const to = git(w.modRepo, "rev-parse", "HEAD");
+  const page = join(w.base, "viewer.html");
+  writeFileSync(page, "<html>rebuilt</html>\n");
+  git(w.modRepo, "branch", "free", to);
+  const r = writeBack(w.modRepo, to, "free", [{ path: "web/viewer.html", abs: page }], "cast: rebuild viewer.html on the platform")!;
+  assert.ok(r.moved, r.detail);
+  assert.equal(git(w.modRepo, "rev-parse", "free"), r.commit);
+  assert.equal(git(w.modRepo, "rev-parse", `${r.commit}^`), to);
+  assert.equal(git(w.modRepo, "show", `${r.commit}:web/viewer.html`), "<html>rebuilt</html>");
+  assert.equal(git(w.modRepo, "status", "--porcelain"), "", "the checkout's tree is untouched");
+  // checked out in this checkout, clean: fast-forwarded there
+  const m = writeBack(w.modRepo, to, "main", [{ path: "web/viewer.html", abs: page }], "m")!;
+  assert.ok(m.moved);
+  assert.equal(readFileSync(join(w.modRepo, "web/viewer.html"), "utf8"), "<html>rebuilt</html>\n");
+  // a branch that moved on is left alone
+  const kept = writeBack(w.modRepo, to, "free", [{ path: "web/viewer.html", abs: page }], "k")!;
+  assert.equal(kept.moved, false); assert.match(kept.detail, /not moved/);
+  assert.equal(writeBack(w.modRepo, r.commit, "free", [{ path: "web/viewer.html", abs: page }], "same"), null, "nothing differs");
+});
+
+test("site: --work keeps a variant's files apart; a private word in our commits stops it before the build", () => {
+  const w = world();
+  writeFileSync(join(w.work, "stack.publish.json"), JSON.stringify({ site: { url: "https://site.example", work: join(w.base, "shared"), privacy: ["\\bsecretpair\\b"] } }));
+  git(w.work, "update-ref", "refs/stack/upstream", "HEAD");
+  const calls: string[][] = [];
+  const x: Exec = (cmd, args) => { calls.push([cmd, ...args]); return { code: 0, out: "", err: "" }; };
+  const steps = publishSite(w.work, { exec: x, work: join(w.base, "variant"), steps: ["build", "stage"] });
+  assert.deepEqual(steps.map((s) => [s.step, s.ok]), [["commits", true], ["build", true], ["stage", true]]);
+  assert.ok(calls.every((c) => c.at(-1)!.startsWith(join(w.base, "variant"))), calls.join("\n"));
+  assert.ok(!existsSync(join(w.base, "shared")));
+  commit(w.work, { "x.txt": "x\n" }, "x: tried on secretpair");
+  calls.length = 0;
+  const bad = publishSite(w.work, { exec: x, steps: ["build", "stage"] });
+  assert.deepEqual(bad.map((s) => [s.step, s.ok]), [["commits", false]]);
+  assert.match(bad[0].detail, /message: secretpair/);
+  assert.deepEqual(calls, []);
+});
+
+test("push platform also fast-forwards and pushes the other publishing branch; a private word in a message or an added line refuses", () => {
+  const w = world();
+  const fork = join(w.own, "tinkerglass-upstream");
+  git(w.base, "init", "-q", "--bare", "-b", "main", fork);
+  writeFileSync(join(w.work, "stack.publish.json"), JSON.stringify({ site: { url: "https://site.example", privacy: ["secretpair"] } }));
+  git(w.work, "branch", "site");
+  const wt = join(w.base, "site-wt");
+  git(w.work, "worktree", "add", "-q", wt, "site");
+  const sha = commit(w.work, { "a.txt": "a\n" }, "a: add");
+  const out = push(w.work, "platform", sha, { also: ["main", "site"] });
+  assert.match(out, /main on .*: new to/); assert.match(out, /site on .*: new to/);
+  assert.equal(git(fork, "rev-parse", "main"), sha);
+  assert.equal(git(fork, "rev-parse", "site"), sha);
+  assert.equal(git(wt, "rev-parse", "HEAD"), sha, "the site worktree moved with it");
+
+  const msg = commit(w.work, { "b.txt": "b\n" }, "b: measured on SecretPair");
+  assert.throws(() => push(w.work, "platform", msg, { also: ["site"] }), /privacy scan[\s\S]*message: SecretPair/);
+  assert.equal(git(fork, "rev-parse", "main"), sha, "nothing pushed");
+  git(w.work, "reset", "-q", "--hard", sha);
+  const line = commit(w.work, { "c.txt": "host secretpair\n" }, "c: add");
+  assert.throws(() => push(w.work, "platform", line), /c\.txt: secretpair/);
 });

@@ -39,6 +39,38 @@ export function assertOwn(stack: Stack, url: string): void {
     throw new Error(`${url} is not a repository of ${ownerOf(stack.fork)}: not pushed`);
 }
 
+/** Keys and tokens anywhere (as tools/site/stage.py), plus stack.publish.json's site.privacy: host names, device ids. */
+export function privacyPatterns(root: string): RegExp {
+  const f = join(root, "stack.publish.json");
+  const own = existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as { site?: { privacy?: string[] } }).site?.privacy ?? [] : [];
+  return new RegExp([String.raw`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`, String.raw`gh[pousr]_[a-zA-Z0-9]{32,}`, String.raw`github_pat_[a-zA-Z0-9_]{50,}`,
+    String.raw`AKIA[A-Z0-9]{16}`, String.raw`xox[baprs]-[a-zA-Z0-9-]{24,}`, ...own].join("|"), "i");
+}
+
+export interface PrivacyHit { commit: string; where: "message" | string; match: string }
+
+/** What a push or publish makes public besides files: the messages and added lines of the commits `range` selects
+ *  (git rev-list arguments). The site's scan reads the files it serves; commit messages are only read here. */
+export function scanCommits(repo: string, range: string[], bad: RegExp): PrivacyHit[] {
+  const log = execFileSync("git", ["-C", repo, "log", "--no-color", "--format=%x00%H%n%an <%ae>%n%B%x00", "-p", "--no-ext-diff", ...range],
+    { encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
+  const hits: PrivacyHit[] = [];
+  for (const [, commit, message, diff] of log.matchAll(/\x00([0-9a-f]{40})\n([\s\S]*?)\x00([\s\S]*?)(?=\x00[0-9a-f]{40}\n|$)/g)) {
+    const m = bad.exec(message);
+    if (m) hits.push({ commit, where: "message", match: m[0] });
+    let file = "";
+    for (const line of diff.split("\n")) {
+      if (line.startsWith("+++ ")) { file = line.replace(/^\+\+\+ (b\/)?/, ""); continue; }
+      if (!line.startsWith("+")) continue;
+      const x = bad.exec(line);
+      if (x) hits.push({ commit, where: file, match: x[0] });
+    }
+  }
+  return hits;
+}
+
+export const hitsText = (hits: PrivacyHit[]) => hits.slice(0, 20).map((h) => `  ${h.commit.slice(0, 8)} ${h.where}: ${h.match}`).join("\n");
+
 function lsRemote(url: string): Map<string, string> | null {
   const out = tryGit(".", "ls-remote", url);
   return out === null ? null : new Map(out.split("\n").filter(Boolean).map((l) => l.split("\t").reverse() as [string, string]));
@@ -320,7 +352,7 @@ function ghToken(stack: Stack): Record<string, string> {
 
 /** Push one branch to the owner's fork with a lease on what the fork holds. `confirm` is the commit the owner was shown;
  *  `was`: the commit the fork must still hold (a prepared bump was made from it), else whatever it holds now. */
-function pushTo(stack: Stack, from: string, url: string, branch: string, sha: string, confirm: string, was?: string): string {
+function pushTo(stack: Stack, from: string, url: string, branch: string, sha: string, confirm: string, was: string | undefined, bad: RegExp | null): string {
   assertOwn(stack, url);
   if (confirm !== sha) throw new Error(`the commit to push is ${sha}, not the confirmed ${confirm || "(none)"}: look again`);
   const there = lsRemote(url);
@@ -328,6 +360,11 @@ function pushTo(stack: Stack, from: string, url: string, branch: string, sha: st
   const expect = there.get(`refs/heads/${branch}`) ?? "";
   if (expect === sha) return `${branch} on ${url} is already ${sha.slice(0, 8)}`;
   if (was !== undefined && expect !== was) throw new Error(`${branch} on ${url} moved since (it holds ${expect.slice(0, 8) || "nothing"}, not ${was.slice(0, 8)}): not pushed, bump again`);
+  if (bad) {
+    const known = expect && tryGit(from, "cat-file", "-e", `${expect}^{commit}`) !== null;
+    const hits = scanCommits(from, [sha, "--not", ...(known ? [expect] : []), "--remotes", "--glob=refs/up/*", "--glob=refs/stack/upstream"], bad);
+    if (hits.length) throw new Error(`the privacy scan found these in the commits to push (reword or fix them first): not pushed\n${hitsText(hits)}`);
+  }
   const token = ghToken(stack);
   try {
     execFileSync("git", ["-C", from, ...(token.GH_TOKEN ? ["-c", "credential.helper=", "-c", `credential.helper=!${GH()} auth git-credential`] : []),
@@ -340,8 +377,8 @@ function pushTo(stack: Stack, from: string, url: string, branch: string, sha: st
 }
 
 /** Push the platform branch, a local checkout's branch or a prepared fork bump to the owner's fork. Never to upstream. */
-export function push(root: string, target: "platform" | { id: string; src: Source }, confirm: string): string {
-  const stack = need(root);
+export function push(root: string, target: "platform" | { id: string; src: Source }, confirm: string, opts: { also?: string[]; as?: string } = {}): string {
+  const stack = need(root), bad = privacyPatterns(root);
   const pushed = (where: string, branch: string, sha: string) => {
     const last = journal(root).findLast((b) => b.where === where && b.branch === branch && b.after === sha);
     if (last) amend(root, last.n, { pushed: new Date().toISOString() });
@@ -349,24 +386,26 @@ export function push(root: string, target: "platform" | { id: string; src: Sourc
   if (target === "platform") {
     const branch = git(root, "rev-parse", "--abbrev-ref", "HEAD"), sha = git(root, "rev-parse", "HEAD");
     if (branch === "HEAD") throw new Error("this worktree is on no branch");
-    const done = pushTo(stack, root, stack.fork ?? "", branch, sha, confirm);
+    const done = [pushTo(stack, root, stack.fork ?? "", branch, sha, confirm, undefined, bad)];
     pushed(root, branch, sha);
-    return done;
+    for (const b of (opts.also ?? []).filter((x) => x !== branch)) done.push(follow(stack, root, b, sha, confirm, bad));
+    return done.join("\n");
   }
   const url = forkUrl(stack, modUrl(root, target.id));
   if (!url) throw new Error(`${STACK_FILE} names no fork`);
   if ("local" in target.src) {
     const path = target.src.local, l = siblings(root, target.id).find((s) => s.path === path);
     if (!l?.branch) throw new Error(`${path} is not a checkout of ${target.id} on a branch`);
-    const done = pushTo(stack, l.path, url, l.branch, l.rev, confirm);
+    const done = pushTo(stack, l.path, url, opts.as ?? l.branch, l.rev, confirm, undefined, bad);
     pushed(l.path, l.branch, l.rev);
     return done;
   }
+  if (opts.as) throw new Error("--as names the fork branch of a local checkout's push; a prepared fork bump goes back to its own branch");
   const branch = target.src.fork, repo = cache(root, target.id);
   const sha = tryGit(repo, "rev-parse", "--verify", "-q", `refs/bumped/fork/${branch}`);
   if (!sha) throw new Error(`no bump of ${branch} is prepared: bump it first`);
   const from = journal(root).findLast((b) => b.kind === "fork" && b.where === url && b.branch === branch && b.after === sha && !b.undone);
-  const done = pushTo(stack, repo, url, branch, sha, confirm, from?.before);
+  const done = pushTo(stack, repo, url, branch, sha, confirm, from?.before, bad);
   pushed(url, branch, sha);
   // the pick that follows this branch moves with it
   const local = readLocal(root), pick = local.mods[target.id];
@@ -377,6 +416,22 @@ export function push(root: string, target: "platform" | { id: string; src: Sourc
   return done;
 }
 
+/** Another platform branch that publishes the same commit (stack.publish.json platform.branches): fast-forward it to
+ *  `sha` (in its worktree when one holds it, which must be clean) and push it too. One that has commits `sha` lacks stays. */
+function follow(stack: Stack, root: string, branch: string, sha: string, confirm: string, bad: RegExp): string {
+  const head = tryGit(root, "rev-parse", "--verify", "-q", `refs/heads/${branch}`);
+  if (!head) return `${branch}: no such local branch, not pushed`;
+  if (head !== sha) {
+    if (tryGit(root, "merge-base", "--is-ancestor", head, sha) === null) return `${branch} has commits ${sha.slice(0, 8)} lacks: not moved, not pushed`;
+    const wt = (tryGit(root, "worktree", "list", "--porcelain") ?? "").split("\n\n").find((b) => b.includes(`\nbranch refs/heads/${branch}`))?.match(/^worktree (.*)$/m)?.[1];
+    if (wt) {
+      if (tryGit(wt, "status", "--porcelain", "--untracked-files=no")) return `${branch}: ${wt} has uncommitted changes, not moved, not pushed`;
+      git(wt, "merge", "-q", "--ff-only", sha);
+    } else git(root, "update-ref", `refs/heads/${branch}`, sha, head);
+  }
+  return pushTo(stack, root, stack.fork ?? "", branch, sha, confirm, undefined, bad);
+}
+
 /** Take bump `n` back: the branch returns to its backup. A checkout must be clean and still at the bumped commit;
  *  a fork bump that was pushed is pushed back, with `confirm` naming the backup commit. */
 export function undo(root: string, n: number, confirm = ""): string {
@@ -384,7 +439,7 @@ export function undo(root: string, n: number, confirm = ""): string {
   if (!b || b.undone) throw new Error(`no bump ${n} to undo`);
   if (b.kind === "fork") {
     const stack = need(root), repo = cache(root, b.repo);
-    const done = b.pushed ? pushTo(stack, repo, b.where, b.branch, b.before, confirm, b.after) : "nothing was pushed";
+    const done = b.pushed ? pushTo(stack, repo, b.where, b.branch, b.before, confirm, b.after, null) : "nothing was pushed";
     tryGit(repo, "update-ref", "-d", `refs/bumped/fork/${b.branch}`);
     amend(root, n, { undone: true });
     return `${b.branch}: ${done}`;

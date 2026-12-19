@@ -193,9 +193,12 @@ leaves a mod out of it and of a try. `pack` was run here (2026-12-17, 12 s for e
 ./tg dev stack tracks [--goggles=<pair>]          # every track and what is off about it
 ./tg dev stack apply users/<you>/feature           # the branch's missing commits, then --confirm
 ./tg dev stack sync network --to=<fork commit>     # an in-tree mod from its fork, then --confirm
+./tg dev stack merge analog <branch>... --name=<new> --version=<v>   # feature branches into a new mod branch, then --confirm
+./tg dev stack version analog <v>                  # the version everywhere it is asserted, then --confirm
 ./tg dev stack squash <branch> <base> --message="area: what"
 ./tg dev stack release analog --zip=<site's analog.zip>   # then --confirm
-./tg dev stack site                                # build and stage; --confirm uploads, publishes, verifies
+./tg dev stack site [--work=<dir>]                 # build and stage; --confirm uploads, publishes, verifies
+./tg dev stack push platform --confirm=<commit>    # and every other branch of platform.branches
 ```
 
 Where things live on this machine is `stack.publish.json` next to `stack.json`, untracked like
@@ -209,13 +212,15 @@ source is published, extra privacy patterns and retired names and paths).
 |---|---|---|
 | `tracks` | per track: the pin, the fork branch's tip, the local checkout, the release tag, the release asset's sha256 (from the API), what the site's `files/` index and `SHA256SUMS` serve, and with `--goggles` what that pair runs. Flags: unpushed, dirty, local or pin behind the fork, tree behind the fork, version not bumped (the tag's commit differs from the source in more than README and docs), no tag, no asset, asset differs from the site, site or goggles on another version | (reads only) |
 | `apply` | `git cherry` of the branch against this one: commits already here (by patch id) are skipped, the rest are cherry-picked oldest first. A conflict puts the branch back and names the commit and files | `--confirm` |
-| `sync` | applies the fork's diff from the tag of the tree's version (or `--base`) to `--to` (default: the fork branch) under `mods/<id>`, leaves out repository files and files the tree never had, changes plain `mod.json` values in place (rewrites it when more changed), rebuilds `assets/gui.html` and `assets/viewer.html` here (the platform's tsconfig adds `"use strict"`), commits `mods: sync <Name> <version>` | `--confirm` |
+| `sync` | applies the fork's diff from the tag of the tree's version (or `--base`) to `--to` (default: the fork branch) under `mods/<id>`, leaves out repository files and files the tree never had, changes plain `mod.json` values in place (rewrites it when more changed), rebuilds `assets/gui.html` and `assets/viewer.html` here (the platform's tsconfig adds `"use strict"`), commits `mods: sync <Name> <version>`. The rebuilt pages also go back to the fork branch as a commit on `--to` in the mod's checkout (working tree untouched); the branch moves when it is not checked out elsewhere, or is checked out clean at `--to`, and waits for a push | `--confirm` |
+| `merge` | in a scratch worktree of the mod's checkout, from `--into` (default its HEAD): one merge commit per branch with the repository's merge driver; with `--version`, conflicts whose sides differ only in version strings take that version, and the version is then set as `version` does. Lists every file both sides changed where a plain text merge conflicts or gives other bytes (mergiraf's joins): read those. A real conflict makes nothing | `--confirm` makes the branch `--name` |
+| `version` | replaces the mod's current version with the new one in every tracked file that names it exactly (mod.json, tests, headers, the README; not a changelog), shows the README's status line for its words, commits `<id>: <version>` | `--confirm` |
 | `squash` | one commit on the base: the branch's own tree when it descends from the base, else `git merge-tree` onto it with the same patch id; makes `<branch>-squash` only when the change is the same | (local branch only) |
-| `release` | tag `v<version>` of the commit's `mod.json` on the fork, GitHub release with the zip as `tinkerglass-mod.zip`. Refuses a tag that exists at another commit (the version was not bumped) and says "current" when the tag exists with this asset. With confirm: the CI workflow and Actions off, tag push, release, asset downloaded back and compared, Actions and the workflow back, runs the tag queued cancelled | `--confirm` |
+| `release` | tag `v<version>` of the commit's `mod.json` on the fork, GitHub release `<name> <version>` (`--title` with `{name} {version} {id} {tag}`) marked latest (`--not-latest`) with the zip as `tinkerglass-mod.zip`. Refuses a tag that exists at another commit (the version was not bumped) and says "current" when the tag exists with this asset. With confirm: the CI workflow and Actions off, tag push, release, asset downloaded back and compared, Actions and the workflow back, runs the tag queued cancelled | `--confirm` |
 | `site` | `tools/site/build.py` (bundles, mod zips, static site, site test), `stage.py` (files index, sources, SHA256SUMS, privacy scan); then `stage.py --upload` (copy and read back), `publish.py` (backs up the live tree, swaps it in, checks the server config), `verify.py` (every file at every address, retired paths gone). Steps can be named: `site verify` | `--confirm` for upload, publish, verify |
 
-A publish is then: `tracks`; `apply` or `sync` what is new into the stack branch; build and push it
-(`push platform`); `site`, then `site --confirm`; `release <id>` for each mod whose version moved,
+A publish is then: `tracks`; `merge` and `version` in the mod's checkout; `apply` or `sync` what is new into the
+stack branch; build and push it (`push platform`, which takes `site-publish` along); `site`, then `site --confirm`; `release <id>` for each mod whose version moved,
 with the staged zip; `tracks` again until it says ok. A rollback of the site puts the backup directory
 (`site.backup` of that rev) back in place of the docroot.
 
@@ -243,6 +248,8 @@ goes on top of the stock repository as a local checkout, or upstream as a PR.
   only run against a stand-in `tg`.
 - Upstream's platform pull requests are listed, not usable as a base. `./tg dev push --pr=<n>` tries
   one's CI bundle.
+- `apply` runs this tree's code: a branch that adds a stack verb is brought here by hand once
+  (cherry-pick or fast-forward); the error for an unknown verb says so.
 - A push of a local checkout or of the platform takes its lease from what the fork holds when the
   push starts. Only a prepared fork bump is tied to the commit it was made from.
 - Network and Screen Cast are the two mods still changed in the tree. Upstream's own repositories
