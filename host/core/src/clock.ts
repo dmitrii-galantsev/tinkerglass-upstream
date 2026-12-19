@@ -188,11 +188,15 @@ export interface SetClockOptions {
   confirmS?: number;
 }
 
-/** Sets the goggles' clock to `epoch` in the zone `offsetMinutes` east of UTC. Throws unless the
- *  call was answered with 0 and logcat shows the GFSK RTC write; the temporary shell config and
- *  flock files are removed either way. */
-export async function setClock(dev: Device, epoch: number, offsetMinutes: number, opts: SetClockOptions = {}): Promise<SetClockResult> {
-  const payload = hex(clockPayload(epoch, offsetMinutes));
+/** Sets the goggles' clock to `epoch` in the zone `offsetMinutes` east of UTC. A function gives
+ *  "now": it is read again right before the call is sent, after the seconds duss_shell's config
+ *  step takes. Throws unless the call was answered with 0 and logcat shows the GFSK RTC write;
+ *  the temporary shell config and flock files are removed either way. */
+export async function setClock(dev: Device, time: number | (() => number), offsetMinutes: number, opts: SetClockOptions = {}): Promise<SetClockResult> {
+  const at = () => (typeof time === "function" ? time() : time);
+  clockPayload(at(), offsetMinutes);   // refuse a bad time or offset before touching the goggles
+  let epoch = at();
+  let payload = "";
   const log = opts.log ?? (() => {});
   const sh = shq(C.duss_shell);
   const before = await lastSyncLine(dev);
@@ -201,6 +205,8 @@ export async function setClock(dev: Device, epoch: number, offsetMinutes: number
     const cfg = await dev.sh(`${sh} config ${C.config_id} ${C.config_mid} ${C.route_host} ${C.self_service} ${C.self_role}`);
     if (cfg.code !== 0) throw new Error(`cannot configure duss_shell: ${cfg.out.trim().slice(-200)}`);
     log(`duss_shell routed through ${C.route_host}`);
+    epoch = at();
+    payload = hex(clockPayload(epoch, offsetMinutes));
     const sent = await withTimeout(
       dev.sh(`${sh} ${C.msg_config_id} msg_send host_id=${C.target_host} cmd_set=${C.cmd_set} cmd_id=${C.cmd_id} data=0x${payload}`),
       C.timeout_s * 1000, "duss_shell msg_send");

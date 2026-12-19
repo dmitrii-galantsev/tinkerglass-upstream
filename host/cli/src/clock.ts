@@ -162,14 +162,14 @@ export async function clockCommand(dev: Device, command: ClockCommand, log?: (s:
   const before = await readClock(dev);
   // like the mod: the goggles' own zone stays unless --offset says otherwise (this computer's when they report none)
   const offset = spec.offsetMinutes ?? before.offsetMinutes ?? hostOffsetMinutes(Math.floor(Date.now() / 1000));
-  let epoch: number;
-  if (spec.kind === "epoch" || spec.kind === "utc") epoch = spec.value as number;
+  let time: number | (() => number);
+  if (spec.kind === "epoch" || spec.kind === "utc") time = spec.value as number;
   else if (spec.kind === "local") {
     const parsed = parseLocal(spec.value as string, offset);
     if (parsed === null) throw new Error("--local needs a real date and time: YYYY-MM-DD HH:MM[:SS]");
-    epoch = parsed;
-  } else epoch = Math.floor(Date.now() / 1000);
+    time = parsed;
+  } else time = () => Math.floor(Date.now() / 1000);   // read when the call is sent, after duss_shell's setup
   requirePermissive(dev);
-  await setClock(dev, epoch, offset, { log });
+  const { epoch } = await setClock(dev, time, offset, { log });
   return { action: "set", epoch, offsetMinutes: offset, source: "manual", previousEpoch: before.epoch, skewS: epoch - before.epoch };
 }

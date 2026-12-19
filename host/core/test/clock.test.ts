@@ -115,6 +115,20 @@ test("set: a stopped GFSK agent is named, and cleanup still runs", async () => {
   cleaned(g);
 });
 
+test("set: \"now\" is read after duss_shell's setup, right before the call is sent", async () => {
+  const g = new ClockGoggles();
+  const calls: string[] = [];
+  const r = await setClock(g, () => {
+    const configured = g.commands.some((c) => c.includes(" config "));
+    calls.push(configured ? "after-config" : "before-config");
+    return configured ? target + 3 : target;
+  }, -360, fast);
+  assert.equal(calls.at(-1), "after-config");
+  assert.equal(r.epoch, target + 3);
+  assert.equal(r.payload, "ea070c1306000398fe", "the payload carries the second read after the config step");
+  assert.equal(g.epoch, target + 3);
+});
+
 test("set: a bad time or offset is refused before the goggles are touched", async () => {
   const g = new ClockGoggles();
   await assert.rejects(setClock(g, target, 900, fast), /bad UTC offset/);
