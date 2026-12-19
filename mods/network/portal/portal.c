@@ -454,7 +454,7 @@ static void serve_request(int fd, const request_t *r, const char *body, size_t b
         break;
     case PORTAL_ANSWER_CONTROL_PAGE:
     case PORTAL_ANSWER_CONTROL_API: {
-        int hosted = !strcmp(r->origin, "https://tg.popi.tech") &&
+        int hosted = !strcmp(r->origin, TG_NETWORK_CONTROL_HOSTED_ORIGIN) &&
                      (!strcmp(r->target, "/control/api/login") || !strcmp(r->target, "/control/api/logout") ||
                       !strcmp(r->target, "/control/api/state") || !strcmp(r->target, "/control/api/action") ||
                       !strcmp(r->target, "/control/api/config"));
@@ -787,6 +787,10 @@ int portal_run(const portal_opts_t *o) {
         now = now_ms();
         for (int i = 0; i < PORTAL_CONNS_MAX; i++)
             if (conns[i].fd >= 0 && conns[i].deadline <= now) conn_close(&conns[i]);
+#ifdef TG_PORTAL_HOST_TEST
+        if (!getenv("TG_PORTAL_TICK_OFF"))
+#endif
+            control_tick(&control, o);
     }
     for (int i = 0; i < PORTAL_CONNS_MAX; i++) conn_close(&conns[i]);
     if (udp >= 0) close(udp);
@@ -798,7 +802,8 @@ int portal_run(const portal_opts_t *o) {
 /* ---- start-up ----------------------------------------------------------------------------- */
 
 /* address=, mode=ap|join, port=, dns=<udp port>|0, run= (the run root, run/<mod>/portal),
- * config= (the network mod's config file the control PIN is read from) */
+ * config= (the network mod's config file the control PIN is read from), data= (its data dir: the
+ * remembered browsers' file) */
 #ifndef TG_PORTAL_HOST_TEST
 #define PORTAL_DNS_PORT 53
 
@@ -814,6 +819,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     copy_to(o->settings, sizeof o->settings, TG_PATH_CURRENT "/" TG_FILE_SETTINGS);
     copy_to(o->system_log, sizeof o->system_log, TG_PATH_BLACKBOX_LOG);
     copy_to(o->gui, sizeof o->gui, TG_PATH_CURRENT "/" TG_NETWORK_GUI_ASSET);
+    copy_to(o->data, sizeof o->data, TG_PATH_DATA "/" TG_NETWORK_MOD);
     copy_to(o->hostname, sizeof o->hostname, TG_NETWORK_PORTAL_MDNS_NAME);
     if (read_file(path, text, sizeof text) < 0) return -1;
     if (cfg_value(text, "address", v, sizeof v) && strlen(v) < sizeof o->address) copy_to(o->address, sizeof o->address, v);
@@ -845,6 +851,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     if (cfg_value(text, "settings", v, sizeof v) && *v) copy_to(o->settings, sizeof o->settings, v);
     if (cfg_value(text, "system_log", v, sizeof v) && *v) copy_to(o->system_log, sizeof o->system_log, v);
     if (cfg_value(text, "gui", v, sizeof v) && *v) copy_to(o->gui, sizeof o->gui, v);
+    if (cfg_value(text, "data", v, sizeof v) && *v) copy_to(o->data, sizeof o->data, v);
     if (cfg_value(text, "id", v, sizeof v) && *v) {
         size_t n = strlen(v);
         int ok = n >= 1 && n <= 16;

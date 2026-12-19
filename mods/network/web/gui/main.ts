@@ -1,6 +1,6 @@
 // The goggles' PIN-guarded web GUI, served from the portal on port 80. It is one static page
-// for iOS Safari, the captive-portal webview and PC browsers: cookie sessions with a token
-// fallback for webviews that drop cookies, a responsive touch layout, the existing Screen Cast
+// for iOS Safari, the captive-portal webview and PC browsers: cookie sessions (a browser that is
+// remembered keeps its 30-day token in a cookie, and in storage for webviews that drop cookies), a responsive touch layout, the existing Screen Cast
 // viewer in an iframe for live video (its own WebCodecs or fMP4/ManagedMediaSource path), the
 // shared settings schema for every installed mod and bounded control actions.
 
@@ -8,8 +8,9 @@ interface BatteryState { soc: number; charging: boolean; temp_c10: number }
 interface NetworkState { up: boolean; mode: string; address: string; ssid: string; portal: string; band: string; country: string }
 interface CastState { running: boolean; network: boolean; value: string; detail: string; tone: string; http_port: number }
 interface AppEntry { id: string; label: string }
+interface DeviceEntry { id: string; label: string; hosted: boolean; current: boolean; idle_s: number }
 interface State {
-  ok: boolean; pin_digits: number; version: string; id: string; hostname: string; battery: BatteryState | null;
+  ok: boolean; pin_digits: number; remembered: boolean; version: string; id: string; hostname: string; battery: BatteryState | null;
   network: NetworkState; screencast: CastState; apps: AppEntry[];
 }
 interface ConfigField {
@@ -30,6 +31,7 @@ const pinEl = byId<HTMLInputElement>("pin");
 const loginBtn = byId<HTMLButtonElement>("loginbtn");
 const loginMsg = byId<HTMLDivElement>("loginmsg");
 const loginNote = byId<HTMLParagraphElement>("login-note");
+const rememberEl = byId<HTMLInputElement>("remember");
 const chipsEl = byId<HTMLDivElement>("chips");
 const logoutBtn = byId<HTMLButtonElement>("logout");
 const toastEl = byId<HTMLDivElement>("toast");
@@ -40,8 +42,11 @@ const viewInfo = byId<HTMLDivElement>("view-info");
 const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("nav.tabs button[data-tab]"));
 
 const TOKEN_KEY = "tgctl_token";
+let tokenKey = TOKEN_KEY;
 let token = "";
-try { token = sessionStorage.getItem(TOKEN_KEY) ?? ""; } catch { token = ""; }
+let tokenReady: Promise<void> | null = null;
+let devices: DeviceEntry[] | null = null;
+let devicesDays = 30;
 
 let current: State | null = null;
 let config: ConfigData | null = null;
@@ -57,11 +62,36 @@ let controlBuilt = false;
 let controlAppsSig = "";
 let settingsNotice = "";
 const openMods = new Set<string>();
+
+/** Two goggles can answer the same name (tinkerglass.local) and so share its storage. Read the public id before choosing a token key;
+ * the legacy unnamed key is used only after a valid services answer explicitly reports no id. */
+function identifyToken(): Promise<void> {
+  if (tokenReady) return tokenReady;
+  tokenReady = (async () => {
+    let id = "";
+    try {
+      const r = await fetch("/api/services", { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) throw new Error("identification failed");
+      const data = await r.json() as Record<string, unknown>;
+      if (data.name !== "tinkerglass" || (data.id !== undefined &&
+          (typeof data.id !== "string" || !/^[a-z0-9]{0,16}$/.test(data.id)))) throw new Error("identification failed");
+      if (typeof data.id === "string") id = data.id;
+    } catch {
+      tokenReady = null;
+      token = "";
+      throw new Error("Cannot identify the goggles. Try again.");
+    }
+    tokenKey = id ? `${TOKEN_KEY}-${id}` : TOKEN_KEY;
+    try { token = localStorage.getItem(tokenKey) ?? ""; } catch { token = ""; }
+  })();
+  return tokenReady;
+}
+
 function setToken(v: string): void {
   token = v;
   try {
-    if (v) sessionStorage.setItem(TOKEN_KEY, v);
-    else sessionStorage.removeItem(TOKEN_KEY);
+    if (v) localStorage.setItem(tokenKey, v);
+    else localStorage.removeItem(tokenKey);
   } catch { /* private webviews may refuse storage */ }
 }
 
@@ -126,6 +156,14 @@ function errorText(r: ApiResult, fallback: string): string {
   return e || fallback;
 }
 
+/** "Chrome on Linux": what the list of remembered browsers shows for this one */
+function browserLabel(): string {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\/|CriOS\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  const os = /iPhone|iPad|iPod/.test(ua) ? "iOS" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : "";
+  return os ? `${browser} on ${os}` : browser;
+}
+
 function showLogin(note = "Enter the 4-digit control PIN."): void {
   appShown = false;
   viewLive.replaceChildren();
@@ -167,8 +205,13 @@ async function unlock(): Promise<void> {
     loginMsg.textContent = "Enter 4 digits.";
     return;
   }
+  try { await identifyToken(); } catch (e) {
+    loginMsg.textContent = e instanceof Error ? e.message : "Cannot identify the goggles. Try again.";
+    return;
+  }
   setToken("");
-  const normal = await api("/control/api/login", { method: "POST", body: `pin=${encodeURIComponent(pin)}` });
+  const keep = rememberEl.checked ? `&remember=1&label=${encodeURIComponent(browserLabel())}` : "";
+  const normal = await api("/control/api/login", { method: "POST", body: `pin=${encodeURIComponent(pin)}${keep}` });
   if (!normal.ok) {
     pinEl.value = "";
     loginMsg.textContent = errorText(normal, "Not accepted.");
@@ -178,7 +221,7 @@ async function unlock(): Promise<void> {
   if (res === "auth") {
     // Some captive webviews do not store cookies for same-origin fetch requests. Ask for a
     // session token and send it in a header instead.
-    const fallback = await api("/control/api/login", { method: "POST", body: `pin=${encodeURIComponent(pin)}&token=1` });
+    const fallback = await api("/control/api/login", { method: "POST", body: `pin=${encodeURIComponent(pin)}&token=1${keep}` });
     const t = fallback.data && typeof fallback.data.token === "string" ? fallback.data.token : "";
     if (fallback.ok && t) {
       setToken(t);
@@ -253,7 +296,7 @@ function selectTab(t: Tab): void {
   updateTabs();
   if (t === "control") renderControl();
   else if (t === "settings") { renderSettings(); if (!configLoaded && !configLoading) void loadConfig(); }
-  else if (t === "info") renderInfo();
+  else if (t === "info") { renderInfo(); void loadDevices(); }
 }
 
 function renderShell(): void {
@@ -288,6 +331,7 @@ function renderLive(): void {
     const frame = el("iframe");
     frame.src = sig;
     frame.title = "Screen Cast live view";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
     frame.setAttribute("allow", "autoplay; fullscreen");
     frame.setAttribute("allowfullscreen", "");
     frame.setAttribute("referrerpolicy", "no-referrer");
@@ -417,6 +461,57 @@ function renderInfo(): void {
   add("Live view port", String(s.screencast.http_port));
   add("Apps", s.apps.length ? s.apps.map((a) => a.label).join(", ") : "none");
   card.append(dl);
+  viewInfo.append(card);
+  renderDevices();
+}
+
+function idleText(s: number): string {
+  if (s < 0) return "";
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+async function loadDevices(): Promise<void> {
+  const r = await api("/control/api/devices");
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return; }
+  if (!r.ok || !r.data) return;
+  devices = (r.data.devices as DeviceEntry[]) ?? [];
+  devicesDays = typeof r.data.days === "number" ? r.data.days : devicesDays;
+  if (activeTab === "info") renderInfo();
+}
+
+async function forget(which: string): Promise<void> {
+  const r = await api("/control/api/devices", { method: "POST", body: `revoke=${encodeURIComponent(which)}` });
+  if (r.status === 401) { showLogin("Session ended. Enter the PIN again."); return; }
+  if (!r.ok) { toast(errorText(r, "Not done."), true); return; }
+  toast("Forgotten.");
+  const own = which === "all" || devices?.some((d) => d.id === which && d.current);
+  if (own) { setToken(""); showLogin("Browser forgotten. Enter the PIN again."); return; }
+  await loadDevices();
+}
+
+function renderDevices(): void {
+  const card = el("div", "card");
+  card.append(el("h2", "", "Remembered browsers"));
+  if (current && !current.remembered)
+    card.append(el("p", "muted small node", "This browser asked for the PIN this time. Tick Remember when you unlock to skip it for a while."));
+  if (!devices) {
+    card.append(el("p", "muted small node", "Loading..."));
+    viewInfo.append(card);
+    return;
+  }
+  if (!devices.length) card.append(el("p", "muted small node", "None."));
+  for (const d of devices) {
+    const row = el("div", "row between");
+    const who = el("span", "grow", `${d.label || "Browser"}${d.hosted ? " (web app)" : ""}${d.current ? ", this one" : ""}`);
+    const when = el("span", "muted small", idleText(d.idle_s));
+    row.append(who, when, labelButton("Forget", "lock", "btn-sm", () => { void forget(d.id); }));
+    card.append(row);
+  }
+  card.append(el("p", "muted small node", `A browser stays signed in for ${devicesDays} days after its last use. Changing the control PIN signs all of them out.`));
+  if (devices.length) card.append(labelButton("Forget all", "lock", "danger btn-sm", () => { if (window.confirm("Forget every remembered browser?")) void forget("all"); }));
   viewInfo.append(card);
 }
 
@@ -653,9 +748,11 @@ function renderSettings(): void {
 loginBtn.addEventListener("click", () => void unlock());
 pinEl.addEventListener("keydown", (e) => { if (e.key === "Enter") void unlock(); });
 logoutBtn.addEventListener("click", async () => {
-  await api("/control/api/logout", { method: "POST", body: "" });
+  const r = await api("/control/api/logout", { method: "POST", body: "" });
+  if (!r.ok) { toast(errorText(r, "Not signed out. Try again."), true); return; }
   setToken("");
   current = null;
+  devices = null;
   config = null;
   configLoaded = false;
   controlBuilt = false;
@@ -679,6 +776,10 @@ document.addEventListener("visibilitychange", () => {
 
 void (async () => {
   startPolling();
+  try { await identifyToken(); } catch (e) {
+    showLogin(e instanceof Error ? e.message : "Cannot identify the goggles. Try again.");
+    return;
+  }
   if (token) {
     const r = await loadState();
     if (r === "ok") return;

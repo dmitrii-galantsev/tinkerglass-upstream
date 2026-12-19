@@ -52,7 +52,9 @@ test("the GUI page fits network.gui_max_bytes and is a self-contained HTTP page"
     assert.ok(html.includes(api), api);
   assert.match(html, /iframe|ManagedMediaSource|frame-wrap/);
   assert.match(html, /X-Tinkerglass-Control-Token/);
-  assert.match(html, /sessionStorage/);
+  assert.match(html, /localStorage/);
+  assert.match(html, /sandbox/);
+  assert.match(html, /api\/services/);
   assert.doesNotMatch(html, /http:\/\/\$\{location\.hostname\}/);
   assert.match(html, /http:\/\/\$\{[^}]+\}:\$\{[^}]+\.http_port\}\//);
 });
@@ -74,4 +76,8 @@ test("the GUI sources state the iOS and PC browser paths and the PIN/CSRF rules"
   assert.match(src, /ManagedMediaSource/);
   assert.match(src, /WebCodecs/);
   assert.match(src, /window\.confirm/);
+  assert.match(src, /remember=1/, "asks the portal to remember the browser");
+  assert.match(src, /\/control\/api\/devices/, "lists and forgets remembered browsers");
+  assert.match(src, /identifyToken/, "chooses storage only after reading the public goggles id");
+  assert.match(src, /tokenKey = id/, "separates fallback tokens by goggles id");
 });

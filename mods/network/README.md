@@ -214,6 +214,7 @@ since renewed is stopped and started again for the current one.
 | `GET /release` | the client's address is marked released (32 in RAM, gone with the link), `204` |
 | `GET /gui`, `GET /control` | the self-contained goggle GUI page (`assets/gui.html`; 65,536 bytes in the contract), no CORS, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP with `frame-src` only for the Screen Cast HTTP port |
 | `GET /gui/manifest.webmanifest`, `GET /gui/icon-*.png` | the phone web-app manifest and its icons (`icon-192.png`, `icon-512.png`, `maskable-512.png` beside `gui.html`); the same paths under `/control/` also answer |
+| `GET /control/api/devices`, `POST /control/api/devices` | session required, local GUI only: the remembered browsers and forgetting them |
 | `GET /control/api/state`, `GET /control/api/config` | session required; JSON status/apps and the settings schema with secret and PIN values left out |
 | `POST /control/api/login`, `/logout`, `/action`, `/config` | `X-Tinkerglass-Control: 1` and own `Origin` when sent, with the hosted remote exception below; login establishes the session |
 | anything else, or not a `GET` | `404` / `405` (POST is allowed only under `/control/api/`) |
@@ -279,7 +280,7 @@ addresses you entered. Use a device-specific `.local` name or IP for multiple go
 and installed mod settings (not secrets or Network's own settings). Only this exact HTTPS origin gets
 control preflights and CORS responses on `/control/api/{login,state,config,action,logout}`.
 Hosted config GET omits the Network mod and all of its values, including `ap_psk`; local GUI reads are unchanged.
-The hosted app uses `token=1`, keeps the token in memory and sends no cookies. Hosted requests cover
+The hosted app uses `token=1&remember=1` and keeps the 30-day token in the browser's local storage, per goggles id (never the PIN), and sends no cookies. Script running in that origin could read it: the app turns no text into markup or code and loads no third-party script, and mod panels run in opaque-origin sandboxes (docs/safety.md, "Remembered browsers"). Hosted requests cover
 `login`, `logout`, `state`, `config` (read and save) and `action`; hosted actions are limited to keys,
 launching apps and `screencast` (`on`/`off`). Hosted config writes refuse every secret value and PIN
 and all of the Network mod's own settings (Wi-Fi credentials, hotspot, portal and PIN choices).
@@ -289,17 +290,69 @@ encrypted. For live video with buttons, older portals or a browser that blocks l
 open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
 does not accept for network streams; USB Remote uses its separate video interface instead.
 
-- **PIN login**: `POST /control/api/login` reads `control_pin` from the config on each attempt,
-  compares in constant time, and returns `401 Not accepted` for any wrong PIN. Five failures per
-  client address lock it for 30 s (`429 Too many attempts`). A correct PIN sets
-  `tgctl=<32 hex>; HttpOnly; SameSite=Strict; Path=/control; Max-Age=3600`. Sessions live in RAM,
-  expire after an hour, are bound to the client address and keep at most 8 slots. Webviews that drop
-  cookies can ask for `token=1`; the response then also carries the session token for the
-  `X-Tinkerglass-Control-Token` header (same origin, same expiry, same address binding). The PIN is
-  never logged, returned or shown in status; `logout` clears the session and cookie.
+- **PIN login**: `POST /control/api/login` reads `control_pin` and its stat from one open file description
+  on each attempt, retrying a write that changes metadata during the read. A large config is read only to
+  the bound; an unreadable or unstable config answers 503 rather than guessing the public default. The
+  PIN and store generation are reconciled before a credential is created. PINs compare in constant time,
+  and any wrong PIN returns `401 Not accepted`. Five failures per
+  client address lock it for 30 s (`429 Too many attempts`). A correct PIN opens a session:
+  `tgctl[-<id>]=<32 hex>; HttpOnly; SameSite=Strict; Path=/` (no `Max-Age`: a session cookie). A
+  PIN session lives in RAM, is bound to the client address, keeps at most 8 slots and ends after an
+  hour **without use** (every request moves the end); a PIN change, a portal restart, a UI reload
+  or a reboot ends it. The cookie is named for the goggles' id, so two goggles that share `tinkerglass.local`
+  do not sign each other out, and the server tries every cookie of the name (a 0.5.8 cookie scoped
+  to `/control` is put away at each login and never hides the new one). Webviews that drop cookies
+  can ask for `token=1`; the response then also carries the token for the
+  `X-Tinkerglass-Control-Token` header, kept in local storage under that goggles' id (the older unnamed
+  key is used only when no id is reported). The PIN is never logged, returned or shown in status.
+  Every session token keeps the scope it was minted in: a hosted session works only with the hosted
+  origin and a local session never works there. `logout` clears the session and cookie.
+- **Remember this browser**: `login` with `remember=1` (and an optional `label=`, at most 32
+  printable characters) makes a **remembered browser** instead: a 48-digit random token, kept on the
+  goggles only as its SHA-256 in `data/network/control_devices` (format 3: a header line with the PIN
+  generation and the config file's stat, then a line per browser: id, hash, generation, scope, created,
+  last used, label; mode 0600, written whole with fsync and an atomic rename; at most 16, the oldest by
+  time, or the least recently used while times are unknown, makes room). `control_devices_generation`
+  keeps the highest generation as a floor, so an older or exact pre-forget backup cannot revive a browser.
+  Restoring the whole directory can roll back both files and is outside that guarantee.
+  **Nothing in either file is derived from the PIN.** A store that another user owns or that anyone can
+  write is refused for authentication, although Forget all can still remove it when the floor is verified.
+  An unverifiable floor blocks generation changes rather than being replaced. The token is the cookie (`Max-Age`
+  30 days, renewed at most every 10 minutes while the browser is used) or, for webviews and the hosted app,
+  the `token` in the answer. It is **not** bound to the client address, so a phone that comes back with another
+  lease stays in; it survives a portal restart, a UI reload and a reboot. It ends 30 days after its last use,
+  when the control PIN changes, when it is forgotten, or when the file is removed (the file is read again
+  whenever it changes, so deleting it forgets every browser at once).
+  - *PIN change.* The store's generation moves on whenever the PIN changes and a record of another generation is
+    never honoured. The portal compares the PIN and stat from the same file description, including ctime, even
+    when the stat is unchanged, and the store keeps that stat for restart checks. A restored store below the
+    persisted floor is revoked. Forget all advances the floor before it reports success. A PIN written while
+    the portal was not running cannot be told from another Network setting written then, so such a change
+    signs everyone out (never in).
+  - *Time.* On a scale of its own: seconds follow `CLOCK_MONOTONIC` from the moment the wall clock is trusted
+    (at or after November 2023 and not earlier than the newest time in the store), wall-clock jumps after that
+    are ignored, and until then nothing expires and a browser in use is dated, from its use, once the clock is
+    trusted. The periodic portal tick also anchors a trustworthy clock without waiting for a control request. A browser in use also trusts a set clock that is earlier than the store's newest time and moves
+    future timestamps to it. No record outlives 30 days from its next use; an unused one is never extended.
+    The policy and its limits are in docs/safety.md, "Remembered browsers".
+  - Failed logins count and lock as before; a request that carries a token is not a login attempt, so a lock does
+    not sign remembered browsers out. A remembered browser's scope is fixed when it is made, like a session's: a token
+    made for the hosted app works only with that origin (and keeps the hosted limits below), a local one never
+    with it.
+  - `GET /control/api/devices` lists them (id, label, scope, `current`, seconds idle; never a token or a hash),
+    `POST /control/api/devices` with `revoke=<id>` or `revoke=all` forgets them (local GUI only; the CSRF header
+    applies), and `logout` forgets only the credential that authenticated it (the token header first when both are
+    present). A failed revocation answers 503 and leaves that credential available to retry; both logout and
+    `revoke=all` retry a pending floor write before completing it. Only a failed Forget all creates a retry receipt:
+    it has a fixed one-session-lifetime expiry, and a login alone does not clear it. A completed retry needs the same
+    credential; a PIN-session receipt also keeps its client-address binding and is superseded by a later enrollment
+    or generation. An authenticated helper can finish a pending operation without replacing the original receipt.
+    The portal's own tries at a pending write (every loop wake-up) back off 250 ms, 500, 1000, 2000, then every 4 s;
+    a request that asks for the retry still tries at once. The Info tab of the GUI shows the list with Forget and
+    Forget all. A write that cannot be kept (no data folder, full disk) leaves a plain PIN session and the answer says `"remembered":false`.
 - **Live view**: when Screen Cast is running on the network link, the Live tab embeds its existing
-  viewer (`http://<link address>:<http_port>/`) in an iframe, inheriting the viewer's WebCodecs or
-  fMP4/ManagedMediaSource player (the iOS path). Other tabs keep the same player above the page
+  viewer (`http://<link address>:<http_port>/`) in an iframe sandboxed to scripts and its own origin,
+  inheriting the viewer's WebCodecs or fMP4/ManagedMediaSource player (the iOS path). Other tabs keep the same player above the page
   or beside the Control buttons on wider screens. Expand returns to Live. Hide preview keeps the
   stream connected; use Stop on Live to end the cast. `frame-src` in the
   page CSP allows only that host and port. Start/stop uses core.menu launch requests

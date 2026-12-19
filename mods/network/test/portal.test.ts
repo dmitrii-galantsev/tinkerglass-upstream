@@ -2,9 +2,10 @@
 // registration reader and /release. Built for the host with -DTG_PORTAL_HOST_TEST.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer, connect } from "node:net";
 import { createSocket } from "node:dgram";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,7 @@ const KIND: Record<string, number> = {
 };
 
 const REAL = join(TMP, "network_portal");
-const SOURCES = ["policy.c", "dns.c", "mdns.c", "portal.c", "control.c", "gui.c"].map((f) => join(MOD, "portal", f));
+const SOURCES = ["policy.c", "dns.c", "mdns.c", "portal.c", "control.c", "gui.c", "devices.c", "sha256.c"].map((f) => join(MOD, "portal", f));
 let sanitized = false;
 
 before(() => {
@@ -115,7 +116,7 @@ test("policy: the link's own address opens the GUI, and carries /api/services, /
 
 // ---- a running portal on loopback -----------------------------------------------------------
 
-interface Server { child: ChildProcess; http: number; dns: number; run: string; err: () => string; dir: string; config: string; menu: string; input: string; settings: string; systemLog: string; gui: string }
+interface Server { child: ChildProcess; http: number; dns: number; run: string; err: () => string; dir: string; config: string; menu: string; input: string; settings: string; systemLog: string; gui: string; data: string }
 
 function freePort(kind: "tcp" | "udp"): Promise<number> {
   if (kind === "tcp") return new Promise((ok) => {
@@ -162,12 +163,17 @@ const DEFAULT_SETTINGS = [
   "",
 ].join("\n");
 
-async function startServer(opts: { id?: string; pin?: string; menu?: string; input?: boolean; settings?: string; systemLog?: string } = {}): Promise<Server> {
-  const dir = mkdtempSync(join(TMP, "srv-"));
+interface ServerOpts { id?: string; pin?: string; menu?: string; input?: boolean; settings?: string; systemLog?: string; again?: Server; env?: Record<string, string> }
+
+/** again: a portal started anew on the files of an earlier one (a restart: its RAM is gone, its folders are not) */
+async function startServer(opts: ServerOpts = {}): Promise<Server> {
+  const dir = opts.again ? opts.again.dir : mkdtempSync(join(TMP, "srv-"));
   const run = join(dir, "run");
   mkdirSync(join(run, "menu"), { recursive: true });
   const config = join(dir, "network.conf");
-  writeFileSync(config, `mode=hotspot\ncontrol_pin=${opts.pin ?? "0000"}\n`);
+  if (!opts.again || opts.pin) writeFileSync(config, `mode=hotspot\ncontrol_pin=${opts.pin ?? "0000"}\n`);
+  const data = join(dir, "data");
+  mkdirSync(data, { recursive: true });
   const menu = join(dir, "menu");
   writeFileSync(menu, opts.menu ?? "demo.0\t200\tDemo App\tA demo\t\tmods/demo/bin/demo\t\t\t\n");
   const input = join(dir, "input");
@@ -181,13 +187,13 @@ async function startServer(opts: { id?: string; pin?: string; menu?: string; inp
   const gui = join(MOD, "assets/gui.html");
   const http = await freePort("tcp");
   const dnsPort = await freePort("udp");
-  const child = spawn(BIN, ["serve", ADDRESS, String(http), String(dnsPort), run, "/", "1", config, menu, input, settings, systemLog, gui],
-    { env: { ...process.env, ...(opts.id ? { TG_PORTAL_ID: opts.id } : {}) }, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(BIN, ["serve", ADDRESS, String(http), String(dnsPort), run, "/", "1", config, menu, input, settings, systemLog, gui, data],
+    { env: { ...process.env, ...(opts.id ? { TG_PORTAL_ID: opts.id } : {}), ...opts.env }, stdio: ["ignore", "ignore", "pipe"] });
   let err = "";
   child.stderr!.on("data", (d) => (err += d));
   for (let i = 0; i < 100 && !err.includes("portal: ready"); i++) await sleep(50);
   assert.match(err, /portal: ready/, err);
-  return { child, http, dns: dnsPort, run, err: () => err, dir, config, menu, input, settings, systemLog, gui };
+  return { child, http, dns: dnsPort, run, err: () => err, dir, config, menu, input, settings, systemLog, gui, data };
 }
 
 /** SIGTERM is a clean stop: exit 0, and nothing the sanitizers print on the way */
@@ -976,9 +982,9 @@ test("control API: wrong PIN is generic, the default 0000 logs in with an HttpOn
     assert.deepEqual(JSON.parse(bodyOf(badShort)), JSON.parse(bodyOf(bad)), "the same generic answer for a wrong length");
     const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
     assert.equal(statusOf(login), 200);
-    assert.deepEqual(JSON.parse(bodyOf(login)), { ok: true });
+    assert.deepEqual(JSON.parse(bodyOf(login)), { ok: true, remembered: false, days: 0 });
     const setCookie = headerOf(login, "Set-Cookie");
-    assert.match(setCookie, /^tgctl=[0-9a-f]{32}; HttpOnly; SameSite=Strict; Path=\/control; Max-Age=3600$/);
+    assert.match(setCookie, /^tgctl=[0-9a-f]{32}; HttpOnly; SameSite=Strict; Path=\/$/);
     assert.doesNotMatch(bodyOf(login), /0000|tgctl/);
     const cookie = cookieOf(login);
     const state = await get(s.http, "/control/api/state", ADDRESS, `Cookie: ${cookie}\r\n`);
@@ -998,7 +1004,7 @@ test("control API: wrong PIN is generic, the default 0000 logs in with an HttpOn
     // logout clears the cookie and forgets the token
     const logout = await post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}Cookie: ${cookie}\r\n`);
     assert.equal(statusOf(logout), 200);
-    assert.match(headerOf(logout, "Set-Cookie"), /^tgctl=; HttpOnly; SameSite=Strict; Path=\/control; Max-Age=0$/);
+    assert.match(headerOf(logout, "Set-Cookie"), /^tgctl=; HttpOnly; SameSite=Strict; Path=\/; Max-Age=0$/);
     assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, `Cookie: ${cookie}\r\n`)), 401);
     // no response ever echoes CORS to a control API
     assert.equal(headerOf(state, "Access-Control-Allow-Origin"), "");
@@ -1281,7 +1287,7 @@ test("control API: the token fallback returns a session token that works without
   try {
     const login = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL);
     assert.equal(statusOf(login), 200);
-    assert.match(headerOf(login, "Set-Cookie"), /^tgctl=[0-9a-f]{32}; HttpOnly; SameSite=Strict; Path=\/control; Max-Age=3600$/);
+    assert.match(headerOf(login, "Set-Cookie"), /^tgctl=[0-9a-f]{32}; HttpOnly; SameSite=Strict; Path=\/$/);
     const { token } = jsonOf(login);
     assert.ok(typeof token === "string");
     assert.match(token, /^[0-9a-f]{32}$/);
@@ -1295,6 +1301,945 @@ test("control API: the token fallback returns a session token that works without
     assert.equal(statusOf(await post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}X-Tinkerglass-Control-Token: ${token}\r\n`)), 200);
     assert.equal(statusOf(await withToken(token)), 401, "logout ends the token session");
   } finally { await stopServer(s); }
+});
+
+// ---- remembered browsers ----------------------------------------------------------------------
+
+const SITE = "https://tg.popi.tech";
+const HOSTED = `Origin: ${SITE}\r\n`;
+const DAY = 86400;
+
+/** A login that asks to be remembered; token is the device token (also in the cookie) */
+async function remember(s: Server, extra = "", headers = CTL, from?: string) {
+  const reply = await post(s.http, "/control/api/login", `pin=0000&remember=1&token=1${extra}`, ADDRESS, headers, from);
+  assert.equal(statusOf(reply), 200, reply);
+  const body = jsonOf(reply);
+  assert.equal(body.remembered, true);
+  assert.match(String(body.token), /^[0-9a-f]{48}$/);
+  return { token: String(body.token), cookie: cookieOf(reply), reply };
+}
+const stateAs = (s: Server, cookie: string, from?: string, headers = "") => get(s.http, "/control/api/state", ADDRESS, `Cookie: ${cookie}\r\n${headers}`, from);
+const viaToken = (s: Server, token: string, headers = "") => get(s.http, "/control/api/state", ADDRESS, `X-Tinkerglass-Control-Token: ${token}\r\n${headers}`);
+const deviceFile = (s: Server) => join(s.data, contract.network.control_devices_file);
+const deviceFloorFile = (s: Server) => join(s.data, contract.network.control_devices_floor_file);
+/** the file's records as lines of tab-separated fields, after its header */
+const deviceRows = (s: Server) => readFileSync(deviceFile(s), "utf8").split("\n").slice(1).filter(Boolean).map((l) => l.split("\t"));
+const deviceHeader = (s: Server) => readFileSync(deviceFile(s), "utf8").split("\n")[0].split("\t");
+/** write the records back as given, under the file's own header (what a test that ages a record does) */
+const writeRows = (s: Server, rows: string[][]) =>
+  writeFileSync(deviceFile(s), `${deviceHeader(s).join("\t")}\n${rows.map((r) => r.join("\t")).join("\n")}\n`);
+/** the PIN lives in the portal's config file */
+const setPin = (s: Server, pin: string, extra = "") => writeFileSync(s.config, `mode=hotspot\ncontrol_pin=${pin}\n${extra}`);
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("remembered browser: a PIN session is lost when the portal restarts, a remembered one is not", async () => {
+  const s = await startServer({ menu: MENU });
+  let again: Server | undefined;
+  try {
+    const plain = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const plainCookie = cookieOf(plain);
+    const staleTmp = `${deviceFile(s)}.${s.child.pid}`;
+    writeFileSync(staleTmp, "stale", { mode: 0o644 });
+    chmodSync(staleTmp, 0o644);
+    const kept = await remember(s, "&label=Chrome%20on%20Linux");
+    assert.match(headerOf(kept.reply, "Set-Cookie"), new RegExp(`^tgctl=${kept.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * DAY}$`));
+    assert.equal(jsonOf(kept.reply).days, 30);
+    assert.equal(statusOf(await stateAs(s, plainCookie)), 200);
+    assert.equal(statusOf(await stateAs(s, kept.cookie)), 200);
+    assert.equal(jsonOf(await stateAs(s, kept.cookie)).remembered, true);
+    assert.equal(jsonOf(await stateAs(s, plainCookie)).remembered, false);
+    await stopServer(s);
+    again = await startServer({ again: s, menu: MENU });
+    assert.equal(statusOf(await stateAs(again, plainCookie)), 401, "RAM sessions end with the process (the cause of the re-prompts)");
+    assert.equal(statusOf(await stateAs(again, kept.cookie)), 200, "a remembered browser does not notice the restart");
+    assert.equal(statusOf(await viaToken(again, kept.token)), 200, "nor does the token a hosted app keeps");
+    const rows = deviceRows(again);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0][1], sha256(kept.token), "only the hash is on the goggles");
+    assert.equal(rows[0][6], "Chrome on Linux");
+    const storeText = readFileSync(deviceFile(again), "utf8");
+    assert.match(storeText, /^tinkerglass-devices\t3\t1\t[0-9:]+\n/, "format 3: a generation and the config file's stat");
+    assert.equal(rows[0][2], "1", "the record carries the PIN generation it was made in");
+    assert.doesNotMatch(storeText, new RegExp(`${kept.token}|0000`), "no token, no PIN");
+    for (const f of [rows[0][1], ""]) assert.notEqual(rows[0][2], sha256(`${f}:0000`).slice(0, 16), "no PIN fingerprint of any kind");
+    assert.equal(readdirSync(again.data).some((n) => /key/.test(n)), false, "and no key file to guard");
+    assert.equal(statSync(deviceFile(again)).mode & 0o777, 0o600, "a pre-existing temp file cannot widen the mode");
+    assert.doesNotMatch(again.err(), new RegExp(`${kept.token}|0000`));
+  } finally { if (again) await stopServer(again); else await stopServer(s); }
+});
+
+test("remembered browser: a store others can write is refused, a readable one is fine, and an old prototype's files are removed", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const kept = await remember(s);
+    chmodSync(deviceFile(s), 0o644);
+    assert.equal(statusOf(await viaToken(s, kept.token)), 200, "hashes are no secret: readable is fine");
+    chmodSync(deviceFile(s), 0o666);
+    assert.equal(statusOf(await viaToken(s, kept.token)), 401, "a store anyone can write could gain a browser: refused");
+    chmodSync(deviceFile(s), 0o600);
+    assert.equal(statusOf(await viaToken(s, kept.token)), 200, "and fine again once only its owner can write it");
+    // a format-1 or format-2 store from the prototype, with its key file: removed, not migrated
+    for (const header of ["tinkerglass-devices\t1", "tinkerglass-devices\t2"]) {
+      const rows = deviceRows(s);
+      writeFileSync(deviceFile(s), `${header}\n${rows.map((r) => r.join("\t")).join("\n")}\n`, { mode: 0o600 });
+      writeFileSync(join(s.data, "control_devices_key"), `${"a".repeat(64)}\n`, { mode: 0o600 });
+      assert.equal(statusOf(await viaToken(s, kept.token)), 401, `${header}: not accepted`);
+      assert.equal(existsSync(deviceFile(s)), false, "the old store is gone");
+      assert.equal(existsSync(join(s.data, "control_devices_key")), false, "and so is its key");
+      const again = await remember(s);
+      assert.equal(statusOf(await viaToken(s, again.token)), 200, "a new login starts a clean store");
+      assert.equal(deviceRows(s).length, 1);
+      kept.token = again.token;
+    }
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: logout during a store outage is retryable, and absence is idempotent", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const kept = await remember(s);
+    const logout = (token = kept) => post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}Cookie: ${token.cookie}\r\n`);
+    chmodSync(deviceFile(s), 0o666);
+    assert.equal(statusOf(await logout()), 503, "an unchecked credential is not reported as revoked");
+    chmodSync(deviceFile(s), 0o600);
+    assert.equal(statusOf(await viaToken(s, kept.token)), 200, "the credential survived the outage");
+    assert.equal(statusOf(await logout()), 200, "the same logout can be retried");
+    assert.equal(statusOf(await viaToken(s, kept.token)), 401);
+
+    const absent = await remember(s);
+    rmSync(deviceFile(s));
+    assert.equal(statusOf(await logout(absent)), 200, "a confirmed absent credential needs no retry");
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: Forget all removes even a store that is refused", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    await remember(s);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    chmodSync(deviceFile(s), 0o666);
+    const reply = await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${plain}\r\n`);
+    assert.equal(statusOf(reply), 200);
+    assert.equal(existsSync(deviceFile(s)), false, "fixing the mode later cannot resurrect the records");
+  } finally { await stopServer(s); }
+});
+
+test("control PIN: a large config uses its bounded prefix and never guesses the public default", async () => {
+  const s = await startServer({ pin: "0042" });
+  try {
+    writeFileSync(s.config, `control_pin=0042\n${"x".repeat(9000)}`);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0042&token=1", ADDRESS, CTL)), 200,
+      "a valid PIN at the start of a large config is read");
+    writeFileSync(s.config, `${"x".repeat(9000)}\ncontrol_pin=0042\n`);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL)), 503,
+      "an unread PIN beyond the bound is an error, not the public default");
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0042&token=1", ADDRESS, CTL)), 503);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a new PIN voids every remembered browser, however it is noticed, and nothing is derived from the PIN", async () => {
+  const s = await startServer({ menu: MENU });
+  let again: Server | undefined;
+  try {
+    const a = await remember(s);
+    // the same PIN rewritten, or another setting written while the portal runs, is no PIN change
+    setPin(s, "0000", "ssid=Lab\n");
+    await sleep(900);
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 200, "another setting changed, the PIN did not");
+    assert.equal(deviceHeader(s)[2], "1");
+    // a new PIN, seen by the portal's own tick before any request
+    setPin(s, "4321");
+    await sleep(900);
+    assert.equal(deviceHeader(s)[2], "2", "the generation moved on its own");
+    assert.equal(deviceRows(s).length, 0, "with no record of the old generation");
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 401);
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    const token = String(jsonOf(b).token);
+    assert.equal(deviceRows(s)[0][2], "2", "a new record is of the new generation");
+    assert.doesNotMatch(readFileSync(deviceFile(s), "utf8"), /4321|0000/);
+    // a record of an older generation that turns up in the file (a restored copy) is not honoured
+    const stale = "c".repeat(48);
+    const staleHash = sha256(stale);
+    writeFileSync(deviceFile(s), `${readFileSync(deviceFile(s), "utf8")}${[staleHash.slice(0, 12), staleHash, "1", "0", "1", "1", ""].join("\t")}\n`, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, stale)), 401, "a record of generation 1 in a generation 2 store");
+    assert.equal(statusOf(await viaToken(s, token)), 200);
+    // the PIN changes while the portal is not running: its config file shows it
+    await stopServer(s);
+    setPin(s, "1357");
+    again = await startServer({ again: s, menu: MENU });
+    assert.equal(statusOf(await viaToken(again, token)), 401, "noticed at the next start");
+    assert.equal(deviceHeader(again)[2], "3");
+    const c = await post(again.http, "/control/api/login", "pin=1357&remember=1&token=1", ADDRESS, CTL);
+    const token2 = String(jsonOf(c).token);
+    await stopServer(again);
+    again = await startServer({ again, menu: MENU });
+    assert.equal(statusOf(await viaToken(again, token2)), 200, "a restart with the file untouched is no change");
+    await stopServer(again);
+    writeFileSync(again.config, "mode=hotspot\ncontrol_pin=1357\nssid=Other\n");
+    again = await startServer({ again, menu: MENU });
+    assert.equal(statusOf(await viaToken(again, token2)), 401,
+      "another setting written while the portal was down looks like a PIN change to a portal that never saw the PIN: it signs out, never in");
+  } finally { if (again) await stopServer(again); else await stopServer(s); }
+});
+
+test("PIN generation: a PIN write racing a login cannot mint a credential under the new PIN", async () => {
+  for (const remember of [false, true]) {
+    const s = await startServer({ menu: MENU, env: { TG_PORTAL_LOGIN_RACE_PIN: "4321" } });
+    try {
+      const reply = await post(s.http, "/control/api/login", `pin=0000&token=1${remember ? "&remember=1" : ""}`, ADDRESS, CTL);
+      assert.equal(statusOf(reply), 401, `old PIN accepted after the write (remember=${remember})`);
+      const token = String(jsonOf(reply).token ?? "");
+      if (token) assert.equal(statusOf(await viaToken(s, token)), 401, "a token issued by the raced login is not usable");
+      if (remember) assert.equal(existsSync(deviceFile(s)) ? deviceRows(s).length : 0, 0, "a rejected login leaves no browser row");
+      assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=4321&token=1&remember=1", ADDRESS, CTL)), 200,
+        "the new PIN still works");
+    } finally { await stopServer(s); }
+  }
+});
+
+test("PIN generation: restoring an older store cannot roll back revocation", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const backup = readFileSync(deviceFile(s), "utf8");
+    setPin(s, "4321");
+    await sleep(900);
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(b), 200);
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "a generation-1 backup is not accepted under generation 2");
+    setPin(s, "0000");
+    await sleep(900);
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "changing back to the old PIN does not revive its first generation");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a new store after Forget all advances the generation", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    await remember(s);
+    setPin(s, "4321");
+    await sleep(900);
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    const cookie = cookieOf(b);
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${cookie}\r\n`)), 200);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL)), 200);
+    assert.equal(deviceHeader(s)[2], "3", "Forget all advances the PIN generation instead of resetting it");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: the floor survives Forget all and restart, and the first new login works", async () => {
+  let cur = await startServer({ menu: MENU });
+  try {
+    await remember(cur);
+    setPin(cur, "4321");
+    await sleep(900);
+    const second = await post(cur.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    const secondToken = String(jsonOf(second).token);
+    const backup = readFileSync(deviceFile(cur), "utf8");
+    setPin(cur, "1357");
+    await sleep(900);
+    const third = await post(cur.http, "/control/api/login", "pin=1357&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(await post(cur.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${cookieOf(third)}\r\n`)), 200);
+    assert.match(readFileSync(deviceFloorFile(cur), "utf8"), /\t4\n/);
+    await stopServer(cur);
+    setPin(cur, "4321");
+    cur = await startServer({ again: cur, menu: MENU });
+    const first = await post(cur.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(first), 200, "the first correct login after the restart works");
+    assert.equal(deviceHeader(cur)[2], "5", "the downtime PIN change advances the persisted floor again");
+    writeFileSync(deviceFile(cur), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(cur, secondToken)), 401, "a backup below the persisted floor is rejected");
+    assert.match(readFileSync(deviceFloorFile(cur), "utf8"), /\t5\n/);
+  } finally { await stopServer(cur); }
+});
+
+test("PIN generation: the exact pre-Forget-all backup stays revoked after restart", async () => {
+  let cur = await startServer({ menu: MENU });
+  try {
+    const a = await remember(cur);
+    const backup = readFileSync(deviceFile(cur), "utf8");
+    assert.equal(statusOf(await post(cur.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${a.cookie}\r\n`)), 200);
+    assert.match(readFileSync(deviceFloorFile(cur), "utf8"), /\t2\n/);
+    await stopServer(cur);
+    writeFileSync(deviceFile(cur), backup, { mode: 0o600 });
+    cur = await startServer({ again: cur, menu: MENU });
+    assert.equal(statusOf(await viaToken(cur, a.token)), 401, "the exact forgotten generation is below the advanced floor");
+    const b = await post(cur.http, "/control/api/login", "pin=0000&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(b), 200, "a new login works on the first try");
+    assert.equal(deviceHeader(cur)[2], "3", "a missing store after restart is conservatively a new generation");
+  } finally { await stopServer(cur); }
+});
+
+test("PIN generation: a damaged older store cannot lower the floor before the next check", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    await remember(s);
+    setPin(s, "4321");
+    await sleep(900);
+    const second = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    const secondToken = String(jsonOf(second).token);
+    const backup = readFileSync(deviceFile(s), "utf8");
+    setPin(s, "1357");
+    await sleep(900);
+    setPin(s, "4321");
+    await sleep(900);
+    writeFileSync(deviceFile(s), "tinkerglass-devices\t3\t1\t1:2:3:4\nnot-a-record\n", { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, secondToken)), 401, "the damaged store is refused");
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, secondToken)), 401, "the damaged load did not lower the floor for this restore");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t4\n/);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a plain login does not mark a changed PIN as already seen", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    setPin(s, "4321");
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=4321&token=1", ADDRESS, CTL)), 200);
+    await sleep(900);
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "the plain login did not suppress the generation change");
+    assert.equal(deviceHeader(s)[2], "2");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: fallback without a store still revokes and retries the floor write", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const backup = readFileSync(deviceFile(s), "utf8");
+    setPin(s, "4321");
+    rmSync(s.data, { recursive: true });
+    const fallback = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(fallback), 200);
+    assert.equal(jsonOf(fallback).remembered, false, "no store means a plain session, not a remembered one");
+    mkdirSync(s.data, { recursive: true });
+    await sleep(900);
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "the fallback did not bless the old generation");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: raising the floor revokes records already in memory", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    writeFileSync(deviceFloorFile(s), "tinkerglass-generation\t2\n", { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "the old record does not acquire the new generation in place");
+    const b = await post(s.http, "/control/api/login", "pin=0000&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(b), 200);
+    assert.equal(deviceHeader(s)[2], "2");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a floor write stays pending until durable and both Forget paths retry", async () => {
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_TICK_OFF: "1" } });
+  try {
+    const a = await remember(s);
+    const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+    const revoke = (cookie: string) => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${cookie}\r\n`);
+    const logout = (cookie: string) => post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}Cookie: ${cookie}\r\n`);
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke(a.cookie)), 503);
+    assert.equal(existsSync(deviceFile(s)), true, "the old store is not removed before the floor is durable");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t1\n/);
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, CTL)), 401,
+      "an unauthenticated request cannot finish a pending revocation");
+    assert.equal(statusOf(await logout(a.cookie)), 503);
+    rmSync(blocked, { recursive: true });
+    assert.equal(statusOf(await logout(a.cookie)), 200, "logout retries the pending floor write and revocation");
+    assert.equal(statusOf(await viaToken(s, a.token)), 401);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+
+    const b = await remember(s);
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke(b.cookie)), 503);
+    rmSync(blocked, { recursive: true });
+    assert.equal(statusOf(await revoke(b.cookie)), 200, "revoke=all retries the same pending revocation");
+    assert.equal(statusOf(await viaToken(s, b.token)), 401);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t3\n/);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a floor write that keeps failing is tried again on a backoff, however busy the portal is", async () => {
+  const log = join(TMP, `floor-writes-${process.pid}-${Math.random().toString(16).slice(2)}`);
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_FLOOR_WRITE_LOG: log } });
+  try {
+    const a = await remember(s);
+    const attempts = () => (existsSync(log) ? statSync(log).size : 0);
+    const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+    mkdirSync(blocked);
+    setPin(s, "4321");
+    await sleep(700);
+    const before = attempts();
+    assert.ok(before >= 1, "the PIN change tried to write the generation");
+    for (let i = 0; i < 120; i++) assert.equal(statusOf(await viaToken(s, a.token)), 401);
+    assert.ok(attempts() - before <= 3, `120 requests made ${attempts() - before} more floor writes`);
+    rmSync(blocked, { recursive: true });
+    for (let i = 0; i < 80 && !/\t2\n/.test(readFileSync(deviceFloorFile(s), "utf8")); i++) await sleep(100);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/, "the generation is written once the folder works again, within the longest wait");
+    assert.equal(statusOf(await viaToken(s, a.token)), 401);
+    const done = attempts();
+    await sleep(900);
+    assert.equal(attempts(), done, "no more writes once it is durable");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a renamed floor with an unsynced parent is not acknowledged", async () => {
+  const flag = join(TMP, `fsync-fail-${process.pid}-${Math.random().toString(16).slice(2)}`);
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_FSYNC_DIR_FAIL_FILE: flag, TG_PORTAL_TICK_OFF: "1" } });
+  try {
+    const a = await remember(s);
+    const revoke = () => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${a.cookie}\r\n`);
+    writeFileSync(flag, "fail\n");
+    assert.equal(statusOf(await revoke()), 503, "the visible rename is not durable until the parent is synced");
+    assert.equal(existsSync(deviceFile(s)), true, "the old store stays while revocation is pending");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/, "the new floor may be visible but is not acknowledged");
+    rmSync(flag);
+    assert.equal(statusOf(await revoke()), 200, "the same authorized request retries the pending durability write");
+    assert.equal(statusOf(await viaToken(s, a.token)), 401);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+  } finally {
+    rmSync(flag, { force: true });
+    await stopServer(s);
+  }
+});
+
+test("PIN generation: a refused floor is not replaced and the retry stays authorized", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    await remember(s);
+    setPin(s, "4321");
+    await sleep(900);
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    const token = String(jsonOf(b).token);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=4321&token=1", ADDRESS, CTL));
+    chmodSync(deviceFloorFile(s), 0o666);
+    const revoke = () => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${plain}\r\n`);
+    assert.equal(statusOf(await revoke()), 503, "an unverifiable floor is not replaced");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+    chmodSync(deviceFloorFile(s), 0o600);
+    assert.equal(statusOf(await viaToken(s, token)), 200, "the failed revocation leaves the credential retryable");
+    assert.equal(statusOf(await revoke()), 200);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t3\n/);
+    assert.equal(statusOf(await viaToken(s, token)), 401);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a completed Forget all acknowledges only the same retry credential", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const b = await remember(s);
+    const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+    const revoke = (cookie: string) => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${cookie}\r\n`);
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke(a.cookie)), 503);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    assert.equal(statusOf(await revoke(plain)), 503, "a helper's failed retry does not replace the original receipt");
+    const unrelated = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + HOSTED);
+    assert.equal(statusOf(unrelated), 200, "an unrelated hosted login does not cancel the retry receipt");
+    rmSync(blocked, { recursive: true });
+    await sleep(900); // the production tick finishes the pending revocation first
+    assert.equal(statusOf(await revoke(b.cookie)), 401, "a different credential is not an authorized retry");
+    const retry = await revoke(a.cookie);
+    assert.equal(statusOf(retry), 200, "the previously authorized retry is idempotent after the tick");
+    assert.equal(jsonOf(retry).removed, 0, "the retry does not start another revocation");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, CTL)), 401,
+      "an unrelated unauthenticated request is not accepted");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a PIN-session retry keeps its client binding after the tick", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+    const revoke = (from?: string) => post(s.http, "/control/api/devices", "revoke=all", ADDRESS,
+      `${CTL}Cookie: ${plain}\r\n`, from);
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke()), 503);
+    assert.equal(statusOf(await revoke("127.0.0.2")), 401, "the same session token from another address is not a retry");
+    rmSync(blocked, { recursive: true });
+    await sleep(900);
+    const retry = await revoke();
+    assert.equal(statusOf(retry), 200);
+    assert.equal(jsonOf(retry).removed, 0);
+    assert.equal(statusOf(await viaToken(s, a.token)), 401);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a later Forget all is not suppressed by an old PIN-session receipt", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    const revoke = () => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${plain}\r\n`);
+    await remember(s);
+    assert.equal(statusOf(await revoke()), 200, "the first Forget all succeeds immediately");
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+    const b = await remember(s);
+    const second = await revoke();
+    assert.equal(statusOf(second), 200);
+    assert.equal(jsonOf(second).removed, 1, "an immediate success left no receipt to suppress the new operation");
+    assert.equal(statusOf(await viaToken(s, b.token)), 401);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t3\n/);
+
+    await remember(s);
+    const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke()), 503);
+    rmSync(blocked, { recursive: true });
+    await sleep(900);
+    const d = await remember(s);
+    const third = await revoke();
+    assert.equal(statusOf(third), 200);
+    assert.equal(jsonOf(third).removed, 1, "a later enrollment ends the old PIN-session retry epoch");
+    assert.equal(statusOf(await viaToken(s, d.token)), 401);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t5\n/);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a Forget-all retry receipt expires on its own monotonic lifetime", async () => {
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_SESSION_MS: "150", TG_PORTAL_TICK_OFF: "1" } });
+  const blocked = `${deviceFloorFile(s)}.${s.child.pid}`;
+  try {
+    const a = await remember(s);
+    const revoke = () => post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${a.cookie}\r\n`);
+    mkdirSync(blocked);
+    assert.equal(statusOf(await revoke()), 503);
+    await sleep(250);
+    assert.equal(statusOf(await revoke()), 401, "an expired receipt is not accepted even while revocation is pending");
+    assert.equal(existsSync(deviceFile(s)), true);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t1\n/);
+  } finally {
+    rmSync(blocked, { recursive: true, force: true });
+    await stopServer(s);
+  }
+});
+
+test("PIN generation: a new login after a no-store PIN change keeps the advanced generation", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const backup = readFileSync(deviceFile(s), "utf8");
+    rmSync(deviceFile(s));
+    setPin(s, "4321");
+    await sleep(900);
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(b), 200);
+    assert.equal(jsonOf(b).remembered, true);
+    assert.equal(deviceHeader(s)[2], "2");
+    const token = String(jsonOf(b).token);
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "the new login did not reset the generation and revive the old browser");
+    assert.equal(statusOf(await viaToken(s, token)), 401);
+    const c = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(c), 200, "the first new login after the rejected restore works");
+    assert.equal(deviceHeader(s)[2], "2");
+    assert.equal(deviceRows(s).length, 1);
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: Forget all with no store still advances the floor", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s);
+    const backup = readFileSync(deviceFile(s), "utf8");
+    rmSync(deviceFile(s));
+    await sleep(900);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${plain}\r\n`)), 200);
+    assert.match(readFileSync(deviceFloorFile(s), "utf8"), /\t2\n/);
+    writeFileSync(deviceFile(s), backup, { mode: 0o600 });
+    assert.equal(statusOf(await viaToken(s, a.token)), 401, "a same-generation backup cannot undo Forget all");
+  } finally { await stopServer(s); }
+});
+
+test("PIN generation: a store-only restore after restart still notices a changed PIN", async () => {
+  let cur = await startServer({ menu: MENU });
+  try {
+    const a = await remember(cur);
+    const backup = readFileSync(deviceFile(cur), "utf8");
+    setPin(cur, "4321");
+    await sleep(900);
+    await stopServer(cur);
+    writeFileSync(deviceFile(cur), backup, { mode: 0o600 });
+    cur = await startServer({ again: cur, menu: MENU });
+    assert.equal(statusOf(await viaToken(cur, a.token)), 401, "the changed config stat starts a new generation before authentication");
+    assert.equal(deviceRows(cur).length, 0);
+  } finally { await stopServer(cur); }
+});
+
+test("clock policy: the periodic tick anchors an undated record without a control request", async () => {
+  const clockDir = mkdtempSync(join(TMP, "clock-tick-"));
+  const wallFile = join(clockDir, "wall");
+  const setWall = (v: number) => writeFileSync(wallFile, `${v}\n`);
+  setWall(1_000_000_000);
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_WALL_FILE: wallFile } });
+  try {
+    const a = await remember(s);
+    const stamp = () => Number(deviceRows(s).find((r) => r[1] === sha256(a.token))![5]);
+    assert.equal(stamp(), 0);
+    setWall(1_700_000_100);
+    await sleep(900);
+    assert.ok(stamp() > 1_700_000_000 && stamp() <= 1_700_000_100, `the tick dated the record (${stamp()})`);
+  } finally { await stopServer(s); }
+});
+
+test("PIN session: its idle lifetime slides while the browser is used, and ends when it is not", async () => {
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_SESSION_MS: "1500" } });
+  try {
+    const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+    const cookie = cookieOf(login);
+    assert.doesNotMatch(headerOf(login, "Set-Cookie"), /Max-Age/, "a session cookie: the portal's idle timer decides, not a fixed browser-side hour");
+    await sleep(900);
+    assert.equal(statusOf(await stateAs(s, cookie)), 200);
+    await sleep(900);
+    assert.equal(statusOf(await stateAs(s, cookie)), 200, "1.8 s after login but 0.9 s after the last use: still in");
+    await sleep(1800);
+    assert.equal(statusOf(await stateAs(s, cookie)), 401, "left alone past the idle time: out");
+  } finally { await stopServer(s); }
+});
+
+test("PIN session: a PIN change ends every PIN session, whether the tick or a request sees it first", async () => {
+  for (const tick of [true, false]) {
+    const s = await startServer({ menu: MENU, env: tick ? {} : { TG_PORTAL_TICK_OFF: "1" } });
+    try {
+      const cookie = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+      const token = String(jsonOf(await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL)).token);
+      assert.equal(statusOf(await stateAs(s, cookie)), 200);
+      setPin(s, "0000", "ssid=Lab\n");
+      if (tick) await sleep(900);
+      assert.equal(statusOf(await stateAs(s, cookie)), 200, `another setting is no PIN change (tick=${tick})`);
+      setPin(s, "4321");
+      if (tick) await sleep(900);
+      assert.equal(statusOf(await stateAs(s, cookie)), 401, `the cookie session is out (tick=${tick})`);
+      assert.equal(statusOf(await viaToken(s, token)), 401, `the token session is out (tick=${tick})`);
+      const fresh = cookieOf(await post(s.http, "/control/api/login", "pin=4321", ADDRESS, CTL));
+      assert.equal(statusOf(await stateAs(s, fresh)), 200, "a session under the new PIN works");
+    } finally { await stopServer(s); }
+  }
+});
+
+test("remembered browser: not bound to the client address, a PIN session is", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const kept = await remember(s);
+    assert.equal(statusOf(await stateAs(s, kept.cookie, "127.0.0.2")), 200, "the phone came back with another lease");
+    assert.equal(statusOf(await viaToken(s, kept.token)), 200);
+    const plain = cookieOf(await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL));
+    assert.equal(statusOf(await stateAs(s, plain, "127.0.0.2")), 401);
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: idle for 30 days ends it, use moves the end and renews the cookie, an unset clock expires nothing", async () => {
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_TOUCH_S: "2" } });
+  try {
+    const now = () => Math.floor(Date.now() / 1000);
+    const age = (token: string, lastUsed: number) => {
+      const rows = deviceRows(s);
+      const row = rows.find((r) => r[1] === sha256(token))!;
+      row[5] = String(lastUsed);
+      writeRows(s, rows);
+    };
+    const a = await remember(s);
+    age(a.token, now() - 31 * DAY);
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 401, "31 days idle");
+    assert.equal(existsSync(deviceFile(s)) ? deviceRows(s).length : 0, 0, "and gone from the file");
+
+    const b = await remember(s);
+    age(b.token, now() - 29 * DAY);
+    const used = await stateAs(s, b.cookie);
+    assert.equal(statusOf(used), 200, "29 days idle");
+    assert.match(headerOf(used, "Set-Cookie"), new RegExp(`^tgctl=${b.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${30 * DAY}$`), "the cookie lives on with it");
+    assert.ok(Math.abs(Number(deviceRows(s)[0][5]) - now()) < 5, "last_used moved to now");
+    const second = await stateAs(s, b.cookie);
+    assert.equal(headerOf(second, "Set-Cookie"), "", "not renewed again within the gap");
+
+    const c = await remember(s);
+    age(c.token, 0);
+    assert.equal(statusOf(await stateAs(s, c.cookie)), 200, "a record made before the clock was set");
+    assert.ok(Number(deviceRows(s).find((r) => r[1] === sha256(c.token))![5]) > 1_700_000_000, "is dated at its first use with a set clock");
+    age(c.token, now() + 40 * DAY);
+    assert.equal(statusOf(await stateAs(s, c.cookie)), 200, "a clock that went back is not an expiry");
+    assert.ok(Math.abs(Number(deviceRows(s).find((r) => r[1] === sha256(c.token))![5]) - now()) < 5,
+      "a future timestamp is rebased instead of keeping the token alive indefinitely");
+    age(c.token, now() - 31 * DAY);
+    assert.equal(statusOf(await stateAs(s, c.cookie)), 401, "and the rebased record can still expire");
+  } finally { await stopServer(s); }
+});
+
+test("clock policy: a time scale of the portal's own, nothing expires on an untrusted clock, nothing lives past 30 days from its next use", async () => {
+  const clockDir = mkdtempSync(join(TMP, "clock-"));
+  const wallFile = join(clockDir, "wall");
+  const setWall = (v: number) => writeFileSync(wallFile, `${v}\n`);
+  const env = { TG_PORTAL_WALL_FILE: wallFile, TG_PORTAL_TOUCH_S: "1" };
+  const W = 1_700_000_100;
+  const stamp = (s: Server, token: string) => Number(deviceRows(s).find((r) => r[1] === sha256(token))![5]);
+  setWall(1_000_000_000);                         // boot with the clock not set
+  let cur = await startServer({ menu: MENU, env });
+  try {
+    const a = await remember(cur);
+    assert.equal(stamp(cur, a.token), 0, "made while the clock is unset: no time yet");
+    assert.equal(statusOf(await stateAs(cur, a.cookie)), 200);
+    assert.equal(stamp(cur, a.token), 0, "used while the clock is unset: still none, and it works");
+    setWall(W);                                   // the app sets the clock
+    assert.equal(statusOf(await stateAs(cur, a.cookie)), 200);
+    assert.ok(stamp(cur, a.token) <= W && stamp(cur, a.token) > W - 10, `dated at the use, not at some later moment (${stamp(cur, a.token) - W})`);
+
+    // a record older than 30 days by the trusted clock goes at once; one 29 days old is not extended past its 30th
+    const b = await remember(cur);
+    const rows = deviceRows(cur);
+    rows.find((r) => r[1] === sha256(b.token))![5] = String(W - 31 * DAY);
+    writeRows(cur, rows);
+    assert.equal(statusOf(await stateAs(cur, b.cookie)), 401, "31 days idle on a trusted clock");
+
+    // wall clock jumps while running are ignored: the scale carries on
+    setWall(W + 40 * DAY);
+    await sleep(1100);
+    assert.equal(statusOf(await stateAs(cur, a.cookie)), 200, "a forward jump is not 40 idle days");
+    assert.ok(stamp(cur, a.token) < W + 100, "and the stamp follows the scale, not the wall clock");
+    setWall(W - 40 * DAY);
+    await sleep(1100);
+    assert.equal(statusOf(await stateAs(cur, a.cookie)), 200, "a backward jump is no expiry");
+    assert.ok(stamp(cur, a.token) >= W && stamp(cur, a.token) < W + 100, "and moves nothing back");
+
+    // boot with the clock earlier than the newest record: nothing expires until a browser is used
+    const c = await remember(cur);
+    const old = await remember(cur);
+    const all = deviceRows(cur);
+    all.find((r) => r[1] === sha256(a.token))![5] = String(W + 10 * DAY);      // written under a clock that was ahead
+    all.find((r) => r[1] === sha256(old.token))![5] = String(W - 40 * DAY);    // idle for 40 days by any clock
+    writeRows(cur, all);
+    await stopServer(cur);
+    setWall(W);
+    cur = await startServer({ again: cur, menu: MENU, env });
+    assert.equal(statusOf(await viaToken(cur, "f".repeat(48))), 401);
+    assert.equal(deviceRows(cur).length, 3, "an unproven clock expires nothing (not even a stranger's try)");
+    assert.equal(statusOf(await viaToken(cur, c.token)), 200, "a browser in use: the clock is the one to follow");
+    assert.equal(stamp(cur, a.token), W, "the future timestamp is rebased to now");
+    assert.equal(statusOf(await viaToken(cur, old.token)), 401, "and what is idle by that clock expires then");
+
+    // boot with the clock unset again, then set: use dates the record at the use, and an unused one is not extended
+    const d = await remember(cur);
+    const e = await remember(cur);
+    const rows2 = deviceRows(cur);
+    rows2.find((r) => r[1] === sha256(d.token))![5] = String(W - 29 * DAY);
+    rows2.find((r) => r[1] === sha256(e.token))![5] = String(W - 29 * DAY);
+    writeRows(cur, rows2);
+    await stopServer(cur);
+    setWall(1_000_000_000);
+    cur = await startServer({ again: cur, menu: MENU, env });
+    assert.equal(statusOf(await viaToken(cur, d.token)), 200, "used while the clock is unset");
+    assert.equal(stamp(cur, d.token), 0, "its older time no longer stands for the use");
+    assert.equal(stamp(cur, e.token), W - 29 * DAY, "an unused record keeps its own");
+    await sleep(1100);
+    setWall(W + 2 * DAY);                         // the clock is set, two days after the stamps' scale
+    assert.equal(statusOf(await viaToken(cur, a.token)), 200);
+    assert.ok(stamp(cur, d.token) <= W + 2 * DAY && stamp(cur, d.token) > W + 2 * DAY - 10, "the use is dated by when it was");
+    assert.equal(statusOf(await viaToken(cur, e.token)), 401, "29 days at W is 31 at W + 2 days: it was not extended by the use of another");
+  } finally { await stopServer(cur); }
+});
+
+test("remembered browser: a list, forgetting one, forgetting all, and deleting the file", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const a = await remember(s, "&label=Laptop");
+    const b = await remember(s, "&label=Phone");
+    const list = jsonOf(await get(s.http, "/control/api/devices", ADDRESS, `Cookie: ${a.cookie}\r\n`));
+    assert.equal(list.days, 30);
+    assert.deepEqual((list.devices as { id: string; label: string; current: boolean; hosted: boolean }[]).map((d) => [d.label, d.current, d.hosted]),
+      [["Phone", false, false], ["Laptop", true, false]], "least recently used first");
+    assert.doesNotMatch(bodyOf(await get(s.http, "/control/api/devices", ADDRESS, `Cookie: ${a.cookie}\r\n`)), new RegExp(`${a.token}|${b.token}|${sha256(a.token)}`));
+    assert.equal(statusOf(await get(s.http, "/control/api/devices")), 401);
+    const id = (list.devices as { id: string; label: string }[]).find((d) => d.label === "Phone")!.id;
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", `revoke=${id}`, ADDRESS, `Cookie: ${a.cookie}\r\n`)), 403, "the CSRF header is required");
+    assert.equal(statusOf(await post(s.http, "/control/api/devices", `revoke=${id}`, ADDRESS, `${CTL}Cookie: ${a.cookie}\r\n`)), 200);
+    assert.equal(statusOf(await stateAs(s, b.cookie)), 401, "the phone is out");
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 200, "the laptop is not");
+    const c = await remember(s);
+    const all = await post(s.http, "/control/api/devices", "revoke=all", ADDRESS, `${CTL}Cookie: ${a.cookie}\r\n`);
+    assert.equal(statusOf(all), 200);
+    assert.match(headerOf(all, "Set-Cookie"), /^tgctl=; .*Max-Age=0$/);
+    for (const x of [a, c]) assert.equal(statusOf(await stateAs(s, x.cookie)), 401);
+    // the file is the truth: removing it forgets every browser, with no restart
+    const d = await remember(s);
+    assert.equal(statusOf(await stateAs(s, d.cookie)), 200);
+    rmSync(deviceFile(s));
+    assert.equal(statusOf(await stateAs(s, d.cookie)), 401);
+    // logout forgets the browser it was called from
+    const e = await remember(s);
+    assert.equal(statusOf(await post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}Cookie: ${e.cookie}\r\n`)), 200);
+    assert.equal(statusOf(await stateAs(s, e.cookie)), 401);
+    assert.equal(existsSync(deviceFile(s)) ? deviceRows(s).length : 0, 0);
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: a failed revocation is an error and leaves the credential available to retry", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const kept = await remember(s);
+    const blockedTmp = `${deviceFile(s)}.${s.child.pid}`;
+    mkdirSync(blockedTmp);
+    const logout = () => post(s.http, "/control/api/logout", "", ADDRESS, `${CTL}Cookie: ${kept.cookie}\r\n`);
+    assert.equal(statusOf(await logout()), 503);
+    assert.equal(statusOf(await viaToken(s, kept.token)), 200, "the credential remains valid after the failed revocation");
+    rmSync(blockedTmp, { recursive: true });
+    assert.equal(statusOf(await logout()), 200, "the same credential can retry the revocation");
+    assert.equal(statusOf(await viaToken(s, kept.token)), 401);
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: another PIN ends every remembered browser; the PIN itself is never kept", async () => {
+  const s = await startServer({ menu: MENU });
+  let again: Server | undefined;
+  try {
+    const a = await remember(s);
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 200);
+    assert.doesNotMatch(readFileSync(deviceFile(s), "utf8"), /0000|pin=/);
+    writeFileSync(s.config, "mode=hotspot\ncontrol_pin=4321\n");
+    assert.equal(statusOf(await stateAs(s, a.cookie)), 401, "the old PIN's browsers are out the moment the PIN changes");
+    const b = await post(s.http, "/control/api/login", "pin=4321&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(b), 200);
+    const token = String(jsonOf(b).token);
+    assert.equal(statusOf(await viaToken(s, token)), 200);
+    await stopServer(s);
+    again = await startServer({ again: s, menu: MENU });
+    assert.equal(statusOf(await viaToken(again, token)), 200, "and the new one survives a restart");
+  } finally { if (again) await stopServer(again); else await stopServer(s); }
+});
+
+test("remembered browser: lockout rules stay, a wrong PIN or token is not a way in, a lock leaves remembered browsers alone", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const kept = await remember(s);
+    for (let i = 0; i < 5; i++) assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=1111&remember=1&token=1", ADDRESS, CTL)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&remember=1&token=1", ADDRESS, CTL)), 429, "locked, even with the right PIN");
+    assert.equal(statusOf(await stateAs(s, kept.cookie)), 200, "a remembered browser is not a login attempt");
+    assert.equal(statusOf(await stateAs(s, `tgctl=${"0".repeat(48)}`)), 401);
+    const altered = `${kept.token.slice(0, 47)}${kept.token[47] === "0" ? "1" : "0"}`;
+    assert.equal(statusOf(await stateAs(s, `tgctl=${altered}`)), 401, "a different token is refused even when the original ends in 0");
+    assert.equal(statusOf(await stateAs(s, `tgctl=${kept.token.toUpperCase()}`)), 401);
+    assert.equal(statusOf(await post(s.http, "/control/api/login", "pin=0000&remember=1&token=1", ADDRESS, CTL, "127.0.0.3")), 200, "another client is not locked");
+    assert.equal(deviceRows(s).length, 2, "no record from the refused logins");
+  } finally { await stopServer(s); }
+});
+
+test("control tokens: short PIN sessions and remembered tokens both keep their origin scope", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const hostedLogin = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL + HOSTED);
+    const hosted = String(jsonOf(hostedLogin).token);
+    assert.match(hosted, /^[0-9a-f]{32}$/);
+    const localLogin = await post(s.http, "/control/api/login", "pin=0000&token=1", ADDRESS, CTL);
+    const local = String(jsonOf(localLogin).token);
+    assert.match(local, /^[0-9a-f]{32}$/);
+    assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, `${HOSTED}X-Tinkerglass-Control-Token: ${hosted}\r\n`)), 200);
+    assert.equal(statusOf(await viaToken(s, hosted)), 401, "a hosted session is not a local credential");
+    assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, `${HOSTED}X-Tinkerglass-Control-Token: ${local}\r\n`)), 401,
+      "a local session is not a hosted credential");
+    assert.equal(statusOf(await viaToken(s, local)), 200);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=reload", ADDRESS,
+      `${HOSTED}${CTL}X-Tinkerglass-Control-Token: ${hosted}\r\n`)), 403, "hosted limits still apply in scope");
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: the hosted app's token is for its origin alone, and keeps the hosted limits", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const hosted = await remember(s, "", CTL + HOSTED);
+    assert.equal(headerOf(hosted.reply, "Set-Cookie"), "", "a hosted login sets no cookie");
+    assert.equal(headerOf(hosted.reply, "Access-Control-Allow-Origin"), SITE);
+    const auth = `${HOSTED}${CTL}X-Tinkerglass-Control-Token: ${hosted.token}\r\n`;
+    assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, auth)), 200);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=key&key=OK", ADDRESS, auth)), 200);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=reload", ADDRESS, auth)), 403);
+    assert.equal(statusOf(await post(s.http, "/control/api/action", "action=power&mode=off", ADDRESS, auth)), 403);
+    assert.equal(statusOf(await get(s.http, "/control/api/devices", ADDRESS, auth)), 401, "the hosted app cannot list or forget the others: its token is not valid there");
+    assert.equal(headerOf(await get(s.http, "/control/api/devices", ADDRESS, auth), "Access-Control-Allow-Origin"), "");
+    // the other way round: a token minted for the hosted origin is refused without it, and a local one is refused with it
+    assert.equal(statusOf(await viaToken(s, hosted.token)), 401);
+    assert.equal(statusOf(await stateAs(s, `tgctl=${hosted.token}`)), 401);
+    const local = await remember(s);
+    assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, `${HOSTED}${CTL}X-Tinkerglass-Control-Token: ${local.token}\r\n`)), 401);
+    assert.equal(statusOf(await viaToken(s, local.token)), 200);
+    // forgetting itself is the hosted app's logout
+    assert.equal(statusOf(await post(s.http, "/control/api/logout", "", ADDRESS, auth)), 200);
+    assert.equal(statusOf(await get(s.http, "/control/api/state", ADDRESS, auth)), 401);
+    assert.equal(statusOf(await viaToken(s, local.token)), 200, "and only itself");
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: sixteen are kept, the least recently used makes room, and a full disk or a missing folder leaves a plain session", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const all: string[] = [];
+    for (let i = 0; i < contract.network.control_devices_max + 1; i++) all.push((await remember(s)).token);
+    assert.equal(deviceRows(s).length, contract.network.control_devices_max);
+    assert.equal(statusOf(await viaToken(s, all[0])), 401, "the oldest went");
+    assert.equal(statusOf(await viaToken(s, all[all.length - 1])), 200);
+    rmSync(s.data, { recursive: true });
+    const login = await post(s.http, "/control/api/login", "pin=0000&remember=1&token=1", ADDRESS, CTL);
+    assert.equal(statusOf(login), 200);
+    assert.equal(jsonOf(login).remembered, false, "told that it is not remembered");
+    assert.match(String(jsonOf(login).token), /^[0-9a-f]{32}$/);
+    assert.equal(statusOf(await viaToken(s, String(jsonOf(login).token))), 200);
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: LRU order still works while the clock is unset", async () => {
+  const clockDir = mkdtempSync(join(TMP, "clock-lru-"));
+  const wallFile = join(clockDir, "wall");
+  writeFileSync(wallFile, "1000000000\n");
+  const s = await startServer({ menu: MENU, env: { TG_PORTAL_WALL_FILE: wallFile } });
+  try {
+    const all: string[] = [];
+    for (let i = 0; i < contract.network.control_devices_max; i++) all.push((await remember(s)).token);
+    assert.equal(statusOf(await viaToken(s, all[0])), 200, "use the oldest record before making room");
+    all.push((await remember(s)).token);
+    assert.equal(statusOf(await viaToken(s, all[0])), 200, "the recently used record stays");
+    assert.equal(statusOf(await viaToken(s, all[1])), 401, "the least recently used record makes room");
+    assert.equal(deviceRows(s).length, contract.network.control_devices_max);
+  } finally { await stopServer(s); }
+});
+
+test("remembered browser: with the clock trusted the oldest timestamp makes room, whatever the list order", async () => {
+  const s = await startServer({ menu: MENU });
+  try {
+    const all: string[] = [];
+    for (let i = 0; i < contract.network.control_devices_max; i++) all.push((await remember(s)).token);
+    const rows = deviceRows(s);
+    const now = Math.floor(Date.now() / 1000);
+    rows.forEach((r, i) => { r[5] = String(now - 100 - (i === 5 ? 5000 : i)); });
+    writeRows(s, rows);
+    all.push((await remember(s)).token);
+    assert.equal(statusOf(await viaToken(s, all[5])), 401, "the oldest by time went");
+    assert.equal(statusOf(await viaToken(s, all[0])), 200);
+    assert.equal(deviceRows(s).length, contract.network.control_devices_max);
+  } finally { await stopServer(s); }
+});
+
+test("cookies: an old cookie scoped to /control does not hide the new one, and two goggles that share a name keep their own", async () => {
+  const s = await startServer({ menu: MENU, id: "ab12" });
+  const other = await startServer({ menu: MENU, id: "cd34" });
+  try {
+    const login = await post(s.http, "/control/api/login", "pin=0000&remember=1", ADDRESS, CTL);
+    assert.match(headerOf(login, "Set-Cookie"), /^tgctl-ab12=[0-9a-f]{48}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=\d+$/);
+    assert.match(bodyOf(login), /"remembered":true/);
+    assert.match(login, /Set-Cookie: tgctl=; HttpOnly; SameSite=Strict; Path=\/control; Max-Age=0/, "the 0.5.8 cookie is put away");
+    const cookie = cookieOf(login);
+    assert.equal(statusOf(await stateAs(s, cookie)), 200);
+    assert.equal(statusOf(await stateAs(other, cookie)), 401, "the other goggles do not know it");
+    const stale = `tgctl-ab12=${"1".repeat(48)}; ${cookie}`;
+    assert.equal(statusOf(await stateAs(s, stale)), 200, "the first cookie of the name is not the only one tried");
+    const legacy = `tgctl=${"2".repeat(32)}; ${cookie}`;
+    assert.equal(statusOf(await stateAs(s, legacy)), 200);
+  } finally { await stopServer(s); await stopServer(other); }
 });
 
 test("state: battery, network, Screen Cast status and launchable apps are reported without secrets", async () => {
@@ -1464,9 +2409,9 @@ test("the portal writes no file for ordinary requests: the run root is the same 
     assert.equal(readdirSync(TMP).sort().join(","), tmpBefore, "nothing created beside it either");
   } finally { await stopServer(s); }
   // and by reading: the portal core opens nothing for writing, removes nothing, signals nothing, and nothing
-  // runs a program; only control.c has the bounded launch/reload request files and input writes
+  // runs a program; only control.c has the bounded launch/reload request files and input writes, devices.c the remembered browsers' file
   const toText = (fs: string[]) => fs.map((f) => readFileSync(f, "utf8")).join("\n");
-  const core = toText(SOURCES.filter((f) => !f.endsWith("control.c") && !f.endsWith("gui.c")));
+  const core = toText(SOURCES.filter((f) => !/\/(control|gui|devices)\.c$/.test(f)));
   assert.doesNotMatch(core, /O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND|\bfopen\b|\bcreat\s*\(|\bunlink|\brename\s*\(|\bmkdir|\btruncate|\bchmod|\bchown|\bsyslog|\bsystem\s*\(|\bexec[lv]|\bpopen|\bkill\s*\(|\bkillpg|\bsetuid|\bsetgid/);
   const all = toText(SOURCES);
   assert.doesNotMatch(all, /\bsyslog|\bsystem\s*\(|\bexec[lv]|\bpopen|\bkill\s*\(|\bkillpg|\bsetuid|\bsetgid/);

@@ -3,7 +3,7 @@
   "sdk": "^1.2.0",
   "id": "network",
   "name": "Network",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "summary": "The goggles on a network: their own Wi-Fi hotspot, or a Wi-Fi network they join.",
   "description": "Brings a network link up and takes it down again, for other mods: Screen Cast streams over it. Today the link is Wi-Fi: a hotspot (the goggles host their own network, 192.168.4.1) on 2.4 or 5 GHz, or a network they join, optionally kept to one band. It loads the Unisoc driver when it is not loaded, runs hostapd and dnsmasq (hotspot) or wpa_supplicant and DHCP (join), and refuses, touching nothing, while DJI's own Wi-Fi is on. The switch at the top of its page (More → tinkerglass → Mods → Network) starts and stops it (nothing else turns it on or off), and the page says why when a link does not come up; once up it stays up until you stop it, the session ends, its daemon dies, or a joined network moves out of the band. A captive portal (network_portal) answers port 80, and in hotspot mode the OS connectivity probes, so a phone that joins opens what the goggles serve; it is off until you turn it on. On the portal, a PIN-guarded web GUI (/gui, also at /control; default PIN 0000, set on the goggles or in the Network panel) works on iOS and PC browsers: live Screen Cast view, installed mod settings, battery/link status, buttons, app launches, Screen Cast start/stop, UI reload and power. Programs ask it through mods/network/bin/network (up, down, status, signal) and read its state file; the format is in the mod's README. The hotspot has a default password: change it.",
   "authors": ["dmitrii-galantsev"],
@@ -17,7 +17,7 @@
   "default": false,
   "maturity": "beta",
   "assets": ["assets/gui.html", "assets/icon-192.png", "assets/icon-512.png", "assets/maskable-512.png"],
-  "capabilities": ["the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)", "port 80 on the link's address and, in hotspot mode, DNS for the OS connectivity probes (the captive portal)", "a PIN-guarded goggle web GUI at /gui on the portal: live Screen Cast view, installed mod settings through the shared config schema, battery/link status, keys, app launches, Screen Cast start/stop, UI reload and power", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],
+  "capabilities": ["the Wi-Fi radio (loads the sprdwl driver, runs hostapd or wpa_supplicant, dnsmasq and DHCP, and refuses while DJI's own Wi-Fi is on)", "port 80 on the link's address and, in hotspot mode, DNS for the OS connectivity probes (the captive portal)", "a PIN-guarded goggle web GUI at /gui on the portal (a browser that asks to be remembered is kept as a hash in this mod's data folder): live Screen Cast view, installed mod settings through the shared config schema, battery/link status, keys, app launches, Screen Cast start/stop, UI reload and power", "a process of its own that stays while the link is up, and a state file in this mod's run folder"],
   "build": {
     "bins": {
       "network": {
@@ -44,7 +44,7 @@
     "band": { "type": "enum", "label": "Join band", "default": "24", "options": ["both", "5low", "5", "24"], "live": true, "when": { "mode": "join" }, "help": "Where to scan and join. both: 2.4 and 5 GHz. 5low: channels 36 to 48. 5: 5 GHz below 5.725 GHz. 24: 2.4 GHz only. 5 GHz can disturb DJI drones and the analog picture." },
     "country": { "type": "string", "label": "Hotspot country", "default": "US", "live": true, "when": { "mode": "hotspot" }, "help": "Set the country where you use the 5 GHz hotspot. Empty uses US, not a worldwide regulatory domain." },
     "portal": { "type": "bool", "label": "Welcome page", "default": false, "live": true, "help": "A phone that joins the hotspot gets a sign-in page that opens what the goggles serve. Also answers on port 80 in join mode. Off: no DNS option in the lease and nothing on ports 53 or 80." },
-    "control_pin": { "type": "pin", "label": "Control PIN", "default": "0000", "live": true, "when": { "portal": true }, "help": "4-digit PIN for the goggle GUI at http://<address>/gui on the welcome page. The web app can view Screen Cast, edit installed mod settings, press the goggles' buttons, open apps, reload the UI and power the goggles off or reboot them. Default is 0000: change it before using the GUI on a shared network. Edit it on the goggles with OK on this row." }
+    "control_pin": { "type": "pin", "label": "Control PIN", "default": "0000", "live": true, "when": { "portal": true }, "help": "4-digit PIN for the goggle GUI at http://<address>/gui on the welcome page. The web app can view Screen Cast, edit installed mod settings, press the goggles' buttons, open apps, reload the UI and power the goggles off or reboot them. Default is 0000: change it before using the GUI on a shared network. A browser that was told to remember itself stays signed in for 30 days; changing the PIN signs every one of them out. Edit it on the goggles with OK on this row." }
   },
   "home": {
     "order": 10, "glyph": "signal", "idle": "Off", "hint": "Mode picks the hotspot or a network to join", "card": true,
