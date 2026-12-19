@@ -1,0 +1,38 @@
+# Build a site release of the clean tree into <work>/build/<rev>: field bundle, core-only bundle, one zip per
+# mod, the static site, and the site test. Config: the JSON tg dev stack site writes (stack.publish.json "site").
+import json, os, shutil, subprocess, sys
+from pathlib import Path
+
+c = json.loads(Path(sys.argv[1]).read_text())
+root, rev = Path(c['root']), c['rev']
+D = Path(c['work']) / 'build' / rev
+env = dict(os.environ)
+if c.get('path'): env['PATH'] = c['path'] + os.pathsep + env['PATH']
+
+def run(*cmd, **kw):
+    print('+', ' '.join(cmd), flush=True)
+    subprocess.run(cmd, cwd=root, env={**env, **kw.pop('env', {})}, check=True, **kw)
+
+def clean(why):
+    if os.environ.get('DIRTY'): return
+    st = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=normal'], cwd=root, capture_output=True, text=True, check=True).stdout
+    if st: sys.exit(f'{why}:\n{st}')
+
+clean('tree not clean')
+assert subprocess.run(['git', 'rev-parse', '--short=8', 'HEAD'], cwd=root, capture_output=True, text=True).stdout.strip() == rev, 'HEAD moved'
+shutil.rmtree(D, ignore_errors=True); D.mkdir(parents=True)
+run('./tg', 'dev', 'build', '--only=' + ','.join(c['mods']))
+src = next((root / 'out').glob(f'tinkerglass-*-{rev}.zip'))
+shutil.copyfile(src, D / 'field.zip')
+run('./tg', 'dev', 'build', '--core-only')
+shutil.copyfile(src, D / 'core-bundle.zip')
+run('node_modules/.bin/tsx', 'tools/site/make-mods.ts', str(D / 'field.zip'), str(D / 'mods'))
+clean('the build changed the tree')
+sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, capture_output=True, text=True).stdout.strip()
+with open(D / 'site.log', 'w') as log:
+    run('./tg', 'web', '--build', f'--bundle={D / "field.zip"}', '--full-bundle', stdout=log, stderr=subprocess.STDOUT,
+        env={'VITE_TG_SOURCE': 'preview', 'VITE_TG_STACK': '1', 'VITE_TG_STACK_SHA': sha, 'VITE_TG_REPO': c.get('repoUrl', '')})
+run('node', '--test', '--import=./host/leftovers.ts', 'host/web/test/site.test.ts', env={'TG_SITE_TEST': '1', 'TG_SITE_KIND': 'preview'})
+run('cmp', str(D / 'field.zip'), 'host/web/build/bundle/tinkerglass.zip')
+shutil.copytree(root / 'host/web/build', D / 'site')
+print('built', D)

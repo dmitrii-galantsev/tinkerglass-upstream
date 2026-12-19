@@ -187,6 +187,38 @@ The page's Plan an install and Install do exactly this; `tg dev stack off <id>` 
 leaves a mod out of it and of a try. `pack` was run here (2026-12-17, 12 s for eight mods).
 `mod plan` and `mod apply` with its output were not: no goggles were used for this branch.
 
+## Publishing
+
+```sh
+./tg dev stack tracks [--goggles=<pair>]          # every track and what is off about it
+./tg dev stack apply users/<you>/feature           # the branch's missing commits, then --confirm
+./tg dev stack sync network --to=<fork commit>     # an in-tree mod from its fork, then --confirm
+./tg dev stack squash <branch> <base> --message="area: what"
+./tg dev stack release analog --zip=<site's analog.zip>   # then --confirm
+./tg dev stack site                                # build and stage; --confirm uploads, publishes, verifies
+```
+
+Where things live on this machine is `stack.publish.json` next to `stack.json`, untracked like
+`stack.local.json`: the checkout of each mod's repository (`tracks.<id>.repo`), the fork branch an
+in-tree mod follows (`tracks.<id>.branch`), the platform branches to show, and the site (`site`: URL,
+ssh target, stage, docroot and backup paths with `{rev}`, the server config whose hash must not
+change, addresses to check, the work directory, the mods of the field bundle, the mods whose
+source is published, extra privacy patterns and retired names and paths).
+
+| Command | Does | Acts only with |
+|---|---|---|
+| `tracks` | per track: the pin, the fork branch's tip, the local checkout, the release tag, the release asset's sha256 (from the API), what the site's `files/` index and `SHA256SUMS` serve, and with `--goggles` what that pair runs. Flags: unpushed, dirty, local or pin behind the fork, tree behind the fork, version not bumped (the tag's commit differs from the source in more than README and docs), no tag, no asset, asset differs from the site, site or goggles on another version | (reads only) |
+| `apply` | `git cherry` of the branch against this one: commits already here (by patch id) are skipped, the rest are cherry-picked oldest first. A conflict puts the branch back and names the commit and files | `--confirm` |
+| `sync` | applies the fork's diff from the tag of the tree's version (or `--base`) to `--to` (default: the fork branch) under `mods/<id>`, leaves out repository files and files the tree never had, changes plain `mod.json` values in place (rewrites it when more changed), rebuilds `assets/gui.html` and `assets/viewer.html` here (the platform's tsconfig adds `"use strict"`), commits `mods: sync <Name> <version>` | `--confirm` |
+| `squash` | one commit on the base: the branch's own tree when it descends from the base, else `git merge-tree` onto it with the same patch id; makes `<branch>-squash` only when the change is the same | (local branch only) |
+| `release` | tag `v<version>` of the commit's `mod.json` on the fork, GitHub release with the zip as `tinkerglass-mod.zip`. Refuses a tag that exists at another commit (the version was not bumped) and says "current" when the tag exists with this asset. With confirm: the CI workflow and Actions off, tag push, release, asset downloaded back and compared, Actions and the workflow back, runs the tag queued cancelled | `--confirm` |
+| `site` | `tools/site/build.py` (bundles, mod zips, static site, site test), `stage.py` (files index, sources, SHA256SUMS, privacy scan); then `stage.py --upload` (copy and read back), `publish.py` (backs up the live tree, swaps it in, checks the server config), `verify.py` (every file at every address, retired paths gone). Steps can be named: `site verify` | `--confirm` for upload, publish, verify |
+
+A publish is then: `tracks`; `apply` or `sync` what is new into the stack branch; build and push it
+(`push platform`); `site`, then `site --confirm`; `release <id>` for each mod whose version moved,
+with the staged zip; `tracks` again until it says ok. A rollback of the site puts the backup directory
+(`site.backup` of that rev) back in place of the docroot.
+
 ## Not in this branch
 
 Parked, not lost. Each is a commit of the old stack, kept by the `archive/*` tags on `private`:

@@ -1,0 +1,480 @@
+// tg dev stack tracks | apply | sync | squash | release | site: the steps between a finished branch and
+// a published build. Host details (fork checkouts, the site's host, its paths, extra privacy patterns)
+// live in stack.publish.json, untracked: this repository is public. Everything that pushes, tags or
+// publishes only prints its plan unless --confirm is given.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { assertOwn, forkUrl, modUrl, ownerOf } from "./stack-src.ts";
+import { git, readStack, STACK_FILE, type Stack } from "./stock.ts";
+
+export const PUBLISH_FILE = "stack.publish.json";
+
+/** stack.publish.json: this machine's view of where each track lives and where the site goes. */
+export interface PublishConfig {
+  /** per mod: the checkout of its repository (relative to the worktree's parent is fine) and, for a mod
+   *  kept in the tree (mods/<id>), the fork branch it is synced from */
+  tracks?: Record<string, { repo?: string; branch?: string; asset?: string; skip?: string[] }>;
+  /** platform branches to show, and the remote that is the fork (default: the remote whose URL is stack.json's fork) */
+  platform?: { branches?: string[]; remote?: string };
+  site?: SiteConfig;
+  /** the goggles pair `tracks --goggles` asks by default */
+  goggles?: string;
+}
+export interface SiteConfig {
+  url: string;
+  /** ssh target of the web host */
+  ssh?: string;
+  /** remote paths; {rev} is the build's short commit */
+  stage?: string; www?: string; backup?: string; nginx?: string;
+  /** addresses the site's name is checked at (curl --resolve) */
+  addresses?: string[];
+  /** where builds and stages are kept on this machine */
+  work?: string;
+  /** extra regular expressions no published byte may match (host names, device ids) */
+  privacy?: string[];
+  /** words the site and bundles must not name (retired mods), and paths that must be gone */
+  gone?: string[]; gonePaths?: string[];
+  /** mods whose source is published beside the platform's: id to checkout */
+  sources?: Record<string, string>;
+  /** the platform repository the site links to */
+  repoUrl?: string;
+  /** mods in the field bundle */
+  mods?: string[];
+}
+
+export interface Exec { (cmd: string, args: string[], opts?: { cwd?: string; env?: Record<string, string>; input?: string }): { code: number; out: string; err: string } }
+export const exec: Exec = (cmd, args, opts = {}) => {
+  const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: "utf8", input: opts.input, env: { ...process.env, ...opts.env }, stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"], maxBuffer: 1 << 28 });
+  return { code: r.status ?? 1, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
+};
+const GH = () => process.env.TG_GH ?? "gh";
+const tryGit = (cwd: string, ...args: string[]) => { try { return git(cwd, ...args); } catch { return null; } };
+const short = (s?: string | null) => s ? s.slice(0, 8) : "-";
+const slug = (url: string) => /github\.com[/:]([^/]+\/[^/.]+)/.exec(url)?.[1] ?? url;
+
+export function readPublish(root: string): PublishConfig {
+  const f = join(root, PUBLISH_FILE);
+  return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as PublishConfig : {};
+}
+const need = (root: string): Stack => {
+  const s = readStack(root);
+  if (!s) throw new Error(`no ${STACK_FILE} in ${root}`);
+  return s;
+};
+const repoDir = (root: string, p: string) => resolve(dirname(root), p.startsWith("../") ? p.slice(3) : p);
+const lsRemote = (url: string): Map<string, string> => {
+  const out = tryGit(".", "ls-remote", url);
+  return new Map((out ?? "").split("\n").filter(Boolean).map((l) => l.split("\t").reverse() as [string, string]));
+};
+const sha256 = (b: Buffer | Uint8Array) => createHash("sha256").update(b).digest("hex");
+
+// ---------- tracks ----------
+
+export interface TrackRow {
+  id: string;
+  kind: "pin" | "tree" | "platform";
+  version?: string;
+  /** what the build uses: stack.json's pin, or this tree's commit for the platform */
+  pin?: string | null;
+  fork?: string | null; forkBranch?: string | null; forkTip?: string | null;
+  local?: { path: string; branch: string | null; head: string; dirty: number } | null;
+  tag?: string | null; tagRev?: string | null;
+  asset?: string | null;
+  site?: { version?: string | null; sha?: string | null } | null;
+  goggles?: string | null;
+  flags: string[];
+}
+
+export interface SiteState { version: string | null; rev: string | null; sums: Map<string, string>; versions: Map<string, string> }
+
+/** The site's files index and SHA256SUMS: what it serves, without downloading a zip. */
+export function siteState(url: string, x: Exec = exec): SiteState | null {
+  const get = (p: string) => { const r = x("curl", ["-fsS", "--max-time", "20", `${url.replace(/\/$/, "")}/${p}`]); return r.code === 0 ? r.out : null; };
+  const index = get("files/index.html"), sums = get("files/SHA256SUMS");
+  if (index === null || sums === null) return null;
+  const version = /<title>TinkerGlass (\S+) files<\/title>/.exec(index)?.[1] ?? null;
+  const versions = new Map([...index.matchAll(/<a href="mods\/([a-z0-9_]+)\.zip">[^<]*<\/a><\/td><td>([^<]+)<\/td>/g)].map((m) => [m[1], m[2]] as [string, string]));
+  const map = new Map(sums.split("\n").filter(Boolean).map((l) => { const [h, n] = l.split(/\s+/, 2); return [n, h] as [string, string]; }));
+  return { version, rev: version ? /-([0-9a-f]{8})$/.exec(version)?.[1] ?? null : null, sums: map, versions };
+}
+
+/** sha256 of a GitHub release asset, from the API (no download); null when the release or asset is missing */
+export function releaseAsset(repo: string, tag: string, name: string, x: Exec = exec): string | null {
+  const r = x(GH(), ["api", `repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, "--jq", `.assets[] | select(.name == "${name}") | .digest`]);
+  return r.code === 0 && r.out.startsWith("sha256:") ? r.out.slice(7) : null;
+}
+
+function goggleMods(pair: string, root: string, x: Exec): Map<string, string> & { build?: string } {
+  const r = x(join(root, "tg"), ["--goggles", pair, "status", "--json"], { cwd: root });
+  const m = new Map<string, string>() as Map<string, string> & { build?: string };
+  if (r.code !== 0) throw new Error(`tg --goggles ${pair} status: ${r.err || r.out}`.slice(0, 300));
+  const s = JSON.parse(r.out).status as { version?: string; mods?: { id: string; version: string }[] } | null;
+  for (const mod of s?.mods ?? []) m.set(mod.id, mod.version);
+  m.build = s?.version;
+  return m;
+}
+
+const versionAt = (repo: string, rev: string, path = "mod.json") => {
+  const t = tryGit(repo, "show", `${rev}:${path}`);
+  return t ? (JSON.parse(t) as { version: string }).version : null;
+};
+
+export interface TracksOptions { exec?: Exec; goggles?: string; site?: boolean; fetch?: boolean }
+
+/** One row per track: platform branches, mods pinned to a fork branch, mods kept in the tree. */
+export function tracks(root: string, opts: TracksOptions = {}): TrackRow[] {
+  const x = opts.exec ?? exec, stack = need(root), cfg = readPublish(root);
+  const site = opts.site !== false && cfg.site?.url ? siteState(cfg.site.url, x) : null;
+  const pair = opts.goggles ?? null;
+  const gog = pair ? goggleMods(pair, root, x) : null;
+  const rows: TrackRow[] = [];
+  const own = stack.fork ? ownerOf(stack.fork) : null;
+
+  // platform
+  const remote = cfg.platform?.remote ?? (tryGit(root, "remote", "-v") ?? "").split("\n").map((l) => l.split(/\s+/))
+    .find(([, u]) => stack.fork && u?.replace(/\.git$/, "") === stack.fork.replace(/\.git$/, ""))?.[0] ?? null;
+  if (remote && opts.fetch !== false) tryGit(root, "fetch", "-q", remote);
+  const branches = cfg.platform?.branches ?? [git(root, "rev-parse", "--abbrev-ref", "HEAD")];
+  for (const b of branches) {
+    const head = tryGit(root, "rev-parse", "--verify", "-q", `refs/heads/${b}`);
+    const tip = remote ? tryGit(root, "rev-parse", "--verify", "-q", `refs/remotes/${remote}/${b}`) : null;
+    const wt = (tryGit(root, "worktree", "list", "--porcelain") ?? "").split("\n\n").map((blk) => ({ path: /^worktree (.*)$/m.exec(blk)?.[1], branch: /^branch refs\/heads\/(.*)$/m.exec(blk)?.[1] }))
+      .find((w) => w.branch === b)?.path ?? null;
+    const dirty = wt ? (tryGit(wt, "status", "--porcelain", "--untracked-files=no") ?? "").split("\n").filter(Boolean).length : 0;
+    const flags: string[] = [];
+    if (!head) flags.push("no local branch");
+    if (head && tip && head !== tip) flags.push(tryGit(root, "merge-base", "--is-ancestor", head, tip) !== null ? "behind fork" : "unpushed");
+    if (head && !tip) flags.push("not on fork");
+    if (dirty) flags.push("dirty");
+    const siteRev = site?.rev ?? null;
+    if (site && head && siteRev && !head.startsWith(siteRev)) flags.push(`site serves ${siteRev}`);
+    if (gog?.build && head && !gog.build.includes(head.slice(0, 8))) flags.push(`goggles run ${gog.build}`);
+    rows.push({ id: b, kind: "platform", pin: head, fork: stack.fork ?? null, forkBranch: b, forkTip: tip,
+      local: wt && head ? { path: wt, branch: b, head, dirty } : null, site: site ? { version: site.version, sha: null } : null, goggles: gog?.build ?? null, flags });
+  }
+
+  // mods: pinned to a branch of the fork, or kept in the tree with a fork repository named in stack.publish.json
+  const ids = new Set([...Object.entries(stack.mods).filter(([, m]) => own && ownerOf(m.url) === own).map(([id]) => id), ...Object.keys(cfg.tracks ?? {})]);
+  for (const id of [...ids].sort()) {
+    const pinned = stack.mods[id] && own && ownerOf(stack.mods[id].url) === own ? stack.mods[id] : null;
+    const t = cfg.tracks?.[id] ?? {};
+    const url = pinned?.url ?? forkUrl(stack, modUrl(root, id));
+    const branch = t.branch ?? pinned?.track ?? null;
+    const repo = t.repo ? repoDir(root, t.repo) : null;
+    const refs = url ? lsRemote(url) : new Map<string, string>();
+    const tip = branch ? refs.get(`refs/heads/${branch}`) ?? null : null;
+    const inTree = !pinned && existsSync(join(root, "mods", id, "mod.json"));
+    const version = pinned ? (repo ? versionAt(repo, pinned.rev) : null) ?? versionAt(join(root, "mods-external", id), "HEAD")
+      : inTree ? (JSON.parse(readFileSync(join(root, "mods", id, "mod.json"), "utf8")) as { version: string }).version : null;
+    const tag = version ? `v${version}` : null;
+    const tagRev = tag ? refs.get(`refs/tags/${tag}^{}`) ?? refs.get(`refs/tags/${tag}`) ?? null : null;
+    let local: TrackRow["local"] = null;
+    if (repo && existsSync(repo)) {
+      const head = git(repo, "rev-parse", "HEAD");
+      local = { path: repo, branch: tryGit(repo, "symbolic-ref", "--short", "-q", "HEAD"), head,
+        dirty: (tryGit(repo, "status", "--porcelain", "--untracked-files=no") ?? "").split("\n").filter(Boolean).length };
+      // a checkout on another branch only lends its objects
+      if (branch && local.branch !== branch) local = null;
+    }
+    const assetName = t.asset ?? "tinkerglass-mod.zip";
+    const asset = url && tag && tagRev ? releaseAsset(slug(url), tag, assetName, x) : null;
+    const siteSha = site?.sums.get(`mods/${id}.zip`) ?? null;
+    const flags: string[] = [];
+    const known = (repo: string | null, rev: string) => !!repo && tryGit(repo, "cat-file", "-e", `${rev}^{commit}`) !== null;
+    if (pinned && tip && pinned.rev !== tip) flags.push("pin behind fork branch");
+    if (branch && !tip) flags.push("no fork branch");
+    if (local && tip && local.head !== tip) {
+      if (!known(repo, tip)) flags.push("fork tip not fetched");
+      else flags.push(tryGit(repo!, "merge-base", "--is-ancestor", local.head, tip) !== null ? "local behind fork" : "unpushed");
+    }
+    if (local?.dirty) flags.push("dirty");
+    if (inTree && tip && repo && known(repo, tip) && versionAt(repo, tip) !== version) flags.push(`tree behind fork (${versionAt(repo, tip)})`);
+    if (tag && !tagRev) flags.push("no release tag");
+    const source = pinned?.rev ?? tip;
+    if (tagRev && source && tagRev !== source && repo && known(repo, tagRev) && known(repo, source)
+      && tryGit(repo, "diff", "--quiet", tagRev, source, "--", ".", ":!README.md", ":!docs") === null) flags.push("version not bumped");
+    if (tagRev && !asset) flags.push("no release asset");
+    if (asset && siteSha && asset !== siteSha) flags.push("asset differs from site");
+    const siteVersion = site?.versions.get(id) ?? null;
+    if (site && version && siteVersion !== version) flags.push(siteVersion ? `site serves ${siteVersion}` : "not on site");
+    const gv = gog?.get(id) ?? null;
+    if (gog && version && gv !== version) flags.push(gv ? `goggles run ${gv}` : "not on goggles");
+    rows.push({ id, kind: pinned ? "pin" : "tree", version: version ?? undefined, pin: pinned?.rev ?? null, fork: url, forkBranch: branch, forkTip: tip,
+      local, tag, tagRev, asset, site: site ? { version: siteVersion, sha: siteSha } : null, goggles: gv, flags });
+  }
+  return rows;
+}
+
+export function tracksTable(rows: TrackRow[]): string {
+  const head = ["track", "kind", "version", "pin", "fork tip", "local", "tag", "site", "goggles", "flags"];
+  const body = rows.map((r) => [r.id, r.kind, r.version ?? "", short(r.pin), short(r.forkTip), r.local ? `${short(r.local.head)}${r.local.dirty ? "*" : ""}` : "-",
+    r.tag ? (r.tagRev ? `${r.tag} ${short(r.tagRev)}` : `${r.tag} (none)`) : "-", r.site ? (r.kind === "platform" ? r.site.version ?? "?" : r.site.version ?? "-") : "?",
+    r.goggles ?? (r.kind === "platform" ? "" : ""), r.flags.join(", ") || "ok"]);
+  const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
+  return [head, ...body].map((l) => l.map((c, i) => c.padEnd(w[i])).join("  ").trimEnd()).join("\n");
+}
+
+// ---------- apply: a platform branch onto this branch, commit by commit ----------
+
+export interface ApplyStep { sha: string; subject: string; state: "present" | "pending" | "applied" | "empty" | "conflict"; files?: string[] }
+
+/** Cherry-pick the commits of `branch` that this branch lacks (by patch id), oldest first. Without confirm: the plan.
+ *  A conflict puts the branch back where it started and names the commit and files. */
+export function applyBranch(root: string, branch: string, opts: { base?: string; confirm?: boolean } = {}): ApplyStep[] {
+  const head = git(root, "rev-parse", "HEAD");
+  const limit = opts.base ?? git(root, "merge-base", head, branch);
+  const lines = (tryGit(root, "cherry", head, branch, limit) ?? "").split("\n").filter(Boolean);
+  const steps: ApplyStep[] = lines.map((l) => {
+    const [mark, sha] = l.split(" ");
+    return { sha, subject: git(root, "log", "-1", "--format=%s", sha), state: mark === "-" ? "present" : "pending" };
+  });
+  if (!opts.confirm || !steps.some((s) => s.state === "pending")) return steps;
+  if (git(root, "status", "--porcelain", "--untracked-files=no")) throw new Error("the tree has uncommitted changes; commit them first");
+  for (const s of steps.filter((s) => s.state === "pending")) {
+    const r = exec("git", ["-C", root, "cherry-pick", "--allow-empty", "--keep-redundant-commits", s.sha], { env: { GIT_EDITOR: "true" } });
+    if (r.code === 0) {
+      const empty = git(root, "rev-parse", "HEAD^{tree}") === git(root, "rev-parse", "HEAD^^{tree}");
+      if (empty) { git(root, "reset", "-q", "--soft", "HEAD^"); s.state = "empty"; } else s.state = "applied";
+      continue;
+    }
+    s.files = (tryGit(root, "diff", "--name-only", "--diff-filter=U") ?? "").split("\n").filter(Boolean);
+    s.state = "conflict";
+    tryGit(root, "cherry-pick", "--abort");
+    git(root, "reset", "-q", "--hard", head);
+    for (const t of steps) if (t.state === "applied" || t.state === "empty") t.state = "pending";
+    break;
+  }
+  return steps;
+}
+
+// ---------- sync: a mod kept in the tree, from its fork ----------
+
+export interface SyncPlan { id: string; from: string; to: string; version: { tree: string; fork: string }; files: string[]; applies: boolean; detail?: string;
+  manifest: "same" | "patched" | "rewritten"; assets?: { asset: string; changed: boolean }[]; commit?: string }
+
+/** Bring mods/<id> from fork commit `base` (default: the tag of the tree's version) to `to` by applying that
+ *  diff, then rebuild the committed web pages (gui.html, viewer.html) here, where the platform's tsconfig applies. */
+export async function syncMod(root: string, id: string, opts: { repo?: string; to?: string; base?: string; confirm?: boolean } = {}): Promise<SyncPlan> {
+  const cfg = readPublish(root), t = cfg.tracks?.[id] ?? {};
+  const repo = opts.repo ? resolve(opts.repo) : t.repo ? repoDir(root, t.repo) : null;
+  if (!repo || !existsSync(repo)) throw new Error(`no checkout of ${id}: pass --repo=<checkout> or set tracks.${id}.repo in ${PUBLISH_FILE}`);
+  const dir = join(root, "mods", id);
+  if (!existsSync(join(dir, "mod.json"))) throw new Error(`mods/${id} is not in this tree`);
+  const treeVersion = (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { version: string }).version;
+  const to = git(repo, "rev-parse", opts.to ?? (t.branch ? (tryGit(repo, "rev-parse", "--verify", "-q", `refs/remotes/fork/${t.branch}`) ?? t.branch) : "HEAD"));
+  const from = git(repo, "rev-parse", opts.base ?? `refs/tags/v${treeVersion}^{commit}`);
+  const forkVersion = versionAt(repo, to) ?? "?";
+  const skip = [":!.github", ":!.gitignore", ":!LICENSE", ":!NOTICE", ":!THIRD-PARTY-NOTICES", ":!mod.json", ...(t.skip ?? []).map((f) => `:!${f}`)];
+  // a file the fork changes that the tree never carried (the fork's own tests, CI) is left out
+  const absent = (tryGit(repo, "diff", "--name-status", "--no-renames", "--diff-filter=MD", from, to, "--", ".", ...skip) ?? "").split("\n").filter(Boolean)
+    .map((l) => l.split("\t")[1]).filter((f) => !existsSync(join(dir, f)));
+  skip.push(...absent.map((f) => `:!${f}`));
+  const tmp = mkdtempSync(join(tmpdir(), "tg-sync-")), pf = join(tmp, "p.diff");
+  writeFileSync(pf, execFileSync("git", ["-C", repo, "diff", "--binary", "--no-renames", from, to, "--", ".", ...skip], { maxBuffer: 1 << 28 }));
+  const empty = readFileSync(pf).length === 0;
+  const files = (tryGit(repo, "diff", "--name-only", "--no-renames", from, to, "--", ".", ...skip) ?? "").split("\n").filter(Boolean);
+  const check = empty ? { code: 0, err: "" } : exec("git", ["-C", root, "apply", "--check", "--3way", `--directory=mods/${id}`, pf]);
+  // the in-tree manifest is formatted its own way: a change of plain values is made in place, anything else rewrites it
+  const json = (s: string | null) => s === null ? null : JSON.parse(s) as Record<string, unknown>;
+  const before = json(tryGit(repo, "show", `${from}:mod.json`)), after = json(tryGit(repo, "show", `${to}:mod.json`));
+  const hereText = readFileSync(join(dir, "mod.json"), "utf8"), here = json(hereText)!;
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]));
+  let manifestText = hereText;
+  let manifest: SyncPlan["manifest"] = "same";
+  for (const k of keys) {
+    const want = after?.[k];
+    if (JSON.stringify(here[k]) === JSON.stringify(want)) continue;
+    const re = new RegExp(`("${k}"\\s*:\\s*)${JSON.stringify(here[k])?.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    if (manifest !== "rewritten" && ["string", "number", "boolean"].includes(typeof want) && ["string", "number", "boolean"].includes(typeof here[k]) && re.test(manifestText)) {
+      manifestText = manifestText.replace(re, (_m, p: string) => p + JSON.stringify(want)); manifest = "patched";
+    } else manifest = "rewritten";
+  }
+  if (manifest === "rewritten") manifestText = (tryGit(repo, "show", `${to}:mod.json`) ?? "") + "\n";
+  const plan: SyncPlan = { id, from, to, version: { tree: treeVersion, fork: forkVersion }, files: [...files, ...(manifest !== "same" ? ["mod.json"] : [])],
+    applies: check.code === 0, detail: [check.code ? check.err.split("\n").slice(-4).join("\n") : "", absent.length ? `left out (not in the tree): ${absent.join(", ")}` : ""].filter(Boolean).join("\n") || undefined, manifest };
+  if (!opts.confirm) { rmSync(tmp, { recursive: true, force: true }); return plan; }
+  const refuse = (why: string) => { rmSync(tmp, { recursive: true, force: true }); return new Error(why); };
+  if (!plan.applies) throw refuse(`the fork's change does not apply to mods/${id}:\n${plan.detail}`);
+  if (git(root, "status", "--porcelain", "--untracked-files=no")) throw refuse("the tree has uncommitted changes; commit them first");
+  const start = git(root, "rev-parse", "HEAD");
+  try {
+    if (!empty) git(root, "apply", "--3way", "--index", `--directory=mods/${id}`, pf);
+    if (manifest !== "same") writeFileSync(join(dir, "mod.json"), manifestText);
+    const { writeGui, writeViewer } = await import("./genviewer.ts");
+    const assets = [];
+    if (existsSync(join(dir, "web/gui/main.ts"))) { const r = await writeGui(dir, root); assets.push({ asset: relative(root, r.asset), changed: r.changed }); }
+    if (existsSync(join(dir, "web/viewer/main.ts"))) { const r = await writeViewer(dir, root); assets.push({ asset: relative(root, r.asset), changed: r.changed }); }
+    plan.assets = assets;
+    git(root, "add", "-A", "--", `mods/${id}`);
+    if (!git(root, "diff", "--cached", "--name-only")) return plan;
+    const name = (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { name: string }).name;
+    git(root, "commit", "-q", "-m", `mods: sync ${name} ${forkVersion}`.slice(0, 72),
+      "-m", `The in-tree copy follows ${slug(t.branch ? forkUrl(need(root), modUrl(root, id)) ?? "" : repo)} at ${short(to)}; web pages rebuilt here.`);
+    plan.commit = git(root, "rev-parse", "HEAD");
+  } catch (e) {
+    git(root, "reset", "-q", "--hard", start);
+    throw e;
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  return plan;
+}
+
+// ---------- squash ----------
+
+export interface SquashResult { branch: string; base: string; commit: string | null; tree: string; equal: boolean; how: "tree" | "merge-tree"; detail?: string; commits: number }
+
+/** One commit on `base` holding what `branch` changes. On a branch that descends from base the tree is the branch's own;
+ *  otherwise git merge-tree replays the branch's change onto base and the patch (by patch id) must be the same. */
+export function squash(root: string, branch: string, base: string, opts: { name?: string; message?: string; dryRun?: boolean; force?: boolean } = {}): SquashResult {
+  const tip = git(root, "rev-parse", branch), onto = git(root, "rev-parse", base);
+  const mb = git(root, "merge-base", tip, onto);
+  const commits = Number(git(root, "rev-list", "--count", `${mb}..${tip}`));
+  let tree: string, how: SquashResult["how"];
+  if (mb === onto) { tree = git(root, "rev-parse", `${tip}^{tree}`); how = "tree"; }
+  else {
+    const r = exec("git", ["-C", root, "merge-tree", "--write-tree", `--merge-base=${mb}`, onto, tip]);
+    if (r.code !== 0) return { branch, base, commit: null, tree: "", equal: false, how: "merge-tree", commits, detail: `conflict replaying ${branch} onto ${base}:\n${r.out.split("\n").slice(1, 8).join("\n")}` };
+    tree = r.out.split("\n")[0]; how = "merge-tree";
+  }
+  const subjects = git(root, "log", "--reverse", "--format=%s", `${mb}..${tip}`).split("\n").filter(Boolean);
+  const message = opts.message ?? (subjects.length === 1 ? git(root, "log", "-1", "--format=%B", tip) : null);
+  if (!message) throw new Error(`${commits} commits: give the squash its message with --message="area: what"\n${subjects.map((s) => `  ${s}`).join("\n")}`);
+  const pid = (a: string, b: string) => exec("git", ["patch-id", "--stable"], { input: execFileSync("git", ["-C", root, "diff", a, b], { encoding: "utf8", maxBuffer: 1 << 28 }) }).out.split(" ")[0];
+  if (opts.dryRun) return { branch, base, commit: null, tree, equal: how === "tree" || pid(mb, tip) === pid(onto, tree), how, commits };
+  const env = { ...process.env, GIT_AUTHOR_DATE: git(root, "log", "-1", "--format=%aI", tip) };
+  const commit = execFileSync("git", ["-C", root, "commit-tree", tree, "-p", onto, "-F", "-"], { input: message, encoding: "utf8", env }).trim();
+  const equal = how === "tree" ? git(root, "rev-parse", `${commit}^{tree}`) === git(root, "rev-parse", `${tip}^{tree}`) : pid(mb, tip) === pid(onto, commit);
+  const name = opts.name ?? `${branch.replace(/^refs\/heads\//, "")}-squash`;
+  if (!equal) return { branch, base, commit, tree, equal, how, commits, detail: "the squash does not hold the same change; no branch made" };
+  if (tryGit(root, "rev-parse", "--verify", "-q", `refs/heads/${name}`) && !opts.force) throw new Error(`branch ${name} exists; --name=<other> or --force`);
+  git(root, "branch", "-f", name, commit);
+  return { branch: name, base, commit, tree, equal, how, commits };
+}
+
+// ---------- release: tag and GitHub release on the fork, Actions off around the tag push ----------
+
+export interface ReleasePlan { id: string; repo: string; tag: string; commit: string; zip: string; zipSha: string; steps: string[]; state: "ready" | "current" | "refused"; detail?: string; result?: string[] }
+
+/** The fork's release of mod `id` at `commit` with `zip` as its asset. Refuses a tag that exists at another commit
+ *  (the version was not bumped). With confirm: disable the CI workflow and Actions, push the tag, create the release,
+ *  download the asset back and compare, put Actions back as they were and cancel any run the tag queued. */
+export function releaseMod(root: string, id: string, opts: { commit?: string; zip: string; repo?: string; notes?: string; confirm?: boolean; exec?: Exec; workflow?: string }): ReleasePlan {
+  const x = opts.exec ?? exec, stack = need(root), cfg = readPublish(root);
+  const pinned = stack.mods[id];
+  const url = pinned && stack.fork && ownerOf(pinned.url) === ownerOf(stack.fork) ? pinned.url : forkUrl(stack, modUrl(root, id));
+  if (!url) throw new Error(`${STACK_FILE} names no fork`);
+  assertOwn(stack, url);
+  const repoPath = opts.repo ? resolve(opts.repo) : cfg.tracks?.[id]?.repo ? repoDir(root, cfg.tracks[id].repo!) : null;
+  if (!repoPath) throw new Error(`no checkout of ${id}: --repo=<checkout> or tracks.${id}.repo in ${PUBLISH_FILE}`);
+  const commit = git(repoPath, "rev-parse", opts.commit ?? pinned?.rev ?? "HEAD");
+  const version = versionAt(repoPath, commit);
+  if (!version) throw new Error(`${short(commit)} has no mod.json`);
+  const tag = `v${version}`, repo = slug(url);
+  if (!existsSync(opts.zip)) throw new Error(`${opts.zip} does not exist (tg dev stack site build, or tg dev stack pack)`);
+  const zipSha = sha256(readFileSync(opts.zip));
+  // the zip must be this version of this mod
+  const rel = exec("unzip", ["-p", opts.zip, "release.json"]);
+  if (rel.code === 0) {
+    const m = (JSON.parse(rel.out) as { manifest?: { id: string; version: string } }).manifest;
+    if (m && (m.id !== id || m.version !== version)) throw new Error(`${opts.zip} holds ${m.id} ${m.version}, not ${id} ${version}`);
+  }
+  const refs = lsRemote(url);
+  const there = refs.get(`refs/tags/${tag}^{}`) ?? refs.get(`refs/tags/${tag}`);
+  const wf = opts.workflow ?? ".github/workflows/ci.yml";
+  const steps = [
+    `gh api -X PUT repos/${repo}/actions/workflows/<${wf}>/disable; gh api -X PUT repos/${repo}/actions/permissions -F enabled=false`,
+    `git push ${url} ${short(commit)}:refs/tags/${tag} (annotated)`,
+    `gh release create ${tag} tinkerglass-mod.zip (sha256 ${zipSha.slice(0, 16)}) -R ${repo} --verify-tag`,
+    `gh release download ${tag} -R ${repo}, compare bytes`,
+    `Actions and the workflow back as they were; cancel runs on ${tag}`,
+  ];
+  const plan: ReleasePlan = { id, repo, tag, commit, zip: opts.zip, zipSha, steps, state: "ready" };
+  if (there && there !== commit) return { ...plan, state: "refused", detail: `${tag} exists at ${short(there)}, not ${short(commit)}: bump the version in mod.json` };
+  if (there) {
+    const asset = releaseAsset(repo, tag, "tinkerglass-mod.zip", x);
+    return asset === zipSha ? { ...plan, state: "current", detail: `${tag} is released with this asset` }
+      : { ...plan, state: "refused", detail: `${tag} exists at this commit but its asset is ${asset ? asset.slice(0, 16) : "missing"}, not ${zipSha.slice(0, 16)}` };
+  }
+  if (!opts.confirm) return plan;
+  const user = basename(ownerOf(url));
+  const token = x(GH(), ["auth", "token", "-u", user]);
+  if (token.code) throw new Error(`gh has no login for ${user}`);
+  const env = { GH_TOKEN: token.out };
+  const gh = (...a: string[]) => { const r = x(GH(), a, { env }); if (r.code) throw new Error(`gh ${a.join(" ")}: ${r.err}`); return r.out; };
+  const result: string[] = [];
+  const perm = JSON.parse(gh("api", `repos/${repo}/actions/permissions`)) as { enabled: boolean; allowed_actions?: string };
+  const wfId = x(GH(), ["api", `repos/${repo}/actions/workflows`, "--jq", `.workflows[] | select(.path=="${wf}" and .state=="active") | .id`], { env }).out;
+  const tmp = mkdtempSync(join(tmpdir(), "tg-release-"));
+  try {
+    if (wfId) { gh("api", "-X", "PUT", `repos/${repo}/actions/workflows/${wfId}/disable`); result.push(`workflow ${wf} disabled`); }
+    if (perm.enabled) { gh("api", "-X", "PUT", `repos/${repo}/actions/permissions`, "-F", "enabled=false"); result.push("Actions off"); }
+    const localTag = tryGit(repoPath, "rev-parse", "--verify", "-q", `refs/tags/${tag}^{commit}`);
+    if (localTag && localTag !== commit) throw new Error(`the checkout's own tag ${tag} is at ${short(localTag)}, not ${short(commit)}`);
+    if (!localTag) git(repoPath, "tag", "-a", tag, "-m", `${id} ${version}`, commit);
+    const push = x("git", ["-C", repoPath, "-c", "credential.helper=", "-c", `credential.helper=!${GH()} auth git-credential`, "push", "-q", url, `refs/tags/${tag}`], { env: { ...env, GIT_TERMINAL_PROMPT: "0" } });
+    if (push.code) throw new Error(`tag push refused: ${push.err}`);
+    result.push(`pushed ${tag}`);
+    const asset = join(tmp, "tinkerglass-mod.zip");
+    copyFileSync(opts.zip, asset);
+    const notes = join(tmp, "notes.md");
+    writeFileSync(notes, opts.notes ?? `${id} ${version}`);
+    gh("release", "create", tag, asset, "-R", repo, "--verify-tag", "--title", `${id} ${version}`, "--notes-file", notes);
+    result.push(`release ${tag} created`);
+    const back = join(tmp, "back");
+    mkdirSync(back);
+    gh("release", "download", tag, "-R", repo, "-p", "tinkerglass-mod.zip", "-D", back);
+    const same = sha256(readFileSync(join(back, "tinkerglass-mod.zip"))) === zipSha;
+    result.push(same ? "asset downloaded back: identical" : "ASSET DIFFERS after download");
+    if (!same) plan.state = "refused";
+  } finally {
+    if (perm.enabled) {
+      x(GH(), ["api", "-X", "PUT", `repos/${repo}/actions/permissions`, "-F", "enabled=true", "-f", `allowed_actions=${perm.allowed_actions ?? "all"}`], { env });
+      const runs = x(GH(), ["api", `repos/${repo}/actions/runs?per_page=20`, "--jq", `.workflow_runs[] | select(.status!="completed" and .head_branch=="${tag}") | .id`], { env }).out.split("\n").filter(Boolean);
+      for (const r of runs) x(GH(), ["api", "-X", "POST", `repos/${repo}/actions/runs/${r}/cancel`], { env });
+      result.push(`Actions on${runs.length ? `, ${runs.length} run(s) on the tag cancelled` : ""}`);
+    }
+    if (wfId) { x(GH(), ["api", "-X", "PUT", `repos/${repo}/actions/workflows/${wfId}/enable`], { env }); result.push(`workflow ${wf} enabled`); }
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return { ...plan, result };
+}
+
+// ---------- site: build, stage with the privacy scan, publish, verify ----------
+
+export interface SiteStep { step: string; ran: boolean; ok: boolean; detail: string }
+
+const TOOLS = (root: string) => join(root, "tools/site");
+
+/** The whole site release: build and stage (local, always), then upload, publish and verify (with confirm). */
+export function publishSite(root: string, opts: { confirm?: boolean; steps?: string[]; exec?: Exec; log?: (s: string) => void } = {}): SiteStep[] {
+  const x = opts.exec ?? exec, cfg = readPublish(root), log = opts.log ?? (() => {});
+  const site = cfg.site;
+  if (!site?.url) throw new Error(`no site in ${PUBLISH_FILE}: {"site": {"url", "ssh", "stage", "www", "backup", "nginx", "addresses", "work"}}`);
+  const rev = git(root, "rev-parse", "--short=8", "HEAD");
+  const work = resolve((site.work ?? join(root, "out/site")).replace(/^~/, process.env.HOME ?? "~"));
+  const conf = join(work, `config-${rev}.json`);
+  mkdirSync(work, { recursive: true });
+  writeFileSync(conf, JSON.stringify({ ...site, root, rev, work, tracks: Object.fromEntries(Object.entries(cfg.tracks ?? {}).map(([k, v]) => [k, v.repo ? repoDir(root, v.repo) : null])),
+    sources: Object.fromEntries(Object.entries(site.sources ?? {}).map(([k, v]) => [k, repoDir(root, v)])) }, null, 2));
+  const want = opts.steps ?? ["build", "stage", "upload", "publish", "verify"];
+  const remoteSteps = new Set(["upload", "publish", "verify"]);
+  const out: SiteStep[] = [];
+  const cmds: Record<string, [string, string[]]> = {
+    build: ["python3", [join(TOOLS(root), "build.py"), conf]],
+    stage: ["python3", [join(TOOLS(root), "stage.py"), conf]],
+    upload: ["python3", [join(TOOLS(root), "stage.py"), conf, "--upload"]],
+    publish: ["python3", [join(TOOLS(root), "publish.py"), conf]],
+    verify: ["python3", [join(TOOLS(root), "verify.py"), conf]],
+  };
+  for (const step of want) {
+    const [cmd, args] = cmds[step] ?? (() => { throw new Error(`unknown site step ${step}`); })();
+    if (remoteSteps.has(step) && !opts.confirm) { out.push({ step, ran: false, ok: true, detail: `would run: ${cmd} ${args.map((a) => relative(root, a) || a).join(" ")}` }); continue; }
+    log(`site ${step}`);
+    const r = x(cmd, args, { cwd: root });
+    out.push({ step, ran: true, ok: r.code === 0, detail: `${r.out}\n${r.err}`.trim().split("\n").slice(-12).join("\n") });
+    if (r.code) break;
+  }
+  return out;
+}

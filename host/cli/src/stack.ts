@@ -37,12 +37,33 @@ const HELP = `tg dev stack: this branch's upstream base and where each mod comes
   tg dev stack pack [id...]            a core-only bundle and one archive per mod, for mod plan and mod apply
   tg dev stack gui [--port=8177] [--open]         all of the above as a page on 127.0.0.1
 
+Publishing (host details in stack.publish.json, untracked; nothing pushes or publishes without --confirm):
+  tg dev stack tracks [--goggles=<pair>] [--offline]
+                                       every track: pin, fork tip, local checkout, release tag, site, goggles,
+                                       with flags (unpushed, dirty, behind, version not bumped, asset differs)
+  tg dev stack apply <branch> [--base=<commit>] [--confirm]
+                                       cherry-pick a platform branch's missing commits here, one by one
+  tg dev stack sync <id> [--repo=<checkout>] [--to=<commit>] [--base=<commit>] [--confirm]
+                                       bring mods/<id> to the fork's commit and rebuild its web pages here
+  tg dev stack squash <branch> <base> [--name=<branch>] [--message=<msg>] [--dry-run]
+                                       one commit on base with the same change; checks tree or patch equality
+  tg dev stack release <id> --zip=<mod zip> [--commit=<c>] [--repo=<checkout>] [--notes=<file>] [--confirm]
+                                       tag and GitHub release on the fork, Actions off around the tag push,
+                                       asset downloaded back and compared
+  tg dev stack site [build|stage|upload|publish|verify ...] [--confirm]
+                                       the site release: build and stage with the privacy scan; with
+                                       --confirm also upload, publish (live tree backed up) and verify
+
 Examples:
   ./tg dev stack refresh --dry-run
   ./tg dev stack pick analog pr 21
   ./tg dev stack use analog ../tinkerglass-mod-analog-grade
   ./tg dev stack bump analog local ../tinkerglass-mod-analog-grade
-  ./tg dev stack sources analog --json`;
+  ./tg dev stack sources analog --json
+  ./tg dev stack tracks --goggles=<pair>
+  ./tg dev stack apply users/<you>/feature             (then --confirm)
+  ./tg dev stack sync screencast --to=fork/users/<you>/cast   (then --confirm)
+  ./tg dev stack site                                  (build and stage only; --confirm publishes)`;
 
 export interface Step {
   what: string;
@@ -319,12 +340,18 @@ const bumpLine = (b: BumpResult) => `${b.what}: ${b.result}${b.after ? ` ${fmt(b
 
 register(`${DEV}stack`, {
   summary: "this branch's upstream base and where each mod comes from: show, refresh (verified, last good kept), pick a release, branch, pull request or local checkout per mod, compare and bump branches, or serve it all as a local page; tg dev stack help",
-  usage: "tg dev stack [refresh | pick | use | sources | platform | diff | hint | bump | push | undo | pack | gui | help] ...",
+  usage: "tg dev stack [refresh | pick | use | sources | platform | diff | hint | bump | push | undo | pack | gui | tracks | apply | sync | squash | release | site | help] ...",
   run: async (a, out) => {
     const [verb = "status", ...rest] = a.pos;
     const log = a.json ? (s: string) => out("", { log: s }) : (s: string) => out(s);
     const flag = (name: string) => { const v = a.flags.get(name); return typeof v === "string" ? v : ""; };
     const done = (message: string, data: object = {}) => { out(message, { ok: true, message, ...data }); return 0; };
+    const tracksCmd = async () => {
+      const P = await import("./stack-publish.ts");
+      const rows = P.tracks(ROOT, { goggles: flag("goggles") || undefined, site: !a.flags.has("offline"), fetch: !a.flags.has("offline") });
+      out(P.tracksTable(rows), { ok: true, tracks: rows });
+      return 0;
+    };
     const srcOf = (kind: string, value: string): Source => {
       if (kind === "local" && value) return { local: resolve(value) };
       if (kind === "fork" && value) return { fork: value };
@@ -332,7 +359,9 @@ register(`${DEV}stack`, {
     };
     switch (verb) {
       case "help": return done(HELP, { help: HELP });
+      case "tracks": return tracksCmd();
       case "status": {
+        if (a.flags.has("tracks")) return tracksCmd();
         const s = await status(ROOT);
         out([`${s.branch} ${short(s.head)}: ${s.base ? `${s.ahead} commit(s) on ${short(s.base)} of` : "on"} ${s.upstream.url} ${s.upstream.branch}${s.behind ? `, ${s.behind} behind as last fetched` : ""}`,
           ...s.mods.map((m) => `  ${m.id.padEnd(14)} ${m.kind.padEnd(8)} ${m.version.padEnd(10)} ${m.source}${m.rev ? ` ${short(m.rev)}` : ""}${m.kind === "local" && m.stock ? ` (stock is ${m.stock})` : ""}${m.off ? "  [off]" : ""}`)].join("\n"), { ok: true, ...s });
@@ -426,6 +455,47 @@ register(`${DEV}stack`, {
         out(url, { ok: true, url });
         if (a.flags.has("open")) spawnSync("xdg-open", [url], { stdio: "ignore" });
         return new Promise<number>(() => {});
+      }
+      case "apply": {
+        if (!rest[0]) throw new Error("usage: tg dev stack apply <branch> [--base=<commit>] [--confirm]");
+        const P = await import("./stack-publish.ts");
+        const steps = P.applyBranch(ROOT, rest[0], { base: flag("base") || undefined, confirm: a.flags.has("confirm") });
+        const failed = steps.some((s) => s.state === "conflict");
+        out([...steps.map((s) => `  ${s.state.padEnd(8)} ${short(s.sha)} ${s.subject}${s.files ? `  (${s.files.join(", ")})` : ""}`),
+          failed ? "conflict: nothing applied, the branch is where it was" : a.flags.has("confirm") ? "" : steps.some((s) => s.state === "pending") ? "plan only: --confirm applies the pending commits" : "nothing to apply"].filter(Boolean).join("\n"), { ok: !failed, steps });
+        return failed ? 1 : 0;
+      }
+      case "sync": {
+        if (!rest[0]) throw new Error("usage: tg dev stack sync <id> [--repo=<checkout>] [--to=<commit>] [--base=<commit>] [--confirm]");
+        const P = await import("./stack-publish.ts");
+        const s = await P.syncMod(ROOT, rest[0], { repo: flag("repo") || undefined, to: flag("to") || undefined, base: flag("base") || undefined, confirm: a.flags.has("confirm") });
+        out([`${s.id}: tree ${s.version.tree} (fork ${short(s.from)}) to ${s.version.fork} (fork ${short(s.to)}); ${s.files.length} file(s); mod.json ${s.manifest}; ${s.applies ? "applies" : "DOES NOT APPLY"}`,
+          ...(s.detail ? [s.detail] : []), ...s.files.map((f) => `  ${f}`), ...(s.assets ?? []).map((x) => `  rebuilt ${x.asset}${x.changed ? " (changed)" : ""}`),
+          s.commit ? `committed ${short(s.commit)}` : a.flags.has("confirm") ? "nothing to commit" : "plan only: --confirm applies it and commits"].join("\n"), { ok: s.applies, ...s });
+        return s.applies ? 0 : 1;
+      }
+      case "squash": {
+        const [branch, base] = rest;
+        if (!branch || !base) throw new Error("usage: tg dev stack squash <branch> <base> [--name=<branch>] [--message=<msg>] [--dry-run]");
+        const P = await import("./stack-publish.ts");
+        const r = P.squash(ROOT, branch, base, { name: flag("name") || undefined, message: flag("message") || undefined, dryRun: a.flags.has("dry-run"), force: a.flags.has("force") });
+        out(`${r.commits} commit(s) of ${branch} on ${base} by ${r.how}: ${r.commit ? short(r.commit) : "(not made)"}, ${r.equal ? "same change" : "NOT the same change"}${r.commit && r.equal ? `, branch ${r.branch}` : ""}${r.detail ? `\n${r.detail}` : ""}`, { ok: r.equal, ...r });
+        return r.equal ? 0 : 1;
+      }
+      case "release": {
+        if (!rest[0] || !flag("zip")) throw new Error("usage: tg dev stack release <id> --zip=<mod zip> [--commit=<c>] [--repo=<checkout>] [--notes=<file>] [--confirm]");
+        const P = await import("./stack-publish.ts");
+        const r = P.releaseMod(ROOT, rest[0], { zip: resolve(flag("zip")), commit: flag("commit") || undefined, repo: flag("repo") || undefined,
+          notes: flag("notes") ? readFileSync(flag("notes"), "utf8") : undefined, confirm: a.flags.has("confirm") });
+        out([`${r.id} ${r.tag} at ${short(r.commit)} on ${r.repo}: ${r.state}${r.detail ? ` (${r.detail})` : ""}`,
+          ...(r.result ?? (r.state === "ready" ? [...r.steps.map((s) => `  ${s}`), "plan only: --confirm releases"] : []))].join("\n"), { ok: r.state !== "refused", ...r });
+        return r.state === "refused" ? 1 : 0;
+      }
+      case "site": {
+        const P = await import("./stack-publish.ts");
+        const steps = P.publishSite(ROOT, { confirm: a.flags.has("confirm"), steps: rest.length ? rest : undefined, log });
+        out(steps.map((s) => `${s.step}: ${s.ran ? (s.ok ? "ok" : "FAILED") : "not run"}\n    ${s.detail.replaceAll("\n", "\n    ")}`).join("\n"), { ok: steps.every((s) => s.ok), steps });
+        return steps.every((s) => s.ok) ? 0 : 1;
       }
       default: throw new Error(`unknown: tg dev stack ${verb}\n${HELP}`);
     }
