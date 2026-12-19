@@ -121,6 +121,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
 | `./tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
+| `./tg clock [set [--offset=±HH:MM]]` | the goggles' time, this computer's, their difference and the goggles' timezone; `set` sets the goggles to this computer's local time and UTC offset (below) |
 | `./tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `./tg start` runs the restored version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
@@ -129,6 +130,17 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg ui <command>` | drive the console, or an app's own screens (`open <app>`), by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect screen=<screen> field:<key>=<value>`, `run script.txt` (below, "Driving the UI") |
 | `./tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
+
+### The goggles' clock
+
+The goggles keep the time in the GFSK RTC (no `/dev/rtc`). A bare `date` changes system time but
+not the RTC, so the next boot goes back to the old time (13b7 had drifted 90 days that way).
+`./tg clock set` sends DJI's own `sys_event_set_date` (DUSS) through `duss_shell`, which writes
+the RTC and the timezone, and checks logcat for `TIME_SYNC: sync time to GFSK success`; no `date`
+step and no reboot. The temporary `duss_shell.conf` routes through the GFSK
+agent host: a config targeting dji_sys itself fails with -1007. The config and flock files are
+removed after every attempt, failed ones included. The ids, paths and payload layout are
+`contract/device.json` `clock`; tests in `host/core/test/clock.test.ts`.
 
 ### Local mod checkouts
 

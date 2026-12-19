@@ -12,6 +12,7 @@ import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
+import { clockPayload, formatLocal, formatOffset, hostOffsetMinutes, parseOffset, readClock, setClock } from "../../core/src/clock.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
 import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
@@ -554,6 +555,59 @@ register("reboot", {
     const r = await tgd(await connect(a), "power reboot");
     out(r.ok ? "the goggles are rebooting" : `failed: ${r.error}`, r);
     return r.ok ? 0 : 1;
+  },
+});
+
+/** `90 d 3 h 2 min 5 s` of a time difference in seconds. */
+function spanText(seconds: number): string {
+  let rest = Math.abs(seconds);
+  const parts: string[] = [];
+  for (const [unit, name] of [[86400, "d"], [3600, "h"], [60, "min"], [1, "s"]] as const) {
+    const n = Math.floor(rest / unit);
+    rest -= n * unit;
+    if (n) parts.push(`${n} ${name}`);
+  }
+  return parts.join(" ") || "0 s";
+}
+
+register("clock", {
+  summary: "show the goggles' time and this computer's; set: set the goggles to this computer's time, RTC included, so it survives a reboot (--offset=±HH:MM: another timezone)",
+  usage: "tg clock [set [--offset=±HH:MM]]",
+  run: async (a, out) => {
+    const action = a.pos[0] ?? "status";
+    if (action !== "status" && action !== "set") throw new Error("usage: tg clock [set [--offset=±HH:MM]]");
+    const dev = await connect(a);
+    const view = async () => {
+      const g = await readClock(dev);
+      const now = Math.floor(Date.now() / 1000);
+      const hostOff = hostOffsetMinutes(now);
+      const goff = g.offsetMinutes ?? 0;
+      const skew = g.epoch - now;
+      return {
+        g, now, hostOff, skew,
+        text: [
+          `goggles: ${formatLocal(g.epoch, goff)} ${g.offsetMinutes === null ? "(offset unknown)" : formatOffset(goff)}${g.timezone ? ` (${g.timezone})` : ""}`,
+          `host:    ${formatLocal(now, hostOff)} ${formatOffset(hostOff)}`,
+          `offset:  goggles ${Math.abs(skew) < 2 ? "match" : `${spanText(skew)} ${skew < 0 ? "behind" : "ahead"}`}`,
+        ].join("\n"),
+        json: { goggles: { epoch: g.epoch, local: formatLocal(g.epoch, goff), offsetMinutes: g.offsetMinutes, timezone: g.timezone }, host: { epoch: now, local: formatLocal(now, hostOff), offsetMinutes: hostOff }, skewSeconds: skew },
+      };
+    };
+    if (action === "status") {
+      const v = await view();
+      out(v.text, { ok: true, ...v.json });
+      return 0;
+    }
+    const flag = flagStr(a, "offset");
+    if (a.flags.has("offset") && flag === undefined) throw new Error("--offset takes a value, e.g. --offset=-06:00");
+    const now = Math.floor(Date.now() / 1000);
+    const offset = flag !== undefined ? parseOffset(flag) : hostOffsetMinutes(now);
+    clockPayload(now, offset);   // refuse a bad time or offset before touching the goggles
+    requirePermissive(dev);
+    const r = await setClock(dev, Math.floor(Date.now() / 1000), offset, { log: a.json ? undefined : progress(a, out) });
+    const v = await view();
+    out(`set to ${formatLocal(r.epoch, offset)} ${formatOffset(offset)}; the RTC is written, so it survives a reboot\n${v.text}`, { ok: true, set: { epoch: r.epoch, offsetMinutes: offset, payload: r.payload }, ...v.json });
+    return 0;
   },
 });
 

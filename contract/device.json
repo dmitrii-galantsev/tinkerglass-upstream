@@ -139,6 +139,29 @@
       "ro.build.display.id"
     ]
   },
+  "clock": {
+    "$comment": "tg clock set: dji_sys's sys_event_set_date (DUSS cmd_set cmd_id, 9-byte payload: local time and the UTC offset in minutes east) through duss_shell with a temporary config that routes from route_host to target_host (dji_sys on glass:1). A config whose target_host is the target itself runs the shell inside dji_sys and fails with -1007. The call also writes the GFSK RTC, so the time survives a reboot (a bare `date` does not). The config and the dji_mb_ctrl flock files it leaves are removed afterwards. sync_log is the logcat line that confirms the RTC write.",
+    "duss_shell": "/system/bin/duss_shell",
+    "config": "/data/dji/duss_shell.conf",
+    "flock_glob": "/tmp/dji_mb_ctrl_*.flock",
+    "config_id": "0",
+    "config_mid": "0",
+    "route_host": "0x0e03",
+    "self_service": "test",
+    "self_role": "diag",
+    "msg_config_id": "0x0",
+    "target_host": "0x1c01",
+    "cmd_set": "0x00",
+    "cmd_id": "0x4a",
+    "sync_log": "TIME_SYNC: sync time to GFSK success",
+    "logcat_lines": 4000,
+    "timeout_s": 10,
+    "confirm_s": 6,
+    "tolerance_s": 5,
+    "year_min": 1970,
+    "year_max": 2099,
+    "offset_limit_minutes": 840
+  },
   "temperature_log": {
     "$comment": "core.settings: the temperatures on Home, read from the end of DJI's blackbox log (paths.blackbox_log; log_tail is about 25 s of it). Each line is found by its marker, and its value follows the next key within value_window bytes. The groups and the pack are in tenths of a degree, the screens in degrees. Outside 0 to max_c a value is not shown.",
     "log_tail": 262144,
