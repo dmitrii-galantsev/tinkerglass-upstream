@@ -8,17 +8,26 @@
     type LocalNetworkPermission, type NetworkGoggles,
   } from "#web/network-discovery.ts";
 
-  let { embedded = false }: { embedded?: boolean } = $props();
+  import { embedSupport } from "#web/goggles-remote.ts";
+  import { forgetGoggles, readRemembered, type RememberedGoggles } from "#web/remembered.ts";
+
+  let { embedded = false, onremote }: {
+    embedded?: boolean;
+    /** open the live view (screen, buttons, settings) on the page instead of the small remote below */
+    onremote?: (t: { found?: NetworkGoggles; saved?: RememberedGoggles }) => void;
+  } = $props();
   const STORE = "tg.goggles.hosts";
   let phase = $state<"idle" | "searching" | "done">("idle");
   let found = $state<NetworkGoggles[]>([]);
   let permission = $state<LocalNetworkPermission>("prompt");
   let remembered = $state<string[]>([]);
+  let signedIn = $state<RememberedGoggles[]>([]);
   let hostInput = $state("");
   let hostError = $state("");
   let selected = $state("");
   const hosted = typeof location !== "undefined" && location.origin === "https://tg.popi.tech";
   const typed = $derived(normalizeGogglesBase(hostInput));
+  const support = embedSupport(typeof navigator !== "undefined" ? navigator.userAgent : "");
   let alive = true;
 
   function loadRemembered(): string[] {
@@ -50,6 +59,7 @@
 
   onMount(() => {
     remembered = loadRemembered();
+    signedIn = readRemembered();
   });
   onDestroy(() => { alive = false; });
 </script>
@@ -61,6 +71,9 @@
   </div>
   <div class="pb body">
 
+  {#if hosted && !support.ok}
+    <p class="small warn" role="note" data-testid="no-embed"><Icon name="alert" size={14} /> {support.reason}</p>
+  {/if}
   <form class="row host" onsubmit={(e) => { e.preventDefault(); void search(); }}>
     <input type="text" aria-label="Optional goggles IP address or name" bind:value={hostInput}
       placeholder="IP or .local name" autocomplete="off" spellcheck="false" />
@@ -74,6 +87,18 @@
       <button class="link" disabled={phase === "searching" || !!selected} onclick={() => { hostInput = `${pair.name}.local`; void search(); }}>Find {pair.name}</button>
     {/each}
   </div>
+  {#if hosted && onremote && signedIn.length}
+    <div class="row small" aria-label="Goggles this browser is signed in to">
+      <span class="muted">Signed in:</span>
+      {#each signedIn as s (s.key)}
+        <span class="saved">
+          <button class="link" onclick={() => onremote({ saved: s })} title={s.base.slice(7)}>{s.name}</button>
+          <button class="link" aria-label={`Forget ${s.name} on this browser`} title="Forget on this browser"
+            onclick={() => { forgetGoggles(s.key); signedIn = readRemembered(); }}><Icon name="x" size={11} /></button>
+        </span>
+      {/each}
+    </div>
+  {/if}
   {#if hostError}<p class="small warn" role="alert">{hostError}</p>{/if}
   {#if found.length}
     <div class="found" class:chosen={!!selected}>
@@ -84,7 +109,9 @@
             <span class="pill ok">{g.mode === "hotspot" ? "Hotspot" : "Wi-Fi"}</span>
           </span>
           <span class="mono small muted">{g.address} {g.hostname}</span>
-          {#if hosted && selected !== g.address}
+          {#if hosted && onremote}
+            <button class="primary" onclick={() => onremote({ found: g })}>Remote</button>
+          {:else if hosted && selected !== g.address}
             <button class="primary" onclick={() => (selected = g.address)} disabled={!!selected}>Remote</button>
           {/if}
           <a class="btn" href={g.guiUrl} target="_blank" rel="noopener noreferrer"><Icon name="cast" size={16} /> Open goggle GUI</a>
@@ -134,6 +161,7 @@
   .host input { flex: 1; min-width: 0; min-height: 36px; padding: 6px 9px; font-size: 13px; }
   .host button { min-height: 36px; padding: 6px 11px; font-size: 13px; }
   .warn { color: var(--warn); }
+  .saved { display: inline-flex; align-items: center; gap: 2px; }
   .spin { display: inline-flex; animation: spin 1.1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (pointer: coarse), (max-width: 600px) {

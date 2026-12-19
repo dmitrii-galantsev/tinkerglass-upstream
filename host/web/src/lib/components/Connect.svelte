@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type ComponentProps } from "svelte";
   import { resolve } from "$app/paths";
   import { usbChoices } from "#web/goggles-picker.ts";
   import { app, type ConnectStage } from "#web/app.svelte.ts";
@@ -46,6 +46,8 @@
       navigator.usb.removeEventListener("disconnect", refresh);
     };
   });
+
+  let { onremote }: { onremote?: ComponentProps<typeof NetworkGoggles>["onremote"] } = $props();
 
   const retry = () => {
     app.error = null;
@@ -177,7 +179,7 @@ sudo udevadm control --reload</pre>
     </div>
 
     <div class="col net-col">
-      <NetworkGoggles embedded />
+      <NetworkGoggles embedded {onremote} />
     </div>
   </div>
 </section>

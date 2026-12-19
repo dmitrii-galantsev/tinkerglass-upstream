@@ -15,6 +15,8 @@
   import {
     findNetworkGoggles, localNetworkPermission, NETWORK_CANDIDATES, normalizeGogglesBase, type NetworkGoggles,
   } from "#web/network-discovery.ts";
+  import { lookup } from "#web/goggles-remote.ts";
+  import { browserLabel, findRemembered, forgetGoggles, rememberGoggles } from "#web/remembered.ts";
   import { screencastClient } from "#web/screen-usb.ts";
   import { toasts } from "#web/toast.svelte.ts";
   import ModsPanel from "#web/components/screen/ModsPanel.svelte";
@@ -332,7 +334,7 @@
     netConfig = null;
     netConfigError = "";
     netActionBusy = false;
-    if (r) await r.logout().catch(() => {});
+    if (r) await r.release().catch(() => {});
     return true;
   }
 
@@ -430,14 +432,23 @@
     if (!base) { netFormError = "Enter the goggles' IP address or a .local name."; return; }
     const digits = device.limits.settings_pin_digits;
     const pin = pinInput.trim();
-    if (!new RegExp(`^\\d{${digits}}$`).test(pin)) { netFormError = `Enter the ${digits}-digit control PIN.`; return; }
+    const saved = findRemembered(base);
+    if ((!saved || pin) && !new RegExp(`^\\d{${digits}}$`).test(pin)) { netFormError = `Enter the ${digits}-digit control PIN.`; return; }
     netBusy = true;
     const r = new NetworkRemote(base);
     try {
-      await r.login(pin);
-      if (!alive) { await r.logout().catch(() => {}); return; }
+      if (saved && !pin) r.adopt(saved.token);
+      else {
+        const g = await lookup(base);
+        const login = await r.login(pin, { remember: true, label: browserLabel(navigator.userAgent) });
+        if (login.remembered) rememberGoggles({
+          key: g?.id || base, base: g ? `http://${g.address}` : base, token: login.token,
+          name: g?.id ? `tinkerglass-${g.id}` : base.slice(7), used: Date.now(),
+        });
+      }
+      if (!alive) { await r.release().catch(() => {}); return; }
       const s = await r.state();
-      if (!alive) { await r.logout().catch(() => {}); return; }
+      if (!alive) { await r.release().catch(() => {}); return; }
       remote = r;
       netBase = base;
       netState = s;
@@ -446,8 +457,11 @@
       startNetPoll();
       void loadRemoteConfig(r);
     } catch (e) {
-      if (alive) netError = failure(e);
-      await r.logout().catch(() => {});
+      if (saved && !pin && !r.connected) {
+        forgetGoggles(saved.key);
+        if (alive) netError = "The goggles no longer know this browser. Enter the control PIN.";
+      } else if (alive) netError = failure(e);
+      await r.release().catch(() => {});
     } finally {
       if (alive) netBusy = false;
     }
@@ -485,7 +499,7 @@
     stopNetPoll();
     const r = remote;
     remote = null;
-    void r?.logout().catch(() => {});
+    void r?.release().catch(() => {});
     if (app.error && app.errorFrom === "Saving") { app.error = null; app.errorFrom = null; }
   });
 </script>

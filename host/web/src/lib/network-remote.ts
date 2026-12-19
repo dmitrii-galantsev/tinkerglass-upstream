@@ -1,6 +1,8 @@
 import type { KeyName } from "#core/input.ts";
 
 export interface RemoteState {
+  /** this browser's token is a remembered one (older portals leave it out: false) */
+  remembered: boolean;
   battery: { soc: number } | null;
   screencast: { network: boolean; running: boolean; http_port: number | null };
   network: { up: boolean; address: string };
@@ -159,8 +161,16 @@ function parseConfigSet(data: Record<string, unknown>): RemoteConfigSet {
   return { reload_needed: data.reload_needed, reloading: data.reloading, changed: data.changed as string[] };
 }
 
+export interface RemoteLogin {
+  /** the portal kept this browser (its token lasts days); an older or full portal answers false */
+  remembered: boolean;
+  days: number;
+  token: string;
+}
+
 export class NetworkRemote {
   private token = "";
+  private kept = false;
   private readonly base: string;
   private readonly fetcher: typeof fetch;
 
@@ -171,6 +181,17 @@ export class NetworkRemote {
 
   get connected() {
     return !!this.token;
+  }
+
+  /** The token of a remembered browser, or "" for a session that ends with this page. */
+  get remembered() {
+    return this.kept ? this.token : "";
+  }
+
+  /** Continue with a token the portal gave this browser before; state() says whether it still counts. */
+  adopt(token: string) {
+    this.token = token;
+    this.kept = true;
   }
 
   private async request(path: string, fields?: Record<string, string>) {
@@ -190,7 +211,10 @@ export class NetworkRemote {
       signal: AbortSignal.timeout(5000),
     };
     const res = await this.fetcher(`${this.base}/control/api/${path}`, init);
-    if (res.status === 401) this.token = "";
+    if (res.status === 401) {
+      this.token = "";
+      this.kept = false;
+    }
     const data: unknown = await res.json();
     if (!res.ok || !isRecord(data) || data.ok !== true) {
       const message = isRecord(data) && typeof data.error === "string" ? data.error : "";
@@ -199,14 +223,22 @@ export class NetworkRemote {
     return data;
   }
 
-  async login(pin: string) {
-    const data = await this.request("login", { pin, token: "1" });
+  /** remember: ask the portal to keep this browser, so the PIN is not asked for again for days */
+  async login(pin: string, o: { remember?: boolean; label?: string } = {}): Promise<RemoteLogin> {
+    const fields: Record<string, string> = { pin, token: "1" };
+    if (o.remember) {
+      fields.remember = "1";
+      if (o.label) fields.label = o.label;
+    }
+    const data = await this.request("login", fields);
     if (typeof data.token !== "string" || !data.token) throw new Error("Token login unavailable. Open the goggle GUI.");
     this.token = data.token;
+    this.kept = data.remembered === true;
+    return { remembered: this.kept, days: typeof data.days === "number" ? data.days : 0, token: data.token };
   }
 
   async state(): Promise<RemoteState> {
-    const { apps, battery, screencast, network } = await this.request("state");
+    const { apps, battery, screencast, network, remembered } = await this.request("state");
     if (
       !Array.isArray(apps) ||
       !apps.every(isApp) ||
@@ -226,6 +258,7 @@ export class NetworkRemote {
       link = { up: network.up, address: network.address };
     }
     return {
+      remembered: remembered === true,
       apps,
       battery,
       screencast: {
@@ -259,10 +292,21 @@ export class NetworkRemote {
     return this.request("action", { action: "launch", entry });
   }
 
+  /** Sign out: the portal forgets this browser's token, remembered or not. */
   async logout() {
     if (!this.token) return;
-    const result = this.request("logout", {});
+    await this.request("logout", {});
     this.token = "";
-    await result;
+    this.kept = false;
+  }
+
+  /** Leave without signing out: a remembered token stays valid for the next visit, a session token is ended. */
+  async release() {
+    if (this.kept) {
+      this.token = "";
+      this.kept = false;
+      return;
+    }
+    await this.logout();
   }
 }
