@@ -34,7 +34,7 @@
       <GogglesLive saved={live.saved} found={live.found} close={() => (live = null)} />
     {/key}
   {/if}
-  <Connect onremote={(t) => (live = { id: ++seq, ...t })} />
+  <Connect menu onremote={(t) => (live = { id: ++seq, ...t })} />
 </div>
 
 <style>
@@ -42,7 +42,7 @@
   /* with goggles live the page opens up to the picture's size and the screen's height */
   .page.wide { max-width: max(1080px, calc(var(--ph) * 16 / 9 + 430px)); }
   @media (orientation: landscape) and (max-height: 520px) {
-    .page { --ph: max(200px, calc(100dvh / var(--z) - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); padding-block: 6px 20px; gap: 8px; }
+    .page { --ph: max(200px, calc(100dvh / var(--z) - 96px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); padding-block: 6px 20px; gap: 8px; }
     .page.wide { max-width: none; }
   }
 </style>

@@ -8,6 +8,7 @@
   import { modules, shortName } from "#web/osd.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import Icon from "./Icon.svelte";
+  import MenuButton from "./MenuButton.svelte";
   import NetworkGoggles from "./NetworkGoggles.svelte";
   import UsbClaimNote from "./UsbClaimNote.svelte";
 
@@ -47,7 +48,7 @@
     };
   });
 
-  let { onremote }: { onremote?: ComponentProps<typeof NetworkGoggles>["onremote"] } = $props();
+  let { onremote, menu = false }: { onremote?: ComponentProps<typeof NetworkGoggles>["onremote"]; menu?: boolean } = $props();
 
   const retry = () => {
     app.error = null;
@@ -59,6 +60,7 @@
 
 <section class="panel cp" aria-labelledby="connect-title">
   <div class="ph cp-head">
+    {#if menu}<MenuButton />{/if}
     <h2 id="connect-title"><Icon name="goggles" size={17} /> Connect goggles</h2>
     <span class="m">{live ? "connected; open the app for mods and settings" : "USB through the browser, or the goggles' own Wi-Fi network"}</span>
   </div>

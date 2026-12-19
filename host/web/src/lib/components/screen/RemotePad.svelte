@@ -77,7 +77,7 @@
   .padwrap { display: grid; gap: 6px; justify-items: center; border-radius: var(--r-sm); container: pad / inline-size; }
   .padwrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   /* --ph is the picture's height where the page sets it: the pad never outgrows its picture */
-  .controls { --pad: clamp(128px, calc(var(--ph, 999px) - 90px), 176px); display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .controls { --pad: min(clamp(128px, calc(var(--ph, 999px) - 90px), 176px), calc(100cqw - 98px)); display: flex; align-items: center; justify-content: center; gap: 14px; }
   .controls button { padding: 0; color: var(--ink); cursor: pointer; min-height: 44px; }
   .controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .controls svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
@@ -124,6 +124,6 @@
   .hint { margin: 0; text-align: center; }
   .err { margin: 0; color: var(--bad); }
   /* a narrow column (a phone on its side): Back goes under the pad */
-  @container pad (max-width: 215px) { .controls { flex-direction: column; gap: 8px; } .controls .back { width: 100%; } }
+  @container pad (max-width: 215px) { .controls { --pad: min(clamp(128px, calc(var(--ph, 999px) - 90px), 176px), 100cqw); flex-direction: column; gap: 8px; } .controls .back { width: 100%; } }
   @media (pointer: coarse), (orientation: landscape) and (max-height: 520px) { .hint { display: none; } }
 </style>

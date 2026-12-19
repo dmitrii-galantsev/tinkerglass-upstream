@@ -51,6 +51,7 @@
     mail: "M3.5 6h17v12h-17zM4 7l8 6.5L20 7",
     usb: "M12 21V4M9 6.5l3-3 3 3M12 15l-4.5-2.5V10M12 13l4.5-2.5V8M6.2 10h2.6M15.5 6h2v2h-2z",
     plus: "M12 5v14M5 12h14",
+    menu: "M4 7h16M4 12h16M4 17h16",
     minus: "M5 12h14",
     external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
     branch: "M7 4v16M7 8a4 4 0 0 0 4 4h2a4 4 0 0 1 4 4v4M17 4v4",

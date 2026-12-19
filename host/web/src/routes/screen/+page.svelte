@@ -9,6 +9,7 @@
   import { app } from "#web/app.svelte.ts";
   import { connection } from "#web/connection.svelte.ts";
   import ErrorNote from "#web/components/ErrorNote.svelte";
+  import MenuButton from "#web/components/MenuButton.svelte";
   import Icon from "#web/components/Icon.svelte";
   import type { RemoteConfig, RemoteState } from "#web/network-remote.ts";
   import { NetworkRemote } from "#web/network-remote.ts";
@@ -508,6 +509,7 @@
 
 <div class="screenwrap page stack">
   <div class="pagehead">
+    <MenuButton />
     <div class="t">
       <h1>Goggles screen</h1>
       <p class="sub" aria-live="polite">
@@ -752,11 +754,11 @@
   }
   /* a phone on its side: the heading goes, the picture takes the height, the keys sit beside it and the settings scroll under */
   @media (orientation: landscape) and (max-height: 520px) {
-    .screenwrap { --ph: max(200px, calc(100dvh / var(--z) - 120px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); max-width: none; padding: 4px max(10px, env(safe-area-inset-left, 0px)) 24px max(10px, env(safe-area-inset-right, 0px)); }
+    .screenwrap { --ph: max(200px, calc(100dvh / var(--z) - 78px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); max-width: none; padding: 4px max(10px, env(safe-area-inset-left, 0px)) 24px max(10px, env(safe-area-inset-right, 0px)); }
     .screenwrap { gap: 6px; }
     .screenwrap .pagehead h1 { display: none; }
     .screenwrap .pagehead .t { flex: 1 1 auto; }
-    .layout { grid-template-columns: minmax(0, 1fr) 196px; grid-template-areas: "stage pad" "side side"; gap: 8px; }
+    .layout { grid-template-columns: minmax(0, 1fr) 188px; grid-template-areas: "stage pad" "side side"; gap: 8px; }
     .stage { grid-area: stage; }
     .buttons-panel { grid-area: pad; }
     .sidecol { grid-area: side; }

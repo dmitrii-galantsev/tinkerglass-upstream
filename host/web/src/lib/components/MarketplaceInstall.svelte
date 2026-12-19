@@ -488,7 +488,7 @@
   .installed { border-block: 1px solid var(--line-strong); padding-block: 10px; }
   .installed .row { padding-top: 10px; }
   summary { cursor: pointer; }
-  .tray { position: sticky; bottom: 10px; z-index: 5; max-height: 55vh; overflow: auto; padding: 12px 16px; border-color: var(--line-strong); box-shadow: var(--shadow-lg); }
+  .tray { position: sticky; bottom: 10px; z-index: 5; max-height: calc(55vh / var(--z)); overflow: auto; padding: 12px 16px; border-color: var(--line-strong); box-shadow: var(--shadow-lg); }
   .section :global(:focus-visible) { scroll-margin-block: 110px 160px; }
   .review { scroll-margin-top: 100px; }
   input[type="file"] { width: 100%; min-width: 0; }

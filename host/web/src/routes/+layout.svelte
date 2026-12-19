@@ -28,9 +28,11 @@
   $effect(() => { void app.pairName; void connection.connected; pairs = knownPairs(); });
 
   // phones: the firmware warning stays on screen, its explanation opens on a tap
-  let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
+  let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px) and (min-height: 521px)").matches);
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected, connection.enforcing));
   const path = $derived(page.url.pathname);
+  // the screen pages hide the header on a phone on its side: the picture gets the height, an icon button holds the menu
+  const screenPage = $derived(/\/(connect|screen)\/?$/.test(path));
   const here = (p: string) => (p === "/" ? path === resolve("/") || path === `${resolve("/")}/` : path.includes(p)) ? "page" : undefined;
   const live = $derived(connection.connected && !app.lost);
   const health = $derived(modules(app.status));
@@ -89,7 +91,7 @@
   {/if}
 </div>
 
-<header class="top">
+<header class="top" class:screenpage={screenPage}>
   <div class="wrap top-in">
     <a class="brand" href={resolve("/")}>
       <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
@@ -111,7 +113,7 @@
   </div>
 </header>
 
-<div class="buildbar" role="region" aria-label="Build and goggles">
+<div class="buildbar" class:screenpage={screenPage} role="region" aria-label="Build and goggles">
   <div class="wrap buildbar-in">
     <span class="bb-item">build <b>{facts.version ?? VERSION}</b></span>
     {#if facts.built}<span class="bb-item hide-m">built <b>{facts.built.slice(5, 16).replace("T", " ")}</b> UTC</span>{/if}
@@ -275,7 +277,7 @@
   .pairstate i.warn { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
   .dev { gap: 7px; font-weight: 600; color: var(--muted); margin-left: 2px; }
 
-  main { min-height: 62vh; }
+  main { min-height: calc(62vh / var(--z)); }
   footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }
   footer::before { content: ""; position: absolute; inset: -1px 0 auto; height: 2px; background: var(--grad); opacity: 0.7; }
   .foot { padding-block: 32px 36px; display: grid; gap: 24px; }
@@ -316,14 +318,12 @@
     .fine a.plain { display: inline-block; padding-block: 12px; margin-block: -12px; }
   }
   @media (pointer: coarse), (max-width: 600px) {
-    .buildbar-in, .pair { font-size: 14px; }
     .col h3, .fine { font-size: 14px; }
     nav a { font-size: 15px; }
   }
   /* a phone on its side has about 360 px of height: the build bar goes, the header slims */
   @media (orientation: landscape) and (max-height: 520px) {
-    .buildbar { display: none; }
-    .top-in { padding-block: 3px; }
+    .top.screenpage, .buildbar.screenpage { display: none; }
     .preview { padding-block: 2px; font-size: 14px; }
     .preview .pv-body, .preview .pv-title { display: none; }
     main { min-height: 0; }

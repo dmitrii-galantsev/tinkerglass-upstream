@@ -9,6 +9,7 @@
   import type { NetworkRemote, RemoteConfig, RemoteState } from "#web/network-remote.ts";
   import { findRemembered, forgetGoggles, type RememberedGoggles } from "#web/remembered.ts";
   import Icon from "./Icon.svelte";
+  import MenuButton from "./MenuButton.svelte";
   import RemotePad from "./screen/RemotePad.svelte";
   import RemoteModsPanel from "./screen/RemoteModsPanel.svelte";
   import ScreenView from "./screen/ScreenView.svelte";
@@ -229,6 +230,7 @@
 
 <section class="panel live" aria-labelledby="live-title" data-testid="goggles-live">
   <div class="ph">
+    <MenuButton />
     <h2 id="live-title"><Icon name="goggles" size={17} /> {name}</h2>
     <span class="m">
       {#if phase === "live" && status}
@@ -372,7 +374,7 @@
   }
   /* a phone on its side: the picture takes the height, the source switch and the keys sit beside it, the settings scroll under */
   @media (orientation: landscape) and (max-height: 520px) {
-    .layout { grid-template-columns: minmax(0, 1fr) 264px; grid-template-areas: "shot seg" "shot pad" "side side"; grid-template-rows: auto 1fr auto; gap: 8px; padding: 8px; }
+    .layout { grid-template-columns: minmax(0, 1fr) 248px; grid-template-areas: "shot seg" "shot pad" "side side"; grid-template-rows: auto 1fr auto; gap: 8px; padding: 8px; }
     .pic { display: contents; }
     .shot { grid-area: shot; align-self: start; }
     .seg { grid-area: seg; }
@@ -381,7 +383,9 @@
     .ph { padding: 4px 10px; flex-wrap: nowrap; }
     .ph .lbl, .seg .lbl { display: none; }
     .ph .sm, .seg .sm { min-width: 44px; padding-inline: 0; }
-    .seg { flex-wrap: nowrap; }
+    .seg { flex-wrap: nowrap; gap: 2px; }
+    .seg .spacer { display: none; }
+    .seg button:not(.sm) { padding-inline: 10px; }
     .frame { margin-inline: 0; }
   }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
