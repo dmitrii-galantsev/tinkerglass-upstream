@@ -8,6 +8,8 @@ Newest first.
 
 ### Added
 
+- Screen Cast 0.8.1: the viewer's tile overlay follows Analog 0.6.0+tg.14's three-tile mosaic (one big tile,
+  two small ones beside it).
 - Screen Cast 0.8.0: with Analog FPV's Audience grid running, the viewer page labels its tiles and a
   tap picks one (`GET /cast/audience`, `POST /cast/audience/pick?slot=N`). Needs Analog FPV 0.6.0+tg.12
   with the Audience.
