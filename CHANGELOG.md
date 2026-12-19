@@ -8,6 +8,7 @@ Newest first.
 
 ### Added
 
+- `tg clock`: show and set the goggles' time.
 - Screen Cast 0.7.0: the analog picture at up to 60 fps while a viewer asks for it, and the viewer page
   picks the codec and frame rate itself; its labels clear a phone's notch and grow with the screen.
   Needs Analog FPV 0.6.0+tg.11 for 60 fps.
