@@ -28,13 +28,14 @@ static uint64_t g_sample_age;               /* how long ago the fake counters we
 static atomic_ulong g_fake_published;
 static void (*g_fake_after_publish)(void);  /* the fan-out test checks the ring's caps here */
 
-typedef struct { pthread_t t; atomic_int stop; int nv12; } fake_src_t;
+enum { FAKE_H264, FAKE_NV12, FAKE_MJPEG };
+typedef struct { pthread_t t; atomic_int stop; int kind; } fake_src_t;
 static fake_src_t g_fake;
 
-static void fake_publish_one(int nv12, unsigned long n) {
+static void fake_publish_one(int kind, unsigned long n) {
     int bytes = atomic_load(&g_fake_frame_bytes);
     cast_frame *f;
-    if (nv12) {
+    if (kind == FAKE_NV12) {
         int w = (int)(FAKE_DRONE_W / (unsigned)g_drone_scale & ~1u), h = (int)(FAKE_DRONE_H / (unsigned)g_drone_scale & ~1u);
         f = cast_frame_new((size_t)w * h * 3 / 2);
         if (!f) return;
@@ -49,6 +50,11 @@ static void fake_publish_one(int nv12, unsigned long n) {
         if (f->n >= 4) memcpy(f->data, &n, 4);       /* the source's count, so a viewer can see a lost frame */
         int every = atomic_load(&g_fake_key_every);
         f->key = n == 1 || (every && n % (unsigned long)every == 0);
+        if (kind == FAKE_MJPEG) {           /* every frame stands alone, with the analog picture's size */
+            f->key = 1;
+            f->w = 640;
+            f->h = 480;
+        }
     }
     f->pts_us = now_us();
     cast_publish(f);
@@ -61,22 +67,22 @@ static void *fake_thread(void *arg) {
     atomic_fetch_add(&g_fake_threads, 1);
     unsigned long n = 0;
     while (!atomic_load(&s->stop)) {
-        if (!atomic_load(&g_fake_stall)) fake_publish_one(s->nv12, ++n);
+        if (!atomic_load(&g_fake_stall)) fake_publish_one(s->kind, ++n);
         usleep((useconds_t)atomic_load(&g_fake_period_us));
     }
     atomic_fetch_sub(&g_fake_threads, 1);
     return NULL;
 }
 
-static int fake_open(int nv12, char *why, size_t n) {
+static int fake_open(int kind, char *why, size_t n) {
     if (g_fake_fail[0]) {
         snprintf(why, n, "%s", g_fake_fail);
         return -1;
     }
     assert(atomic_fetch_add(&g_fake_open_now, 1) == 0);   /* one subscription at a time */
     atomic_store(&g_fake.stop, 0);
-    g_fake.nv12 = nv12;
-    if (nv12) fake_publish_one(1, 0);                      /* drone_open returns once a first frame is published */
+    g_fake.kind = kind;
+    if (kind != FAKE_H264) fake_publish_one(kind, 0);     /* the source returns once a first frame is published */
     assert(pthread_create(&g_fake.t, NULL, fake_thread, &g_fake) == 0);
     return 0;
 }
@@ -96,7 +102,7 @@ static void fake_atexit(void) {
 int liveview_open(char *why, size_t n) {
     static atomic_int registered;
     if (getenv("TG_TEST_ATEXIT_FILE") && !atomic_exchange(&registered, 1)) atexit(fake_atexit);
-    int rc = fake_open(0, why, n);
+    int rc = fake_open(FAKE_H264, why, n);
     if (rc == 0) atomic_fetch_add(&g_lv_opens, 1);
     return rc;
 }
@@ -105,9 +111,30 @@ void liveview_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->callbacks
 int drone_open(int scale, int fps, char *why, size_t n) {
     (void)fps;
     g_drone_scale = scale;
-    int rc = fake_open(1, why, n);
+    int rc = fake_open(FAKE_NV12, why, n);
     if (rc == 0) atomic_fetch_add(&g_drone_opens, 1);
     return rc;
 }
 void drone_close(void) { fake_close(); atomic_fetch_add(&g_drone_closes, 1); }
 void drone_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->callbacks = atomic_load(&g_fake_published); c->t = now_us() - g_sample_age; }
+
+#ifndef TG_SIM_ANALOG     /* the simulation (test/sim) links the real analog.c */
+static atomic_int g_analog_opens, g_analog_closes;
+static atomic_int g_analog_want_keys, g_analog_codec, g_analog_h264_usable = 1;
+int analog_h264_usable(void) { return atomic_load(&g_analog_h264_usable); }
+void analog_want_key(void) { atomic_fetch_add(&g_analog_want_keys, 1); }
+int analog_open(int scale, int fps, int codec, char *why, size_t n) {
+    (void)scale; (void)fps;
+    atomic_store(&g_analog_codec, codec);
+    int rc = fake_open(FAKE_MJPEG, why, n);
+    if (rc == 0) atomic_fetch_add(&g_analog_opens, 1);
+    return rc;
+}
+void analog_close(void) { fake_close(); atomic_fetch_add(&g_analog_closes, 1); }
+void analog_counters(lv_counters_t *c) { memset(c, 0, sizeof *c); c->callbacks = atomic_load(&g_fake_published); c->t = now_us() - g_sample_age; }
+/* H.264 when the open asked for it and the fake encoder is usable, as analog.c chooses */
+uint32_t analog_pixfmt(void) {
+    if (atomic_load(&g_analog_codec) == CAST_CODEC_H264 && atomic_load(&g_analog_h264_usable)) return SCREENCAST_PIXFMT_H264;
+    return SCREENCAST_PIXFMT_MJPEG;
+}
+#endif

@@ -8,6 +8,10 @@ Newest first.
 
 ### Added
 
+- Screen Cast 0.6.0: with Analog FPV showing a picture, browsers get Analog's clean decoded picture
+  (no DJI UI or HUD) as JPEG from the goggles' hardware JPEG core, or as H.264 from a second H.264 core
+  session, at a bitrate that follows each viewer's link. The plain-HTTP page starts with JPEG and
+  switches to H.264 when JPEG can't keep up. Needs Analog FPV 0.6.0+tg.10 for the analog picture.
 - `core.settings` 1.8.0: a section's `hint` shows as a muted note on its page while some of its
   settings are hidden by `when`, a section's `count` makes its row hint count active settings, the
   `hud` and `filter` glyphs are in the icon set, and seven rows fit on a page without scrolling.

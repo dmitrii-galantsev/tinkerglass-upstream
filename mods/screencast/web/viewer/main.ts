@@ -5,14 +5,18 @@
 import { castState, openHttpCast, pingDevice, type CastInfo, type HttpCast } from "../httpcast.ts";
 import { accessUnit } from "../h264.ts";
 import { canDecodeH264, H264Player } from "../player.ts";
-import type { Stat } from "../wire.ts";
-import { Fragments } from "./fragments.ts";
+import { JpegPlayer } from "../jpeg.ts";
+import { PIXFMT, type Stat } from "../wire.ts";
+import { BATCH_FRAMES, Fragments } from "./fragments.ts";
 import { avcC, codecOfAvcC, LEVEL_1080P, patchAvcCLevel, patchInitLevel } from "./fmp4.ts";
 import { ClockSync, latencyMs } from "./latency.ts";
-import { cardAdvice, MsePlayer, NO_MEDIA_SOURCE, sourceKind } from "./mse.ts";
+import { CodecSwitch, endedForSwitch, SWITCH_WHY } from "./codecswitch.ts";
+import { MsePlayer, NO_MEDIA_SOURCE, sourceKind } from "./mse.ts";
 import { keepPlaying, Watchdog, type ChipState } from "./session.ts";
 
 const FLUSH_MS = 100;
+/** up to this many pixels a picture is sent one frame per MP4 fragment */
+const SMALL_PICTURE = 1280 * 720;
 const INFO_EVERY_MS = 2000;
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -96,14 +100,10 @@ export function main(): void {
   const card = byId("card");
   const setChip = (state: ChipState, words: string) => { chip.dataset.state = state; text(chip, words); };
 
-  // #mse forces the MediaSource path where WebCodecs would be chosen (a browser check on localhost)
+  // #mse forces the MediaSource path where WebCodecs would be chosen (a browser check on localhost).
+  // The analog source's JPEG frames need neither: they are drawn with createImageBitmap on the canvas.
   const webCodecs = isSecureContext && canDecodeH264() && location.hash !== "#mse";
   document.documentElement.dataset.player = webCodecs ? "webcodecs" : "mse";
-  if (!webCodecs && sourceKind() === null) {
-    setChip("ended", "not supported");
-    showCard(card, NO_MEDIA_SOURCE, cardAdvice(navigator.userAgent, isSecureContext));
-    return;
-  }
   video.hidden = webCodecs;
   canvas.hidden = !webCodecs;
 
@@ -115,11 +115,34 @@ export function main(): void {
   });
 
   const sync = new ClockSync();
+  // WebCodecs plays H.264 at once; the plain-HTTP page starts with JPEG and switches when the link can't carry it
+  const codecSwitch = new CodecSwitch(webCodecs ? "h264" : "jpeg");
+  let playing: HttpCast | null = null;
+  let codecWord = "";
   let mbit = "";
   let viewers = "";
   let delay = "";
-  const redraw = () => text(statLine, [viewers, mbit, delay].filter(Boolean).join("  "));
-  const showStat = (s: Stat) => { mbit = `${((s.bytes * 8) / 1e6 / (s.intervalMs / 1000)).toFixed(1)} Mbit/s`; redraw(); };
+  let fps = "";
+  let shownCount = 0;
+  let shownSince = performance.now();
+  let videoFrames = 0;
+  const redraw = () => text(statLine, [viewers, codecWord, fps, mbit, delay].filter(Boolean).join("  "));
+  const showStat = (s: Stat) => {
+    const now = performance.now();
+    let n = shownCount;
+    if (!video.hidden && video.getVideoPlaybackQuality) {
+      // MediaSource reports no frame by frame: the element counts what it painted
+      const total = video.getVideoPlaybackQuality().totalVideoFrames;
+      n = Math.max(0, total - videoFrames);
+      videoFrames = total;
+    }
+    fps = `${Math.round((n * 1000) / Math.max(1, now - shownSince))} fps`;
+    shownCount = 0;
+    shownSince = now;
+    mbit = `${((s.bytes * 8) / 1e6 / (s.intervalMs / 1000)).toFixed(1)} Mbit/s`;
+    redraw();
+    if (playing && codecSwitch.observe(s, playing.info.pixfmt, now)) void playing.stop(SWITCH_WHY);
+  };
   const showCast = (c: CastInfo) => { viewers = c.viewers === 1 ? "1 viewer" : `${c.viewers} viewers`; redraw(); };
 
   let fatal = false;
@@ -136,6 +159,8 @@ export function main(): void {
   /** Plays one stream to its end; resolves with why. */
   const play = async (cast: HttpCast): Promise<string> => {
     current = cast;
+    playing = cast;
+    codecWord = cast.info.pixfmt === PIXFMT.MJPEG ? "JPEG" : "H.264";
     let shownPts: () => number | null = () => null;
     let output: { close: () => void };
     let shownNow = false;
@@ -146,15 +171,30 @@ export function main(): void {
       showCard(card, "This browser cannot play this video.", why);
       void cast.stop("not playable here");
     };
-    const live = () => { shownOnce = shownNow = true; setChip("live", "live"); };
+    const live = () => { shownCount++; shownOnce = shownNow = true; setChip("live", "live"); };
     let flush: ReturnType<typeof setInterval> | null = null;
-    if (webCodecs) {
+    if (cast.info.pixfmt === PIXFMT.MJPEG) {
+      document.documentElement.dataset.player = "jpeg";
+      video.hidden = true;
+      canvas.hidden = false;
+      const p = new JpegPlayer(canvas, fail, {
+        shown: (pts) => { shownPts = () => pts; live(); },
+      }, { w: cast.info.w, h: cast.info.h });
+      cast.onFrame = (data, ptsUs) => { void p.push(data, ptsUs); };
+      output = p;
+    } else if (webCodecs) {
+      document.documentElement.dataset.player = "webcodecs";
+      video.hidden = true;
+      canvas.hidden = false;
       const p = new H264Player(canvas, fail, {
         shown: (pts) => { shownPts = () => pts; live(); },
       });
       cast.onFrame = (data, ptsUs) => { void p.push(data, ptsUs, accessUnit(data)); };
       output = p;
     } else {
+      if (sourceKind() === null) return fail(NO_MEDIA_SOURCE);
+      video.hidden = false;
+      canvas.hidden = true;
       const appendFailed = (why: string) => {
         // a browser may take level 5.2 as a type and fail on the data: the next session tries 4.2
         if (!shownNow && !lowerLevel) lowerLevel = true;
@@ -162,7 +202,9 @@ export function main(): void {
         void cast.stop(`playback error: ${why}`);
       };
       const sink = new Sink(video, live, fail, appendFailed, lowerLevel);
-      const frags = new Fragments((s) => sink.push(s), cast.info, (why) => void cast.stop(why));
+      // the analog picture's small frames go one per fragment: at 30 fps a batch of 8 alone was a quarter second
+      const batch = cast.info.w * cast.info.h <= SMALL_PICTURE ? 1 : BATCH_FRAMES;
+      const frags = new Fragments((s) => sink.push(s), cast.info, (why) => void cast.stop(why), batch);
       cast.onFrame = (data, ptsUs) => frags.push(data, ptsUs);
       flush = setInterval(() => frags.flush(), FLUSH_MS);
       shownPts = () => !shownNow || frags.epochUs === null ? null : frags.epochUs + sink.currentTime * 1e6;
@@ -190,19 +232,22 @@ export function main(): void {
       if (flush) clearInterval(flush);
       output.close();
       current = null;
+      playing = null;
+      codecWord = "";
       delay = "";
       redraw();
     }
   };
 
   void keepPlaying({
-    open: () => openHttpCast(),
+    open: () => openHttpCast({ source: "auto", codec: codecSwitch.codec }),
     play,
     state: () => castState(),
     sleep: (ms) => new Promise((ok) => setTimeout(ok, ms)),
     visible: () => visible,
     chip: setChip,
     stopped: () => fatal,
+    again: endedForSwitch,
   });
 }
 

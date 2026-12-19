@@ -22,6 +22,7 @@ const MOD = resolve(HERE, "..");
 const ROOT = resolve(HERE, "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "screencast-http-"));
 const BIN = join(TMP, "http_driver");
+const SLOW = join(TMP, "slow_reader");
 const ASSET = join(MOD, "assets/viewer.html");
 const CLIP = join(HERE, "fixtures/clip.h264");
 const loop = "127.0.0.1";
@@ -41,7 +42,9 @@ before(() => {
   const b = resolve(HERE, "../bridge");
   execFileSync("cc", [...san, "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-I", b,
     "-I", resolve(HERE, "../gen"), "-I", join(ROOT, "device/lib/usbvideo"), "-I", join(ROOT, "device/sdk"), "-o", BIN,
-    resolve(HERE, "http_driver.c"), join(b, "fanout.c"), join(b, "net.c"), join(b, "net_ask.c"), join(b, "http.c")], { stdio: "inherit" });
+    resolve(HERE, "http_driver.c"), join(b, "fanout.c"), join(b, "net.c"), join(b, "net_ask.c"), join(b, "http.c"), join(b, "rate.c")],
+    { stdio: "inherit" });
+  execFileSync("cc", ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-o", SLOW, resolve(HERE, "slow_reader.c")], { stdio: "inherit" });
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -199,7 +202,7 @@ async function watch(g: Goggles, target: string, nonce = 7) {
 const NUMERIC = ["wire", "w", "h", "fps", "viewers", "viewers_max"] as const;
 function checkCast(text: string): Record<string, unknown> {
   const j = JSON.parse(text) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(j), ["app", "version", "wire", "state", "source", "w", "h", "fps", "viewers", "viewers_max", "usb", "stream", "raw"]);
+  assert.deepEqual(Object.keys(j), ["app", "version", "wire", "state", "source", "codec", "picture", "w", "h", "fps", "viewers", "viewers_max", "usb", "stream", "raw"]);
   assert.equal(j.app, "screencast");
   assert.equal(j.version, (JSON.parse(readFileSync(join(MOD, "mod.json"), "utf8")) as { version: string }).version,
     "http.h's TG_HTTP_APP_VERSION follows mod.json");
@@ -207,7 +210,11 @@ function checkCast(text: string): Record<string, unknown> {
   assert.equal(j.raw, "/cast/live.h264");
   for (const k of NUMERIC) assert.ok(Number.isInteger(j[k]) && (j[k] as number) >= 0, k);
   assert.ok(j.state === "idle" || j.state === "live");
-  assert.ok(j.source === null || j.source === "h264" || j.source === "nv12");
+  assert.ok(j.source === null || j.source === "h264" || j.source === "nv12" || j.source === "mjpeg");
+  assert.ok(j.picture === null || j.picture === "liveview" || j.picture === "drone" || j.picture === "analog");
+  assert.equal(j.picture === null, j.source === null);
+  const codecOf: Record<string, string> = { h264: "h264", nv12: "nv12", mjpeg: "jpeg" };
+  assert.equal(j.codec, j.source === null ? null : codecOf[j.source as string], "codec names what viewers get now");
   assert.equal(typeof j.usb, "boolean");
   assert.equal(j.state === "live", j.source !== null);
   return j;
@@ -453,6 +460,33 @@ test("GET /cast/stream is the wire: INFO with the nonce, a key frame first, STAT
     assert.equal(end.type === "done" ? end.reason : "", "the bridge was stopped");
     await g.exited;
   });
+});
+
+test("an analog viewer on a slow link gets the newest frames, dropped not queued: their age stays bounded", async () => {
+  // 12 KB at 30 frames a second is 2.9 Mbit/s; the viewer takes 1 Mbit/s through an 8 KB receive buffer
+  await withBridge(async (g) => {
+    const out = execFileSync(SLOW, [String(g.http), "9", "1000", "6"], { encoding: "utf8" });
+    const m = /frames=(\d+) dropped=(\d+) age_ms=(\d+)/.exec(out);
+    assert.ok(m, out);
+    const [frames, dropped, age] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    assert.ok(frames >= 20 && frames <= 6 * 15, `about a third of 180 frames arrive: ${out}`);
+    assert.ok(dropped > 0, `the bridge drops for this viewer: ${out}`);
+    assert.ok(age < 700, `a frame in the last second is under 0.7 s old, not seconds: ${out}`);
+  }, { env: { TG_TEST_FRAME_BYTES: "12000", TG_TEST_PERIOD_US: "33333" } });
+});
+
+test("an H.264 viewer on a slow link drops frames, not queues them, and goes on at a key frame", async () => {
+  // the liveview clip (test/fixtures) at 30 frames a second is about 0.4 Mbit/s; the viewer takes 0.15
+  await withBridge(async (g) => {
+    const out = execFileSync(SLOW, [String(g.http), "11", "150", "6", "h264", "33333"], { encoding: "utf8" });
+    const m = /frames=(\d+) dropped=(\d+) age_ms=(\d+) holes=(\d+) bad_resume=(\d+)/.exec(out);
+    assert.ok(m, out);
+    const [frames, dropped, age, holes, bad] = m.slice(1).map(Number);
+    assert.ok(frames >= 5, `some frames arrive: ${out}`);
+    assert.ok(dropped > 0 && holes > 0, `the bridge drops for this viewer: ${out}`);
+    assert.equal(bad, 0, `every frame after a hole is a key frame: ${out}`);
+    assert.ok(age < 1500, `a frame in the last second is under 1.5 s old: ${out}`);
+  }, { env: { TG_TEST_FRAME_BYTES: "12000", TG_TEST_PERIOD_US: "33333" } });
 });
 
 test("a bridge whose only viewers were browsers still leaves without running exit handlers (DJI's library is loaded)", async () => {

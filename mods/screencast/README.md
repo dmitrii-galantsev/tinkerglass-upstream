@@ -218,6 +218,55 @@ active and the bridge logs the reason; choose a free port instead.
 - Host tests: `test/net.test.ts` (discovery and the listener), `test/net_client.test.ts` (the PC
   side), `test/net_ask.test.ts` (reading the Network mod's link with `network status`, against its program); `test/bridge.test.ts` covers `--network` and `--stop`, `host/cli/test/serve.test.ts` the CLI side.
 
+## The analog picture
+
+With Analog FPV showing a picture, a browser gets that picture instead of the goggles' screen:
+`GET /cast/stream?src=auto` (the viewer page asks for it) joins the **analog** source when the Analog
+mod publishes one, and the liveview otherwise; `src=analog` asks only for it, `src=h264` (and no `src`,
+for older pages) only for the liveview. The source is the decoded field the Analog mod hands over in a
+shared-memory ring (its contract's `cast`; ours is `analog_api`), without DJI's UI, the HUD or menus,
+at 640x480 (4:3) or 640x360 (16:9), as baseline JPEG frames (`bridge/jpeg.c`; INFO `pixfmt` 3).
+
+- **Why**: the liveview is 1920x1080 H.264 at 14 to 19 Mbit/s, which a weak 2.4 GHz link cannot
+  carry; the page then plays a slideshow seconds behind. Every JPEG frame stands alone, so a frame lost
+  to the link costs one frame, never the picture until the next key frame.
+- **Rate** (`bridge/rate.c`, contract `jpeg`): the bitrate starts at `start_kbps`, falls by a fifth when
+  a viewer's link queues (a frame dropped on a full socket, or the round trip `rtt_slack_ms` above its
+  best) and climbs back while it stays calm, between `min_kbps` and `max_kbps`. Quality follows it; a
+  grainy picture that does not fit at `quality_floor` goes to half size (which also averages grain away),
+  and one that does not fit there either, such as snow, loses frames instead of shape. Snow therefore
+  shows, at a few to ten frames a second, never above the bitrate.
+- **Sending**: an analog viewer gets the newest frame once the last one is nearly out of its socket
+  (`TCP_NOTSENT_LOWAT`), so a slow link drops frames rather than queueing them.
+- **Browser**: frames are decoded with `createImageBitmap` and drawn on a canvas at the stream's size
+  (`web/jpeg.ts`), which needs neither MediaSource nor WebCodecs and so works on the plain-HTTP page; the
+  status line shows the frames shown a second and the Mbit/s.
+- **Cost**: frames are encoded on the goggles' JPEG core (VC8000EJ, through DJI's `lib_vc_encoder.so`) by
+  `screencast_jpeghw`, a helper process beside the bridge (`bridge/hwjpeg_helper.c`): DJI's HAL and
+  library never load into the bridge, and a helper that does not start or answer within
+  `hardware_timeout_ms` is stopped and the frames go to the CPU encoder (`bridge/jpeg.c`, NEON). Both run at
+  nice 10 beside the decoder's real-time threads. Measured on the goggles per 640x480 frame: hardware about
+  0.6 ms of CPU and 1.6 ms in all, CPU encoder 4 to 7 ms.
+- **H.264** (`bridge/encoder.h`, an encoder with `independent` 0): the same source can publish H.264 from the
+  goggles' H.264 core, a second session beside DJI's liveview (measured on the goggles: 640x480 at 30 fps,
+  1.5 Mbit/s, about 5 ms from frame to access unit, the liveview's frame rate and drops unchanged). The
+  viewers join a source (liveview, drone, analog) and get its encoder's format; `/api/cast`'s `picture`
+  says which. Every frame of it is encoded and the encoder holds rate.c's bitrate, which follows the
+  links as for JPEG; a key frame every half second bounds what a lost frame costs, since a viewer whose
+  socket is full drops the frame and resumes at the next key frame (as the liveview's viewers do, at the
+  liveview's one a second). In the browser it plays like the liveview: WebCodecs where the page is a
+  secure context, else MediaSource with one frame per fragment for pictures up to 1280x720.
+  The encoder runs in `screencast_h264hw` (`bridge/venc.c`), which owns the session: when it ends, also
+  by SIGKILL, the kernel frees the core for DJI. One that fails ends the source; the next source starts
+  another, up to `h264.tries` per bridge run.
+- **Which codec**: `/cast/stream?codec=jpeg|h264` (JPEG when absent); `/api/cast`'s `codec` says what
+  viewers get. Pages with WebCodecs ask for H.264. The plain-HTTP page starts with JPEG, which plays with
+  less delay than MediaSource adds, and asks for H.264 for the rest of its session once the source offered
+  `h264.switch_fps` frames per second for `h264.switch_ms` and fewer reached it (a slow picture such as
+  snow does not count). A viewer that asks for H.264 ends a JPEG analog source with `h264.switch_why`;
+  its viewers come back at once and get H.264. A source that was asked for H.264 and runs JPEG is never
+  restarted, so it cannot flap. The page's corner shows the codec.
+
 ## Phones in the browser
 
 `assets/viewer.html` is the page a phone or a browser on the goggles' network opens at
