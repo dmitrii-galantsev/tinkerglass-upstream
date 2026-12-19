@@ -742,7 +742,7 @@ register(`${DEV}snap`, {
 });
 
 register(`${DEV}key`, {
-  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --snap=file.png screenshots afterwards`,
+  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --hold=ms: how long each is held; --gap=ms: from one release to the next press (default 250; all presses run in one process on the goggles, so 100 makes a double press); --snap=file.png screenshots afterwards`,
   usage: "tg dev key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4] [--ui]",
   run: async (a, out) => {
     const keys = a.pos.map((k) => k.toUpperCase());
