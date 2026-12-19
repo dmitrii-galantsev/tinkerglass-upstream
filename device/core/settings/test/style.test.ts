@@ -389,7 +389,10 @@ async function live(r: string, run: (step: (cmd?: string) => Promise<Buffer>) =>
     const frames = readdirSync(dir).filter((f) => f.startsWith("f-")).sort();
     return readFileSync(join(dir, frames[frames.length - 1]));
   };
-  try { await run(step); } finally {
+  try {
+    await step("down");   // off Home: its "Data N% used" line is the test directory's own filesystem, which the frames fill up
+    await run(step);
+  } finally {
     const exited = new Promise((done) => p.once("exit", done));
     p.stdin.end();
     if (p.exitCode === null && p.signalCode === null) await exited;
