@@ -28,7 +28,7 @@
 
 <svelte:head><title>tinkerglass: connect</title></svelte:head>
 
-<div class="wrap page" class:wide={!!live}>
+<div class="wrap page readable" class:wide={!!live}>
   {#if live}
     {#key live.id}
       <GogglesLive saved={live.saved} found={live.found} close={() => (live = null)} />

@@ -412,8 +412,9 @@ table.t { width: 100%; border-collapse: collapse; font-size: 14px; }
 /* phones, touch screens and narrow windows: body text 16 px, captions 14 px, buttons 16 px */
 @media (pointer: coarse), (max-width: 600px) {
   body { font-size: 16px; }
-  :root { --f-xs: 14px; --f-s: 16px; --f-m: 16px; }
-  .small { font-size: 16px; }
+  :root { --f-xs: 14px; --f-s: 15px; --f-m: 16px; }
+  .small { font-size: 15px; }
+  .readable .small { font-size: 16px; }
   .m, .ph .m, .ph .muted, .pagehead .sub .m, .pf, .ro > i, .ro > b small, .lg, .kv { font-size: 14px; }
   .ro > span, .kv dt, .cells span, .t th { font-size: 13px; }
   button, .btn { font-size: 16px; }

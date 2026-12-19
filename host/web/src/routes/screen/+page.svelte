@@ -507,7 +507,7 @@
 
 <svelte:head><title>tinkerglass: goggles screen</title></svelte:head>
 
-<div class="screenwrap page stack">
+<div class="screenwrap page stack readable">
   <div class="pagehead">
     <MenuButton />
     <div class="t">
