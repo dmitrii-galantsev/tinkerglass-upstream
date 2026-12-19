@@ -15,10 +15,6 @@
 #include "tg_contract.h"
 #include "tg_network_contract.h"
 
-#ifndef TG_BUILD_VERSION
-#define TG_BUILD_VERSION "dev"
-#endif
-
 #define GUI_MODS_MAX 24
 #define GUI_FIELDS_MAX 32
 #define GUI_WHEN_MAX 4
@@ -232,8 +228,29 @@ static void screencast_status(const portal_opts_t *o, char *value, size_t vn, ch
     *network = strstr(value, "LAN") != NULL;
 }
 
+/* The platform version running now, from its index ("tinkerglass-index <format>", then "version <v>"),
+ * not the compiled-in TG_BUILD_VERSION: that would make the portal's archive change with every platform build. */
+static void running_version(const portal_opts_t *o, char *out, size_t n) {
+    snprintf(out, n, "%s", "unknown");
+    char head[512];
+    int fd = o->index[0] ? open(o->index, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd < 0) return;
+    ssize_t len = read(fd, head, sizeof head - 1);
+    close(fd);
+    if (len <= 0) return;
+    head[len] = 0;
+    char fmt[24], v[64];
+    int used = 0;
+    if (sscanf(head, "tinkerglass-index %23s\nversion %63[A-Za-z0-9._+-]%n", fmt, v, &used) != 2 || atoi(fmt) != TG_INDEX_FORMAT ||
+        (head[used] != '\n' && head[used] != 0))
+        return;
+    snprintf(out, n, "%s", v);
+}
+
 int gui_status_json(const portal_opts_t *o, char *buf, size_t cap, size_t *at) {
-    if (!addf(buf, cap, at, "\"version\":") || !add_json_string(buf, cap, at, TG_BUILD_VERSION)) return 0;
+    char version[64];
+    running_version(o, version, sizeof version);
+    if (!addf(buf, cap, at, "\"version\":") || !add_json_string(buf, cap, at, version)) return 0;
     if (!addf(buf, cap, at, ",\"id\":") || !add_json_string(buf, cap, at, o->id) ||
         !addf(buf, cap, at, ",\"hostname\":") || !add_json_string(buf, cap, at, o->hostname)) return 0;
     int soc = 0, charging = 0, temp = 0;

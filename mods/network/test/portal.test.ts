@@ -943,6 +943,27 @@ test("control: the GUI page is served at /gui and /control on the link's address
   } finally { await stopServer(s); }
 });
 
+test("control API: state reports the running platform version from its index, unknown when unreadable", async () => {
+  const dir = mkdtempSync(join(TMP, "index-"));
+  const index = join(dir, "index");
+  const cases: [string | null, string][] = [
+    ["tinkerglass-index 1\nversion 0.5.0-dev-feedf00d\nid 0123abcd\nsdk 1.5.0\n", "0.5.0-dev-feedf00d"],
+    [null, "unknown"],
+    ["tinkerglass-index 2\nversion 9.9.9\n", "unknown"],
+    ["tinkerglass-index 1\nversion bad\"quote\n", "unknown"],
+  ];
+  for (const [text, want] of cases) {
+    if (text === null) rmSync(index, { force: true }); else writeFileSync(index, text);
+    const s = await startServer({ env: { TG_PORTAL_INDEX: index } });
+    try {
+      const login = await post(s.http, "/control/api/login", "pin=0000", ADDRESS, CTL);
+      const state = JSON.parse(bodyOf(await get(s.http, "/control/api/state", ADDRESS, `Cookie: ${cookieOf(login)}\r\n`)));
+      assert.equal(state.version, want, text ?? "no index");
+    } finally { await stopServer(s); }
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("control API: UTF-8 labels survive JSON encoding in state and settings", async () => {
   const s = await startServer({
     menu: "demo.0\t200\tCafé · 机\tDemo\t\tmods/demo/bin/demo\t\t\t\n",

@@ -203,6 +203,7 @@ int main(int argc, char **argv) {
         if (argc > 12) snprintf(o.system_log, sizeof o.system_log, "%s", argv[12]);
         if (argc > 13) snprintf(o.gui, sizeof o.gui, "%s", argv[13]);
         if (argc > 14) snprintf(o.data, sizeof o.data, "%s", argv[14]);
+        if (getenv("TG_PORTAL_INDEX")) snprintf(o.index, sizeof o.index, "%s", getenv("TG_PORTAL_INDEX"));
         if (getenv("TG_PORTAL_SESSION_MS")) o.session_ms = atoll(getenv("TG_PORTAL_SESSION_MS"));
         if (getenv("TG_PORTAL_TOUCH_S")) o.touch_s = atoll(getenv("TG_PORTAL_TOUCH_S"));
         return portal_run(&o) == 0 ? 0 : 1;

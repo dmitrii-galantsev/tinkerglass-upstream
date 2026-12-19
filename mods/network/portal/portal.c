@@ -820,6 +820,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     copy_to(o->system_log, sizeof o->system_log, TG_PATH_BLACKBOX_LOG);
     copy_to(o->gui, sizeof o->gui, TG_PATH_CURRENT "/" TG_NETWORK_GUI_ASSET);
     copy_to(o->data, sizeof o->data, TG_PATH_DATA "/" TG_NETWORK_MOD);
+    copy_to(o->index, sizeof o->index, TG_PATH_CURRENT "/" TG_FILE_INDEX);
     copy_to(o->hostname, sizeof o->hostname, TG_NETWORK_PORTAL_MDNS_NAME);
     if (read_file(path, text, sizeof text) < 0) return -1;
     if (cfg_value(text, "address", v, sizeof v) && strlen(v) < sizeof o->address) copy_to(o->address, sizeof o->address, v);
@@ -852,6 +853,7 @@ static int opts_read(const char *path, portal_opts_t *o) {
     if (cfg_value(text, "system_log", v, sizeof v) && *v) copy_to(o->system_log, sizeof o->system_log, v);
     if (cfg_value(text, "gui", v, sizeof v) && *v) copy_to(o->gui, sizeof o->gui, v);
     if (cfg_value(text, "data", v, sizeof v) && *v) copy_to(o->data, sizeof o->data, v);
+    if (cfg_value(text, "index", v, sizeof v) && *v) copy_to(o->index, sizeof o->index, v);
     if (cfg_value(text, "id", v, sizeof v) && *v) {
         size_t n = strlen(v);
         int ok = n >= 1 && n <= 16;

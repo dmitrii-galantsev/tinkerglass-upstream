@@ -22,6 +22,7 @@ typedef struct {
     char system_log[256];           /* /blackbox/system/system.log: the battery reading */
     char gui[256];                  /* the built GUI page */
     char data[256];                 /* this mod's data dir: the remembered browsers' file */
+    char index[256];                /* the running version's index: the version the GUI reports */
     long long session_ms;           /* host tests: idle lifetime of a PIN session; 0 is the contract's */
     long long touch_s;              /* host tests: least gap between renewals of a remembered browser; 0 is the contract's */
     int detach;                     /* fork into the background once the sockets are bound */

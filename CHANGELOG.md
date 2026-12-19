@@ -8,6 +8,8 @@ Newest first.
 
 ### Added
 
+- Network 0.5.10: the goggle GUI's Version is read from the running platform's index on the goggles, so the
+  Network archive stays the same across platform builds.
 - `tg clock`: show and set the goggles' time.
 - Screen Cast 0.7.0: the analog picture at up to 60 fps while a viewer asks for it, and the viewer page
   picks the codec and frame rate itself; its labels clear a phone's notch and grow with the screen.
