@@ -433,11 +433,25 @@ export class UiDriver {
 
   private isOpen(s = this.state): boolean { return !!s && s.open && s.alive; }
 
+  /** The state once an app that was just started has its first real screen. Right after the start no state is
+   *  written yet (`noAppMs`), and an app first shows a message pane ("Starting…"); both are waited out, bounded,
+   *  instead of being taken for "no app" or for a screen without a rail. */
+  async settle(messageMs = 5000, noAppMs = 1500): Promise<UiState | null> {
+    const t0 = Date.now();
+    let s = await this.read();
+    for (;;) {
+      const waited = Date.now() - t0;
+      if (s ? !(this.isOpen(s) && s.view === "message") || waited >= messageMs : waited >= noAppMs) return s;
+      await sleep(60);
+      s = await this.read();
+    }
+  }
+
   /** The console, or `app` (a menu entry's run), opened when it is not. */
   async open(app?: string, timeoutMs = 4000): Promise<UiState> {
     const name = app ?? this.opt.app ?? CONSOLE;
     const s = await this.read();
-    if (s && this.isOpen(s) && (!app || s.app === app)) return s;
+    if (s && this.isOpen(s) && (!app || s.app === app)) return s.view === "message" ? (await this.settle()) ?? s : s;
     if (app && s && this.isOpen(s)) this.fail(`${s.app} has the screen, not ${app}: close it first (tg ui close)`);
     const before = s ? `${s.pid}:${s.seq}` : "";
     await this.t.launch(name);
@@ -590,7 +604,8 @@ export class UiDriver {
   async go(path: string): Promise<UiState> {
     const segs = path.split("/").map((p) => p.trim()).filter(Boolean);
     if (!segs.length) this.fail("empty path");
-    let s = this.state && this.isOpen(this.state) ? this.state : await this.open();
+    const first = await this.settle();
+    let s = first && this.isOpen(first) ? first : await this.open();
     if (s.view === "app") {
       if (segs.length === 1 && norm(segs[0]) === norm(s.screen)) return s;
       if (segs.length === 1 && findRow(s, segs[0])) return this.select(segs[0]);
@@ -727,7 +742,7 @@ export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: 
   };
   if (!d.state && cmd !== "state" && cmd !== "open") await d.read();
   switch (cmd) {
-    case "state": return describeUi(await d.read());
+    case "state": return describeUi(await d.settle(3000));
     case "open": return describeUi(await d.open(rest[0]));
     case "close": await d.close(); return "closed";
     case "back": return describeUi(await d.back());
