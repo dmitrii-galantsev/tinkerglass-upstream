@@ -21,6 +21,8 @@ export class ClockGoggles implements Device {
   /** what the call does to the RTC log and clock when it succeeds */
   writesRtc = true;
   sent: string | null = null;
+  /** exit code of msg_send; a stopped GFSK agent answers 160 with `host no response` */
+  sendCode = 0;
 
   /** the epoch a payload sets: local time and the offset in minutes east */
   private decode(hex: string): number {
@@ -49,7 +51,7 @@ export class ClockGoggles implements Device {
         this.log.push(`12-19 12:00:00.${this.log.length} I/TIME_SYNC: ${C.sync_log}`);
         this.epoch = this.decode(this.sent);
       }
-      return { out: this.sendOut, code: 0 };
+      return { out: this.sendOut, code: this.sendCode };
     }
     if (cmd.startsWith("rm -f")) {
       this.conf = null;

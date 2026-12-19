@@ -107,6 +107,14 @@ test("set: every failure still removes the temporary config and the flock files"
   }
 });
 
+test("set: a stopped GFSK agent is named, and cleanup still runs", async () => {
+  const g = new ClockGoggles();
+  g.sendCode = 160;
+  g.sendOut = "connector execute fail, ret=duss host no response\n";
+  await assert.rejects(setClock(g, target, -360, fast), /GFSK agent \(0x0e03\) is not running.*Analog/);
+  cleaned(g);
+});
+
 test("set: a bad time or offset is refused before the goggles are touched", async () => {
   const g = new ClockGoggles();
   await assert.rejects(setClock(g, target, 900, fast), /bad UTC offset/);

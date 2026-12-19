@@ -204,7 +204,10 @@ export async function setClock(dev: Device, epoch: number, offsetMinutes: number
     const sent = await withTimeout(
       dev.sh(`${sh} ${C.msg_config_id} msg_send host_id=${C.target_host} cmd_set=${C.cmd_set} cmd_id=${C.cmd_id} data=0x${payload}`),
       C.timeout_s * 1000, "duss_shell msg_send");
-    if (sent.code !== 0) throw new Error(`duss_shell msg_send failed: ${sent.out.trim().slice(-200)}`);
+    if (sent.code !== 0) {
+      const down = /host no response|Connection refused/.test(sent.out) ? `; the GFSK agent (${C.route_host}) is not running: Analog's 2.4 GHz sleep stops it while Analog is active (restart the goggles and set the clock before opening Analog)` : "";
+      throw new Error(`duss_shell msg_send failed: ${sent.out.trim().slice(-200)}${down}`);
+    }
     parseDussOutput(sent.out);
     log("sys_event_set_date answered 0");
     const deadline = Date.now() + (opts.confirmS ?? C.confirm_s) * 1000;
