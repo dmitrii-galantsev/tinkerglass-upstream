@@ -56,6 +56,7 @@ int main(void) {
     while (!done) {
         changes += tg_ui_load_palette(ui);
         loads++;
+        usleep(100);    /* a load every 0.1 ms still lands between the two renames many times, without a core spinning */
         if (!ui->palette || !ui->ext) { torn++; continue; }
         int k = ui->palette->color[TG_PAL_CARD] == 0xff222222u;
         if (ui->ext->row_h != (k ? 120u : 100u)) torn++;

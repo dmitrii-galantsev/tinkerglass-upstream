@@ -17,8 +17,12 @@ static int fixed_statvfs(const char *path, struct statvfs *v) {
 #include "../settings.c"
 #undef main
 
+#include "frame_hash.h"
+#include "ui_internal.h"
+
 /* The console's loop one step per line, so a host test can change files between refreshes:
- * "poll" refreshes, "down" is a key on the rail (and redraws, like main); each step renders. */
+ * "poll" refreshes, "down" is a key on the rail (and redraws, like main); each step renders. With TG_FRAME_HASH
+ * set, each answer also carries the hash of the frame (frame_hash.h), so a test needs no dump to compare them. */
 int main(void) {
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
@@ -34,7 +38,9 @@ int main(void) {
         if (!strcmp(cmd, "down\n")) { handle_key(ui, &c, &f, TG_UI_DOWN); g_drawn = 0; }
         else refresh(ui, &c);
         render(ui, &c, &f);
-        printf("%s\n", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
+        printf("%s", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
+        if (getenv("TG_FRAME_HASH")) printf(" %016llx", (unsigned long long)frame_hash(ui->px, (size_t)TG_UI_W * TG_UI_H));
+        printf("\n");
         fflush(stdout);
     }
     return 0;

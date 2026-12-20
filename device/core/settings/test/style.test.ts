@@ -1,16 +1,19 @@
 // The console's look under themes: every theme that existed before the layout and control looks
 // (tg_style_ext) renders pixel for pixel as it did, an old toolkit still reads what a new theme
-// publishes, and the new toolkit reads what an old theme published. Frames are hashed; the hashes in
-// fixtures/theme-frames.json and fixtures/old-toolkit-frames.json were recorded from the toolkit before
-// tg_style_ext, from the palettes in fixtures/theme-palettes.json (a theme's values only), so the tests
-// need no git history. UPDATE_GOLDEN=<commit before tg_style_ext> builds that toolkit and records them again.
+// publishes, and the new toolkit reads what an old theme published. Frames are hashed by the program that
+// drew them (frames_driver.c, frame_hash.h); the hashes in fixtures/theme-frames.json and
+// fixtures/old-toolkit-frames.json were recorded from the toolkit before tg_style_ext, from the palettes in
+// fixtures/theme-palettes.json (a theme's values only), so the tests need no git history.
+// UPDATE_GOLDEN=<commit before tg_style_ext> builds that toolkit and records them again.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { linuxC } from "../../../../host/testing.ts";
 import { settingsText } from "../../../../host/core/src/plan.ts";
 import { validateManifest } from "../../../../host/core/src/mod/manifest.ts";
@@ -34,11 +37,71 @@ const oldFramesPath = join(FIXTURES, "old-toolkit-frames.json");
 
 const CFLAGS = ["-DTG_HOST", "-O1", "-w", "-std=gnu11",
   ...(process.env.TG_ASAN === "1" ? ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] : [])];
+const cc = (args: string[]) => promisify(execFile)("cc", [...CFLAGS, ...args]).then(({ stderr }) => { process.stderr.write(stderr); });
+/** frames_driver.c around the console and toolkit of `root` */
 function build(root: string, bin: string) {
-  execFileSync("cc", [...CFLAGS, "-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"), "-I", join(root, "device/lib/ui"),
-    "-o", bin, join(root, "device/core/settings/settings.c"), join(root, "device/lib/ui/ui.c"), join(root, "device/lib/ui/draw.c"),
-    join(root, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+  return cc(["-I", join(root, "device/sdk"), "-I", join(root, "device/runtime/common"), "-I", join(root, "device/lib/ui"),
+    `-DSETTINGS_C="${join(root, "device/core/settings/settings.c")}"`, "-o", bin, join(HERE, "frames_driver.c"),
+    join(root, "device/lib/ui/ui.c"), join(root, "device/lib/ui/draw.c"), join(root, "device/runtime/common/tgc.c"), "-lm", "-lpthread"]);
 }
+
+type Answer = "hash" | "ppm" | "pam";
+// consoles of one group that run at once
+const JOBS = 2;
+/** One frames_driver.c for the whole file, asked and answered in turn through two FIFOs, so render() stays a plain call. */
+class Frames {
+  private readonly proc: ChildProcess;
+  private readonly req: number;
+  private readonly ans: number;
+  private readonly log: string;
+  constructor(bin: string) {
+    const dir = mkdtempSync(join(TMP, "fifo-"));
+    const req = join(dir, "req"), ans = join(dir, "ans");
+    this.log = join(dir, "stderr");
+    execFileSync("mkfifo", [req, ans]);
+    // a file, not a pipe: nothing reads a pipe while a call here waits
+    const err = openSync(this.log, "w");
+    this.proc = spawn(bin, [req, ans, String(JOBS)], { stdio: ["ignore", err, err] });
+    closeSync(err);
+    this.req = openSync(req, "w");
+    this.ans = openSync(ans, "r");
+  }
+  private read(n: number): Buffer {
+    const b = Buffer.alloc(n);
+    for (let got = 0; got < n;) {
+      const k = readSync(this.ans, b, got, n - got, null);
+      if (!k) throw new Error(`the frames driver ended: ${readFileSync(this.log, "utf8").slice(-2000)}`);
+      got += k;
+    }
+    return b;
+  }
+  private line(): string {
+    let s = "";
+    for (let c = this.read(1).toString(); c !== "\n"; c = this.read(1).toString()) s += c;
+    return s;
+  }
+  /** each console run in its root with its keys: the hash of its last frame, or the frame (PPM, or PAM with alpha) */
+  ask(runs: { root: string; keys: string; fonts: string; what: Answer }[]): (string | Buffer)[] {
+    writeSync(this.req, `${runs.length}\n${runs.map((r) => `${r.root}\t${r.keys}\t${r.fonts}\t${r.what}\n`).join("")}`);
+    return runs.map((r) => {
+      const head = this.line();
+      assert.doesNotMatch(head, /^error/, `${head}: ${readFileSync(this.log, "utf8").slice(-2000)}`);
+      if (r.what === "hash") return head;
+      return this.read(Number(head));
+    });
+  }
+  async close() {
+    const exited = once(this.proc, "exit");
+    closeSync(this.req);
+    closeSync(this.ans);
+    if (this.proc.exitCode === null && this.proc.signalCode === null) await exited;
+  }
+}
+const drivers = new Map<string, Frames>();
+const driver = (bin: string) => {
+  if (!drivers.has(bin)) drivers.set(bin, new Frames(bin));
+  return drivers.get(bin)!;
+};
 
 /** The toolkit before tg_style_ext, for recording: UPDATE_GOLDEN names a commit of it. */
 function buildOld() {
@@ -48,17 +111,23 @@ function buildOld() {
   const archive = spawnSync("git", ["-C", REPO, "archive", base, "device/sdk", "device/lib/ui", "device/runtime/common", "device/core/settings"], { maxBuffer: 1 << 28 });
   if (archive.status !== 0) throw new Error(`git archive ${base}: ${archive.stderr}`);
   execFileSync("tar", ["-x", "-C", old], { input: archive.stdout });
-  build(old, OLD_BIN);
+  return build(old, OLD_BIN);
 }
 
-before(() => {
-  build(REPO, NEW_BIN);
-  execFileSync("cc", [...CFLAGS, "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
-    "-o", LIVE_BIN, join(REPO, "device/core/settings/test/render_driver.c"), join(REPO, "device/lib/ui/ui.c"), join(REPO, "device/lib/ui/draw.c"),
-    join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
-  if (RECORD) buildOld();
+before(async () => {
+  // the compiles at once: each takes a second or two
+  await Promise.all([
+    build(REPO, NEW_BIN),
+    cc(["-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
+      "-o", LIVE_BIN, join(REPO, "device/core/settings/test/render_driver.c"), join(REPO, "device/lib/ui/ui.c"), join(REPO, "device/lib/ui/draw.c"),
+      join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"]),
+    RECORD && buildOld(),
+  ]);
 });
-after(() => rmSync(TMP, { recursive: true, force: true }));
+after(async () => {
+  for (const f of drivers.values()) await f.close();
+  rmSync(TMP, { recursive: true, force: true });
+});
 
 const mod = (m: unknown) => ({ manifest: validateManifest(m), files: [] }) as BundleMod;
 const background = mod({
@@ -139,24 +208,36 @@ export function pairedExt(pal: Buffer, words: number[]): Buffer {
 
 /** ext: the words of a style_ext file made for this palette file, or the bytes of one as they are */
 export interface Render { bin?: string; palette?: Buffer; ext?: Buffer | number[]; keys: string; alpha?: boolean; fonts?: string; conf?: string; relabel?: [string, string] }
+/** runs that share a driver (o.bin), with a root each */
+function draw(os: Render[], what: Answer): (string | Buffer)[] {
+  const roots = os.map((o) => {
+    const r = root(o.relabel);
+    if (o.palette) writeFileSync(join(r, "data/tinkerglass/run/ui/palette"), o.palette);
+    if (o.ext) writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), Array.isArray(o.ext) ? pairedExt(o.palette!, o.ext) : o.ext);
+    if (o.conf) writeFileSync(join(r, "data/tinkerglass/config/sounds.conf"), o.conf);
+    return r;
+  });
+  try {
+    return driver(os[0].bin ?? NEW_BIN).ask(os.map((o, i) => ({ root: roots[i], keys: o.keys, fonts: o.fonts ?? join(REPO, "device/lib/ui/font"), what })));
+  } finally {
+    for (const r of roots) rmSync(r, { recursive: true, force: true });
+  }
+}
 /** the last frame the console draws for these keys: a PPM, or a PAM with the alpha when asked */
 export function render(o: Render): Buffer {
-  const r = root(o.relabel);
-  if (o.palette) writeFileSync(join(r, "data/tinkerglass/run/ui/palette"), o.palette);
-  if (o.ext) writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), Array.isArray(o.ext) ? pairedExt(o.palette!, o.ext) : o.ext);
-  if (o.conf) writeFileSync(join(r, "data/tinkerglass/config/sounds.conf"), o.conf);
-  const out = mkdtempSync(join(TMP, "frames-"));
-  const p = spawnSync(o.bin ?? NEW_BIN, [], {
-    env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: o.keys, TG_UI_FONTS: o.fonts ?? join(REPO, "device/lib/ui/font"),
-      TG_UI_DUMP: join(out, o.alpha ? "f-%02d.pam" : "f-%02d.ppm") },
-    encoding: "utf8", timeout: 20000,
-  });
-  assert.equal(p.status, 0, p.stderr);
-  const frames = readdirSync(out).filter((f) => f.startsWith("f-")).sort();
-  const last = readFileSync(join(out, frames[frames.length - 1]));
-  rmSync(r, { recursive: true, force: true });
-  rmSync(out, { recursive: true, force: true });
-  return last;
+  return draw([o], o.alpha ? "pam" : "ppm")[0] as Buffer;
+}
+/** the hashes of those frames (frame_hash.h), made where they were drawn */
+const frameHashes = (os: Render[]) => draw(os, "hash") as string[];
+const frameHash = (o: Render) => frameHashes([o])[0];
+
+/** A frame that differs from its fixture is kept for a person to look at; the others are never written. */
+const KEPT = join(REPO, "out/style-test-frames");
+function keepFrame(o: Render, name: string): string {
+  mkdirSync(KEPT, { recursive: true });
+  const path = join(KEPT, `${name.replace(/[^A-Za-z0-9._-]/g, "_")}.ppm`);
+  writeFileSync(path, render(o));
+  return path;
 }
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -164,16 +245,21 @@ const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 test("themes without layout and control looks render as they did before tg_style_ext", () => {
   const variants: [string, Buffer | undefined][] = [["stock", undefined],
     ...Object.entries(palettes).map(([k, v]) => [k, palette(v.colors, v.style)] as [string, Buffer])];
-  const got: Record<string, string> = {};
+  const asked: Record<string, Render> = {};
   for (const [name, buf] of variants)
-    for (const [screen, keys] of Object.entries(SCREENS)) got[`${name}/${screen}`] = sha(render({ bin: RECORD ? OLD_BIN : NEW_BIN, palette: buf, keys }));
+    for (const [screen, keys] of Object.entries(SCREENS)) asked[`${name}/${screen}`] = { bin: RECORD ? OLD_BIN : NEW_BIN, palette: buf, keys };
+  const hashes = frameHashes(Object.values(asked));
+  const got = Object.fromEntries(Object.keys(asked).map((k, i) => [k, hashes[i]]));
   if (RECORD) {
     writeFileSync(goldenPath, JSON.stringify(got).replace(/,"/g, ',\n"') + "\n");
     return;
   }
   const want = JSON.parse(readFileSync(goldenPath, "utf8")) as Record<string, string>;
   assert.deepEqual(Object.keys(got), Object.keys(want));
-  assert.deepEqual(Object.keys(want).filter((k) => got[k] !== want[k]), [], "frames that changed");
+  const changed = Object.keys(want).filter((k) => got[k] !== want[k]);
+  rmSync(KEPT, { recursive: true, force: true });   // an earlier run's
+  // the first few are enough to look at; one change in the toolkit can change all 261
+  assert.deepEqual(changed.map((k, i) => (i < 3 ? `${k}: ${keepFrame(asked[k], k)}` : k)), [], "frames that changed (the first kept as PPM files)");
 });
 
 test("zero, truncated, garbage, oversized and wrong-version style_ext files change nothing", () => {
@@ -218,7 +304,7 @@ test("an old toolkit reads a theme with a style_ext file as the theme without it
   const screens = { mods: SCREENS.mods, sounds_switch: SCREENS.sounds_switch };
   if (RECORD) {
     const frames: Record<string, string> = { ext: sha(XP_EXT) };
-    for (const [screen, keys] of Object.entries(screens)) frames[`windows_xp.dark+style_ext/${screen}`] = sha(render({ bin: OLD_BIN, palette: XP, ext: XP_EXT, keys }));
+    for (const [screen, keys] of Object.entries(screens)) frames[`windows_xp.dark+style_ext/${screen}`] = frameHash({ bin: OLD_BIN, palette: XP, ext: XP_EXT, keys });
     writeFileSync(oldFramesPath, JSON.stringify(frames).replace(/,"/g, ',\n"') + "\n");
     return;
   }
@@ -236,7 +322,7 @@ test("the toolkit reads palette files that older themes wrote, version 1 and 2, 
   for (const name of ["ember.dark", "windows_98.dark", "windows_7.dark"]) {
     const buf = palette(palettes[name].colors, palettes[name].style);
     for (const screen of ["mods", "sounds_switch", "dialog"])
-      assert.equal(sha(render({ palette: buf, keys: SCREENS[screen] })), golden[`${name}/${screen}`], `${name}: ${screen}`);
+      assert.equal(frameHash({ palette: buf, keys: SCREENS[screen] }), golden[`${name}/${screen}`], `${name}: ${screen}`);
   }
 });
 
@@ -410,31 +496,31 @@ test("a character the humanist set lacks is drawn from the toolkit's own face, n
 test("every flag on screens of every kind draws without crashing, with hostile sizes too", () => {
   const pal = palette(colors({ 8: 0xf2151718, 12: 0 }), palettes["windows_xp.dark"].style);
   const all = RING | SWITCH | STACKED | STEPPER | CENTER | PANELS;
-  for (const words of [[4, 106, 0, 244, 124, 8, 0xff1f1f20, SWON, 0xffffffff, 1], [255, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 0xffffffff], [1, 1, 1, 1, 1, 1, 1]])
-    for (const keys of Object.values(SCREENS)) render({ palette: pal, ext: ext(all, words), keys });
+  const runs = [[4, 106, 0, 244, 124, 8, 0xff1f1f20, SWON, 0xffffffff, 1], [255, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0, 0xffffffff], [1, 1, 1, 1, 1, 1, 1]]
+    .flatMap((words) => Object.values(SCREENS).map((keys) => ({ palette: pal, ext: ext(all, words), keys })));
+  frameHashes(runs);   // a console that crashes or fails answers an error, which fails the test
 });
 
 // ---- the two files are not one transaction -------------------------------------------------------------------
 
 /** the console of render_driver.c, one step per line: files can be changed between the steps */
-async function live(r: string, run: (step: (cmd?: string) => Promise<Buffer>) => Promise<void>) {
-  const dir = mkdtempSync(join(TMP, "live-"));
-  const p = spawn(LIVE_BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_DUMP: join(dir, "f-%02d.ppm") } });
+async function live(r: string, run: (step: (cmd?: string) => Promise<string>) => Promise<void>) {
+  const p = spawn(LIVE_BIN, [], { env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_FRAME_HASH: "1" } });
   const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  /** the hash of the frame the step drew */
   const step = async (cmd = "poll") => {
     p.stdin.write(`${cmd}\n`);
-    assert.equal((await lines.next()).done, false);
-    const frames = readdirSync(dir).filter((f) => f.startsWith("f-")).sort();
-    return readFileSync(join(dir, frames[frames.length - 1]));
+    const line = await lines.next();
+    assert.equal(line.done, false);
+    return String(line.value).split(" ")[1];
   };
   try {
-    await step("down");   // off Home: its "Data N% used" line is the test directory's own filesystem, which the frames fill up
+    await step("down");   // off Home, whose "Data N% used" line is no part of these looks
     await run(step);
   } finally {
     const exited = new Promise((done) => p.once("exit", done));
     p.stdin.end();
     if (p.exitCode === null && p.signalCode === null) await exited;
-    rmSync(dir, { recursive: true, force: true });
   }
 }
 const put = (r: string, name: "palette" | "style_ext", b: Buffer) => writeFileSync(join(r, "data/tinkerglass/run/ui", name), b);
@@ -442,7 +528,7 @@ const put = (r: string, name: "palette" | "style_ext", b: Buffer) => writeFileSy
 test("an open console shows a palette file with its own style file only, whichever file of a pair lands first", async () => {
   const A = palette(colors()), B = palette(colors({ 8: 0xff010203 })), C = palette(colors({ 8: 0xff030201 }));
   const eA = pairedExt(A, [RING | SWITCH, 4]), eB = pairedExt(B, [RING | SWITCH | STACKED, 4, 0, 0, 244, 124, 8]);
-  const refs: Record<string, Buffer> = {};
+  const refs: Record<string, string> = {};
   for (const [name, pal, x] of [["A", A, eA], ["B", B, eB], ["B plain", B, undefined], ["C plain", C, undefined], ["C with B's", C, eB]] as const) {
     const r = root();
     put(r, "palette", pal);
@@ -450,25 +536,25 @@ test("an open console shows a palette file with its own style file only, whichev
     await live(r, async (step) => { refs[name] = await step(); });
     rmSync(r, { recursive: true, force: true });
   }
-  assert.ok(!refs.A.equals(refs["B"]) && !refs.B.equals(refs["B plain"]) && !refs["B plain"].equals(refs["C plain"]), "the looks differ");
-  assert.ok(refs["C with B's"].equals(refs["C plain"]), "a style file left from another theme is not used at the first read");
+  assert.ok(refs.A !== refs.B && refs.B !== refs["B plain"] && refs["B plain"] !== refs["C plain"], "the looks differ");
+  assert.equal(refs["C with B's"], refs["C plain"], "a style file left from another theme is not used at the first read");
   const r = root();
   put(r, "palette", A);
   put(r, "style_ext", eA);
   await live(r, async (step) => {
-    assert.ok((await step()).equals(refs.A));
+    assert.equal(await step(), refs.A);
     put(r, "style_ext", eB);                                   // a writer's first half of A -> B
-    assert.ok((await step()).equals(refs.A), "the new style file beside the old palette file: nothing changes");
+    assert.equal(await step(), refs.A, "the new style file beside the old palette file: nothing changes");
     put(r, "palette", B);
-    assert.ok((await step()).equals(refs.B), "the pair is whole");
+    assert.equal(await step(), refs.B, "the pair is whole");
     unlinkSync(join(r, "data/tinkerglass/run/ui/style_ext"));   // B -> C, a theme without a style file: it goes first
-    assert.ok((await step()).equals(refs.B), "the old palette file without a style file: nothing changes");
+    assert.equal(await step(), refs.B, "the old palette file without a style file: nothing changes");
     put(r, "palette", C);
-    assert.ok((await step()).equals(refs["C plain"]));
+    assert.equal(await step(), refs["C plain"]);
     put(r, "style_ext", eB);
-    assert.ok((await step()).equals(refs["C plain"]), "a style file that names another palette file is not used");
+    assert.equal(await step(), refs["C plain"], "a style file that names another palette file is not used");
     unlinkSync(join(r, "data/tinkerglass/run/ui/palette"));
-    assert.ok(!(await step()).equals(refs["C plain"]), "no palette file: the toolkit's own");
+    assert.notEqual(await step(), refs["C plain"], "no palette file: the toolkit's own");
   });
   rmSync(r, { recursive: true, force: true });
 });
