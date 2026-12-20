@@ -89,11 +89,11 @@ test("tg dev test --mod copies through a symlinked checkout, refuses a path as i
   withModCopy(root, link, (d) => { kinds.push(lstatSync(d).isSymbolicLink() ? "link" : "dir"); kinds.push(String(existsSync(join(d, "test/a.test.ts")))); });
   assert.deepEqual(kinds, ["dir", "true"]);
   // a second run for the same id while the first one's copy is in place, from nothing and from a checkout
-  assert.throws(() => withModCopy(root, src, () => withModCopy(root, src, () => 0)), /copy of another run/);
+  assert.throws(() => withModCopy(root, src, () => withModCopy(root, src, () => 0)), /another run/);
   assert.equal(existsSync(join(ext, "foo")), false);
   mkdirSync(join(ext, "foo"));
   writeFileSync(join(ext, "foo/mine"), "1");
-  assert.throws(() => withModCopy(root, src, () => withModCopy(root, src, () => 0)), /interrupted run/);
+  assert.throws(() => withModCopy(root, src, () => withModCopy(root, src, () => 0)), /another run/);
   assert.equal(readFileSync(join(ext, "foo/mine"), "utf8"), "1");
   rmSync(join(ext, "foo"), { recursive: true });
   // an id that is a path would place the copy outside mods-external
@@ -104,4 +104,29 @@ test("tg dev test --mod copies through a symlinked checkout, refuses a path as i
   assert.throws(() => withModCopy(root, src, () => 0), /valid id/);
   assert.equal(readFileSync(join(victim, "mine"), "utf8"), "1");
   rmSync(victim, { recursive: true });
+});
+
+test("tg dev test --mod refuses, before any change, while another run holds the id and when mods-external is outside the tree", { skip: process.platform === "win32" }, () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const ext = join(root, "mods-external");
+  mod(src, "foo");
+  // another run that has passed its checks but not yet moved mods-external/foo aside holds the lock
+  mkdirSync(join(ext, "foo"), { recursive: true });
+  writeFileSync(join(ext, "foo/mine"), "1");
+  mkdirSync(join(root, "out/.dev-test-mod-foo.lock"), { recursive: true });
+  assert.throws(() => withModCopy(root, src, () => 0), /held by another run/);
+  assert.equal(readFileSync(join(ext, "foo/mine"), "utf8"), "1");
+  assert.equal(existsSync(join(root, "out/.dev-test-mod-foo")), false);
+  assert.equal(existsSync(join(root, "out/.dev-test-mod-foo.lock")), true);
+  // a run releases the lock when it ends
+  rmSync(join(root, "out/.dev-test-mod-foo.lock"), { recursive: true });
+  assert.equal(withModCopy(root, src, () => 3), 3);
+  assert.equal(existsSync(join(root, "out/.dev-test-mod-foo.lock")), false);
+  // node imports a test from its real path, which would be outside this tree
+  const elsewhere = tmpDir("tg-modtest-elsewhere-");
+  rmSync(ext, { recursive: true });
+  symlinkSync(elsewhere, ext);
+  assert.throws(() => withModCopy(root, src, () => 0), /links out of this tree/);
+  assert.equal(existsSync(join(elsewhere, "foo")), false);
 });

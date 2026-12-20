@@ -97,15 +97,28 @@ export function withModCopy<T>(root: string, dir: string, run: (modDir: string) 
   if (!id) throw new Error(`${dir} has no mod.json with a valid id: name a mod checkout`);
   // cpSync copies a symlink as a symlink
   const src = realpathSync(dir);
-  const ext = join(root, "mods-external"), dest = join(ext, id);
+  const ext = join(root, "mods-external");
   if (existsSync(join(ext, "mod.json"))) throw new Error("mods-external is itself a mod checkout: tests of another mod cannot be placed in it");
+  if (exists(ext) && realpathSync(ext) !== join(realpathSync(root), "mods-external")) throw new Error("mods-external links out of this tree: a copy there could not import this tree's host/; make it a directory");
+  const out = join(root, "out"), lock = join(out, `.dev-test-mod-${id}.lock`);
+  // taken before mods-external/<id> is looked at, so two runs for one id cannot both pass the checks below
+  mkdirSync(out, { recursive: true });
+  try { mkdirSync(lock); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    throw new Error(`${relative(root, lock)} is held by another run, running or interrupted: delete it once none runs, then try again`);
+  }
+  try { return copyIn(root, src, id, dir, run); } finally { rmSync(lock, { recursive: true, force: true }); }
+}
+
+function copyIn<T>(root: string, src: string, id: string, dir: string, run: (modDir: string) => T): T {
+  const ext = join(root, "mods-external"), dest = join(ext, id);
   const aside = join(root, "out", `.dev-test-mod-${id}`);
   if (exists(aside)) throw new Error(`${relative(root, aside)} is left by an interrupted run: put it back as ${relative(root, dest)} (or delete it), then try again`);
   if (exists(join(dest, COPY_MARK))) throw new Error(`${relative(root, dest)} is the copy of another run, running or interrupted: delete it once none runs, then try again`);
   if (exists(dest) && !lstatSync(dest).isSymbolicLink() && realpathSync(dest) === src) throw new Error(`${dir} is mods-external/${id} itself: run its tests with tsx directly`);
   mkdirSync(ext, { recursive: true });
   const had = exists(dest);
-  if (had) { mkdirSync(join(root, "out"), { recursive: true }); renameSync(dest, aside); }
+  if (had) renameSync(dest, aside);
   try {
     mkdirSync(dest);
     writeFileSync(join(dest, COPY_MARK), "");
