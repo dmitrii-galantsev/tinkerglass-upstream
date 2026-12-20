@@ -3,7 +3,7 @@
 // the environment (Node, pnpm, gcc). Natively elsewhere, the tests that need Linux or a C compiler
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
 
@@ -71,9 +71,16 @@ function container(): number {
 
 const exists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
 
+// the id names a directory, so only an external mod's id (contract/mod.schema.json) is taken
 function modId(dir: string): string | null {
-  try { return (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id?: string }).id ?? null; } catch { return null; }
+  let id: unknown;
+  try { id = (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id?: unknown }).id; } catch { return null; }
+  if (typeof id !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(id)) return null;
+  return id;
 }
+
+// marks a copy as this command's, so another run, or one after an interrupted run, does not take it for a checkout
+const COPY_MARK = ".tg-dev-test-copy";
 
 function testFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -86,17 +93,22 @@ function testFiles(dir: string): string[] {
  *  ../../../host reach this tree; node resolves a symlink to its real path, which breaks those imports.
  *  Whatever was at mods-external/<id> is put back afterwards, also when `run` throws. */
 export function withModCopy<T>(root: string, dir: string, run: (modDir: string) => T): T {
-  const src = resolve(dir), id = modId(src);
-  if (!id) throw new Error(`${dir} has no mod.json with an id: name a mod checkout`);
+  const id = modId(resolve(dir));
+  if (!id) throw new Error(`${dir} has no mod.json with a valid id: name a mod checkout`);
+  // cpSync copies a symlink as a symlink
+  const src = realpathSync(dir);
   const ext = join(root, "mods-external"), dest = join(ext, id);
   if (existsSync(join(ext, "mod.json"))) throw new Error("mods-external is itself a mod checkout: tests of another mod cannot be placed in it");
   const aside = join(root, "out", `.dev-test-mod-${id}`);
   if (exists(aside)) throw new Error(`${relative(root, aside)} is left by an interrupted run: put it back as ${relative(root, dest)} (or delete it), then try again`);
-  if (exists(dest) && resolve(dest) === src) throw new Error(`${dir} is mods-external/${id} itself: run its tests with tsx directly`);
+  if (exists(join(dest, COPY_MARK))) throw new Error(`${relative(root, dest)} is the copy of another run, running or interrupted: delete it once none runs, then try again`);
+  if (exists(dest) && !lstatSync(dest).isSymbolicLink() && realpathSync(dest) === src) throw new Error(`${dir} is mods-external/${id} itself: run its tests with tsx directly`);
   mkdirSync(ext, { recursive: true });
   const had = exists(dest);
   if (had) { mkdirSync(join(root, "out"), { recursive: true }); renameSync(dest, aside); }
   try {
+    mkdirSync(dest);
+    writeFileSync(join(dest, COPY_MARK), "");
     cpSync(src, dest, { recursive: true, filter: (from) => !/(^|[\\/])(\.git|node_modules)$/.test(from) });
     return run(dest);
   } finally {
