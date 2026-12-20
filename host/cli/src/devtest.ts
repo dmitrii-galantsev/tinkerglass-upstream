@@ -3,7 +3,7 @@
 // the environment (Node, pnpm, gcc). Natively elsewhere, the tests that need Linux or a C compiler
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
 
@@ -125,8 +125,24 @@ function copyIn<T>(root: string, src: string, id: string, dir: string, run: (mod
     cpSync(src, dest, { recursive: true, filter: (from) => !/(^|[\\/])(\.git|node_modules)$/.test(from) });
     return run(dest);
   } finally {
-    rmSync(dest, { recursive: true, force: true });
+    removeCopy(dest, aside);
     if (had) renameSync(aside, dest);
+  }
+}
+
+// cpSync keeps a directory's mode, and rmSync cannot empty a 0555 one; symlinks are not followed
+function writable(dir: string): void {
+  chmodSync(dir, lstatSync(dir).mode | 0o700);
+  for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) writable(join(dir, e.name));
+}
+
+/** The copy goes, or what was there before stays put aside and the error says where. */
+function removeCopy(dest: string, aside: string): void {
+  try {
+    if (exists(dest)) writable(dest);
+    rmSync(dest, { recursive: true, force: true });
+  } catch (e) {
+    throw new Error(`cannot remove the copy ${dest} (${(e as Error).message}); what was there before is kept in ${aside}`);
   }
 }
 

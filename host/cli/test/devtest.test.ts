@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -104,6 +105,49 @@ test("tg dev test --mod copies through a symlinked checkout, refuses a path as i
   assert.throws(() => withModCopy(root, src, () => 0), /valid id/);
   assert.equal(readFileSync(join(victim, "mine"), "utf8"), "1");
   rmSync(victim, { recursive: true });
+});
+
+test("tg dev test --mod removes a copy with read-only directories and puts the checkout back", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const ext = join(root, "mods-external");
+  mod(src, "foo");
+  mkdirSync(join(src, "fixture"));
+  writeFileSync(join(src, "fixture/data"), "x");
+  chmodSync(join(src, "fixture"), 0o555);
+  mkdirSync(join(ext, "foo"), { recursive: true });
+  writeFileSync(join(ext, "foo/mine"), "1");
+  try {
+    assert.equal(withModCopy(root, src, (d) => lstatSync(join(d, "fixture")).mode & 0o777), 0o555);
+    assert.equal(readFileSync(join(ext, "foo/mine"), "utf8"), "1");
+    assert.equal(existsSync(join(root, "out/.dev-test-mod-foo")), false);
+  } finally { chmodSync(join(src, "fixture"), 0o755); }
+});
+
+test("tg dev test --mod: two runs started at once for one id, one runs and one refuses; the checkout comes back", { skip: process.platform === "win32" }, async () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const ext = join(root, "mods-external");
+  mod(src, "foo");
+  mkdirSync(join(ext, "foo"), { recursive: true });
+  writeFileSync(join(ext, "foo/mine"), "1");
+  const script = join(tmpDir("tg-modtest-script-"), "run.ts");
+  writeFileSync(script, `import { withModCopy } from ${JSON.stringify(new URL("../src/devtest.ts", import.meta.url).pathname)};
+try { withModCopy(process.argv[2], process.argv[3], () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)); console.log("ran"); }
+catch (e) { console.log((e as Error).message); }
+`);
+  const start = () => new Promise<string>((done) => {
+    const c = spawn(process.execPath, ["--import=tsx", script, root, src], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d));
+    c.on("exit", () => done(out.trim()));
+  });
+  const results = await Promise.all([start(), start()]);
+  assert.equal(results.filter((r) => r === "ran").length, 1, results.join(" | "));
+  assert.equal(results.filter((r) => /held by another run/.test(r)).length, 1, results.join(" | "));
+  assert.equal(readFileSync(join(ext, "foo/mine"), "utf8"), "1");
+  assert.equal(existsSync(join(root, "out/.dev-test-mod-foo")), false);
+  assert.equal(existsSync(join(root, "out/.dev-test-mod-foo.lock")), false);
 });
 
 test("tg dev test --mod refuses, before any change, while another run holds the id and when mods-external is outside the tree", { skip: process.platform === "win32" }, () => {
