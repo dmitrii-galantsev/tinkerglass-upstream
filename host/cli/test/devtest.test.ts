@@ -124,6 +124,36 @@ test("tg dev test --mod removes a copy with read-only directories and puts the c
   } finally { chmodSync(join(src, "fixture"), 0o755); }
 });
 
+test("tg dev test --mod: a copy swapped for a link goes as a link; the directory it names keeps its mode", { skip: process.platform === "win32" }, () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const target = tmpDir("tg-modtest-target-");
+  mod(src, "foo");
+  chmodSync(target, 0o700);
+  withModCopy(root, src, (d) => { rmSync(d, { recursive: true }); symlinkSync(target, d); });
+  assert.equal(lstatSync(target).mode & 0o7777, 0o700);
+  assert.equal(existsSync(join(root, "mods-external/foo")), false);
+});
+
+test("tg dev test --mod: a copy it cannot remove names the put-aside original only when there was one", { skip: process.platform === "win32" || process.getuid?.() === 0 }, () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const ext = join(root, "mods-external");
+  mod(src, "foo");
+  // the copy's own files go, the copy's directory cannot leave a read-only mods-external
+  const stuck = () => chmodSync(ext, 0o555);
+  try {
+    assert.throws(() => withModCopy(root, src, stuck), (e: Error) => /cannot remove the copy/.test(e.message) && !/kept in/.test(e.message));
+    assert.equal(existsSync(join(root, "out/.dev-test-mod-foo")), false);
+    chmodSync(ext, 0o755);
+    rmSync(join(ext, "foo"), { recursive: true });
+    mkdirSync(join(ext, "foo"));
+    writeFileSync(join(ext, "foo/mine"), "1");
+    assert.throws(() => withModCopy(root, src, stuck), /kept in .*\.dev-test-mod-foo$/);
+    assert.equal(readFileSync(join(root, "out/.dev-test-mod-foo/mine"), "utf8"), "1");
+  } finally { chmodSync(ext, 0o755); }
+});
+
 test("tg dev test --mod: two runs started at once for one id, one runs and one refuses; the checkout comes back", { skip: process.platform === "win32" }, async () => {
   const root = tmpDir("tg-modtest-root-");
   const src = tmpDir("tg-modtest-src-");
@@ -131,16 +161,31 @@ test("tg dev test --mod: two runs started at once for one id, one runs and one r
   mod(src, "foo");
   mkdirSync(join(ext, "foo"), { recursive: true });
   writeFileSync(join(ext, "foo/mine"), "1");
-  const script = join(tmpDir("tg-modtest-script-"), "run.ts");
-  writeFileSync(script, `import { withModCopy } from ${JSON.stringify(new URL("../src/devtest.ts", import.meta.url).pathname)};
-try { withModCopy(process.argv[2], process.argv[3], () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)); console.log("ran"); }
+  const scratch = tmpDir("tg-modtest-script-");
+  const script = join(scratch, "run.ts"), release = join(scratch, "release");
+  // the run that gets in stays in until the other one has tried: however late either starts, they overlap
+  writeFileSync(script, `import { existsSync } from "node:fs";
+import { withModCopy } from ${JSON.stringify(new URL("../src/devtest.ts", import.meta.url).pathname)};
+const hold = () => {
+  console.log("in");
+  const end = Date.now() + 30000;
+  while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+};
+try { withModCopy(process.argv[2], process.argv[3], hold); console.log("ran"); }
 catch (e) { console.log((e as Error).message); }
 `);
+  let inside = 0;
   const start = () => new Promise<string>((done) => {
     const c = spawn(process.execPath, ["--import=tsx", script, root, src], { stdio: ["ignore", "pipe", "inherit"] });
-    let out = "";
-    c.stdout.on("data", (d) => (out += d));
-    c.on("exit", () => done(out.trim()));
+    let out = "", entered = false;
+    c.stdout.on("data", (d) => {
+      out += d;
+      if (entered || !/^in$/m.test(out)) return;
+      entered = true;
+      // both inside: the lock let both in, and the asserts below say so
+      if (++inside === 2) writeFileSync(release, "");
+    });
+    c.on("exit", () => { writeFileSync(release, ""); done(out.trim().split("\n").pop()!); });
   });
   const results = await Promise.all([start(), start()]);
   assert.equal(results.filter((r) => r === "ran").length, 1, results.join(" | "));

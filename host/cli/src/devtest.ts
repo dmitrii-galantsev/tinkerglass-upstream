@@ -125,24 +125,28 @@ function copyIn<T>(root: string, src: string, id: string, dir: string, run: (mod
     cpSync(src, dest, { recursive: true, filter: (from) => !/(^|[\\/])(\.git|node_modules)$/.test(from) });
     return run(dest);
   } finally {
-    removeCopy(dest, aside);
+    removeCopy(dest, had ? aside : null);
     if (had) renameSync(aside, dest);
   }
 }
 
 // cpSync keeps a directory's mode, and rmSync cannot empty a 0555 one; symlinks are not followed
 function writable(dir: string): void {
-  chmodSync(dir, lstatSync(dir).mode | 0o700);
+  const st = lstatSync(dir);
+  // chmod follows a link: a copy swapped for a link must not open up what it points to
+  if (st.isSymbolicLink()) return;
+  chmodSync(dir, (st.mode & 0o7777) | 0o700);
   for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) writable(join(dir, e.name));
 }
 
 /** The copy goes, or what was there before stays put aside and the error says where. */
-function removeCopy(dest: string, aside: string): void {
+function removeCopy(dest: string, aside: string | null): void {
   try {
     if (exists(dest)) writable(dest);
     rmSync(dest, { recursive: true, force: true });
   } catch (e) {
-    throw new Error(`cannot remove the copy ${dest} (${(e as Error).message}); what was there before is kept in ${aside}`);
+    const kept = aside ? `; what was there before is kept in ${aside}` : "";
+    throw new Error(`cannot remove the copy ${dest} (${(e as Error).message})${kept}`);
   }
 }
 
