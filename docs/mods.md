@@ -493,6 +493,38 @@ device-native mod code runs with device privileges.
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
+  A theme can also change the console's layout and controls with a `tg_style_ext`
+  (`tg_ui_set_style_ext()`, or the file `<run>/ui/style_ext`, a `tg_style_ext_file`). Zeros are the
+  toolkit's own look, field by field:
+  - `flags`: `TG_STYLEX_RING` a ring around the focused row, rail tab and list entry instead of an outline
+    and an accent bar; `TG_STYLEX_SWITCH` a pill switch without the ON/OFF word;
+    `TG_STYLEX_STACKED` rail tabs with the icon over the label; `TG_STYLEX_STEPPER` choices,
+    pickers and sliders as a value with up/down arrows, sub-pages with a thin chevron;
+    `TG_STYLEX_CENTER` the page title centered over its rule; `TG_STYLEX_PANELS` the rail and the
+    page as two panels with a 1 px edge and the screen between them, the rail's tabs and the
+    title's rule across their panels.
+  - `ring`: the ring's width (4 px when 0).
+  - `row_h`, `row_gap`: a row's height and the gap below it; `rail_w`; `tab_h`, `tab_gap`: a rail
+    tab's height and the gap below it; `head_h`: the page title's rule, px below the card's top
+    (the rows start under it; with `TG_STYLEX_CENTER` the title and status are centered above it).
+    Sizes are clamped to `limits.ui_style_*`.
+  - `switch_off`, `switch_on`, `switch_knob`: the pill's colors (0: the palette's off color, accent
+    and text).
+  - `font`: 1 draws with the humanist set (`humanist-*.tgf`, derived from Adobe's Source Sans 3
+    under the SIL OFL, 73 KB, only the glyphs the UI draws: another character comes from the
+    toolkit's own face, and large text is its strong face). It loads on first use; a console without the files keeps its own set.
+  - `palette_hash_lo`, `palette_hash_hi`: the palette file it goes with (below).
+
+  It is a file of its own, beside the palette file, so that a console without `tg_style_ext` reads
+  the palette file as before and a theme without it draws as before. The two files are each installed
+  by atomic rename, but not as a pair, so the style file names the palette file it goes with
+  (`tg_style_pair_hash` of that file's bytes): a loader uses it only beside that palette file and,
+  while a pair is half installed, keeps what it shows. A writer installs the style file first and
+  removes it before installing a palette file that has none. Without a palette file, or of another
+  size or version than `TG_STYLE_EXT_VERSION`, the file is not used: a console that does not know a
+  later version draws that theme with its palette and style only.
+  A `TG_UI_DUMP` pattern ending in `.pam` writes the canvas with its alpha, to see a translucent
+  card over a picture.
 - Other SDK library for `use`: `nanopb` (protobuf runtime). `use` is for programs
   (`build.bins`); a preload cannot have it.
 - A byte stream to a host client: `device/sdk/tg_stream.h`. The mod listens with

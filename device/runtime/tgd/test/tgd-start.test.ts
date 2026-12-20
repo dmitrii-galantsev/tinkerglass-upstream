@@ -335,15 +335,18 @@ describe("start", () => {
     assert.ok(!log.includes("\0"));
   });
 
-  test("commit creates run/ui and session start clears a stale palette file", async () => {
+  test("commit creates run/ui and session start clears a stale palette file and style_ext file", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     const pal = join(r.dir, "data/tinkerglass/run/ui/palette");
     assert.equal(existsSync(dirname(pal)), true, "commit creates run/ui");
+    const ext = join(r.dir, "data/tinkerglass/run/ui/style_ext");
     writeFileSync(pal, "stale-palette");
+    writeFileSync(ext, "stale-style");
     const c = session(r, "start");
     await until(() => read(r, "ui.log").includes("start"));
     assert.equal(existsSync(pal), false, "clear_run unlinks stale palette on session start");
+    assert.equal(existsSync(ext), false, "and the layout and control looks that went with it");
     assert.equal(tgd(r, "stop").ok, true);
     await exited(c);
   });
