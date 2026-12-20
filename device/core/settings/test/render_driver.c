@@ -1,4 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <string.h>
+#include <sys/statvfs.h>
+
+/* Home's "Data N% used" reads the filesystem the test runs on, which other processes fill and empty: a fixed
+ * reading keeps a refresh from drawing for a reason the test does not control. */
+static int fixed_statvfs(const char *path, struct statvfs *v) {
+    (void)path;
+    memset(v, 0, sizeof *v);
+    v->f_blocks = 100;
+    v->f_bfree = 90;
+    return 0;
+}
+#define statvfs(path, v) fixed_statvfs(path, v)
+
 #define main settings_main
 #include "../settings.c"
 #undef main
