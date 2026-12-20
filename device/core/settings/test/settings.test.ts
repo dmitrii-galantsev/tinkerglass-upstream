@@ -94,6 +94,15 @@ test("the goggles' 5 GHz switch reads legacy off before saving the next press", 
   assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
 });
 
+test("an enum of 24 options lists the last one, and the console saves it", () => {
+  const looks = validateManifest({ ...background, config: {
+    look: { type: "enum", label: "Look", default: "Look 1", options: Array.from({ length: 24 }, (_, i) => `Look ${i + 1}`), live: true },
+  } });
+  const r = root(undefined, bundle(looks));
+  run(r, `${RAIL},OK,OK,UP,OK,BACK,BACK`);   // the list wraps from the first option to the last
+  assert.equal(conf(r), "look=Look 24\n");
+});
+
 test("schema lines come from mod.json config (strings too: read-only on the goggles)", () => {
   const named = validateManifest({
     schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },

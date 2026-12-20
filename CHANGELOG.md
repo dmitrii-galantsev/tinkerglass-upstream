@@ -92,6 +92,8 @@ Newest first.
 ### core.settings 1.7.0
 
 - Follows `<run>/ui/style_ext` with the palette file.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The runtime's
+  option storage holds the longest permitted list (24 options of 60 characters).
 
 ### core.settings 1.6.0
 
