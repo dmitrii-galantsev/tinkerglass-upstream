@@ -74,9 +74,22 @@ static int ext_size(unsigned v, int dflt, int lo, int hi) {
     return (int)v;
 }
 
+uint32_t tg_ui_color(const tg_ui *ui, int role) {
+    if (role < 0 || role >= TG_PAL_COUNT) return 0;
+    return (ui && ui->palette ? ui->palette : &ORIGINAL)->color[role];
+}
+
+int tg_ui_corner(const tg_ui *ui, int radius) {
+    unsigned sq = ui && ui->style ? ui->style->square : 0;
+    return sq >= 100 ? 0 : radius * (int)(100 - sq) / 100;
+}
+
+const tg_style *tg_ui_style(const tg_ui *ui) {
+    return ui ? ui->style : NULL;
+}
+
 static int corner(tg_ui *ui, int r) {
-    unsigned sq = STYLE(square);
-    return sq >= 100 ? 0 : r * (int)(100 - sq) / 100;
+    return tg_ui_corner(ui, r);
 }
 
 /* ---- fonts ------------------------------------------------------------- */
