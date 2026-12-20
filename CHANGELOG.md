@@ -9,6 +9,7 @@ Newest first.
 ### Added
 
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
+- `tg dev test --mod <checkout>` runs an external mod checkout's tests in this tree.
 
 ### Changed
 

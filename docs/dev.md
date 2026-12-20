@@ -168,6 +168,10 @@ legacy mods block the try. Configuration and data stay on the goggles. Restart o
 Extracted mods run their own tests; `pnpm test` and `./tg dev test` here test
 the platform only. See each checkout's README for its test command and
 platform requirements. PC Display's bridge and hub integration tests require Linux.
+`./tg dev test --mod <checkout> [test file ...]` runs one checkout's tests in this tree: their
+imports reach `host/testing.ts`, so it copies the checkout (a real copy without `.git` and
+`node_modules`; a symlink breaks the imports) to `mods-external/<id>` for the run and puts back what
+was there.
 
 ## Testing a branch or a PR
 

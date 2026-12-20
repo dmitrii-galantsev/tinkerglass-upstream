@@ -3,8 +3,8 @@
 // the environment (Node, pnpm, gcc). Natively elsewhere, the tests that need Linux or a C compiler
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
@@ -69,10 +69,60 @@ function container(): number {
   return run(rt, ["run", "--rm", "--tmpfs", "/tmp:exec,mode=1777", "--volume", `${ROOT}:/src:ro`, "--volume", `${STORE}:/pnpm-store`, IMAGE, "sh", "-c", script]);
 }
 
+const exists = (p: string) => { try { lstatSync(p); return true; } catch { return false; } };
+
+function modId(dir: string): string | null {
+  try { return (JSON.parse(readFileSync(join(dir, "mod.json"), "utf8")) as { id?: string }).id ?? null; } catch { return null; }
+}
+
+function testFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return testFiles(join(dir, e.name));
+    return e.name.endsWith(".test.ts") ? [join(dir, e.name)] : [];
+  });
+}
+
+/** Runs `run` with a copy of the mod checkout `dir` at `root`/mods-external/<id>, where its tests' imports of
+ *  ../../../host reach this tree; node resolves a symlink to its real path, which breaks those imports.
+ *  Whatever was at mods-external/<id> is put back afterwards, also when `run` throws. */
+export function withModCopy<T>(root: string, dir: string, run: (modDir: string) => T): T {
+  const src = resolve(dir), id = modId(src);
+  if (!id) throw new Error(`${dir} has no mod.json with an id: name a mod checkout`);
+  const ext = join(root, "mods-external"), dest = join(ext, id);
+  if (existsSync(join(ext, "mod.json"))) throw new Error("mods-external is itself a mod checkout: tests of another mod cannot be placed in it");
+  const aside = join(root, "out", `.dev-test-mod-${id}`);
+  if (exists(aside)) throw new Error(`${relative(root, aside)} is left by an interrupted run: put it back as ${relative(root, dest)} (or delete it), then try again`);
+  if (exists(dest) && resolve(dest) === src) throw new Error(`${dir} is mods-external/${id} itself: run its tests with tsx directly`);
+  mkdirSync(ext, { recursive: true });
+  const had = exists(dest);
+  if (had) { mkdirSync(join(root, "out"), { recursive: true }); renameSync(dest, aside); }
+  try {
+    cpSync(src, dest, { recursive: true, filter: (from) => !/(^|[\\/])(\.git|node_modules)$/.test(from) });
+    return run(dest);
+  } finally {
+    rmSync(dest, { recursive: true, force: true });
+    if (had) renameSync(aside, dest);
+  }
+}
+
+function modTests(dir: string, only: string[]): number {
+  return withModCopy(ROOT, dir, (modDir) => {
+    const files = (only.length ? only.map((f) => join(modDir, f)) : testFiles(modDir)).map((f) => relative(ROOT, f));
+    if (!files.length) throw new Error(`${dir} has no *.test.ts files`);
+    return run(process.execPath, ["--import=tsx", "--test", "--test-force-exit", "--import=./host/leftovers.ts", ...files]);
+  });
+}
+
 register(`${DEV}test`, {
-  summary: "every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
-  usage: "tg dev test [--native|--container]",
+  summary: "every host test (--mod <checkout>: one mod checkout's tests): natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
+  usage: "tg dev test [--native|--container]\n       tg dev test --mod <checkout> [test file ...]   a mod checkout's tests, from a copy at mods-external/<id>; what was there comes back",
   run: (a) => {
+    if (a.flags.has("mod")) {
+      const given = a.flags.get("mod");
+      const [dir, ...only] = typeof given === "string" ? [given, ...a.pos] : a.pos;
+      if (!dir) throw new Error("usage: tg dev test --mod <checkout> [test file ...]");
+      return modTests(dir, only);
+    }
     if (a.flags.has("native")) return native();
     if (a.flags.has("container") || !nativeComplete()) return container();
     return native();
