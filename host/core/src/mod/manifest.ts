@@ -256,11 +256,14 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         fail(`config ${k}: a pin default must be ${digits} digits, e.g. "0000"`);
     }
     if (f.type === "enum") {
-      for (const option of f.options!)
+      const encoder = new TextEncoder();
+      for (const option of f.options!) {
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
+        if (encoder.encode(option).length > device.limits.settings_value_bytes)
+          fail(`config ${k}: option ${JSON.stringify(option)} exceeds ${device.limits.settings_value_bytes} UTF-8 bytes`);
+      }
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
-      // the goggles read the list into a buffer of this many bytes (device/runtime/common/tgc.h): text counts characters
-      const bytes = new TextEncoder().encode(f.options!.join("|")).length;
+      const bytes = encoder.encode(f.options!.join("|")).length;
       if (bytes > device.limits.settings_options_bytes)
         fail(`config ${k}: options take ${bytes} UTF-8 bytes; the goggles hold ${device.limits.settings_options_bytes}`);
     }
