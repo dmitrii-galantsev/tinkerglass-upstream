@@ -161,10 +161,12 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
+export const TEST_COPY_MARK = ".tg-dev-test-copy";
+
 export function localBuildModDirs(root: string): string[] {
   const dir = join(root, "mods-external");
   if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+  return modDirsAt([dir], true).filter((mod) => !existsSync(join(mod, TEST_COPY_MARK)));
 }
 
 export function trackedBuildModDirs(root: string): string[] {

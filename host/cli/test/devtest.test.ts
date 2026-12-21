@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { containerRuntime, withModCopy } from "../src/devtest.ts";
+import { localBuildModDirs } from "../src/build.ts";
+import { commands } from "../src/registry.ts";
 import { tmpDir } from "../../leftovers.ts";
 
 test("container detection checks the engine version for podman", { skip: process.platform === "win32" }, () => {
@@ -35,6 +37,52 @@ function mod(dir: string, id: string) {
   writeFileSync(join(dir, "test/a.test.ts"), "");
   writeFileSync(join(dir, ".git/HEAD"), "ref");
 }
+
+test("tg dev test --mod refuses --container before looking for a checkout", () => {
+  const flags = new Map<string, true>([["mod", true], ["container", true]]);
+  assert.throws(() => commands["dev test"].run({ cmd: "dev test", pos: ["missing"], flags, json: false }, () => {}), /--mod.*--container/);
+});
+
+test("tg dev test --mod keeps relative fixture links inside the copy", { skip: process.platform === "win32" }, () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  mod(src, "foo");
+  writeFileSync(join(src, "data"), "original");
+  symlinkSync("../data", join(src, "test/link"));
+  withModCopy(root, src, (d) => {
+    writeFileSync(join(d, "test/link"), "updated");
+    assert.equal(readFileSync(join(d, "data"), "utf8"), "updated");
+  });
+  assert.equal(readFileSync(join(src, "data"), "utf8"), "original");
+});
+
+test("local builds ignore active and interrupted test copies", () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const other = join(root, "mods-external/bar");
+  mod(src, "foo");
+  mod(other, "bar");
+  withModCopy(root, src, () => assert.deepEqual(localBuildModDirs(root), [other]));
+  const leftover = join(root, "mods-external/foo");
+  mod(leftover, "foo");
+  writeFileSync(join(leftover, ".tg-dev-test-copy"), "");
+  assert.deepEqual(localBuildModDirs(root), [other]);
+});
+
+test("tg dev test --mod leaves a replacement checkout and the saved original alone", () => {
+  const root = tmpDir("tg-modtest-root-");
+  const src = tmpDir("tg-modtest-src-");
+  const dest = join(root, "mods-external/foo");
+  mod(src, "foo");
+  mod(dest, "foo");
+  assert.throws(() => withModCopy(root, src, (d) => {
+    renameSync(d, join(root, "moved"));
+    mod(d, "foo");
+    writeFileSync(join(d, "replacement"), "mine");
+  }), /kept in .*\.dev-test-mod-foo$/);
+  assert.equal(readFileSync(join(dest, "replacement"), "utf8"), "mine");
+  assert.ok(existsSync(join(root, "out/.dev-test-mod-foo/mod.json")));
+});
 
 test("tg dev test --mod puts a real copy at mods-external/<id> and puts back a symlink, a checkout or nothing", { skip: process.platform === "win32" }, () => {
   const root = tmpDir("tg-modtest-root-");
@@ -140,7 +188,7 @@ test("tg dev test --mod: a copy it cannot remove names the put-aside original on
   const src = tmpDir("tg-modtest-src-");
   const ext = join(root, "mods-external");
   mod(src, "foo");
-  // the copy's own files go, the copy's directory cannot leave a read-only mods-external
+  // The copy cannot leave a read-only mods-external.
   const stuck = () => chmodSync(ext, 0o555);
   try {
     assert.throws(() => withModCopy(root, src, stuck), (e: Error) => /cannot remove the copy/.test(e.message) && !/kept in/.test(e.message));
@@ -168,15 +216,18 @@ test("tg dev test --mod: two runs started at once for one id, one runs and one r
 import { withModCopy } from ${JSON.stringify(new URL("../src/devtest.ts", import.meta.url).pathname)};
 const hold = () => {
   console.log("in");
-  const end = Date.now() + 30000;
-  while (!existsSync(${JSON.stringify(release)}) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  const end = Date.now() + Number(process.argv[4]);
+  while (!existsSync(${JSON.stringify(release)})) {
+    if (Date.now() >= end) throw new Error("timed out waiting for the competing run");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
 };
 try { withModCopy(process.argv[2], process.argv[3], hold); console.log("ran"); }
 catch (e) { console.log((e as Error).message); }
 `);
   let inside = 0;
-  const start = () => new Promise<string>((done) => {
-    const c = spawn(process.execPath, ["--import=tsx", script, root, src], { stdio: ["ignore", "pipe", "inherit"] });
+  const start = (timeout = 30000) => new Promise<string>((done) => {
+    const c = spawn(process.execPath, ["--import=tsx", script, root, src, String(timeout)], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "", entered = false;
     c.stdout.on("data", (d) => {
       out += d;
@@ -185,8 +236,11 @@ catch (e) { console.log((e as Error).message); }
       // both inside: the lock let both in, and the asserts below say so
       if (++inside === 2) writeFileSync(release, "");
     });
-    c.on("exit", () => { writeFileSync(release, ""); done(out.trim().split("\n").pop()!); });
+    c.on("close", () => { writeFileSync(release, ""); done(out.trim().split("\n").pop()!); });
   });
+  assert.match(await start(0), /timed out/);
+  unlinkSync(release);
+  inside = 0;
   const results = await Promise.all([start(), start()]);
   assert.equal(results.filter((r) => r === "ran").length, 1, results.join(" | "));
   assert.equal(results.filter((r) => /held by another run/.test(r)).length, 1, results.join(" | "));
