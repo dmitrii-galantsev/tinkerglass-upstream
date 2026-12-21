@@ -129,8 +129,19 @@ export async function unsetKeys(sh: GogglesShell, mod: string, keys: string[]): 
   if (r.code !== 0 && /usage: tgd config /.test(r.out) && !r.out.includes("unset"))
     throw new Error("the tgd installed on the goggles cannot unset settings: install a newer tinkerglass build (tg install), then try again");
   if (r.code !== 0) throw new Error(r.out.trim() || `tgd config unset: exit ${r.code}`);
-  const line = r.out.split("\n").find((l) => l.startsWith("removed:")) ?? "removed:";
-  return { removed: line.slice("removed:".length).trim().split(/\s+/).filter(Boolean), reload: r.out.includes(RELOAD_LINE) };
+  const lines = r.out.trim().split(/\r?\n/);
+  const line = lines.find((l) => l.startsWith("removed:"));
+  if (line) return { removed: line.slice("removed:".length).trim().split(/\s+/).filter(Boolean), reload: lines.includes(RELOAD_LINE) };
+  // After a rollback the installed tgd can still emit its JSON reply, including private config values.
+  const json = lines.find((l) => l.startsWith("{"));
+  if (json) {
+    let reply;
+    try { reply = JSON.parse(json); } catch { throw new Error("tgd config unset: unexpected reply"); }
+    if (reply.ok === true && reply.mod === mod && typeof reply.reload === "boolean" &&
+        Array.isArray(reply.removed) && reply.removed.every((key: string) => keys.includes(key)))
+      return { removed: reply.removed, reload: reply.reload };
+  }
+  throw new Error("tgd config unset: unexpected reply");
 }
 
 /** What tgd's config commands print when a changed setting is not live. */

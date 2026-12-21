@@ -4,7 +4,16 @@ import type { BundleMod } from "../../core/src/bundle.ts";
 import { Code, LinkError } from "../../core/src/link.ts";
 import { hiddenSettings, validateManifest } from "../../core/src/mod/manifest.ts";
 import { settingsText } from "../../core/src/plan.ts";
-import { changeConfig, checkChanges, ConfigRefused, networkProblems, parseSettingsSchema, type ConfigGoggles } from "../src/config-cmd.ts";
+import { changeConfig, checkChanges, ConfigRefused, networkProblems, parseSettingsSchema, unsetKeys, type ConfigGoggles } from "../src/config-cmd.ts";
+
+test("unset reports removed keys and reloads across a platform update or rollback", async () => {
+  const unset = (out: string) => unsetKeys(async () => ({ code: 0, out }), "net", ["channel", "mode"]);
+  const expected = { removed: ["channel"], reload: true };
+  assert.deepEqual(await unset(JSON.stringify({ ok: true, mod: "net", ...expected, config: {} }) + "\n"), expected);
+  assert.deepEqual(await unset("removed: channel\na changed setting takes effect after a UI reload\n"), expected);
+  assert.deepEqual(await unset("removed:\n"), { removed: [], reload: false });
+  await assert.rejects(unset(""), /unexpected reply/);
+});
 
 const mod = (id: string, config: Record<string, unknown>) => ({
   manifest: validateManifest({ schema: 2, id, name: id, version: "1", summary: "s", build: { preload: { src: ["m.c"] } }, config }),
