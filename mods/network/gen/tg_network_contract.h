@@ -2,10 +2,75 @@
 #ifndef TG_NETWORK_CONTRACT_H
 #define TG_NETWORK_CONTRACT_H
 
+#define TG_NETWORK_PORTAL_BIN "mods/network/bin/network_portal"
+#define TG_NETWORK_PORTAL_PORT 80
+#define TG_NETWORK_PORTAL_DNS_PER_S 32
+#define TG_NETWORK_PORTAL_RELEASED_MAX 32
+#define TG_NETWORK_PORTAL_ENTRY "portal"
+#define TG_NETWORK_PORTAL_MDNS_PORT 5353
+#define TG_NETWORK_PORTAL_MDNS_NAME "tinkerglass.local"
+#define TG_NETWORK_CONTROL_PIN_KEY "control_pin"
+#define TG_NETWORK_CONTROL_PIN_DEFAULT "0000"
+#define TG_NETWORK_CONTROL_SESSION_MS 3600000
+#define TG_NETWORK_CONTROL_DEVICES_FILE "control_devices"
+#define TG_NETWORK_CONTROL_DEVICES_FLOOR_FILE "control_devices_generation"
+#define TG_NETWORK_CONTROL_DEVICES_MAX 16
+#define TG_NETWORK_CONTROL_DEVICE_DAYS 30
+#define TG_NETWORK_CONTROL_DEVICE_TOUCH_S 600
+#define TG_NETWORK_CONTROL_CLOCK_FLOOR_S 1700000000
+#define TG_NETWORK_CONTROL_HOSTED_ORIGIN "https://tg.popi.tech"
+#define TG_NETWORK_CONTROL_FAILS_MAX 5
+#define TG_NETWORK_CONTROL_LOCK_MS 30000
+#define TG_NETWORK_CONTROL_SESSIONS_MAX 8
+#define TG_NETWORK_CONTROL_ATTEMPTS_MAX 8
+#define TG_NETWORK_CONTROL_BODY_MAX 4096
+#define TG_NETWORK_GUI_ASSET "mods/network/assets/gui.html"
+#define TG_NETWORK_GUI_MAX_BYTES 65536
+#define TG_NETWORK_GUI_SCREENCAST_MOD "screencast"
+#define TG_NETWORK_GUI_SCREENCAST_STATUS "screencast/status"
+#define TG_NETWORK_GUI_SCREENCAST_DEFAULT_HTTP_PORT 47802
 #define TG_NETWORK_STATE_FILE "network.state"
 #define TG_NETWORK_LOG_FILE "network.log"
 #define TG_NETWORK_LOG_MAX_BYTES 65536
 #define TG_NETWORK_WEAK_DBM -70
+#define TG_NETWORK_BAND_RESET_MARK "band-24"
+#define TG_NETWORK_CLOCK_FILE "clock"
+#define TG_NETWORK_CLOCK_KEYED 8
+#define TG_NETWORK_CLOCK_LOCK "clock.lock"
+#define TG_NETWORK_CLOCK_SERVER_KEY "ntp_server"
+#define TG_NETWORK_CLOCK_SYNC_KEY "clock_sync"
+
+#define TG_NTP_SERVER_DEFAULT "pool.ntp.org"
+#define TG_NTP_PORT 123
+#define TG_NTP_TIMEOUT_MS 4000
+#define TG_NTP_UNIX_OFFSET 2208988800
+#define TG_NTP_STRATUM_MAX 15
+#define TG_NTP_FLOOR_S 1797724800
+#define TG_NTP_SPAN_S 631152000
+
+#define TG_DUSS_SHELL "/system/bin/duss_shell"
+#define TG_DUSS_CONFIG_DIR "/data/dji"
+#define TG_DUSS_PRIVATE_MOUNT "/data"
+#define TG_DUSS_TMPFS_OPTIONS "size=64k,mode=0700"
+#define TG_DUSS_FLOCK "/tmp/dji_mb_ctrl_0x9001e07.flock"
+#define TG_DUSS_CONFIG_ID "0"
+#define TG_DUSS_CONFIG_MID "0"
+#define TG_DUSS_ROUTE_HOST "0x0e03"
+#define TG_DUSS_SELF_SERVICE "test"
+#define TG_DUSS_SELF_ROLE "diag"
+#define TG_DUSS_MSG_CONFIG_ID "0x0"
+#define TG_DUSS_TARGET_HOST "0x1c01"
+#define TG_DUSS_CMD_SET "0x0"
+#define TG_DUSS_SET_DATE_ID "0x4a"
+#define TG_DUSS_AGENT_PROP "init.svc.dji_gfsk_agent"
+#define TG_DUSS_AGENT_STOPPED "stopped"
+#define TG_DUSS_TIMEOUT_MS 8000
+#define TG_DUSS_SEND_LEAD_MS 200
+#define TG_DUSS_TOLERANCE_S 2
+#define TG_DUSS_READBACK_TRIES 5
+#define TG_DUSS_READBACK_POLL_MS 500
+#define TG_DUSS_YEAR_MAX 2099
+#define TG_DUSS_OFFSET_LIMIT_MINUTES 840
 
 #define TG_WIFI_INTERFACE_PREFIX "wlan"
 #define TG_WIFI_MODULE_NAME "sprdwl_ng"
@@ -45,6 +110,8 @@
 #define TG_WIFI_FALLBACK_COUNTRY "US"
 #define TG_WIFI_CHANNEL_MAX 13
 #define TG_WIFI_ISO_COUNTRIES "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+#define TG_WIFI_PORTAL_NAMES_COUNT 14
+#define TG_WIFI_PORTAL_NAMES { "captive.apple.com", "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients3.google.com", "www.msftconnecttest.com", "www.msftncsi.com", "detectportal.firefox.com", "nmcheck.gnome.org", "connectivity-check.ubuntu.com", "networkcheck.kde.org", "connect.rom.miui.com", "connectivitycheck.platform.hicloud.com", "connectivitycheck.grapheneos.network", "grapheneos.online" }
 #define TG_WIFI_SSID_MAX 32
 #define TG_WIFI_PSK_MIN 8
 #define TG_WIFI_PSK_MAX 63
