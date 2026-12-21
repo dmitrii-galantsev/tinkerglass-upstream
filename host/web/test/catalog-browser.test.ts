@@ -96,6 +96,7 @@ async function withCatalog(scenario: string, body: (page: Page) => Promise<void>
         { find: "$app/paths", replacement: `${ui}paths.ts` },
         { find: "$app/navigation", replacement: `${ui}navigation.ts` },
         { find: "$app/state", replacement: `${ui}state.svelte.ts` },
+        { find: "virtual:tg-facts", replacement: `${ui}facts.ts` },
       ] },
       define: { "import.meta.env.VITE_TG_MOD_PROXY": JSON.stringify("https://proxy.example") },
       server: { host: "127.0.0.1", port: 0, fs: { allow: [root] }, hmr: false },
@@ -149,7 +150,7 @@ const card = (page: Page) => page.eval<Card>(`(() => {
   const [, host, owner, repo] = new URL(li?.querySelector("h3 a")?.getAttribute("href") ?? "x:/", location.href).pathname.match(/^\\/mod\\/([^/]+)\\/([^/]+)\\/([^/]+)/) ?? [];
   return { repository: host && "https://" + host + "/" + owner + "/" + repo, selectValue: select?.value, options: [...(select?.options ?? [])].map((o) => o.value),
     version: li?.querySelector('select[name="version"]')?.value, versions: [...(li?.querySelectorAll('select[name="version"] option') ?? [])].map((o) => o.value),
-    checked: li?.querySelector('input[type="checkbox"]')?.checked, selected: document.querySelector(".chip.accent")?.textContent.trim().replace(/\\s+/g, " ") ?? "",
+    checked: li?.querySelector("button.act")?.getAttribute("aria-pressed") === "true", selected: document.querySelector(".chip.accent")?.textContent.trim().replace(/\\s+/g, " ") ?? "",
     text: li?.innerText ?? "" };
 })()`);
 const chooseRepository = async (page: Page, url: string) => {
@@ -164,7 +165,8 @@ const chooseVersion = async (page: Page, value: string) => {
     select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event("change", { bubbles: true })); })()`);
   await page.until(`${value} chosen`, `${CARD}.querySelector('select[name="version"]').value === ${JSON.stringify(value)}`);
 };
-const toggle = (page: Page) => page.eval(`${CARD}.querySelector('input[type="checkbox"]').click()`);
+// a card's selection is its Add / Undo / Remove button, pressed while selected
+const toggle = (page: Page) => page.eval(`${CARD}.querySelector("button.act").click()`);
 /** what the Review button would send: the selected releases and the mods to remove */
 async function preview(page: Page) {
   const before = await page.eval<number>("window.app.previews.length");

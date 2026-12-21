@@ -34,6 +34,8 @@ test("panel document keeps the doctype and safely embeds host styles", () => {
   assert.ok(themed.includes("})();\n</script>"));
   assert.ok(themed.includes('applyTheme("dark")'));
   assert.ok(themed.includes('"tinkerglass-panel-theme"'));
+  assert.doesNotMatch(result, /dataset\.remote/);
+  assert.match(panelDocument(html, "", "system", true), /document.documentElement.dataset.remote = "true"/);
 });
 
 function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: (path: string) => Promise<Uint8Array>,
@@ -55,17 +57,19 @@ function fixture(openStream?: (pid: number) => Promise<PanelStream>, readFile?: 
   let releaseRead: ((bytes: Uint8Array) => void) | undefined;
   const ops: PanelOperations = {
     readAsset: async () => new Uint8Array([3]),
-    getStatus: async () => ({ installed: true, version: "1.0.0", running: true }),
+    getStatus: async () => ({ installed: true, version: "1.0.0", running: true, usb: { enabled: true, active: false } }),
     getConfig: async () => ({ value: "saved" }),
     setConfig: async (values) => { calls.push(`config:${values.value}`); },
     readData: async () => new Uint8Array([1, 2]),
     writeData: async (slot) => { calls.push(`write:${slot}`); },
     removeData: async (slot) => { calls.push(`remove:${slot}`); },
     readFile: readFile ?? (async (path) => { calls.push(`read:${path}`); return new Uint8Array([1, 2]); }),
+    writeRunFile: async (name, bytes) => { calls.push(`runfile:${name}:${new TextDecoder().decode(bytes)}`); },
     getPreference: getPreference ?? (async (key) => { calls.push(`get:${key}`); return "nv12"; }),
     setPreference: async (key, value) => { calls.push(`set:${key}:${value}`); },
     requestRestart: async () => { calls.push("restart"); return restartApproved; },
-    launch: async (index, args) => { calls.push(`launch:${index}:${args.join(",")}`); return { pid: 41 }; },
+    launch: async (index, args, replace) => { calls.push(`launch:${index}:${replace}:${args.join(",")}`); return { pid: 41, alreadyRunning: false }; },
+    switchUsb: async () => { calls.push("usb"); },
     openStream: openStream ?? (async () => ({
       send: async () => { calls.push("send"); },
       recv: async () => new Promise<Uint8Array>((resolve) => { releaseRead = resolve; }),
@@ -246,7 +250,7 @@ test("panel operations are scoped to declared settings and slots", async () => {
     assert.equal((await f.request("launch", { index: 1, args: [] })).ok, false);
     assert.equal((await f.request("launch", { index: 0, args: [] })).ok, true);
     assert.equal((await f.request("restart.request")).result, false);
-    assert.deepEqual(f.calls, ["config:new", "write:image", "write:small", "launch:0:", "restart"]);
+    assert.deepEqual(f.calls, ["config:new", "write:image", "write:small", "launch:0:true:", "restart"]);
   } finally { await f.host.close(); f.port.close(); }
 });
 
@@ -273,7 +277,21 @@ test("stream uses one bounded read and closes on panel teardown", async () => {
     f.releaseRead();
     assert.deepEqual((await read).result, new Uint8Array([7]));
     await f.host.close();
-    assert.deepEqual(f.calls, ["launch:0:-1", "close"]);
+    assert.deepEqual(f.calls, ["launch:0:true:-1", "close"]);
+  } finally { await f.host.close(); f.port.close(); }
+});
+
+test("panel status, launch options, run files and USB switch are validated and forwarded", async () => {
+  const f = fixture();
+  try {
+    assert.deepEqual((await f.request("status.get")).result, { installed: true, version: "1.0.0", running: true, usb: { enabled: true, active: false } });
+    assert.deepEqual((await f.request("launch", { index: 0, args: ["--network"], replace: false })).result, { pid: 41, alreadyRunning: false });
+    assert.equal((await f.request("launch", { index: 0, args: [], replace: "no" })).ok, false);
+    assert.equal((await f.request("runfile.set", { name: "req-1", bytes: new TextEncoder().encode("usb\n") })).ok, true);
+    assert.equal((await f.request("runfile.set", { name: "../x", bytes: new Uint8Array(1) })).ok, false);
+    assert.equal((await f.request("runfile.set", { name: "x", bytes: new Uint8Array(4097) })).ok, false);
+    assert.equal((await f.request("usb.switch")).ok, true);
+    assert.deepEqual(f.calls, ["launch:0:false:--network", "runfile:req-1:usb\n", "usb"]);
   } finally { await f.host.close(); f.port.close(); }
 });
 
@@ -281,7 +299,7 @@ test("a launch answers its pid; a stream opened with it is bound to that instanc
   const pids: number[] = [];
   const f = fixture(async (pid) => { pids.push(pid); return { send: async () => {}, recv: async () => new Uint8Array(), close: async () => {} }; });
   try {
-    assert.deepEqual((await f.request("launch", { index: 0, args: [] })).result, { pid: 41 });
+    assert.deepEqual((await f.request("launch", { index: 0, args: [] })).result, { pid: 41, alreadyRunning: false });
     for (const pid of ["41", -1, 1.5, 2 ** 32]) assert.equal((await f.request("stream.open", { pid })).ok, false, String(pid));
     assert.equal((await f.request("stream.open", { pid: 41 })).ok, true);
     assert.deepEqual(pids, [41]);
