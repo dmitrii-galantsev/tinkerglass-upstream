@@ -12,7 +12,7 @@ import { buildConsole } from "./rig.ts";
 
 const { before, after, test } = linuxC;
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const tmp = tmpDir("settings-sound-");
+const tmp = tmpDir("s-");
 const consoleBin = join(tmp, "settings"), driver = join(tmp, "sounds");
 
 before(() => {
@@ -25,7 +25,7 @@ before(() => {
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 function run(keys: string, shortcut = false, log = "") {
-  const dir = mkdtempSync(join(tmp, "root-"));
+  const dir = mkdtempSync(join(tmp, "r-"));
   const ver = join(dir, "vendor/tinkerglass/v1");
   mkdirSync(ver, { recursive: true });
   symlinkSync("v1", join(dir, "vendor/tinkerglass/current"));

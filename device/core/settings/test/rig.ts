@@ -1,8 +1,8 @@
 // The console built for the host as goggles for tg ui's tests: tg_ui writes its state under a temp
-// root, a fake `sendevent` turns the device transport's key presses into lines on the console's
+// root, the input devices are FIFOs whose key events a reader turns into lines on the console's
 // stdin (TG_UI_KEYS=-), and every shell command of the transport runs here with /data mapped.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { device } from "../../../../host/core/src/contract.ts";
@@ -38,13 +38,42 @@ const mods = [
   }),
 ].map((manifest) => ({ manifest, files: [] }) as BundleMod);
 
-/** The console's goggles: a root, the fake sendevent, the console started by `launch`. */
+/** Reads the key events written into the input FIFOs of `dir` and appends each key's name to the files
+ *  `sinks` when the app would see it (press; Back on release), as tg_ui reads the input devices. */
+const READER = `const fs = require("node:fs");
+const [dir, keys, ...sinks] = process.argv.slice(1), names = JSON.parse(keys);
+for (const dev of new Set(names.map((k) => k.dev))) {
+  let buf = Buffer.alloc(0);
+  fs.createReadStream(dir + "/" + dev, { flags: "r+" }).on("data", (d) => {
+    for (buf = Buffer.concat([buf, d]); buf.length >= 24; buf = buf.subarray(24)) {
+      const k = names.find((k) => k.dev === dev && k.code === buf.readUInt16LE(18) && k.value === buf.readInt32LE(20));
+      if (k) for (const s of sinks) fs.appendFileSync(s, k.name + "\\n");
+    }
+  }).on("open", () => process.stdout.write(dev + "\\n"));
+}`;
+
+/** A reader (READER) of input FIFOs in `dir`, one per device of the contract's keys; resolves once all are open. */
+export function inputReader(dir: string, sinks: string[]): { child: ChildProcess; ready: Promise<void> } {
+  const keys = Object.entries(device.keys).map(([name, k]) => ({ name, dev: k.dev, code: k.code, value: name === "BACK" ? 0 : 1 }));
+  const devs = new Set(keys.map((k) => k.dev));
+  for (const dev of devs) execFileSync("mkfifo", [join(dir, dev)]);
+  const child = spawn(process.execPath, ["-e", READER, dir, JSON.stringify(keys), ...sinks], { stdio: ["ignore", "pipe", "inherit"] });
+  let opened = 0;
+  const ready = new Promise<void>((resolve) => child.stdout!.on("data", (d: Buffer) => {
+    opened += d.toString().trim().split("\n").length;
+    if (opened >= devs.size) resolve();
+  }));
+  return { child, ready };
+}
+
+/** The console's goggles: a root, the input devices, the console started by `launch`. */
 export class Rig {
   readonly root: string;
   readonly fifo: string;
   readonly bin: string;
   readonly exe: string;
   app: ChildProcess | null = null;
+  private readonly input: ReturnType<typeof inputReader>;
 
   constructor(tmp: string, exe: string) {
     this.exe = exe;
@@ -59,12 +88,8 @@ export class Rig {
     for (const d of ["config", "run/display", "log"]) mkdirSync(join(this.root, "data/tinkerglass", d), { recursive: true });
     mkdirSync(this.bin);
     execFileSync("mkfifo", [this.fifo]);
-    // sendevent <node> <type> <code> <value>: a key's name on the console's stdin when the app would
-    // see it (press; Back on release), as tg_ui reads the input devices
-    const cases = Object.entries(device.keys).map(([name, k]) =>
-      `  */${k.dev}:${k.code}:${name === "BACK" ? 0 : 1}) echo ${name} >> ${this.fifo}; echo ${name} >> ${this.root}/sent;;`).join("\n");
-    writeFileSync(join(this.bin, "sendevent"), `#!/bin/sh\ncase "$1:$3:$4" in\n${cases}\nesac\n`);
-    chmodSync(join(this.bin, "sendevent"), 0o755);
+    mkdirSync(join(this.root, "input"));
+    this.input = inputReader(join(this.root, "input"), [this.fifo, join(this.root, "sent")]);
   }
 
   /** the next shell command matching it runs, then its answer is lost (USB re-enumerated); before: it
@@ -88,7 +113,8 @@ export class Rig {
   };
 
   private async exec(cmd: string) {
-    const mapped = cmd.replace(/(^|[\s'"=(;])\/(vendor|data)(?=\/)/g, `$1${this.root}/$2`);
+    await this.input.ready;
+    const mapped = cmd.replace(/(^|[\s'"=(;])\/(vendor|data)(?=\/)/g, `$1${this.root}/$2`).replaceAll("/dev/input/", `${this.root}/input/`);
     const r = spawnSync("sh", ["-c", mapped], { encoding: "utf8", env: { ...process.env, PATH: `${this.bin}:${process.env.PATH}` } });
       return { out: r.stdout + r.stderr, code: r.status ?? -1 };
   }
@@ -109,9 +135,10 @@ export class Rig {
   run(file: string) { return join(this.root, "data/tinkerglass/run", file); }
 
   async stop() {
-    if (this.app && this.app.exitCode === null) {
-      const done = new Promise((r) => this.app!.once("exit", r));
-      this.app.kill("SIGTERM");
+    for (const p of [this.app, this.input.child]) {
+      if (!p || p.exitCode !== null || p.signalCode !== null) continue;
+      const done = new Promise((r) => p.once("exit", r));
+      p.kill("SIGTERM");
       await done;
     }
   }

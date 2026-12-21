@@ -1,7 +1,7 @@
 // tg ui against the real console built for the host (rig.ts).
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
@@ -67,6 +67,16 @@ test("every key is acknowledged: a key that changes nothing on screen still move
   });
 });
 
+test("a screen that does not change is not written again while a host asks", async () => {
+  await withRig(async (rig, d) => {
+    await d.open();
+    await d.press(["DOWN"]);
+    const before = readFileSync(rig.run(device.files.ui_state), "utf8");
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(readFileSync(rig.run(device.files.ui_state), "utf8"), before);
+  });
+});
+
 test("go, set and back: a live choice, a toggle, a slider and a picker, each checked and saved", async () => {
   await withRig(async (rig, d) => {
     const s = await d.go("Mods/Background");
@@ -124,7 +134,10 @@ test("OK on a row or dialog button marked dangerous is refused unless allowed, a
     assert.ok(!existsSync(rig.run(device.files.power_req)));
   });
   await withRig(async (rig, d) => {
+    // go only selects a row that opens no page; OK opens its dialog
     await d.go("System/Reboot");
+    assert.equal(d.state!.modal === null, true, "no dialog yet");
+    await d.ok();
     assert.equal(d.state!.modal?.kind, "dialog");
     assert.equal(d.state!.modal?.sel, 1, "a dangerous dialog opens on Cancel");
     await d.select("Reboot now");
@@ -213,6 +226,27 @@ test("the request: no state before it, none written after it is withdrawn, an ol
   });
 });
 
+test("tg ui state and expect alone: one shell command each, which also withdraws the request", async () => {
+  await withRig(async (rig, d) => {
+    await d.open();
+    await d.end();
+    for (const argv of [["state"], ["expect", "rail=Home"]]) {
+      const calls: string[] = [];
+      const dev = { ...rig.dev, sh: (c: string) => { calls.push(c); return rig.dev.sh(c); } };
+      const one = new UiDriver(deviceTransport(dev));
+      assert.match(await runUiCommand(one, argv, { last: true }), argv[0] === "state" ? /settings: Home/ : /^ok/);
+      await one.end();
+      assert.equal(calls.length, 1, calls.join("\n---\n"));
+      assert.ok(!existsSync(rig.run(device.files.ui_state_req)) && !existsSync(rig.run(device.files.ui_state)));
+    }
+    // a read after the withdrawing one is a new request, answered
+    const t = deviceTransport(rig.dev);
+    await t.read(true);
+    assert.equal((await t.read())?.tab, 0);
+    await t.end();
+  });
+});
+
 test("a connection lost during a press or a read: reconnect, read the key count back, never press twice", async () => {
   await withRig(async (rig, d) => {
     const s = await d.open();
@@ -258,11 +292,12 @@ test("a key count past the expected one after our key is a key we did not press:
   const file = join(dir, "state"), req = join(dir, "req"), pid = process.pid;
   const state = (keys: number) => `tgui\t1\nreq\ttok\npid\t${pid}\nopen\t1\nkeys\t${keys}\ndropped\t0\n`;
   writeFileSync(file, state(5));
-  // our key and someone else's land together
-  writeFileSync(join(dir, "sendevent"), `#!/bin/sh\n[ "$4" = 1 ] && [ "$3" != 0 ] && { echo "$3" >> ${dir}/sent; printf '${state(7).replace(/\t/g, "\\t").replace(/\n/g, "\\n")}' > ${file}; }\nexit 0\n`);
-  chmodSync(join(dir, "sendevent"), 0o755);
-  const r = spawnSync("sh", ["-c", pressScript(["UP", "UP"], { pid, keys: 5, dropped: 0 }, 1000, "tok", file, req)],
-    { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  // our key and someone else's land together: the input device is a FIFO whose reader, once our tap
+  // (press and release) is in, counts two
+  execFileSync("mkfifo", [join(dir, device.keys.UP.dev)]);
+  const reader = `(head -c 96 ${join(dir, device.keys.UP.dev)} > /dev/null; echo UP >> ${dir}/sent; printf '%s' '${state(7)}' > ${file}) &`;
+  const r = spawnSync("sh", ["-c", `${reader}\n${pressScript(["UP", "UP"], { pid, keys: 5, dropped: 0 }, 1000, "tok", file, req, true, dir)}`],
+    { encoding: "utf8", timeout: 10_000 });
   assert.match(r.stdout, /^done 0 6$/m);
   assert.equal(readFileSync(join(dir, "sent"), "utf8").trim().split("\n").length, 1, "the second key did not go out");
 });

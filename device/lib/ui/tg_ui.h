@@ -74,6 +74,10 @@ tg_ui *tg_ui_open_popup(const char *app);
  * instead of an empty card. It is called again if the popup falls back to full screen. */
 typedef void (*tg_ui_draw)(tg_ui *ui, void *ctx);
 tg_ui *tg_ui_open_popup_drawn(const char *app, tg_ui_draw draw, void *ctx);
+/* A popup that is the whole screen, opaque, drawn by the UI over whatever is on the video plane (an app that
+ * cannot take the plane, e.g. while ANALOG shows its picture). Same drawing calls; the canvas starts black.
+ * Falls back to tg_ui_open's full screen when core.display can't show popups. */
+tg_ui *tg_ui_open_overlay(const char *app);
 /* A popup of any size at (x, y), e.g. a bar at the screen's foot. Nothing is drawn for it: the
  * canvas outside the rectangle is never shown, inside it starts transparent. No full-screen
  * fallback: NULL when core.display can't show it (or the rectangle is off the screen). */
@@ -110,6 +114,18 @@ const tg_style *tg_ui_style(const tg_ui *ui);
 
 uint32_t *tg_ui_pixels(tg_ui *ui);                /* canvas, TG_UI_W x TG_UI_H */
 int tg_ui_present(tg_ui *ui);                     /* 0 ok */
+typedef struct { int16_t x, y, w, h; } tg_ui_box;
+/* Like tg_ui_present, converting only the canvas pixels inside `boxes` (clipped to the canvas, grown to even
+ * coordinates). The caller promises nothing else changed since the last present. n == 0 pushes nothing and returns 0;
+ * boxes == NULL converts the whole canvas. 0 ok. */
+int tg_ui_present_rects(tg_ui *ui, const tg_ui_box *boxes, int n);
+/* Where the last present's time went, in µs: conversion (NV12, or the popup's premultiplied copy), waiting for a free
+ * frame slot, copying into the slot, push_frame; px is the pixels converted. */
+typedef struct { uint32_t conv_us, wait_us, copy_us, push_us, px; } tg_ui_present_stat;
+void tg_ui_present_stats(const tg_ui *ui, tg_ui_present_stat *out);
+/* The display's frame clock: how many frames it has handed back (one each time it shows the next) and when it last
+ * did (CLOCK_MONOTONIC µs). 0 in popup mode and on the host. */
+uint32_t tg_ui_frames_shown(tg_ui *ui, uint64_t *last_us);
 /* Next key, waiting up to timeout_ms (-1 = forever). TG_UI_NONE on timeout. */
 int tg_ui_key(tg_ui *ui, int timeout_ms);
 /* The RC Motion 3 works in every app: Back, joystick, wheel (turn: up and down, click: OK) and
@@ -122,6 +138,8 @@ void tg_ui_motion(tg_ui *ui, int on);
 void tg_ui_pointer(tg_ui *ui, int on);
 /* The target of the last TG_UI_POINT or TG_UI_CLICK on the last screen drawn. */
 tg_ui_target tg_ui_hit(const tg_ui *ui);
+/* 1 if the last key tg_ui_key returned was an auto-repeat of a held UP or DOWN (on the host: a key written UP*). */
+int tg_ui_key_repeat(const tg_ui *ui);
 /* Enable key sounds through the stock UI, including any installed sounds mod. */
 void tg_ui_key_sounds(tg_ui *ui);
 /* Play the opening key sound when the key was handled before opening the UI. */
@@ -169,6 +187,7 @@ typedef struct {
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
     const char *keys;     /* hero and live only: the key hint ("OK  switch"), which makes it selectable; NULL: read-only */
+    int dim;              /* drawn dimmed: a weak row among strong ones (still selectable) */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
@@ -232,5 +251,43 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level);
 /* A modal over the last screen: 1 for `ok`, 0 for `alt` (or Back), -1 on exit. `text` is at most three lines,
  * wrapped; '\n' breaks a line too, but the height is fixed, so keep it to a paragraph. */
 int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger);
+
+/* ---- an app's own screens, for tg ui (docs/mods.md, "Driving the UI") -------------------------------- */
+/* An app that draws screens of its own (not tg_ui_pane) says what they show in the same
+ * run/ui.state format, so `tg ui` and `tg mcp` can drive it without a screenshot. Report after
+ * drawing; while no host asks nothing is written and nothing is formatted. */
+
+/* One row as shown. `kind` is a tg_ui_item_kind (names `tg ui` knows: "toggle", "choice",
+ * "slider", "action", ...); a choice's `options` are the values it cycles, in order; a
+ * slider's `min`/`max` its range (min > max: none); `danger` keeps OK away until --allow. */
+typedef struct {
+    const char *label;
+    const char *value;
+    int kind;
+    const char *const *options;
+    int noptions;
+    int min, max;
+    int danger;
+} tg_ui_report_row;
+
+typedef struct {
+    const char *screen;       /* the screen's name for `tg ui`, e.g. "pick" or "hunt" */
+    const char *title;        /* its heading, NULL for none */
+    const char *note;         /* a message or modal line, NULL for none */
+    int note_failed;          /* draws the note as a failure */
+    int sel;                  /* the selected row, -1 for none */
+    const tg_ui_report_row *rows;
+    int nrows;
+} tg_ui_report;
+
+typedef struct { const char *key, *value; } tg_ui_report_field;
+
+/* Report the screen once a frame; the next present or key wait writes it if it changed. */
+void tg_ui_report_screen(tg_ui *ui, const tg_ui_report *r);
+/* The screen's live values (`state`, `level_db`, ...) as key=value pairs, reported right after it
+ * (another screen drops them): the next present or key wait writes them, at most four times a second. */
+void tg_ui_report_fields(tg_ui *ui, const tg_ui_report_field *f, int n);
+/* 1 while a host asks for the state (its request is fresh); without one, a stat at most every 250 ms. */
+int tg_ui_report_wanted(tg_ui *ui);
 
 #endif

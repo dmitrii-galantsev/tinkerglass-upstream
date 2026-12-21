@@ -575,7 +575,9 @@ static void card_base(tg_ui *ui, int x, int y, int w, int h) {
 void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     ui_state_message(ui, title, text);
     ui->nhits = 0;
-    if (ui->popup) {
+    if (ui->overlay) {
+        tg_ui_rect(ui, 0, 0, TG_UI_W, TG_UI_H, 0, 0xff000000u);
+    } else if (ui->popup) {
         card_base(ui, ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h);
     } else {
         tg_ui_gradient(ui, C_BG_TOP, C_BG_BOTTOM);
@@ -710,7 +712,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) {
 #define TAB_H 100
 #define TAB_GAP 10
 #define P_ROW 96
-#define P_ROW_GAP 10
+#define P_ROW_GAP 6
 #define P_HERO 152
 #define P_HERO_GAP 12
 #define P_HEAD 40
@@ -750,7 +752,7 @@ static void dot(tg_ui *ui, int x, int y, uint32_t c) {
 typedef struct { int x, y, w, h; } pb;
 
 static pb cbox(tg_ui *ui) {
-    return ui->popup ? (pb){ ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
+    return ui->popup && !ui->overlay ? (pb){ ui->pop_x, ui->pop_y, ui->pop_w, ui->pop_h } : (pb){ 0, 0, TG_UI_W, TG_UI_H };
 }
 
 static void tg_icon(tg_ui *ui, int kind, int x, int y, int size, int level, uint32_t color) {
@@ -886,9 +888,11 @@ static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
         int spare = tend - px - (s->head.title ? tg_ui_text_width(ui, TG_FONT_TITLE, s->head.title) : 0) - 2 * inset - 22;
         if (spare > max) max = spare;
         if (sw > max) sw = max;
-        int sy = EXTED(CENTER) ? c.y + (rule - c.y - tg_ui_line_height(ui, TG_FONT_SMALL)) / 2 : y + 54;
-        text_fit(ui, TG_FONT_SMALL, tend - sw, sy, s->head.status, sw, C_MUTED);
-        tend -= sw + 22;
+        if (sw > 0) {
+            int sy = EXTED(CENTER) ? c.y + (rule - c.y - tg_ui_line_height(ui, TG_FONT_SMALL)) / 2 : y + 54;
+            text_fit(ui, TG_FONT_SMALL, tend - sw, sy, s->head.status, sw, C_MUTED);
+            tend -= sw + 22;
+        }
     }
     uint32_t tc = title_band(ui, px, y + 30, tend - px, 80, C_TEXT);
     if (EXTED(CENTER) && s->head.title) {
@@ -1172,9 +1176,9 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     int maxw = rx - vw - 24 - lx;
     int tagw = it->tag ? tg_ui_text_width(ui, TG_FONT_SMALL, it->tag) + 34 : 0;
     int lw = text_fit(ui, focused && !EXTED(RING) ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
-                      it->danger ? C_DANGER : C_TEXT);
+                      it->danger ? C_DANGER : it->dim ? C_MUTED : C_TEXT);
     if (it->tag) chip(ui, lx + lw + 14, ty + (lh - 34) / 2, tagw - 12, it->tag, C_MUTED, C_PANE_CHIP);
-    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, C_MUTED);
+    if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, it->dim ? C_OFF : C_MUTED);
 }
 
 static void draw_bar(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
@@ -1460,6 +1464,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     if (pin_h > (foot - top) / 2) pin = pin_h = 0;
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
+    ui->pane_footer = bottom;
 
     if (!panels) {
         tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
@@ -1631,6 +1636,33 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     ui->clip = clip;
     ui->in_pane = 0;
     ui->pane_ok = 1;
+}
+
+/* A small notice in the console's style, bottom-right inside the card and above the pane's footer. */
+void tg_ui_toast(tg_ui *ui, const char *text) {
+    if (!text || !*text) return;
+    pb c = cbox(ui);
+    int font = TG_FONT_STRONG, h = 64, inset = PAD;
+    int tw = tg_ui_text_width(ui, font, text);
+    int maxw = c.w - 2 * inset;
+    int w = tw + 88;
+    if (w > maxw) w = maxw;
+    int x = c.x + c.w - inset - w;
+    int bottom = ui->pane_footer > 0 ? ui->pane_footer : c.y + c.h - PAD - 37 - 12;
+    int y = bottom - h;
+    if (x < c.x + inset) x = c.x + inset;
+    if (y < c.y + inset) y = c.y + inset;
+    tg_ui_rect(ui, x + 3, y + 5, w, h, 20, 0x40000000u);
+    tg_ui_rect(ui, x, y, w, h, 20, C_PANE_SEL);
+    tg_ui_outline(ui, x, y, w, h, 20, 2, C_ACCENT);
+    dot(ui, x + 24, y + (h - 20) / 2, C_ACCENT);
+    int lh = tg_ui_line_height(ui, font);
+    text_fit(ui, font, x + 58, y + (h - lh) / 2 + 2, text, w - 82, C_TEXT);
+#ifdef TG_HOST
+    const char *path = getenv("TG_UI_TEXT");
+    FILE *f = path ? fopen(path, "a") : NULL;
+    if (f) { fprintf(f, "toast\t%s\n", text); fclose(f); }
+#endif
 }
 
 /* ---- the overlays ------------------------------------------------------- */
