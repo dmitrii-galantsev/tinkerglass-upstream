@@ -2,10 +2,11 @@
 // marks) comes from the installed version's settings file, so it needs no checkout of the mod, and a
 // value it does not allow is refused before anything is written.
 import { device, devPath } from "../../core/src/contract.ts";
+import { shq } from "../../core/src/device.ts";
 import type { Goggles } from "../../core/src/goggles.ts";
 import { Code, LinkError } from "../../core/src/link.ts";
 import { checkSettingValue, type SettingRule } from "../../core/src/mod/manifest.ts";
-import { BANDS, CHANNELS_5G, invalid, MODES, type Field } from "../../../mods/network/web/settings.ts";
+import { BANDS, CHANNELS_5G, invalid, MODES, type Field } from "./network-settings.ts";
 
 /** What tg config asks of the goggles. */
 export type ConfigGoggles = Pick<Goggles, "readFile" | "getConfig" | "setConfig">;
@@ -23,7 +24,7 @@ export function parseSettingsSchema(text: string, mod: string): Record<string, S
       if (Object.hasOwn(fields, key)) fields[key][kind] = true;
       continue;
     }
-    if (!["bool", "int", "enum", "string"].includes(kind) || Object.hasOwn(fields, key)) continue;
+    if (!["bool", "int", "enum", "string", "pin"].includes(kind) || Object.hasOwn(fields, key)) continue;
     const field: SchemaField = { type: kind, live: false, secret: false };
     if (kind === "enum") field.options = opts ? opts.split("|") : [];
     if (kind === "int" && opts) [field.min, field.max, field.step] = opts.split("|").slice(0, 3).map(Number);
@@ -102,6 +103,7 @@ export function checkChanges(
     }
     const r = checkSettingValue(schema[key], value);
     if (r.ok) checked[key] = r.value;
+    else if (schema[key].type === "pin") problems.push({ key, reason: r.reason, allowed: r.allowed });
     else problems.push({ key, value, reason: r.reason, allowed: r.allowed });
   }
   return { values: checked, problems };
@@ -110,16 +112,50 @@ export function checkChanges(
 export interface ConfigOutcome {
   config: Record<string, string>;
   reload: boolean;
+  /** keys `unset` deleted from the conf file */
+  removed: string[];
   schema: Record<string, SchemaField> | null;
 }
 
-/** Show a mod's settings, or change some through the goggles' writer after checking them; throws
- *  ConfigRefused. A change that needs a reload is not applied here: the caller reloads. */
-export async function changeConfig(g: ConfigGoggles, mod: string, values: Record<string, string>): Promise<ConfigOutcome> {
+/** A shell command on the goggles (the control link's ShellExec). */
+export type GogglesShell = (cmd: string) => Promise<{ code: number; out: string }>;
+
+/** Delete keys from `<mod>.conf` through tgd (`tgd config unset`: the writer's lock, an atomic rewrite), so they
+ *  read as their defaults; a key absent from the file is not an error. The control protocol has no request for
+ *  it, so tgd runs in the link's shell. A tgd from before the verb is named, not worked around: only tgd writes
+ *  the conf files. */
+export async function unsetKeys(sh: GogglesShell, mod: string, keys: string[]): Promise<{ removed: string[]; reload: boolean }> {
+  const r = await sh(`${shq(devPath("current", device.files.tgd))} config unset ${shq(mod)} ${keys.map(shq).join(" ")} 2>&1`);
+  if (r.code !== 0 && /usage: tgd config /.test(r.out) && !r.out.includes("unset"))
+    throw new Error("the tgd installed on the goggles cannot unset settings: install a newer tinkerglass build (tg install), then try again");
+  if (r.code !== 0) throw new Error(r.out.trim() || `tgd config unset: exit ${r.code}`);
+  const line = r.out.split("\n").find((l) => l.startsWith("removed:")) ?? "removed:";
+  return { removed: line.slice("removed:".length).trim().split(/\s+/).filter(Boolean), reload: r.out.includes(RELOAD_LINE) };
+}
+
+/** What tgd's config commands print when a changed setting is not live. */
+const RELOAD_LINE = "a changed setting takes effect after a UI reload";
+
+/** Show a mod's settings, or change and/or unset some through the goggles' writer after checking them;
+ *  throws ConfigRefused. A change that needs a reload is not applied here: the caller reloads. */
+export async function changeConfig(
+  g: ConfigGoggles, mod: string, values: Record<string, string>, unset: string[] = [], sh?: GogglesShell,
+): Promise<ConfigOutcome> {
   const schema = await installedSchema(g, mod);
-  if (!Object.keys(values).length) return { config: await g.getConfig(mod), reload: false, schema };
+  if (!Object.keys(values).length && !unset.length) return { config: await g.getConfig(mod), reload: false, removed: [], schema };
   const checked = checkChanges(mod, schema, values);
   if (checked.problems.length) throw new ConfigRefused(mod, checked.problems);
-  const r = await g.setConfig(mod, checked.values, false);
-  return { config: r.config, reload: r.reload, schema };
+  let config: Record<string, string> | undefined, reload = false, removed: string[] = [];
+  if (Object.keys(checked.values).length) ({ config, reload } = await g.setConfig(mod, checked.values, false));
+  if (unset.length) {
+    if (!sh) throw new Error("--unset needs the goggles' shell");
+    const u = await unsetKeys(sh, mod, unset);
+    removed = u.removed;
+    reload ||= u.reload;
+    if (removed.length) config = undefined;
+  }
+  return { config: config ?? (await g.getConfig(mod)), reload, removed, schema };
 }
+
+/** The `--json` answer of a refused change. */
+export const refusedData = (e: ConfigRefused) => ({ ok: false, error: e.message, mod: e.mod, refused: e.problems });

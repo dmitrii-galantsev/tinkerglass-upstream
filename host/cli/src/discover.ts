@@ -6,10 +6,10 @@
 import { createSocket } from "node:dgram";
 import { isIPv4 } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
-import { AP_ADDRESS } from "../../../mods/network/web/settings.ts";
-import { DEFAULTS } from "../../../mods/screencast/web/settings.ts";
+import { device } from "../../core/src/contract.ts";
+import { AP_ADDRESS } from "./network-settings.ts";
 
-export const DISCOVERY_PORT = DEFAULTS.discoveryPort;
+export const DISCOVERY_PORT = device.screencast_net.discovery_port;
 const REQUEST = Buffer.from("TGD?");
 /** The broadcast goes out every RESEND_MS; after BROADCAST_MS without an answer the sweep starts. */
 const RESEND_MS = 250;

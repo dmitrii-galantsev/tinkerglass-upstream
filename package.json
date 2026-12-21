@@ -15,7 +15,6 @@
   "imports": {
     "#core/*": "./host/core/src/*",
     "#tg/panel": "./device/sdk/panel.ts",
-    "#mods/*": "./mods/*",
     "#web/*": "./host/web/src/lib/*"
   },
   "packageManager": "pnpm@12.23.0",

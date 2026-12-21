@@ -1,5 +1,6 @@
 // Host core: everything the web app and the dev CLI share.
 export * from "./bundle.ts";
+export * from "./clock.ts";
 export * from "./contract.ts";
 export * from "./device.ts";
 export * from "./duml.ts";
@@ -21,7 +22,6 @@ export * from "./diagnostics.ts";
 export * from "./report.ts";
 export * from "./selinux.ts";
 export * from "./sysinfo.ts";
-export * from "./clock.ts";
 export * from "./session.ts";
 export * from "./bootstart.ts";
 export * from "./apps.ts";

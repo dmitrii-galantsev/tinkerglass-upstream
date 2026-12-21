@@ -4,6 +4,7 @@ import "./compat.ts";
 import "./desktop.ts";
 import "./dev.ts";
 import "./devtest.ts";
+import "./mcp.ts";
 import "./mod-attest.ts";
 import "./mod-fetch.ts";
 import "./mod-proxy.ts";
