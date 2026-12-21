@@ -214,6 +214,7 @@ export interface WebOpts extends ProxyOpts {
   build?: boolean;
   base?: string;
   experimental?: boolean;
+  fullBundle?: boolean;
   pr?: number;
   repo?: string;
   port?: number;
@@ -250,6 +251,7 @@ const web = program.command("web").description("start the web app with this tree
   .option("--build", "write the static site (host/web/build) instead of starting a server")
   .addOption(allowEmpty(new Option("--base <path>", "base path of the static site")))
   .option("--experimental", "include experimental mods")
+  .option("--full-bundle", "with --build: keep the whole bundle in the static site")
   .addOption(new Option("--pr <n>", "serve the site CI built for this pull request, on a port of its own").argParser(int(1)))
   .option("--repo <owner/name>", "repository of --pr")
   .addOption(new Option("--port <n>", "port of the installed site (default 5199)").argParser(int(1, 65535)))
@@ -297,7 +299,7 @@ web.action(act<WebOpts>(async ({ opts, out, json }) => {
         for (const platform of platforms) zips.push(headCiBundle(ROOT, undefined, platform).zip);
       }
     }
-    await placeBundles(zips, staticBuild);
+    await placeBundles(zips, staticBuild && !opts.fullBundle);
 
     if (opts.base !== undefined) env.TG_BASE = opts.base;
     if (opts.sourcePr !== undefined) { env.VITE_TG_SOURCE = "preview"; env.VITE_TG_PR = opts.sourcePr; }
