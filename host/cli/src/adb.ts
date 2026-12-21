@@ -102,7 +102,8 @@ export interface Target { serial?: string; goggles?: string }
  *  line wins over a serial from the environment. */
 export function target(o: Target): Target {
   const g = o.goggles;
-  const s = g && o.serial === process.env.ANDROID_SERIAL ? undefined : o.serial;
+  // Commander fills --serial from ANDROID_SERIAL: that one ranks below TG_GOGGLES
+  const s = o.serial === process.env.ANDROID_SERIAL ? undefined : o.serial;
   if (g && s) throw new Error("use --goggles or --serial, not both");
   const goggles = g || (!s && process.env.TG_GOGGLES);
   if (!goggles) return { serial: s || process.env.ANDROID_SERIAL || undefined };
