@@ -6,8 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { Option } from "commander";
-import { TEST_COPY_MARK } from "./build.ts";
-import { act, dev, ROOT } from "./registry.ts";
+import { act, dev, ROOT, TEST_COPY_MARK } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
 const STORE = "tinkerglass-dev-pnpm-store";   // volume: pnpm's package store, kept between runs

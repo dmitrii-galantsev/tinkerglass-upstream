@@ -14,6 +14,9 @@ export const INSTALLED = typeof TG_PACKAGED !== "undefined" && TG_PACKAGED;
 /** A checkout's root; the installed package's root (dist/tg.js is one level below it). */
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), INSTALLED ? ".." : "../../..");
 
+/** Marks a `tg dev test --mod` copy, so local mod discovery leaves it out. */
+export const TEST_COPY_MARK = ".tg-dev-test-copy";
+
 export function packageVersion(): string {
   return (JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")) as { version: string }).version;
 }
