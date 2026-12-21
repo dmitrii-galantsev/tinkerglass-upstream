@@ -4,6 +4,7 @@
   import { app } from "#web/app.svelte.ts";
   import { PREVIEW_PR } from "#web/site.ts";
   import { device, targetPlatform } from "#core/contract.ts";
+  import { stackMod } from "#web/stack-install.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import type { InstalledMod } from "#core/mod/installed.ts";
   import {
@@ -31,6 +32,7 @@
     type ListedMod,
   } from "#web/mod-catalog.ts";
   import AvailableMod from "./AvailableMod.svelte";
+  import type { Channel } from "#web/try-flow.ts";
   import { TRUST_POLICY, type TrustRole } from "#core/mod/trust.ts";
   import ErrorNote from "./ErrorNote.svelte";
   import MultiSelect from "./MultiSelect.svelte";
@@ -38,6 +40,7 @@
 
   type LocalMod = { id: string; directory: string; manifest?: Manifest };
   let {
+    query = "", channel = "All", requiredLocal = [], replaced = [],
     onselect,
     onversion,
     onkeep,
@@ -53,7 +56,9 @@
     removed = [],
     onselectInstalled,
     recommended = [],
+    stackInstall = false,
   }: {
+    query?: string; channel?: Channel; requiredLocal?: string[]; replaced?: string[];
     onselect?: (mod: KnownMod, selected: boolean) => void;
     onversion?: (mod: KnownMod) => void;
     onkeep?: (id: string) => void;
@@ -69,6 +74,7 @@
     removed?: string[];
     onselectInstalled?: (id: string, selected: boolean) => void;
     recommended?: string[];
+    stackInstall?: boolean;
   } = $props();
   let mods = $state<CatalogMod[]>([]);
   const firmwareVersion = $derived(app.fw?.version ?? "");
@@ -78,10 +84,9 @@
   // the repository a card shows for a mod ID that more than one repository lists
   let repositories = $state<Record<string, string>>({});
   let loading = $state(true);
-  // the list stays as it is while a reload runs, and stays hidden until the first load is done
   let loaded = $state(false);
   let error = $state("");
-  let query = $state("");
+
   // each filter is the set of checked values; none checked means no restriction
   let origin = $state<("local" | "remote" | "installed" | "updates")[]>([]);
   let status = $state<ModMaturity[]>([]);
@@ -143,6 +148,8 @@
   }
   // a local build counts as chosen when picked, or when it is installed and nothing else replaces it
   function localActive(id: string): boolean {
+    if (replaced.includes(id)) return false;
+    if (stackInstall) return selectedLocal.includes(id) || requiredLocal.includes(id);
     return (
       selectedLocal.includes(id) ||
       (installed.some((mod) => mod.id === id && !!mod.local) &&
@@ -176,13 +183,13 @@
     locals.filter(
       (mod) =>
         !!mod.manifest &&
-        compatibleManifest(
+        (stackInstall || compatibleManifest(
           mod.manifest,
           platform,
           firmwareVersion,
           browseAllWhenDisconnected,
           sdk,
-        ),
+        )),
     ),
   );
   // one release per repository and mod ID
@@ -200,7 +207,7 @@
       (mod): ListedMod => ({
         kind: "remote",
         mod,
-        local: localMods.find((item) => item.id === mod.id),
+        local: stackInstall ? undefined : localMods.find((item) => item.id === mod.id),
       }),
     ),
   );
@@ -215,13 +222,13 @@
     if (source && !removed.includes(id) && !localActive(id) && `${source}\0${id}` in installedVariants) return source;
     return repositories[id] || source;
   }
+  // local mods show while the marketplace still loads; releases stay empty until it is loaded
   const available = $derived.by<ListedMod[]>(() => {
-    if (!loaded) return [];
     const remote = mergeRepositories(releases, shownRepository);
     return [
       // a local checkout of a listed mod is one more version in that mod's dropdown
       ...localMods
-        .filter((mod) => !remote.some((item) => item.id === mod.id))
+        .filter((mod) => stackInstall || !remote.some((item) => item.id === mod.id))
         .map((mod): ListedMod => ({ kind: "local", mod })),
       ...(onselectInstalled
         ? installed
@@ -244,7 +251,7 @@
         (mod): ListedMod => ({
           kind: "remote",
           mod,
-          local: localMods.find((item) => item.id === mod.id),
+          local: stackInstall ? undefined : localMods.find((item) => item.id === mod.id),
         }),
       ),
     ];
@@ -285,15 +292,17 @@
     );
   }
   const stateFiltered = $derived.by(() => {
-    if (!origin.length) return available;
+    const pool = channel === "This site" ? available.filter(item => item.kind === "local" || item.kind === "remote" && !!item.local)
+      : channel === "Releases" ? available.filter(item => item.kind === "remote") : available;
+    if (!origin.length) return pool;
     const sources = origin.filter((value) => value === "local" || value === "remote");
     const bySource = sources.length
-      ? new Set(filterMods(available, "", sources, "all", "name"))
+      ? new Set(filterMods(pool, "", sources, "all", "name"))
       : new Set<ListedMod>();
     const states = origin.filter(
       (value) => value === "installed" || value === "updates",
     );
-    return available.filter(
+    return pool.filter(
       (item) =>
         bySource.has(item) || states.some((state) => matchesState(item, state)),
     );
@@ -330,15 +339,14 @@
     if (moves) onselect?.(mod, false);
   }
   const filtered = $derived(
-    !!query.trim() ||
-      origin.length > 0 ||
+    origin.length > 0 ||
       status.length > 0 ||
       trust.length > 0,
   );
   // a legacy, incompatible or locally-installed mod (without Developer mode) starts out migrating to its marketplace release
   const preselected = new Set<string>();
   $effect(() => {
-    if (!onselect || loading || error) return;
+    if (disabled || stackInstall || !onselect || loading || error) return;
     for (const item of available) {
       if (
         item.kind !== "remote" ||
@@ -354,7 +362,7 @@
   // recommended: repository URLs; their mods start out selected (once, so unselecting one sticks)
   const recommendedDone = new Set<string>();
   $effect(() => {
-    if (!onselect || loading || error || !recommended.length) return;
+    if (disabled || !onselect || loading || error || !recommended.length) return;
     for (const item of releaseItems) {
       if (
         item.kind !== "remote" ||
@@ -374,6 +382,7 @@
     const id = item.mod.id;
     if (removed.includes(id)) return "remove";
     if (item.kind === "installed" && item.mod.incompatible) return "incompatible";
+    if (stackInstall) return undefined;
     if (legacyIds.has(id))
       return !isSelected ? "remove" : item.kind === "installed" ? "unlisted" : "migrate";
     if (localUntrustedIds.has(id))
@@ -387,13 +396,13 @@
     if (item.kind === "local") return localActive(id);
     if (item.kind === "installed")
       return (
-        !removed.includes(id) && !selectedLocal.includes(id) && !other(null)
+        !replaced.includes(id) && !removed.includes(id) && !selectedLocal.includes(id) && !other(null)
       );
     const key = modSelectionKey(item.mod);
     return (
       (!!item.local && localActive(id)) ||
       selected.includes(key) ||
-      (!!installedVariants[key] &&
+      (!replaced.includes(id) && !!installedVariants[key] &&
         !removed.includes(id) &&
         !selectedLocal.includes(id) &&
         !other(key))
@@ -437,7 +446,6 @@
   }
   const selectedCount = $derived(available.filter(itemSelected).length);
   function resetFilters() {
-    query = "";
     origin = [];
     status = [];
     trust = [];
@@ -449,7 +457,7 @@
     error = "";
     try {
       const result = await listKnownMods();
-      if (current === loadRevision) mods = result;
+      if (current === loadRevision) mods = stackInstall ? result.filter((mod) => stackMod(mod.id)) : result;
     } catch (e) {
       if (current === loadRevision)
         error = e instanceof Error ? e.message : String(e);
@@ -468,29 +476,17 @@
   });
 </script>
 
-<p class="small muted">
-  Each mod lives in its own repository. Only mods from the {TRUST_POLICY.org} organization
-  or trusted by maintainers are shown by default.
-</p>
-{#if browseAllWhenDisconnected && !firmwareVersion}<p class="small muted">
-    Connect goggles to filter by firmware compatibility.
-  </p>{/if}
-<div class="catalog-controls">
-  <label>
-    Search mods
-    <input
-      type="search"
-      bind:value={query}
-      placeholder="Name, author, description…"
-    />
-  </label>
+<div class="catalog">
+<details>
+  <summary><Icon name="filter" size={15} /> Mod filters and sort{filtered ? " (active)" : ""}</summary>
+  <div class="catalog-controls">
   <MultiSelect
     label="Source"
     placeholder="All sources"
     bind:selected={origin}
     options={[
-      { value: "local", label: "Local" },
-      { value: "remote", label: "Remote" },
+      { value: "local", label: stackInstall ? "This site" : "Local" },
+      { value: "remote", label: "Marketplace" },
       { value: "installed", label: "Installed" },
       { value: "updates", label: "Update available" },
     ]}
@@ -529,14 +525,16 @@
       <option value="author">Author</option>
     </select>
   </label>
-</div>
-{#if error}<ErrorNote
-    title="Could not load the mods"
+  </div>
+</details>
+{#if loading}<p class="small muted" role="status">Checking marketplace releases…</p>{/if}
+{#if error && channel !== "This site"}<ErrorNote
+    title="Marketplace unavailable"
     text={error}
     onretry={load}
   />
 {:else if loaded && !available.length}<p class="empty small muted" role="status">
-    No mods available.
+    No compatible mods available.
   </p>
 {/if}
 {#if available.length}
@@ -568,7 +566,7 @@
           <Icon name="refresh" size={16} /> Reset filters
         </button>
       {/if}
-      {#if toggleable.length && !allSelected}
+      {#if !stackInstall && toggleable.length && !allSelected}
         <button
           type="button"
           class="tool"
@@ -578,7 +576,7 @@
           <Icon name="checks" size={16} /> Select all
         </button>
       {/if}
-      {#if anySelected}
+      {#if !stackInstall && anySelected}
         <button
           type="button"
           class="tool"
@@ -599,21 +597,26 @@
   </p>{/if}
 {#snippet card(item: ListedMod)}
   {#if item.kind === "local"}
+    {@const compatible = !!item.mod.manifest && compatibleManifest(item.mod.manifest, platform, firmwareVersion, browseAllWhenDisconnected, sdk)}
     <AvailableMod
       id={item.mod.id}
       manifest={item.mod.manifest}
+      {compatible}
+      site={stackInstall}
+      included={requiredLocal.includes(item.mod.id)}
+      previous={installed.find(m => m.id === item.mod.id)?.version}
       local
       selected={localActive(item.mod.id)}
       versions={versionOptions([], () => false, item.mod)}
       versionValue={LOCAL_VERSION}
       migration={migration(item, localActive(item.mod.id))}
-      detailHref={resolve(
-        "/mod/local/[[dir]]",
-        item.mod.directory
-          ? { dir: encodeURIComponent(item.mod.directory) }
-          : {},
-      )}
-      {disabled}
+      detailHref={item.mod.directory
+        ? resolve(
+            "/mod/local/[[dir]]",
+            { dir: encodeURIComponent(item.mod.directory) },
+          )
+        : undefined}
+      disabled={disabled || !compatible || requiredLocal.includes(item.mod.id)}
       onselect={onselectLocal
         ? () => toggleLocalItem(item.mod.id)
         : undefined}
@@ -623,6 +626,7 @@
     <AvailableMod
       id={item.mod.id}
       version={item.mod.version}
+      previous={item.mod.version}
       manifest={item.mod.release?.manifest ??
         item.mod.local?.meta.manifest}
       local={!!item.mod.local}
@@ -642,6 +646,9 @@
       id={item.mod.id}
       manifest={item.mod.manifest}
       source={item.mod.source}
+      compatible={compatibleManifest(item.mod.manifest, platform, firmwareVersion, browseAllWhenDisconnected, sdk)}
+      previous={previous?.version}
+      undo={stackInstall && selected.includes(key)}
       tag={item.mod.tag}
       stars={item.mod.stars}
       downloads={item.mod.downloads}
@@ -760,10 +767,14 @@
   </ul>
 {/if}
 
+</div>
 <style>
+  .catalog { display: grid; gap: 12px; min-width: 0; }
+  summary { font-size: 14px; cursor: pointer; color: var(--muted); }
+  .catalog-controls { margin-top: 10px; }
   .catalog-controls {
     display: grid;
-    grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(135px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
     gap: 12px;
   }
   .catalog-controls label {
@@ -773,28 +784,15 @@
     font-weight: 620;
     min-width: 0;
   }
-  .catalog-controls input,
   .catalog-controls select {
     width: 100%;
     min-width: 0;
-  }
-  .catalog-controls select {
     box-sizing: border-box;
+    border-radius: 10px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    font: inherit;
     font-weight: 400;
-  }
-  @media (min-width: 701px) {
-    .catalog-controls input,
-    .catalog-controls select {
-      height: 41px;
-    }
-  }
-  .catalog-controls input {
-    font-size: 15px;
-  }
-  @media (pointer: coarse), (max-width: 600px) {
-    .catalog-controls input {
-      font-size: 16px;
-    }
   }
   .list-head {
     display: flex;
@@ -812,10 +810,10 @@
   }
   .tool,
   .chip {
-    min-height: 34px;
-    padding: 6px 12px;
-    border-radius: 10px;
-    font: 620 13px/1 var(--f-ui);
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font: 600 13px/1 var(--f-ui);
     gap: 6px;
   }
   .chip {
@@ -824,30 +822,26 @@
     border: 1px solid var(--line);
     background: var(--surface-2);
     color: var(--muted);
+    font-weight: 500;
   }
   .chip.accent {
-    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
     background: var(--accent-soft);
     color: var(--accent);
-  }
-  @media (max-width: 700px) {
-    .catalog-controls {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .catalog-controls label:first-child {
-      grid-column: 1 / -1;
-    }
-    .catalog-controls input {
-      font-size: 16px;
-    }
   }
   .mods {
     list-style: none;
     margin: 0;
     padding: 0;
     display: grid;
-    gap: 14px;
-    grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    overflow: hidden;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .mods li { min-width: 0;
   }
   .untrusted-head {
     display: grid;
@@ -869,21 +863,21 @@
     padding: 18px;
     border: 1px dashed var(--line-strong);
     border-radius: var(--r);
-    background: var(--surface);
+    background: var(--sunk);
   }
   .update {
     display: grid;
     gap: 8px;
   }
   .orange {
-    background: var(--update);
-    border-color: transparent;
-    color: var(--update-ink);
+    background: var(--acc);
+    border-color: var(--acc);
+    color: var(--accent-ink);
     font-weight: 700;
   }
   .orange:hover:not(:disabled) {
-    background: var(--update-hover);
-    border-color: transparent;
-    color: var(--update-ink);
+    background: var(--acc-hi);
+    border-color: var(--acc-hi);
+    color: var(--accent-ink);
   }
 </style>

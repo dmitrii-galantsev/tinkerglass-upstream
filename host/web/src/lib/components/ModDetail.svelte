@@ -75,15 +75,15 @@
 <svelte:head>
   <title
     >{manifest
-      ? `${manifest.name} — tinkerglass`
-      : "Mod details — tinkerglass"}</title
+      ? `${manifest.name}: tinkerglass`
+      : "Mod details: tinkerglass"}</title
   >
 </svelte:head>
 
 <section class="wrap stack page">
   <div>
     <a href={installed ? resolve("/app") : resolve("/mods")}>
-      ← {installed ? "Back to app" : "All mods"}
+      {installed ? "Back to app" : "All mods"}
     </a>
   </div>
   {#if loading}
@@ -296,7 +296,7 @@
     margin: 0;
     padding: 16px;
     overflow-x: auto;
-    border-radius: 10px;
+    border-radius: var(--r);
     background: var(--surface-2);
     font-size: 13px;
   }

@@ -49,7 +49,7 @@ export function proxyUrl(): string {
   return new URL(configured, base).href.replace(/\/$/, "");
 }
 
-async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
+export async function marketplaceRequest<T>(request: () => Promise<T>): Promise<T> {
   try { return await request(); }
   catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -101,7 +101,7 @@ export function downloadSelectedMod(selection: ModVariantSelection, allowUntrust
 
 export async function addBrowserRepository(
   input: string, selected: string[], firmware: string, sdk = device.sdk, allowUntrusted = false,
-  platform: string = targetPlatform(),
+  requestedTag?: string, platform: string = targetPlatform(),
 ): Promise<KnownMod[]> {
   const url = input.trim();
   if (/\s/.test(url)) throw new Error("Enter one repository URL at a time.");
@@ -109,7 +109,7 @@ export async function addBrowserRepository(
   if (selected.includes(source.url)) throw new Error("This repository is already selected.");
   if (!firmware) throw new Error("Connect goggles with a known firmware version before adding a repository.");
   const proxy = proxyUrl();
-  const tag = await marketplaceRequest(() => announceProxiedMod(proxy, source));
+  const tag = await marketplaceRequest(() => announceProxiedMod(proxy, source, requestedTag));
   const mods = await marketplaceRequest(() => listMods(proxy, true));
   const releaseMods = mods.filter((item) => item.source.url === source.url && item.tag === tag);
   const compatible = releaseMods.filter((mod) => mod.yanked === undefined &&

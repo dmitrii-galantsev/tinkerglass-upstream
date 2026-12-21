@@ -1,13 +1,10 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { afterNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
   import UsbClaimNote from "#web/components/UsbClaimNote.svelte";
   import Connect from "#web/components/Connect.svelte";
-  import DeviceDialog from "#web/components/DeviceDialog.svelte";
-  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
-  import RiskDialog from "#web/components/RiskDialog.svelte";
+  import NetworkGoggles from "#web/components/NetworkGoggles.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
@@ -18,11 +15,6 @@
   import ReportButtons from "#web/components/ReportButtons.svelte";
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
-
-  onMount(() => {
-    app.appOpen = true;
-    return () => { app.appOpen = false; };
-  });
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -47,7 +39,7 @@
   });
 </script>
 
-<svelte:head><title>tinkerglass — app</title></svelte:head>
+<svelte:head><title>tinkerglass app</title></svelte:head>
 
 <svelte:document onpointerdowncapture={blockedPress} />
 
@@ -61,7 +53,7 @@
   <!-- the marketplace page shows it beside its buttons -->
   <!-- the N3 needs that interface for every install and start, not only to connect (Connect shows its own) -->
   {#if app.claimError !== null && app.screen === "overview"}<UsbClaimNote scroll />{/if}
-  {#if app.error && app.screen !== "working" && app.screen !== "marketplace"}
+  {#if app.error && app.screen !== "working" && app.screen !== "marketplace" && app.screen !== "start" && app.screen !== "connecting"}
     <div class="note bad" role="alert">
       <Icon name="alert" />
       <strong>Something went wrong</strong>
@@ -71,10 +63,11 @@
   {/if}
 
   {#if !webusb && !app.g}
+    <NetworkGoggles />
     <div class="stack unsupported">
       <span class="ico bad"><Icon name="unlink" size={24} /></span>
       {#if ios}
-        <h1>iPhone and iPad can't connect to the goggles</h1>
+        <h1>iPhone and iPad can't connect over USB</h1>
         <p class="lead">Apple lets no browser on iOS or iPadOS talk to USB devices (WebUSB), not even Chrome or Edge there.</p>
       {:else if typeof window !== "undefined" && !window.isSecureContext}
         <h1>Open this page over https</h1>
@@ -103,6 +96,8 @@ tg install    # installs the published release with its default mods</pre>
         manage and set up mods. Details: <a href="https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/dev.md">docs/dev.md</a>.</p>
     </div>
   {:else if app.screen === "start" || app.screen === "connecting"}
+    <div class="pagehead"><div class="t"><h1>Goggles</h1>
+      <p class="sub"><span class="st idle">no pair connected</span><span class="m">connect one over USB or find it on the network</span></p></div></div>
     <Connect />
   {:else if app.screen === "working"}
     <Working />
@@ -117,17 +112,13 @@ tg install    # installs the published release with its default mods</pre>
   {/if}
 </section>
 
-{#if app.riskQuestion}<RiskDialog />{/if}
-{#if app.deviceQuestion}<DeviceDialog />{/if}
-{#if app.fwQuestion}<FirmwareDialog />{/if}
-
 <style>
-  .page { padding-block: 28px 40px; }
+  .page { padding-block: 12px 32px; }
   .unsupported { max-width: 680px; gap: 14px; }
   .lead { font-size: 1.05rem; margin: 0; }
   .unsupported h2 { margin: 14px 0 0; font-size: 1.1rem; }
   .unsupported p { margin: 0; }
-  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
-  .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; }
+  .cmd { margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--sunk); overflow-x: auto; font-size: 0.9rem; line-height: 1.6; }
+  .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; }
   .ico.bad { background: var(--bad-soft); color: var(--bad); }
 </style>

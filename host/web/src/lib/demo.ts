@@ -4,16 +4,20 @@ import { firmwareInfo } from "#core/contract.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
 import { formatDiagnosticsFilename, type DiagnosticsSummary } from "#core/diagnostics.ts";
+import type { Manifest } from "#core/mod/manifest.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { strToU8, zipSync } from "fflate";
+import analogManifest from "../../test/fixtures/analog-mod.json" with { type: "json" };
+import type { InstalledMods } from "#core/mod/installed.ts";
+import analogJson from "../../../../mods/analog/mod.json" with { type: "json" };
+import networkJson from "../../../../mods/network/mod.json" with { type: "json" };
+import screencastJson from "../../../../mods/screencast/mod.json" with { type: "json" };
 import { app } from "./app.svelte.ts";
 import { LinkGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import { diagnostics } from "./diagnostics.svelte.ts";
 import type { WebAdbDevice } from "./webadb.ts";
-import { seam } from "#mods/screencast/web/cast.ts";
-import { accessUnits, replayStream } from "#mods/screencast/web/replay.ts";
 
 // memory and storage for the overview (an SD card with some recordings on it)
 const SYSINFO = `MemTotal: 459856 kB\nMemAvailable: 201344 kB\n@@df
@@ -65,7 +69,94 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
   };
 }
 
+function screenDemoFrame(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e2831"/><stop offset=".55" stop-color="#1e5960"/><stop offset="1" stop-color="#7da68c"/></linearGradient>
+<radialGradient id="s" cx=".5" cy=".42" r=".55"><stop offset="0" stop-color="#f2c14e" stop-opacity=".45"/><stop offset="1" stop-color="#f2c14e" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="960" height="540" fill="url(#g)"/><rect width="960" height="540" fill="url(#s)"/>
+<path d="M0 362 150 304 262 342 400 274 520 332 650 292 790 346 960 302V540H0Z" fill="#0a1d22" opacity=".85"/>
+<path d="M0 420 120 390 240 410 360 380 520 416 680 384 820 420 960 390V540H0Z" fill="#071317" opacity=".92"/>
+<g stroke="#d8f3ef" stroke-opacity=".6" stroke-width="1.5" fill="none"><path d="M480 258v14M480 282v14M454 270h14M496 270h14"/><circle cx="480" cy="270" r="22"/></g>
+<text x="480" y="500" text-anchor="middle" fill="#d8f3ef" fill-opacity=".78" font-family="system-ui, sans-serif" font-size="15" letter-spacing="4">DEMO FRAME</text>
+</svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function screenConfig(manifest: Manifest): Record<string, string> {
+  const stored = (value: unknown) => typeof value === "boolean" ? (value ? "1" : "0") : String(value);
+  const out: Record<string, string> = {};
+  for (const [key, field] of Object.entries(manifest.config ?? {})) out[key] = stored(field.default);
+  // Choose allowed values in manifest order. Mutually exclusive groups can still hide earlier rows.
+  for (const field of Object.values(manifest.config ?? {})) {
+    for (const [ref, want] of Object.entries(field.when ?? {})) {
+      if (!manifest.config?.[ref]) continue;
+      const allowed = [want].flat().map(stored);
+      if (!allowed.includes(out[ref] ?? "")) out[ref] = allowed[0] ?? "";
+    }
+  }
+  return out;
+}
+
+async function screenDemo() {
+  await app.loadBundle().catch(() => {});
+  const fw = firmwareInfo("01.00.1600");
+  app.dev = fakeDev;
+  const g = new LinkGoggles(fakeLink, "adb");
+  app.g = g;
+  app.fw = fw;
+  connection.fw = fw;
+  connection.connected = true;
+  app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
+  const ids = ["analog", "network", "screencast"] as const;
+  const fallback = [analogJson, networkJson, screencastJson] as unknown as Manifest[];
+  const bundled = app.bundle?.meta.mods ?? [];
+  let usedFallback = false;
+  const manifests = ids.map((id) => {
+    const fromBundle = bundled.find((m) => m.manifest.id === id)?.manifest;
+    if (!fromBundle) usedFallback = true;
+    return (fromBundle ?? fallback.find((m) => m.id === id) ?? fallback[0]) as Manifest;
+  });
+  const s = status();
+  s.mods = manifests.map((m) => ({ id: m.id, version: m.version, kind: "mod" as const }));
+  app.status = s;
+  app.screen = "overview";
+  const sources: Record<string, string> = {
+    analog: "https://github.com/tinkerglass-org/tinkerglass-mod-analog",
+    network: "https://github.com/tinkerglass-org/tinkerglass-mod-network",
+    screencast: "https://github.com/tinkerglass-org/tinkerglass-mod-screencast",
+  };
+  const snapshot = {
+    dir: s.dir, version: s.version,
+    mods: manifests.map((manifest) => ({
+      id: manifest.id, version: manifest.version,
+      release: {
+        identity: {
+          schema: 1 as const, source: sources[manifest.id] ?? "https://github.com/tinkerglass-org/tinkerglass",
+          tag: `v${manifest.version}`, releaseId: 1, assetId: 1, sha256: "0".repeat(64),
+        },
+        manifest, files: [],
+      },
+    })),
+  } as unknown as InstalledMods;
+  app.installedSnapshot = async () => snapshot;
+  const configs: Record<string, Record<string, string>> = Object.fromEntries(
+    manifests.map((m) => [m.id, screenConfig(m)]),
+  );
+  g.getConfig = async (id: string) => configs[id] ?? {};
+  g.setConfig = async (id: string, values: Record<string, string>) => {
+    configs[id] = { ...configs[id], ...values };
+    return { config: configs[id], reload: false, reloading: false };
+  };
+  (globalThis as { __tgScreenDemo?: unknown }).__tgScreenDemo = {
+    frame: screenDemoFrame(), w: 960, h: 540, fps: 30, latencyMs: 18,
+    ...(usedFallback ? { label: "fallback manifests (no pinned bundle)" } : {}),
+  };
+}
+
 export async function demo(name: string) {
+  if (name === "screen") { await screenDemo(); return; }
   await app.loadBundle().catch(() => {});
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {
@@ -77,7 +168,8 @@ export async function demo(name: string) {
   };
   app.lines = ["connected (USB demo)", "tinkerglass 0.1.0 found"];
   const now = Date.now();
-  const base = name.replace(/-untested$/, "");
+  const on = name.endsWith("-on");
+  const base = name.replace(/-untested$/, "").replace(/-on$/, "");
   switch (base) {
     case "connecting": app.screen = "connecting"; app.stage = "waiting"; app.busy = "Connecting"; break;
     case "nonechosen": app.noneChosen = true; break;
@@ -157,38 +249,57 @@ export async function demo(name: string) {
       s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
       app.status = s; app.screen = "overview"; break;
     }
-    case "cast":
-    case "network":
-    case "network-join": {
-      // Screen Cast playing a recording of the liveview (a `tg screencast --out` file served as
-      // /demo-liveview.h264), and the Network panel: the hotspot with the public password, or a joined network
-      connect();
-      const s = status();
-      for (const id of ["screencast", "network"]) {
-        const m = app.bundle?.meta.mods.find((x) => x.manifest.id === id);
-        if (m) s.mods = [...(s.mods ?? []), { id, version: m.manifest.version, kind: "mod" as const }];
-      }
-      app.status = s; app.screen = "overview";
-      const config: Record<string, Record<string, string>> = {
-        network: base === "network-join" ? { mode: "join", ssid: "home", psk: "correct horse" } : { mode: "hotspot" },
-        screencast: {},
-      };
-      const g = app.g!;
-      g.getConfig = async (mod) => ({ ...config[mod] });
-      g.setConfig = async (mod, values) => {
-        config[mod] = { ...config[mod], ...values };
-        return { config: { ...config[mod] }, reload: false, reloading: false };
-      };
-      // the replay is in place before Start can be pressed, and bound to this fake link: real
-      // goggles connected later in the page cast for real
-      const units = accessUnits(new Uint8Array(await (await fetch("/demo-liveview.h264")).arrayBuffer()));
-      (g.link as unknown as { launch: () => Promise<{ pid: number }> }).launch = async () => ({ pid: 0 });
-      seam.link = g.link;
-      seam.stream = async () => replayStream(units, { fps: 30 });
-      break;
-    }
     case "downgrade": connect(); app.status = status({ version: "9.0.0" }); app.setDevMode(true); app.screen = "overview"; break;
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
+    case "stack-settings": {
+      // every bundled mod installed, Analog FPV's settings as the owner keeps them (?demo=stack-settings-on: tuning On)
+      connect();
+      const s = status();
+      s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+      app.status = s;
+      const analog: Record<string, string> = { hud_side: "Right", hud_size: "Small", hud_vpos: "Middle", picture_calm: "Colour + edges" };
+      if (on) analog.picture_tuning = "On";
+      app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false, reloading: false,
+      });
+      app.screen = "overview";
+      break;
+    }
+    case "stack-settings-sections": {
+      // Exact public Analog manifest at ac6832a. The local fixture keeps demo builds
+      // independent of a sibling checkout. Tuning is Off or On (?demo=stack-settings-sections-on).
+      connect();
+      const bundled = app.bundle?.meta.mods.find((m) => m.manifest.id === "analog");
+      if (bundled) bundled.manifest = structuredClone(analogManifest) as unknown as Manifest;
+      const s = status();
+      s.mods = (app.bundle?.meta.mods ?? []).map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
+      app.status = s;
+      const analog: Record<string, string> = {
+        bandwidth: "20 MHz", antennas: "All four", picture_shape: "4:3",
+        picture_tuning: on ? "On" : "Off",
+        saturation: "120", contrast: "105", brightness: "100", gamma: "100", picture_calm: "Colour + edges",
+        hud_side: "Right", hud_size: "Small", hud_vpos: "Middle",
+      };
+      app.g!.getConfig = async (id: string) => (id === "analog" ? analog : {});
+      app.g!.setConfig = async (id: string, values: Record<string, string>) => ({
+        config: { ...(id === "analog" ? analog : {}), ...values }, reload: false, reloading: false,
+      });
+      app.screen = "overview";
+      break;
+    }
+    case "stack-update": {
+      // an earlier build with one mod this bundle does not carry: the stack site's install plan
+      connect();
+      const local = (id: string, version: string) => ({ id, version, release: null, local: { sha256: "0".repeat(64),
+        meta: { schema: 1 as const, sdk: "1.4.0", files: [], manifest: { schema: 3, id, name: id, version, summary: "demo", platforms: {} } } } });
+      const old = { dir: "v0.5.0-dev-0123abcd-00000000", version: "0.5.0-dev-0123abcd",
+        mods: [local("analog", "0.6.1"), local("network", "0.5.6"), local("oldmod", "1.0.0")] };
+      app.installedSnapshot = async () => old as unknown as Awaited<ReturnType<typeof app.installedSnapshot>>;
+      app.status = status({ version: old.version });
+      app.screen = "install";
+      break;
+    }
   }
 }
 

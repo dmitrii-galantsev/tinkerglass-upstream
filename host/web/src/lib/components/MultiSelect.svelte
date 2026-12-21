@@ -47,7 +47,7 @@
 <style>
   .multi { position: relative; display: grid; gap: 5px; min-width: 0; }
   .name { font-size: 13px; font-weight: 620; }
-  .trigger { justify-content: space-between; width: 100%; min-width: 0; min-height: 0; padding: 9px 11px; border-radius: 10px;
+  .trigger { justify-content: space-between; width: 100%; min-width: 0; min-height: 0; padding: 9px 11px; border-radius: var(--r);
     border-color: var(--line-strong); background: var(--surface); font: inherit; font-weight: 400; line-height: 21px; }
   .trigger :global(svg) { transform: rotate(90deg); transition: transform 0.15s; }
   .trigger[aria-expanded="true"] :global(svg) { transform: rotate(-90deg); }
@@ -56,8 +56,9 @@
   .value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .value.placeholder { color: var(--muted); }
   .panel { position: absolute; top: 100%; left: 0; z-index: 20; display: grid; gap: 1px; min-width: 100%; margin-top: 4px; padding: 4px;
-    border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
-  .option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+    border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow); }
+  .option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: var(--r); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  @media (max-width: 700px) { .panel { position: static; } .option { white-space: normal; overflow-wrap: anywhere; } }
   .option:hover { background: var(--accent-soft); }
   .option input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 </style>

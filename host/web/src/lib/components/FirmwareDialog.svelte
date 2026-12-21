@@ -29,7 +29,7 @@
         </p>
       {/if}
       {#if q.when === "connect"}
-        <p class="small muted">Continuing only turns on the goggles' developer access over USB; nothing else changes until you install.</p>
+        <p class="small muted">Continuing can enable root access over USB and make SELinux permissive for this boot. It does not install mods.</p>
       {:else}
         <p class="small muted">If the mods misbehave, switching the goggles off and on again brings back their normal menu.</p>
       {/if}
@@ -46,5 +46,5 @@
   /* auto margins centre it and, unlike place-items, never push its top off a short screen */
   .dialog { margin: auto; max-width: 560px; box-shadow: var(--shadow-lg); border-top: 5px solid var(--warn); padding: 26px; }
   .tight { gap: 8px; }
-  .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--warn-soft); color: var(--warn); }
+  .ico { display: inline-grid; place-items: center; width: 52px; height: 52px; border-radius: var(--r); background: var(--warn-soft); color: var(--warn); }
 </style>

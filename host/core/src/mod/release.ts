@@ -1,6 +1,7 @@
 import { lte, major, prerelease, valid } from "semver";
-import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
-import { sha256Hex, type FileEntry } from "../bundle.ts";
+import { strFromU8, strToU8, zipSync } from "fflate";
+import { readZipBounded, safeZipPath as safePath, sha256Hex, type FileEntry } from "../bundle.ts";
+export { readZipBounded };
 import { device, KNOWN_PLATFORMS } from "../contract.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
 import { validateReleaseSchema } from "../schema.ts";
@@ -54,9 +55,6 @@ export interface ModRelease {
   panel: Map<string, Uint8Array>;
 }
 
-const safePath = (path: string) =>
-  path.length <= device.limits.max_path && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path) &&
-  !path.split("/").some((part) => part === "." || part === "..");
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
@@ -81,161 +79,6 @@ export function writeModRelease(
   return zipSync(entries, { level: 6, mtime: new Date(2026, 0, 1, 0, 0, 0) });
 }
 
-interface ZipEntry {
-  compression: number;
-  flags: number;
-  compressedSize: number;
-  originalSize: number;
-}
-
-function zipEntries(zip: Uint8Array): Map<string, ZipEntry> {
-  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
-  const invalid = () => new Error("invalid archive entry sizes or compression");
-  const has = (offset: number, size: number, limit = zip.length) =>
-    Number.isSafeInteger(offset) && Number.isSafeInteger(size) && offset >= 0 && size >= 0 && offset + size <= limit;
-  const u16 = (offset: number) => view.getUint16(offset, true);
-  const u32 = (offset: number) => view.getUint32(offset, true);
-  if (zip.length < 22) throw invalid();
-  const minEnd = Math.max(0, zip.length - 22 - 0xffff);
-  let end = -1;
-  for (let offset = zip.length - 22; offset >= minEnd; offset--) {
-    if (u32(offset) === 0x06054b50 && has(offset, 22) && offset + 22 + u16(offset + 20) === zip.length) {
-      end = offset;
-      break;
-    }
-  }
-  if (end < 0 || u16(end + 4) !== 0 || u16(end + 6) !== 0 ||
-      u16(end + 8) !== u16(end + 10) || u16(end + 10) === 0xffff)
-    throw invalid();
-  const count = u16(end + 10);
-  const directorySize = u32(end + 12);
-  const directoryOffset = u32(end + 16);
-  if (directorySize === 0xffffffff || directoryOffset === 0xffffffff ||
-      !has(directoryOffset, directorySize, end))
-    throw invalid();
-
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  const entries = new Map<string, ZipEntry>();
-  const ranges: { start: number; end: number }[] = [];
-  let offset = directoryOffset;
-  for (let i = 0; i < count; i++) {
-    if (!has(offset, 46, directoryOffset + directorySize) || u32(offset) !== 0x02014b50)
-      throw invalid();
-    const flags = u16(offset + 8);
-    const compression = u16(offset + 10);
-    const crc = u32(offset + 16);
-    const compressedSize = u32(offset + 20);
-    const originalSize = u32(offset + 24);
-    const nameLength = u16(offset + 28);
-    const extraLength = u16(offset + 30);
-    const commentLength = u16(offset + 32);
-    const disk = u16(offset + 34);
-    const localOffset = u32(offset + 42);
-    const headerSize = 46 + nameLength + extraLength + commentLength;
-    if (disk !== 0 || compressedSize === 0xffffffff || originalSize === 0xffffffff ||
-        localOffset === 0xffffffff || !has(offset, headerSize, directoryOffset + directorySize))
-      throw invalid();
-    let name: string;
-    try { name = decoder.decode(zip.subarray(offset + 46, offset + 46 + nameLength)); }
-    catch { throw invalid(); }
-    if (entries.has(name) || !has(localOffset, 30, directoryOffset))
-      throw invalid();
-
-    const localNameLength = u16(localOffset + 26);
-    const localExtraLength = u16(localOffset + 28);
-    const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
-    if (u32(localOffset) !== 0x04034b50 ||
-        !has(localOffset, 30 + localNameLength + localExtraLength, directoryOffset) ||
-        !has(dataOffset, compressedSize, directoryOffset) ||
-        u16(localOffset + 6) !== flags || u16(localOffset + 8) !== compression)
-      throw invalid();
-    let localName: string;
-    try { localName = decoder.decode(zip.subarray(localOffset + 30, localOffset + 30 + localNameLength)); }
-    catch { throw invalid(); }
-    if (localName !== name) throw invalid();
-    const descriptor = (flags & 0x8) !== 0;
-    const localCrc = u32(localOffset + 14);
-    const localCompressedSize = u32(localOffset + 18);
-    const localOriginalSize = u32(localOffset + 22);
-    if (descriptor
-      ? (localCrc !== 0 && localCrc !== crc) ||
-        (localCompressedSize !== 0 && localCompressedSize !== compressedSize) ||
-        (localOriginalSize !== 0 && localOriginalSize !== originalSize)
-      : localCrc !== crc || localCompressedSize !== compressedSize || localOriginalSize !== originalSize)
-      throw invalid();
-
-    entries.set(name, { compression, flags, compressedSize, originalSize });
-    ranges.push({ start: localOffset, end: dataOffset + compressedSize });
-    offset += headerSize;
-  }
-  if (offset !== directoryOffset + directorySize) throw invalid();
-  ranges.sort((a, b) => a.start - b.start);
-  for (let i = 1; i < ranges.length; i++)
-    if (ranges[i - 1].end > ranges[i].start) throw invalid();
-  return entries;
-}
-
-function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, Uint8Array>; names: Set<string> } {
-  const raw: Record<string, Uint8Array> = Object.create(null);
-  const names = new Set<string>();
-  const expected = zipEntries(zip);
-  let total = 0;
-  let declaredTotal = 0;
-  let failure: Error | undefined;
-  const fail = (error: Error): never => {
-    failure ??= error;
-    throw failure;
-  };
-  const stream = new Unzip((file) => {
-    if (!safePath(file.name) || names.has(file.name)) fail(new Error(`bad or duplicate archive entry ${file.name}`));
-    names.add(file.name);
-    if (names.size > device.limits.max_files) fail(new Error("mod archive exceeds unpacked limits"));
-    const entry = expected.get(file.name);
-    if (!entry) throw new Error(`invalid archive entry sizes or compression: ${file.name}`);
-    if (entry.compression !== file.compression || (file.compression !== 0 && file.compression !== 8) ||
-        (file.size !== undefined && (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > zip.length)) ||
-        (file.originalSize !== undefined && (!Number.isSafeInteger(file.originalSize) || file.originalSize < 0)) ||
-        (!(entry.flags & 0x8) && (file.size !== entry.compressedSize || file.originalSize !== entry.originalSize)) ||
-        (file.compression === 0 && entry.compressedSize !== entry.originalSize))
-      fail(new Error(`invalid archive entry sizes or compression: ${file.name}`));
-    if (entry.originalSize > maxBytes || (declaredTotal += entry.originalSize) > maxBytes)
-      fail(new Error("mod archive exceeds unpacked limits"));
-
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    file.ondata = (error, data, final) => {
-      if (failure) throw failure;
-      if (error) fail(new Error(`invalid compressed archive entry ${file.name}`));
-      if (data.length) {
-        if (data.length > maxBytes - size || data.length > maxBytes - total)
-          fail(new Error("mod archive exceeds unpacked limits"));
-        size += data.length;
-        total += data.length;
-        chunks.push(data);
-      }
-      if (final) {
-        if (size !== entry.originalSize) fail(new Error(`invalid archive entry sizes: ${file.name}`));
-        const output = new Uint8Array(size);
-        let offset = 0;
-        for (const chunk of chunks) {
-          output.set(chunk, offset);
-          offset += chunk.length;
-        }
-        raw[file.name] = output;
-      }
-    };
-    file.start();
-  });
-  stream.register(UnzipPassThrough);
-  stream.register(UnzipInflate);
-  const chunkSize = 64 * 1024;
-  for (let offset = 0; offset < zip.length; offset += chunkSize) {
-    stream.push(zip.subarray(offset, Math.min(offset + chunkSize, zip.length)), offset + chunkSize >= zip.length);
-  }
-  if (!zip.length) stream.push(zip, true);
-  if (names.size !== expected.size) throw new Error("invalid archive entry sizes or compression");
-  return { raw, names };
-}
 
 /** Whether a release built with SDK `release` loads with this app's SDK `app`: the loader's rule, same
  *  major and no newer than the app (docs/mods.md, "Version compatibility"). */
@@ -254,7 +97,7 @@ const incompatible = (error: unknown) =>
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
   const maxBytes = device.limits.ram_bytes;
   if (zip.length > maxBytes) throw new Error("mod archive exceeds size limit");
-  const { raw, names } = unzipBounded(zip, maxBytes);
+  const { raw, names } = readZipBounded(zip, maxBytes);
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
   try { validateReleaseSchema(value); }

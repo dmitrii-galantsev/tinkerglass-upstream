@@ -2,8 +2,6 @@
   import { app } from "#web/app.svelte.ts";
   import Icon from "#web/components/Icon.svelte";
   import Diagnostics from "#web/components/Diagnostics.svelte";
-  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
-  import RiskDialog from "#web/components/RiskDialog.svelte";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -38,9 +36,6 @@ tg diagnostics</pre>
     <Diagnostics />
   {/if}
 </section>
-
-{#if app.riskQuestion}<RiskDialog />{/if}
-{#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }

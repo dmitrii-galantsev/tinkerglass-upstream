@@ -19,6 +19,8 @@ export const PREVIEW_URL: string | undefined = PREVIEW_PR && SOURCE_URL ? `${SOU
 /** the mod bundle for each platform, relative to the base path (copied into static/ by `tg web` and
  *  CI), and the sha256 of the one this build was made with; "" when it was built without it */
 export const BUNDLES: Record<string, { path: string; sha256: string }> = JSON.parse(import.meta.env.VITE_TG_BUNDLES || "{}");
+export const BUNDLE_PATH = BUNDLES.zv902?.path ?? "";
+export const BUNDLE_SHA256 = BUNDLES.zv902?.sha256 ?? "";
 
 /** the project's main site, GitHub home and community chat (linked, never embedded: no third-party requests) */
 export const SITE_URL = "https://tinkerglass.org";

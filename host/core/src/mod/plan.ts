@@ -117,7 +117,7 @@ function installedIdentity(mod: InstalledMod): NonNullable<MarketplaceChange["fr
     ...(mod.local ? { localSha256: mod.local.sha256 } : {}) };
 }
 
-function validatePlatform(platform: Bundle): void {
+export function checkPlatformBundle(platform: Bundle): void {
   if (platform.meta.mods.some((mod) => !isCore(mod.manifest.id)))
     throw new Error("marketplace requires a core-only platform bundle");
   for (const [path, mode, label] of [
@@ -221,6 +221,7 @@ export async function planLocalMods(
     readLatest: (source: ModSource, selection?: MarketplaceRequestSelection) => Promise<GitHubRelease>;
   },
   devicePlatform: string = targetPlatform(),
+  remove: string[] = [],
 ): Promise<LocalPlan> {
   if (localBundle.source !== "local") throw new Error("local development requires a local bundle");
   const selected = new Set(localIds);
@@ -230,17 +231,25 @@ export async function planLocalMods(
     throw new Error("selected local mod is missing or invalid");
   const previous = new Map((installed?.mods ?? []).map((mod) => [mod.id, mod]));
   if (previous.size !== (installed?.mods.length ?? 0)) throw new Error("duplicate installed mod id");
+  const removed = new Set(remove);
+  if (removed.size !== remove.length) throw new Error("duplicate removed mod id");
+  for (const id of removed) {
+    if (!previous.has(id)) throw new Error(`cannot remove ${id}: not installed`);
+    if (selected.has(id)) throw new Error(`${id}: cannot remove and select`);
+  }
   const requested = additional ? await resolveRequestedMods(additional.sources, additional.readLatest) : new Map<string, GitHubRelease>();
   for (const id of requested.keys())
     if (selected.has(id)) throw new Error(`mod id ${id} is selected from both a local directory and a repository`);
-  const kept = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id));
+  for (const id of requested.keys())
+    if (removed.has(id)) throw new Error(`${id}: cannot remove and select`);
+  const kept = (installed?.mods ?? []).filter((mod) => !selected.has(mod.id) && !requested.has(mod.id) && !removed.has(mod.id));
   const dropped = kept.filter((mod) => mod.incompatible);
   const retained = kept.filter((mod) => !mod.incompatible);
   const releases = installed ? await fetchInstalledMods({ ...installed, mods: retained.filter((mod) => !mod.local) }, readExact) : [];
   releases.push(...requested.values());
   const retainedLocal = await retainedLocalMods(retained, readLocal);
   const platform = localPlatformBundle(localBundle);
-  validatePlatform(platform);
+  checkPlatformBundle(platform);
   const base = await composeMods(platform, releases);
   for (const mod of local) retainedLocal.push(await localBuildRelease(localBundle, mod));
   const bundle = await composeLocalMods(base, retainedLocal);
@@ -256,6 +265,8 @@ export async function planLocalMods(
       capabilities: mod.release?.manifest.capabilities ?? mod.local?.meta.manifest.capabilities ?? [] },
   }));
   for (const mod of dropped) changes.push({ id: mod.id, action: "remove", from: installedIdentity(mod), to: null });
+  for (const mod of installed?.mods ?? []) if (removed.has(mod.id))
+    changes.push({ id: mod.id, action: "remove", from: installedIdentity(mod), to: null });
   for (const [id, release] of requested) {
     const old = previous.get(id);
     const identity = releaseIdentity(release);
@@ -352,7 +363,7 @@ async function retainedLocalMods(mods: InstalledMod[], readLocal?: (mod: Install
 function validateMarketplaceInput(
   platform: Bundle, installed: InstalledMods | null, remove: string[],
 ): { previous: Map<string, InstalledMod>; removed: Set<string> } {
-  validatePlatform(platform);
+  checkPlatformBundle(platform);
   const previous = new Map((installed?.mods ?? []).map((mod) => [mod.id, mod]));
   if (previous.size !== (installed?.mods.length ?? 0)) throw new Error("duplicate installed mod id");
   const removed = new Set(remove);
@@ -381,7 +392,7 @@ async function planMarketplaceResolved(
   for (const item of local) {
     const id = item.mod.meta.manifest.id;
     if (requested.has(id) || requestedLocal.has(id)) throw new Error(`duplicate requested mod id ${id}`);
-    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a ZIP together`);
+    if (removed.has(id)) throw new Error(`${id}: cannot remove and select a local archive or build together`);
     requestedLocal.set(id, item);
   }
   const kept = (installed?.mods ?? []).filter((mod) => !removed.has(mod.id) && !requested.has(mod.id) && !requestedLocal.has(mod.id));

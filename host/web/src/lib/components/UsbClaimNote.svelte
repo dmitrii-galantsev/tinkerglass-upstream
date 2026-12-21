@@ -19,7 +19,7 @@
   <ul class="claim-list small">
     {#if !mobile}
       <li><strong>Windows:</strong> Interface 4 needs the <b>WinUSB</b> driver. Open <a href="https://zadig.akeo.ie" target="_blank" rel="noopener">Zadig</a>,
-        <b>Options → List All Devices</b>, select <b>BULK Interface (Interface 4)</b> (<code>2CA3 0020 04</code>), choose <b>WinUSB</b>, click <b>Replace Driver</b>, then replug.
+        <b>Options > List All Devices</b>, select <b>BULK Interface (Interface 4)</b> (<code>2CA3 0020 04</code>), choose <b>WinUSB</b>, click <b>Replace Driver</b>, then replug.
         Also close DJI Assistant, any running <code>adb</code> (<code>adb kill-server</code>), or another tab using the goggles.</li>
       <li><strong>Linux:</strong> Run these two commands, then replug the goggles:
         <pre class="cmd">echo 'SUBSYSTEM=="usb", ATTR&#123;idVendor&#125;=="2ca3", MODE="0660", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/51-dji-goggles.rules
@@ -34,5 +34,5 @@ sudo udevadm control --reload</pre></li>
 <style>
   .claim-list { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 6px; min-width: 0; }
   .claim-list li { min-width: 0; }
-  .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+  .cmd { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
 </style>

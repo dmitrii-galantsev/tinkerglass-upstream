@@ -1,3 +1,4 @@
+import { parseOrigins, type Origins } from "./origins.ts";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device, flatLayoutAt } from "../contract.ts";
 import { FLAT_INDEX, flatIndexFiles, parseFlatIndex } from "../flat.ts";
@@ -44,6 +45,7 @@ export interface InstalledMods {
   mods: InstalledMod[];
   /** flat layout (Goggles N3) only: the mod files that are not below `dir`, by bundle path */
   flat?: Record<string, string>;
+  origins?: Origins;
 }
 
 /** Where an installed file is on the goggles. */
@@ -281,8 +283,18 @@ export async function readInstalledModsFrom(
         incompatible: { reason: error.message, ...(source ? { source } : {}) } });
     }
   }
+  const record = find(device.files.mod_release, "file");
+  let origins: Origins | undefined;
+  if (record) {
+    if (record.mode !== "0644" || record.label !== "file" || record.size > device.limits.ram_bytes)
+      throw new Error("invalid install source entry");
+    const text = await bounded(`${root}/${device.files.mod_release}`, record.size);
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length !== record.size || await sha256Hex(bytes) !== record.hash) throw new Error("install source hash mismatch");
+    origins = parseOrigins(text);
+  }
   if (!sameInstall(current, await readStatus())) throw new Error("installed set changed while reading");
-  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}) };
+  return { dir: current.dir, version: current.version, ram: !!current.ram, mods, ...(flat ? { flat: flatPaths } : {}), ...(origins ? { origins } : {}) };
 }
 
 /** Read only the indexed panel files, without downloading the release or device binaries. */

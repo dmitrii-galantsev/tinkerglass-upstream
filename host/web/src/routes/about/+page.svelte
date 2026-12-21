@@ -2,7 +2,7 @@
   import { SOURCE_URL } from "#web/site.ts";
 </script>
 
-<svelte:head><title>tinkerglass — about</title></svelte:head>
+<svelte:head><title>tinkerglass: about</title></svelte:head>
 
 <section class="wrap stack page">
   <h1>About</h1>
@@ -14,7 +14,7 @@
   <h2>Credits</h2>
   <p>tinkerglass is based on two projects by grom-labs:</p>
   <ul>
-    <li><strong>toolya</strong> — <a href="https://toolya.dev">https://toolya.dev</a>, by grom-labs (AGPL-3.0)</li>
+    <li><strong>toolya</strong>: <a href="https://toolya.dev">https://toolya.dev</a>, by grom-labs (AGPL-3.0)</li>
     <li><strong>natartos</strong>, by grom-labs (AGPL-3.0)</li>
   </ul>
   <p class="small muted">Their copyright notices are kept in the NOTICE file that comes with the source.
@@ -35,3 +35,7 @@
   <p class="small muted">Not affiliated with, authorized, or endorsed by DJI. DJI, Goggles 3, and related
     product names are trademarks of SZ DJI Technology Co., Ltd.</p>
 </section>
+
+<style>
+  .page { padding-block: 32px 40px; }
+</style>

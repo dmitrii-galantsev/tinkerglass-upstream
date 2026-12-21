@@ -3,12 +3,14 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "x-tinkerglass-limits": {
     "release_archives": 32,
-    "attestation_bundle_bytes": 1048576
+    "attestation_bundle_bytes": 1048576,
+    "build_artifact_overhead_bytes": 1048576,
+    "build_cache_bytes": 268435456
   },
   "info": {
     "title": "tinkerglass mod proxy",
     "version": "2.0.0",
-    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Attestation uploads require an Ed25519 JWT bearer token with scope attestations:write; cache deletion requires scope cache:delete; yank changes require scope yanks:write. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, DELETE, OPTIONS and request headers accept, content-type, authorization, if-none-match. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. Successful metadata GET/HEAD responses use Cache-Control: public, max-age=0, s-maxage=60, must-revalidate. Health, errors, announcements, uploads, deletions and preflight use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
+    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Attestation uploads require an Ed25519 JWT bearer token with scope attestations:write; cache deletion requires scope cache:delete; yank changes require scope yanks:write. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health, discovery cache hits and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, x-build-kind, x-build-commit, x-build-sha256 and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, DELETE, OPTIONS and request headers accept, content-type, authorization, if-none-match. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. Successful metadata GET/HEAD responses use Cache-Control: public, max-age=0, s-maxage=60, must-revalidate. Health, errors, announcements, uploads, deletions and preflight use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
   },
   "servers": [
     { "url": "/", "description": "Replace with the deployment URL, including any configured path prefix." }
@@ -26,8 +28,18 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["status"],
-                  "properties": { "status": { "const": "ok" } }
+                  "required": ["status", "features"],
+                  "properties": {
+                    "status": { "const": "ok" },
+                    "features": {
+                      "type": "object",
+                      "required": ["builds", "discover"],
+                      "properties": {
+                        "builds": { "type": "boolean", "description": "True when a GitHub token is configured and the build cache is enabled." },
+                        "discover": { "const": true }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -47,6 +59,115 @@
         "operationId": "optionsHealth",
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
       }
+    },
+    "/discover": {
+      "get": {
+        "operationId": "discover",
+        "summary": "Discover open pull requests and topic repositories",
+        "description": "GitHub search-backed list cached for ten minutes; an upstream failure serves the last result as stale for up to an hour. Cache hits do not contact GitHub or count toward the upstream rate limit.",
+        "responses": {
+          "200": {
+            "description": "Discovered pull requests and repositories; shared caches may reuse this response for 60 seconds.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Discovery" } } }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": { "operationId": "optionsDiscover", "responses": { "204": { "$ref": "#/components/responses/Preflight" } } }
+    },
+    "/repos/{host}/{owner}/{repo}/-/builds": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" }
+      ],
+      "post": {
+        "operationId": "resolveBuild",
+        "summary": "Resolve and cache the Actions build of a pull request or git ref",
+        "description": "Platform repositories (the configured platform repository or a fork) resolve to a platform bundle; repositories with the tinkerglass-mod topic resolve to one standalone mod archive. Private repositories are refused. The first successful run's artifact for a commit is pinned; cached commits resolve without contacting GitHub and do not count toward the upstream rate limit.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BuildRequest" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Build descriptor and optional pull request metadata.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BuildResponse" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "409": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": { "operationId": "optionsResolveBuild", "responses": { "204": { "$ref": "#/components/responses/Preflight" } } }
+    },
+    "/repos/{host}/{owner}/{repo}/-/builds/{commit}/archive": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        { "$ref": "#/components/parameters/BuildCommit" }
+      ],
+      "get": {
+        "operationId": "downloadBuildArchive",
+        "summary": "Stream a cached build archive",
+        "description": "Cache-only: 404 when the commit's build is not cached. A missing or corrupt blob is re-fetched from the recorded artifact while it exists. No download counter. HEAD has the same status and headers without a body.",
+        "responses": {
+          "200": {
+            "description": "Build archive zip (a standalone mod release or a platform bundle).",
+            "headers": {
+              "Content-Length": { "schema": { "type": "integer", "minimum": 0 } },
+              "Cache-Control": { "$ref": "#/components/headers/ArchiveCacheControl" },
+              "ETag": { "$ref": "#/components/headers/ArchiveETag" },
+              "X-Build-Kind": { "$ref": "#/components/headers/BuildKind" },
+              "X-Build-Commit": { "$ref": "#/components/headers/BuildCommit" },
+              "X-Build-Sha256": { "$ref": "#/components/headers/BuildDigest" }
+            },
+            "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "304": {
+            "description": "Matching archive validator; no body.",
+            "headers": {
+              "Cache-Control": { "$ref": "#/components/headers/ArchiveCacheControl" },
+              "ETag": { "$ref": "#/components/headers/ArchiveETag" },
+              "X-Build-Kind": { "$ref": "#/components/headers/BuildKind" },
+              "X-Build-Commit": { "$ref": "#/components/headers/BuildCommit" },
+              "X-Build-Sha256": { "$ref": "#/components/headers/BuildDigest" }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "head": {
+        "operationId": "headBuildArchive",
+        "summary": "Get build archive headers without a body",
+        "responses": {
+          "200": { "description": "Build archive headers; no response body." },
+          "304": { "description": "Matching archive validator; no body." },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/Error" },
+          "503": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": { "operationId": "optionsBuildArchive", "responses": { "204": { "$ref": "#/components/responses/Preflight" } } }
     },
     "/repos": {
       "get": {
@@ -676,7 +797,8 @@
       "Owner": { "name": "owner", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RepositorySegment" } },
       "Repo": { "name": "repo", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/RepositorySegment" } },
       "Tag": { "name": "tag", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/ReleaseSelector" } },
-      "ModId": { "name": "modId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" } }
+      "ModId": { "name": "modId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" } },
+      "BuildCommit": { "name": "commit", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[0-9a-f]{40}$" } }
     },
     "headers": {
       "MetadataCacheControl": { "schema": { "const": "public, max-age=0, s-maxage=60, must-revalidate" } },
@@ -685,7 +807,10 @@
       "ResolvedTag": { "schema": { "type": "string" }, "description": "Stable release tag." },
       "ArchiveDigest": { "schema": { "$ref": "#/components/schemas/Digest" } },
       "ReleaseId": { "schema": { "type": "integer", "minimum": 1 } },
-      "AssetId": { "schema": { "type": "integer", "minimum": 1 } }
+      "AssetId": { "schema": { "type": "integer", "minimum": 1 } },
+      "BuildKind": { "schema": { "type": "string", "enum": ["mod", "platform"] } },
+      "BuildCommit": { "schema": { "type": "string", "pattern": "^[0-9a-f]{40}$" } },
+      "BuildDigest": { "schema": { "$ref": "#/components/schemas/Digest" } }
     },
     "responses": {
       "Deleted": {
@@ -931,6 +1056,153 @@
         "properties": {
           "url": { "type": "string", "format": "uri" },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/Release" } }
+        }
+      },
+      "BuildRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["pull"],
+            "additionalProperties": false,
+            "properties": { "pull": { "type": "integer", "minimum": 1, "maximum": 2147483647 } }
+          },
+          {
+            "type": "object",
+            "required": ["ref"],
+            "additionalProperties": false,
+            "properties": {
+              "ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^(?:HEAD|(?![/])(?!.*//)(?!.*\\.\\.)[A-Za-z0-9._/-]{1,200}(?<![/]))$"
+              }
+            }
+          }
+        ]
+      },
+      "PullInfo": {
+        "type": "object",
+        "required": ["number", "title", "author", "url", "state", "merged", "draft"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "title": { "type": "string", "maxLength": 300 },
+          "author": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,39}$" },
+          "url": { "type": "string", "format": "uri" },
+          "state": { "type": "string", "enum": ["open", "closed"] },
+          "merged": { "type": "boolean" },
+          "draft": { "type": "boolean" }
+        }
+      },
+      "BuildDescriptor": {
+        "type": "object",
+        "required": ["schema", "repository", "commit", "kind", "run", "artifact", "sha256", "size", "cachedAt"],
+        "properties": {
+          "schema": { "const": 1 },
+          "repository": { "type": "string", "format": "uri" },
+          "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "kind": { "type": "string", "enum": ["mod", "platform"] },
+          "run": {
+            "type": "object",
+            "required": ["id", "event", "url", "createdAt"],
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "event": { "type": "string", "enum": ["pull_request", "push", "workflow_dispatch"] },
+              "url": { "type": "string", "format": "uri" },
+              "createdAt": { "type": "string" }
+            }
+          },
+          "artifact": {
+            "type": "object",
+            "required": ["id", "name", "expiresAt"],
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "name": { "type": "string" },
+              "expiresAt": { "type": "string" }
+            }
+          },
+          "sha256": { "$ref": "#/components/schemas/Digest" },
+          "size": { "type": "integer", "minimum": 0 },
+          "cachedAt": { "type": "string" },
+          "mod": {
+            "type": "object",
+            "required": ["manifest", "sdk", "panel"],
+            "properties": {
+              "manifest": { "$ref": "#/components/schemas/Manifest" },
+              "sdk": { "type": "string" },
+              "panel": { "type": "boolean" }
+            }
+          },
+          "platform": {
+            "type": "object",
+            "required": ["version", "sdk", "mods"],
+            "properties": {
+              "version": { "type": "string" },
+              "sdk": { "type": "string" },
+              "git": { "type": "string" },
+              "built": { "type": "string" },
+              "mods": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["id", "name", "version", "summary", "maturity"],
+                  "properties": {
+                    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "summary": { "type": "string" },
+                    "maturity": { "type": "string", "enum": ["stable", "alpha", "beta", "eol"] }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "BuildResponse": {
+        "type": "object",
+        "required": ["build"],
+        "properties": {
+          "build": { "$ref": "#/components/schemas/BuildDescriptor" },
+          "pull": { "$ref": "#/components/schemas/PullInfo" }
+        }
+      },
+      "Discovery": {
+        "type": "object",
+        "required": ["generatedAt", "stale", "pulls", "repositories"],
+        "properties": {
+          "generatedAt": { "type": "string" },
+          "stale": { "type": "boolean" },
+          "pulls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["repository", "number", "title", "author", "url", "draft", "updatedAt", "kind"],
+              "properties": {
+                "repository": { "type": "string" },
+                "number": { "type": "integer", "minimum": 1 },
+                "title": { "type": "string" },
+                "author": { "type": "string" },
+                "url": { "type": "string", "format": "uri" },
+                "draft": { "type": "boolean" },
+                "updatedAt": { "type": "string" },
+                "kind": { "type": "string", "enum": ["mod", "platform"] }
+              }
+            }
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["repository", "description", "stars", "updatedAt"],
+              "properties": {
+                "repository": { "type": "string" },
+                "description": { "type": "string" },
+                "stars": { "type": "integer", "minimum": 0 },
+                "updatedAt": { "type": "string" }
+              }
+            }
+          }
         }
       }
     }

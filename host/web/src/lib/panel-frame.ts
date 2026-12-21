@@ -11,14 +11,14 @@ export function panelHeight(event: MessageEvent<unknown>, source: Window | null)
   return Math.max(1, Math.ceil(data.height));
 }
 
-export function panelDocument(html: string, css: string, theme: ThemeMode = "system"): string {
+export function panelDocument(html: string, css: string, theme: ThemeMode = "system", remote = false): string {
   const styles = JSON.stringify(`${css}\nhtml { scrollbar-gutter: auto; overflow: hidden; }\nbody { background: transparent; display: flow-root; }`)
     .replace(/</g, "\\u003c");
   const initialTheme = JSON.stringify(theme).replace(/</g, "\\u003c");
   const themeMessage = JSON.stringify(PANEL_THEME_MESSAGE).replace(/</g, "\\u003c");
   const script = `<script>
 (() => {
-  const applyTheme = (mode) => {
+${remote ? '  document.documentElement.dataset.remote = "true";\n' : ""}  const applyTheme = (mode) => {
     if (mode === "light" || mode === "dark") document.documentElement.dataset.theme = mode;
     else delete document.documentElement.dataset.theme;
   };

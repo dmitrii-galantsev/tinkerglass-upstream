@@ -407,9 +407,6 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     const page = app as unknown as { askUnknownDevice(id: unknown, d: unknown): Promise<boolean>; usbGone(d: unknown): void };
     const id = { raw: "wm170", assumedPlatform: "zv902" }, gone = new Usb("gone");
     grant(b);
-    assert.equal(await page.askUnknownDevice(id, b), false, "with /app closed nothing would show the question");
-    assert.equal(app.deviceQuestion, null);
-    app.appOpen = true;
     assert.equal(await page.askUnknownDevice(id, gone), false, "a device already unplugged is not asked about");
     assert.equal(app.deviceQuestion, null);
     const asked = page.askUnknownDevice(id, b);
@@ -419,6 +416,5 @@ test("the web app uses one transport at a time, and only the goggles it is conne
     page.usbGone(b);
     assert.equal(await asked, false);
     assert.equal(app.deviceQuestion, null);
-    app.appOpen = false;
   });
 });

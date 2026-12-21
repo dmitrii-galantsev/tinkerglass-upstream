@@ -33,7 +33,7 @@
   let card = $state<HTMLElement>(), box = $state<HTMLElement>(), time = $state<HTMLElement>();
   let nudged = app.nudges;
   $effect(() => {
-    if (app.nudges === nudged) return;
+    if (app.nudges === nudged || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     nudged = app.nudges;
     const twice = { duration: 450, iterations: 2, easing: "ease-in-out" };
     const glow = "0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent)";
@@ -67,7 +67,7 @@
 
     <div class="side">
       <div class="stack tight">
-        <span class="eyebrow">{verb}</span>
+        <span class="small muted">{app.pairName || verb}{app.op?.kind === "try" ? " · Until restart" : ""}</span>
         <h2>{app.op?.title ?? app.busy ?? "Working"}…</h2>
         {#if !compact}
           <!-- the one dangerous write, in the line the caution always has: nothing appears to
@@ -122,7 +122,7 @@
   .ring svg { transform: rotate(-90deg); display: block; overflow: visible; }
   .track { fill: none; stroke: var(--surface-2); stroke-width: 9; }
   .bar { fill: none; stroke: var(--accent); stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset 0.6s cubic-bezier(.3, .7, .4, 1);
-    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
+    }
   /* a light that circles the track: the work goes on even when a step takes a while */
   .sheen { fill: none; stroke: var(--accent); stroke-opacity: 0.35; stroke-width: 9; stroke-linecap: round; transform-origin: 60px 60px; animation: orbit 2.6s linear infinite; }
   @keyframes orbit { to { transform: rotate(360deg); } }
@@ -148,8 +148,8 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .label { display: grid; gap: 4px; padding-top: 1px; min-width: 0; }
   .detail { display: flex; align-items: center; gap: 10px; min-height: 1lh; min-width: 0; font-weight: 450; font-size: 13.5px; color: var(--muted); }
-  .dtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .mini { display: block; flex: 1 0 60px; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; max-width: 200px; }
+  .dtext { overflow-wrap: anywhere; min-width: 0; }
+  .mini { display: block; flex: 1 0 60px; height: 5px; border-radius: var(--r); background: var(--surface-2); overflow: hidden; max-width: 200px; }
   .mini span { display: block; height: 100%; background: var(--accent) var(--grad); border-radius: inherit; transition: width 0.3s; }
   .compact { grid-template-columns: 112px 1fr; gap: 24px; padding: 22px; max-width: none; }
   .compact .ring { width: 112px; }
@@ -159,8 +159,8 @@
   .compact .steps li { padding: 3px 0; }
   .slim { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 8px; align-items: center; font-size: 14px; padding: 9px 12px 10px;
     border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line)); }
-  .slim .time { font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 1px 6px; margin: -1px -6px; border-radius: 6px; }
-  .slim .bar-s { grid-column: 1 / -1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .slim .time { font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 1px 6px; margin: -1px -6px; border-radius: var(--r); }
+  .slim .bar-s { grid-column: 1 / -1; height: 4px; border-radius: var(--r); background: var(--line); overflow: hidden; }
   .slim .why { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
   .slim .bar-s span { display: block; height: 100%; background: var(--accent) var(--grad); transition: width 0.6s; }
   @media (max-width: 700px) {
@@ -172,5 +172,5 @@
     .compact .pct { font-size: 21px; }
     .compact .left { display: none; }
   }
-  @media (prefers-reduced-motion: reduce) { .sheen { display: none; } .spin { border-right-color: var(--accent); } }
+  @media (prefers-reduced-motion: reduce) { .sheen { display: none; } .spin { animation: none; border-right-color: var(--accent); } }
 </style>

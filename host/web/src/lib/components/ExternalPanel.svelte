@@ -3,7 +3,8 @@
   import { asset } from "$app/paths";
   import { dataPath } from "#core/goggles.ts";
   import { sha256Hex } from "#core/bundle.ts";
-  import { device } from "#core/contract.ts";
+  import { device, devPath } from "#core/contract.ts";
+  import { Code } from "#core/link.ts";
   import { installedPath, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
@@ -14,7 +15,7 @@
   import type { Manifest } from "#core/mod/manifest.ts";
   import appCss from "../../app.css?inline";
 
-  let { snapshot, mod, onerror }: { snapshot: InstalledMods; mod: InstalledMod; onerror?: (message: string) => void } = $props();
+  let { snapshot, mod, remote = false, onerror }: { snapshot: InstalledMods; mod: InstalledMod; remote?: boolean; onerror?: (message: string) => void } = $props();
   let frame: HTMLIFrameElement | undefined = $state();
   let html = $state<string | null>(null);
   let release = $state<Awaited<ReturnType<typeof app.installedPanel>> | null>(null);
@@ -87,7 +88,7 @@
       current();
       const bytes = downloaded.files.get(downloaded.entry);
       if (!bytes) throw new Error("release has no panel entry");
-      html = panelDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes), appCss, theme.mode);
+      html = panelDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes), appCss, theme.mode, remote);
       release = downloaded;
     } catch (e) {
       if (!destroyed && token === request) {
@@ -126,7 +127,10 @@
         const installed = status?.mods?.find((item) => item.id === mod.id);
         if (!status || status.dir !== snapshot.dir || !installed || installed.version !== mod.version)
           throw new Error("the installed mod changed");
-        return { installed: true, version: mod.version, running: status.session.running };
+        return {
+          installed: true, version: mod.version, running: status.session.running,
+          usb: status.usb ? { enabled: status.usb.enabled, active: status.usb.active } : null,
+        };
       },
       getConfig: () => current().getConfig(mod.id),
       setConfig: async (values) => {
@@ -152,6 +156,10 @@
         if (bytes.length > limit) throw new Error("file exceeds size limit");
         return bytes;
       },
+      writeRunFile: async (name, bytes) => {
+        current(); idle();
+        await current().writeFile(devPath("run", `${mod.id.replace(/^core\./, "")}/${name}`), bytes);
+      },
       getPreference: async (key) => preferences().get(key),
       setPreference: async (key, value) => { preferences().set(key, value); },
       requestRestart: async () => {
@@ -169,12 +177,17 @@
         if (app.error) throw new Error(app.error);
         return true;
       },
-      launch: async (index, args) => {
+      launch: async (index, args, replace) => {
         const goggles = current(); idle();
         const token = request;
         if (destroyed || token !== request) throw new Error("panel closed");
-        const { pid } = await goggles.link.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
-        return { pid };
+        const r = await goggles.link.launch({ entry: `${mod.id}.${index}`, args, replace, readyTimeoutMs: device.limits.link_ready_max_ms });
+        return { pid: r.pid, alreadyRunning: r.code === Code.ALREADY_RUNNING };
+      },
+      switchUsb: async () => {
+        current(); idle();
+        await app.switchUsb();
+        if (app.error) throw new Error(app.error);
       },
       openStream: async (pid) => {
         const goggles = current(); idle();

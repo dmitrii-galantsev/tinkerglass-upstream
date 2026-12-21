@@ -9,7 +9,9 @@ import {
   assessBundle, githubMaintainers, isTrusted, NO_TRUST, TRUST_POLICY, trustSummary, type ModTrust, type TrustPolicy,
 } from "../../core/src/mod/trust.ts";
 import { bundleId, canonicalJson, logIndexes, MAX_BUNDLE_BYTES } from "./attest.ts";
+import { buildArchive, buildsEnabled, resolveBuild as resolveBuildRoute, type BuildContext } from "./builds.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
+import { createDiscovery } from "./discover.ts";
 import { attestationsOf, GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
 import { discordNotifier, type AnnouncementKind } from "./notify.ts";
@@ -113,8 +115,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   const verifyUpload = options.verifyUpload ?? verifyAttestation;
   const master = new AbortController();
   const forge = makeForge({ fetch: options.fetch ?? fetch, signal: master.signal, timeoutMs: options.timeoutMs ?? 60_000, env });
-  if (env.TG_PROXY_TOKEN_GITHUB_COM || env.GITHUB_TOKEN)
-    log("warning: forge tokens configured; releases they can read may be exposed to anyone who can reach this unauthenticated proxy");
+  const hasToken = !!(env.TG_PROXY_TOKEN_GITHUB_COM || env.GITHUB_TOKEN);
+  if (hasToken)
+    log("warning: forge tokens configured; releases they can read may be exposed to anyone who can reach this unauthenticated proxy; use a fine-grained token limited to public repositories");
   const policy: TrustPolicy = { org: TRUST_POLICY.org, maintainers: options.maintainers ?? TRUST_POLICY.maintainers };
   const notifier = config.discordWebhookUrl === undefined ? undefined
     : discordNotifier({ url: config.discordWebhookUrl, fetch: options.fetch ?? fetch, now, log });
@@ -128,6 +131,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     flights.set(key, promise);
     return promise;
   }
+
+  const buildCtx: BuildContext = {
+    store, forge, config, now, log: (line) => log(line), hasToken, flight,
+  };
+  if (buildsEnabled(buildCtx)) log(`builds enabled: cache ${config.buildCacheBytes} bytes`);
+  const discovery = createDiscovery({ forge, now, log: (line) => log(line) });
 
   function makeRef(host: string, segments: string[]): Ref {
     if (host !== GITHUB_HOST) throw new ProxyError(404, `unsupported host ${host}`);
@@ -603,6 +612,16 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         return image(request, ref, tail[1], tail[3], tail[5], tail[7]);
       }
+      if (tail.length === 1 && tail[0] === "builds") {
+        allow(request, ["POST"]);
+        const ref = makeRef(host, rest.slice(0, dash));
+        return resolveBuildRoute(buildCtx, { key: ref.key, path: ref.path, source: ref.source }, request, beforeUpstream);
+      }
+      if (tail.length === 3 && tail[0] === "builds" && tail[2] === "archive") {
+        allow(request, ["GET", "HEAD"]);
+        const ref = makeRef(host, rest.slice(0, dash));
+        return buildArchive(buildCtx, { key: ref.key, path: ref.path, source: ref.source }, tail[1], request, beforeUpstream);
+      }
       if (tail.length === 1 && tail[0] === "stars") {
         allow(request, ["GET"]);
         const ref = makeRef(host, rest.slice(0, dash));
@@ -802,7 +821,13 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       case "health":
         if (segments.length !== 1) break;
         allow(request, ["GET", "HEAD"]);
-        return jsonResponse(200, { status: "ok" });
+        return jsonResponse(200, {
+          status: "ok", features: { builds: buildsEnabled(buildCtx), discover: true },
+        });
+      case "discover":
+        if (segments.length !== 1) break;
+        allow(request, ["GET"]);
+        return metadataResponse(await discovery.get(beforeUpstream));
       case "attestations":
         if (segments.length !== 3 || segments[1] !== "log") break;
         return logIndexRoute(request, segments[2]);
@@ -822,7 +847,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers": "accept, content-type, authorization, if-none-match",
-    "access-control-expose-headers": "content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after",
+    "access-control-expose-headers": "content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, x-build-kind, x-build-commit, x-build-sha256, retry-after",
   };
 
   const active = new Set<Promise<Response>>();

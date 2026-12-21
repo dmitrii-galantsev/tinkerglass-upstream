@@ -52,7 +52,7 @@
   .purpose { grid-column: 1 / -1; margin: -4px 0 6px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
   .key { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
   .key i { width: 10px; height: 10px; border-radius: 3px; background: var(--accent-2); }
-  .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; display: flex; gap: 2px; }
+  .bar { height: 8px; border-radius: var(--r); background: var(--surface-2); overflow: hidden; display: flex; gap: 2px; }
   .bar span { height: 100%; background: color-mix(in srgb, var(--muted) 60%, var(--surface-2)); }
   .bar.warn span { background: var(--warn); }
   .bar.bad span { background: var(--bad); }

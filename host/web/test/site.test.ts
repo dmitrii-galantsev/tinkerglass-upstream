@@ -71,14 +71,15 @@ test("built site: app, worker and bundle are one pair", { skip }, async () => {
   await assert.rejects(w.install(), /not the bundle this version was built with/);
 });
 
-test("built site: bundle contains only core modules", {
+test("built site: the bundle has its expected modules (official builds carry core only)", {
   skip: skip || (process.env.TG_SITE_TEST !== "1" && !process.env.TG_SITE && "site validation not requested"),
 }, async () => {
   const zips = files().filter((f) => /^bundle\/tinkerglass.*\.zip$/.test(f));
   assert.ok(zips.includes("bundle/tinkerglass.zip"));
   for (const f of zips) {
     const bundle = await readBundle(read(f), "local");
-    assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)), f);
+    assert.ok(bundle.meta.mods.some(({ manifest }) => isCore(manifest.id)), f);
+    if (process.env.TG_SITE_KIND !== "preview") assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)), f);
     assert.equal(f, `bundle/${bundleFileName(bundle.meta.platform ?? device.platform)}`, "each bundle is under its own platform's name");
   }
 });

@@ -14,8 +14,8 @@
 import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { requireBundleFor, readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
-import { platformName, detectPlatform, device, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
-import { sleep } from "#core/device.ts";
+import { platformName, detectPlatform, device, devPath, firmwareFromBuild, firmwareInfo, targetPlatform, type FirmwareInfo } from "#core/contract.ts";
+import { sleep, type Device } from "#core/device.ts";
 import type { GitHubRelease } from "#core/github-mod.ts";
 import { isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
 import { backendOf, type HostOpts, type ServiceChannel } from "#core/backend.ts";
@@ -24,13 +24,16 @@ import { StaysEnforcing } from "#core/selinux.ts";
 import { connectAdb, serverOf } from "#core/adblink.ts";
 import { LinkGoggles, dataPath } from "#core/goggles.ts";
 import { CommitUnconfirmed, InterfaceBusy, OutdatedGoggles, Role, Topic, connectLink, hasLink, type ControlLink, type LinkEvent } from "#core/link.ts";
+import { withOrigins, type Origins } from "#core/mod/origins.ts";
+import { installOrigins, siteOrigin } from "./provenance.ts";
 import { isCore } from "#core/mod/manifest.ts";
-import { readInstalledLocalMod, readInstalledMods, readInstalledPanel, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
+import type { BuildDescriptor, PullInfo } from "#core/mod/builds.ts";
+import { readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, stableJson, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
   localBuildRelease, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
 } from "#core/mod/plan.ts";
-import { readLocalModRelease } from "#core/mod/compose.ts";
+import { readLocalModRelease, type LocalModRelease } from "#core/mod/compose.ts";
 import { defaultSelection, downgradeFor, platformDowngradeFor, platformUpdateFor, updateFor, type Update } from "#core/plan.ts";
 import { isRunning, sessionView, waitHealthy } from "#core/session.ts";
 import { collectReport } from "#core/report.ts";
@@ -42,12 +45,21 @@ import { keptLog, keepLog, LINES, maskDeviceLabel, stamped } from "./keptlog.ts"
 import { linkCanTakeOver } from "./transport.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
+import { IS_STACK } from "./stack.ts";
+import { canPersistStack, stackChoices, stackMod, stackRetention } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
+import { rememberPair, pairHistory } from "./goggles-picker.ts";
 import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
+import { buildSelectionKey, compatibleManifest, type SelectedBuild } from "./mod-catalog.ts";
+import { downloadBrowserBuild } from "./mod-builds.ts";
 import { downloadBrowserMod, downloadSelectedMod, trustedMod } from "./mod-proxy.ts";
 
+export type PreviewBuild = { modId: string | null; label: string; repository: string; commit: string;
+  sha256: string; runUrl: string };
 export type MarketplacePreview = { snapshot: InstalledMods | null; prepared: MarketplacePlan; bootStart: boolean;
-  downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string };
+  downgrade: Update | null; localBuild: boolean; trustedIds: string[]; bundleRevision?: string;
+  origins: Origins; builds: PreviewBuild[]; ramOnly: boolean;
+  platformTrial?: { build: BuildDescriptor; pull?: PullInfo; ref?: string; mods: string[] } };
 export const localMods: { id: string; directory: string }[] =
   import.meta.env?.DEV ? JSON.parse(import.meta.env.VITE_TG_LOCAL_MODS ?? "[]") : [];
 export const localModIds = localMods.map(({ id }) => id);
@@ -99,7 +111,12 @@ class App {
   status = $state<TgdStatus | null>(null);
   bundle = $state<Bundle | null>(null);
   lines = $state<string[]>(keptLog());
-  error = $state<string | null>(null);
+  private errorValue = $state<string | null>(null);
+  /** Label of the guard action that set `error` (e.g. "Saving"), so a view can show save errors transiently. */
+  errorFrom = $state<string | null>(null);
+  get error() { return this.errorValue; }
+  // Direct assignments are persistent errors; a guard assigns its label immediately afterwards.
+  set error(value: string | null) { this.errorValue = value; this.errorFrom = null; }
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   /** the first link interface is held (another tab, browser or program): this page uses ADB and
@@ -127,17 +144,17 @@ class App {
   writeCheckError = $state<string | null>(null);
   /** counts presses on controls the running operation disabled: the progress flashes */
   nudges = $state(0);
-  devMode = $state(stored("tg.dev", false));
+  devMode = $state(stored("tg.dev", IS_STACK));
   /** Allow untrusted mods for this page session only. */
   allowUntrusted = $state(false);
+  /** the PR/branch platform build installed as the running RAM try (this page session only) */
+  platformTrial = $state<{ build: BuildDescriptor; pull?: PullInfo; ref?: string; mods: string[] } | null>(null);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
   lost = $state(false);
   /** pending firmware question: the flow waits for the user's answer */
   fwQuestion = $state<{ fw: FirmwareInfo; when: "connect" | "install"; answer: (ok: boolean) => void } | null>(null);
-  /** the /app page is open: the only page that shows the device question (Connect is only there) */
-  appOpen = false;
   /** pending question about a device the handshake did not identify */
   deviceQuestion = $state<{ id: UnknownDevice; device: USBDevice; answer: (ok: boolean) => void } | null>(null);
   /** the user said yes to this untested firmware (asked once per connection) */
@@ -152,13 +169,28 @@ class App {
   private restoring = false;
   /** the server over ADB, started once per ADB connection (it ends with the connection) */
   private adbG: { dev: WebAdbDevice; p: Promise<LinkGoggles> } | null = null;
+  private target?: USBDevice;
+  private generation = 0;
+  pairName = $state("");
+
+  private async remember() {
+    const usb = this.usb;
+    if (!usb || !this.g) return;
+    const data = await this.g.readFile(dataPath(device.network.mod, device.network.id_file), 64).catch(() => null);
+    if (this.usb !== usb) return;
+    const id = data ? new TextDecoder().decode(data).trim() : "";
+    rememberPair(usb, id, this.status?.version ?? "");
+    this.pairName = pairHistory().find(p => p.product === usb.productName)?.name || usb.productName || "";
+  }
 
   constructor() {
     // WebUSB says when the cable goes: an ADB-only connection (or one whose transport died
     // silently) would otherwise look connected until the next click
     if (typeof navigator === "undefined" || !navigator.usb) return;
-    navigator.usb.addEventListener("disconnect", (e) => this.usbGone(e.device));
-    navigator.usb.addEventListener("connect", () => { if (this.lost && !this.busy) void this.restore(); });
+    navigator.usb.addEventListener("disconnect", (e) => { this.usbGone(e.device); });
+    navigator.usb.addEventListener("connect", () => {
+      if (this.lost && !this.busy) void this.restore();
+    });
   }
 
   /** the page's own log, kept across a reload of the page (sessionStorage, bounded) */
@@ -178,7 +210,7 @@ class App {
     if (!this.status?.installed || !this.bundle) return null;
     return this.status.mods?.some((mod) => mod.kind !== "core")
       ? platformUpdateFor(this.status, this.bundle)
-      : updateFor(this.status, this.bundle);
+      : updateFor(this.status, this.bundle, { anyBuild: IS_STACK });
   }
   /** What this site's bundle would change when it is older than what the goggles run (developer
    *  mode only: the normal install never goes back) */
@@ -329,7 +361,7 @@ class App {
    *  end up in `error`. Of several nested or overlapping ones, `busy` names the newest that
    *  still runs. */
   private async guard(label: string, fn: () => Promise<void>): Promise<boolean> {
-    if (!this.busy) { this.error = null; this.claimError = null; this.noneChosen = false; }
+    if (!this.busy) { this.error = null; this.errorFrom = null; this.claimError = null; this.noneChosen = false; }
     this.labels.push(label);
     this.busy = label;
     // shared locks coexist: overlapping and nested calls each hold their own
@@ -339,7 +371,7 @@ class App {
       // disconnect() answered the device question: the refusal is the user's own, not an error
       if (e instanceof UnknownDeviceError && this.disconnected) { this.log(msg); return false; }
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
-      else this.error = msg;   // also a nested step (a setting saved while a final check runs)
+      else { this.error = msg; this.errorFrom = label; }   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
       return false;
     } finally {
@@ -358,7 +390,7 @@ class App {
 
   /** ADB to the goggles in use (any granted ones before that). */
   private connectAdb(usb = this.usb): Promise<WebAdbDevice> {
-    return WebAdbDevice.connect(false, usb ?? undefined, this.fw?.platform);
+    return WebAdbDevice.connect(false, usb ?? this.target, this.fw?.platform);
   }
 
   private setFw(fw: FirmwareInfo | null) {
@@ -615,7 +647,9 @@ class App {
 
   /** Connect: the control link when the goggles are in the tinkerglass mode and the mods run;
    *  else a granted ADB device, else enable ADB over DUML first. */
-  connect = () => this.guard("Connecting", async () => {
+  connect = (chosen?: USBDevice) => this.guard("Connecting", async () => {
+    // the pair picked on the connect page (two pairs may share one serial: goggles-picker.ts)
+    this.target = chosen;
     this.linkBusy = null;
     this.ended = false;
     this.disconnected = false;
@@ -626,9 +660,11 @@ class App {
     try {
       if (await this.tryLink()) return;
       let dev: WebAdbDevice | null = null;
-      if (await grantedAdbDevice()) dev = await this.connectAdb(null);
+      if (await grantedAdbDevice(this.target)) dev = await this.connectAdb(null);
       else {
+        const picked = this.target;
         const r = await enableAdb(navigator.usb, {
+          ...(picked ? { pick: async () => picked } : {}),
           log: this.log,
           allowScan: this.devMode && stored("tg.scan", false),
           confirmEnable: () => this.acceptRisks(),
@@ -646,7 +682,7 @@ class App {
         let seen: USBDevice | undefined, same = 0;
         for (let i = 0; i < (twice ? 60 : 30) && !dev; i++) {
           await sleep(500);
-          const d = (await grantedAdbDevice().catch(() => undefined))?.raw;
+          const d = (await grantedAdbDevice(this.target).catch(() => undefined))?.raw;
           same = d && d === seen ? same + 1 : 0;
           seen = d;
           try { if (d && same >= (twice ? 4 : 0)) dev = await this.connectAdb(null); } catch { /* settling */ }
@@ -676,12 +712,12 @@ class App {
     this.dev = await WebAdbDevice.connect(true, undefined, this.fw?.platform);
     this.needClick = false;
     this.screen = "connecting";
-    try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
+    try { await this.afterConnect(); } catch (e) { await this.disconnect(); throw e; }
   });
 
   /** The link, if a granted device is in the tinkerglass mode and the mods answer. */
   private async tryLink(): Promise<boolean> {
-    const d = await this.tinkerglassDevice();
+    const d = await this.tinkerglassDevice(this.target);
     if (!d) return false;
     this.stage = "reading";
     try {
@@ -702,7 +738,8 @@ class App {
       this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current, platform), platform));
     }
     await this.loadBundle();
-    this.screen = this.status?.installed ? "overview" : "install";
+    await this.remember();
+    this.screen = this.landing();
     return true;
   }
 
@@ -720,6 +757,12 @@ class App {
     this.riskQuestion?.answer(ok);
   }
 
+  /** Where a connect lands: the stack site offers its own build to goggles that run another one. */
+  private landing(): Screen {
+    if (!this.status?.installed) return "install";
+    return IS_STACK && !this.status.ram && this.bundle && this.status.version !== this.bundle.meta.version ? "install" : "overview";
+  }
+
   confirmRisks = (): Promise<boolean> => this.acceptRisks();
 
   private askFirmware(fw: FirmwareInfo, when: "connect" | "install"): Promise<boolean> {
@@ -733,9 +776,8 @@ class App {
   }
 
   private async askUnknownDevice(id: UnknownDevice, device: USBDevice): Promise<boolean> {
-    // left /app during the handshake (nothing would show the question), or unplugged before the
-    // question was there for usbGone to answer: refused, as "Stop here"
-    if (!this.appOpen || !(await navigator.usb.getDevices()).includes(device)) return false;
+    // unplugged before the question was there for usbGone to answer: refused, as "Stop here"
+    if (!(await navigator.usb.getDevices()).includes(device)) return false;
     return new Promise((resolve) => {
       this.deviceQuestion = { id, device, answer: (ok) => { this.deviceQuestion = null; resolve(ok); } };
     });
@@ -755,7 +797,9 @@ class App {
     this.noteFw(dev);
     const g = await this.overAdb(dev);
     this.status = await g.status();
-    this.screen = this.status?.installed ? "overview" : "install";
+    await this.loadBundle();
+    await this.remember();
+    this.screen = this.landing();
   }
 
   refresh = async () => {
@@ -822,6 +866,7 @@ class App {
     if (this.busy || this.disconnected || this.lost || this.restoring || !this.usb) return;
     // with neither a link nor ADB there is nothing to ask: findLink is re-opening the link
     if (!this.link && !this.dev) return;
+    const generation = this.generation;
     const ask = async () => {
       if (this.link && this.g) this.putStatus(await this.g.status());
       else if (this.dev) this.putStatus(await this.adbStatus(this.dev));
@@ -840,7 +885,7 @@ class App {
       await this.closeLink();
       this.healthFails = 0;
       await this.restore();
-      if (!this.link && !this.dev) this.markLost();
+      if (generation === this.generation && !this.link && !this.dev) this.markLost();
       return;
     }
     // an ADB transport often just needs a new connection (adbd restarted, the goggles
@@ -867,8 +912,7 @@ class App {
     // the device asked about is gone: "Continue anyway" could only fail on it (before the busy check:
     // the connect waiting on the answer is what holds busy)
     if (d === this.deviceQuestion?.device) this.deviceQuestion.answer(false);
-    const same = !!this.usb && (d === this.usb || (d.vendorId === this.usb.vendorId && d.productId === this.usb.productId
-      && (!d.serialNumber || !this.usb.serialNumber || d.serialNumber === this.usb.serialNumber)));
+    const same = !!this.usb && sameUsbDevice(d, this.usb);
     if (this.busy || !same) return;
     this.lost = true;
     this.healthFails = 0;
@@ -882,13 +926,17 @@ class App {
   private async restore(skipLink = false): Promise<void> {
     if (this.disconnected || this.restoring) return;
     this.restoring = true;
+    const generation = this.generation;
     try {
       const d = skipLink ? undefined : await this.tinkerglassDevice();
       if (d) {
         try {
           await this.openLink(d);
+          if (generation !== this.generation) return;
+          const status = await this.g!.status();
+          if (generation !== this.generation) return;
           connection.connected = true;
-          this.status = await this.g!.status();
+          this.status = status;
           this.lost = false;
           this.healthFails = 0;
           this.log("the control link is back");
@@ -997,28 +1045,76 @@ class App {
   }
 
   async previewMarketplace(selections: MarketplaceModSelection[], remove: string[], files: File[] = [],
-    expected?: InstalledMods | null, localIds: string[] = []): Promise<MarketplacePreview> {
+    expected?: InstalledMods | null, localIds: string[] = [], builds: SelectedBuild[] = []): Promise<MarketplacePreview> {
     const allowUntrusted = this.allowUntrusted;
-    if (new Set(localIds).size !== localIds.length || localIds.some((id) => !localModIds.includes(id)))
-      throw new Error("local mods are only available from the local development server");
+    if (builds.length && !allowUntrusted)
+      throw new Error("PR and branch builds require the Developer setting for untrusted mods");
+    const stackBundle = IS_STACK ? await this.loadBundle() : null;
+    const bundleLocalIds = new Set(stackBundle ? stackChoices(stackBundle).map((mod) => mod.manifest.id) : []);
+    if (new Set(localIds).size !== localIds.length || localIds.some((id) => IS_STACK ? !bundleLocalIds.has(id) : !localModIds.includes(id)))
+    throw new Error(IS_STACK ? "local mods are only available from this site's bundle" : "local mods are only available from the local development server");
+    const buildKeys = new Set<string>();
+    for (const item of builds) {
+      const key = buildSelectionKey(item.build);
+      if (buildKeys.has(key)) throw new Error("duplicate build commit selected");
+      buildKeys.add(key);
+    }
+    const platformSelections = builds.filter((item) => item.build.kind === "platform");
+    if (platformSelections.length > 1) throw new Error("select only one platform build");
+    const platformSelection = platformSelections[0];
+    const modSelections = builds.filter((item) => item.build.kind === "mod");
     await this.ensureGoggles();
     const goggles = this.g;
     if (!goggles) throw new Error("goggles disconnected");
     const snapshot = await this.previewSnapshot(goggles);
-    if (expected !== undefined && (snapshot?.dir !== expected?.dir || !!snapshot?.ram !== !!expected?.ram))
+    if (expected !== undefined && JSON.stringify(snapshot) !== JSON.stringify(expected))
       throw new Error("installed set changed; reopen the mod catalogue");
     let bundle: Bundle;
     let bundleRevision: string | undefined;
-    if (localIds.length && import.meta.env.DEV && import.meta.env.VITE_TG_LIVE_BUNDLE) {
+    if (!IS_STACK && localIds.length && import.meta.env.DEV && import.meta.env.VITE_TG_LIVE_BUNDLE) {
       const response = await this.liveBundle();
       bundleRevision = response.headers.get("x-tg-revision") ?? undefined;
       if (!bundleRevision) throw new Error("local bundle has no revision");
       bundle = await readBundle(new Uint8Array(await response.arrayBuffer()), SOURCE);
     } else {
-      bundle = await this.loadBundle();
+      bundle = stackBundle ?? await this.loadBundle();
     }
-    const platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
-    const downgrade = this.previewDowngrade(snapshot, platform);
+    const local: LocalModRelease[] = [];
+    let platform: Bundle;
+    let downgrade: Update | null;
+    let platformTrial: MarketplacePreview["platformTrial"];
+    if (platformSelection) {
+      const descriptor = platformSelection.build.platform!;
+      const zip = await downloadBrowserBuild(platformSelection.build);
+      const full = await readBundle(zip, "preview", { maxBytes: device.limits.ram_bytes });
+      if (full.meta.version !== descriptor.version)
+        throw new Error("platform build version does not match its descriptor");
+      platform = localPlatformBundle(full);
+      if (platform.meta.sdk !== device.sdk)
+        throw new Error(`This platform build uses SDK ${platform.meta.sdk}; this app uses ${device.sdk}. Try it from an app of the same SDK (./tg web --pr=<n>).`);
+      if (snapshot && this.status?.version !== snapshot.version)
+        throw new Error("installed version changed; refresh the status and preview again");
+      downgrade = null;
+      const available = new Set(descriptor.mods.map((mod) => mod.id));
+      const chosen = [...new Set(platformSelection.mods)];
+      for (const id of chosen) {
+        if (!available.has(id)) throw new Error(`${id}: selected in-tree mod is not in this build`);
+        const mod = full.meta.mods.find((item) => item.manifest.id === id);
+        if (!mod || isCore(id) || mod.manifest.schema !== 3)
+          throw new Error(`${id}: selected in-tree mod is missing or invalid`);
+        local.push(await localBuildRelease(full, mod));
+      }
+      platformTrial = {
+        build: platformSelection.build,
+        ...(platformSelection.pull ? { pull: platformSelection.pull } : {}),
+        ...(platformSelection.ref ? { ref: platformSelection.ref } : {}),
+        mods: chosen,
+      };
+    } else {
+      platform = bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)) ? localPlatformBundle(bundle) : bundle;
+      downgrade = this.previewDowngrade(snapshot, platform);
+    }
+    const ramOnly = !!platformSelection;
     const trustedIds = new Set<string>();
     const noteTrust = async (release: GitHubRelease) => {
       const id = release.mod.meta.manifest.id;
@@ -1034,7 +1130,6 @@ class App {
       return noteTrust(await downloadSelectedMod({ source, ...selection, tag: selection.tag, sha256: selection.sha256 }, allowUntrusted));
     };
     if (files.length && !allowUntrusted) throw new Error("mod ZIPs require the Developer setting for untrusted mods");
-    const local = [];
     for (const file of files) {
       if (file.size > device.limits.ram_bytes) throw new Error(`${file.name}: mod archive exceeds size limit`);
       const archive = new Uint8Array(await file.arrayBuffer());
@@ -1045,17 +1140,54 @@ class App {
       if (!mod || isCore(id) || mod.manifest.schema !== 3) throw new Error(`${id}: selected local mod is missing or invalid`);
       local.push(await localBuildRelease(bundle, mod));
     }
+    for (const selection of modSelections) {
+      const descriptor = selection.build.mod!;
+      const archive = await downloadBrowserBuild(selection.build);
+      const release = await readLocalModRelease(archive);
+      if (stableJson(release.mod.meta.manifest) !== stableJson(descriptor.manifest))
+        throw new Error(`${descriptor.manifest.id}: build archive does not match the descriptor`);
+      const firmware = this.fw?.version ?? "";
+      if (firmware && !compatibleManifest(release.mod.meta.manifest, this.platform, firmware, false, platform.meta.sdk))
+        throw new Error(`${release.mod.meta.manifest.name} is not compatible with the connected goggles`);
+      local.push(release);
+    }
     const readLocal = (mod: InstalledMod) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
+      if (!allowUntrusted && stackBundle) return stackRetention(stackBundle, mod);
       if (!allowUntrusted && !localModIds.includes(mod.id)) throw new Error(`${mod.id}: installed locally; uncheck it to remove it, select a marketplace release to replace it, or enable untrusted mods in Developer settings`);
       return this.localRelease(snapshot, mod);
     };
-    const prepared = await planMarketplace(platform, snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    const origins = installOrigins(bundle, snapshot, builds, localIds, [
+      ...remove, ...selections.map(m => m.id), ...local.map(m => m.mod.meta.manifest.id),
+    ]);
+    const prepared = await planMarketplace(await withOrigins(platform, origins), snapshot, selections, remove, this.fw?.version ?? null, exact, latest, local, readLocal, this.fw?.platform);
+    if (IS_STACK && prepared.changes.some(({ id, action }) => !stackMod(id) && action !== "remove" && action !== "keep"))
+      throw new Error("Test mods are not available in this site's installer.");
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
     const bootStart = !!(await goggles.status())?.armed;
     if (this.g !== goggles) throw new Error("goggles disconnected while preparing the preview");
-    return { snapshot, prepared, bootStart, downgrade, localBuild: localIds.length > 0,
-      trustedIds: [...trustedIds], bundleRevision };
+    const previewBuilds: PreviewBuild[] = [];
+    if (platformSelection && platformTrial) {
+      const info = {
+        label: platformSelection.label, repository: platformSelection.build.repository,
+        commit: platformSelection.build.commit, sha256: platformSelection.build.sha256,
+        runUrl: platformSelection.build.run.url,
+      };
+      previewBuilds.push({ modId: null, ...info });
+      for (const id of platformTrial.mods) previewBuilds.push({ modId: id, ...info });
+    }
+    for (const selection of modSelections) {
+      previewBuilds.push({
+        modId: selection.build.mod!.manifest.id, label: selection.label,
+        repository: selection.build.repository, commit: selection.build.commit,
+        sha256: selection.build.sha256, runUrl: selection.build.run.url,
+      });
+    }
+    return {
+      snapshot, prepared, origins, bootStart, downgrade, localBuild: localIds.length > 0,
+      trustedIds: [...trustedIds], bundleRevision, builds: previewBuilds, ramOnly,
+      ...(platformTrial ? { platformTrial } : {}),
+    };
   }
 
   private async liveBundle(): Promise<Response> {
@@ -1081,18 +1213,23 @@ class App {
     // over the USB link when the running session switches to the new version in place (its
     // supervisor hands over to a new tgd itself); else ADB with the page's server
     const overLink = canSwitch(this.status, opts.ram);
-    return this.guard(opts.ram ? "Trying" : opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => this.changing(overLink, async (g0) => {
+    return this.guard(opts.ram ? "Trying" : opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => {
+      // refused before the goggles are reached: nothing to connect for
+      if (opts.marketplace?.ramOnly && !opts.ram) throw new Error("platform builds can only be tried until restart");
+      return this.changing(overLink, async (g0) => {
       const fw = this.fw ?? firmwareInfo(null);
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
       let snapshot = await this.previewSnapshot(g0);
       const confirmed = opts.marketplace;
+      if (IS_STACK && !opts.ram && !canPersistStack(snapshot))
+        throw new Error("End the temporary install first, then review the permanent set of mods.");
       // a persistent install made from a reviewed plan ends the temporary install as its first step
       const endsTry = !opts.ram && !!snapshot?.ram;
       if (endsTry && !confirmed?.snapshot?.ram)
         throw new Error("preview the plan first: installing persistently ends the temporary install");
       if (confirmed?.downgrade && (!this.devMode || !opts.downgrade))
         throw new Error("platform downgrades require Developer mode and an explicit downgrade confirmation");
-      if (confirmed?.localBuild && (!opts.ram || !localModIds.length)) throw new Error("local previews are only valid for temporary installs");
+      if (confirmed?.localBuild && (!opts.ram || !localModIds.length) && !IS_STACK) throw new Error("local previews are only valid for temporary installs");
       if (confirmed?.localBuild) await this.checkLocalRevision(confirmed);
       if (confirmed) {
         if (JSON.stringify(snapshot) !== JSON.stringify(confirmed.snapshot))
@@ -1104,7 +1241,10 @@ class App {
       } else if (snapshot?.mods.length) {
         throw new Error("installed mods require an explicit marketplace preview; open Add or remove mods");
       }
-      const bundle = confirmed?.prepared.bundle ?? await this.loadBundle();
+      const source = confirmed?.prepared.bundle ?? await this.loadBundle();
+      const bundle = confirmed ? source : await withOrigins(source, {
+        platform: siteOrigin(source), mods: Object.fromEntries(mods.map(id => [id, siteOrigin(source)])),
+      });
       if (endsTry) {
         this.log("ending the temporary install");
         await g0.link.leaveRam();
@@ -1157,15 +1297,21 @@ class App {
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.outdated = null; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
+        if (res.ok) {
+          this.platformTrial = opts.ram ? (confirmed?.platformTrial ?? null) : null;
+          if (this.usb) rememberPair(this.usb, "", res.status?.version ?? "");
+        }
         const u = this.progress!.upload;
         if (u.firstAt !== null && u.done > u.firstDone) {
           const rate = (u.done - u.firstDone) / Math.max(0.001, (Date.now() - u.firstAt) / 1000);
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
-        if (!res.ok)
+        if (!res.ok) {
           this.error = this.finalCheck && res.suspect !== undefined
             ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
+          this.errorFrom = this.op?.kind === "save" ? "Saving" : null;
+        }
       } catch (e) {
         if (e instanceof CommitUnconfirmed) { this.writeUnknown = true; this.writeCheckError = null; }
         throw e;
@@ -1176,7 +1322,8 @@ class App {
         if (!this.status) await this.refresh().catch(() => {});
         this.screen = this.status?.installed ? "overview" : "install";
       }
-    }));
+      });
+    });
   };
 
   /** After the goggles reloaded their UI themselves (a setting that is not live): wait until a
@@ -1209,6 +1356,7 @@ class App {
   endTry = () => this.guard("Ending the try", () => this.changing(false, async (g) => {
     const r = await g.link.leaveRam();
     this.log(r.message);
+    this.platformTrial = null;
     this.status = await g.status();
   }));
 
@@ -1220,12 +1368,12 @@ class App {
     if (!r.reload || !this.status?.session.running) return;
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
-  }).then((ok) => { if (ok) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); return ok; });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
     await this.g!.writeFile(dataPath(mod, file), data);
-  }).then((ok) => { if (ok) this.flashSaved(mod); });
+  }).then((ok) => { if (ok) this.flashSaved(mod); return ok; });
 
   /** Say "Saved" in the mod card's pill for a moment. The card swaps the text in place, so no
    *  layout changes; there is no "saving…" line that appears and moves the page. */
@@ -1359,6 +1507,11 @@ class App {
    *  every setting stay as they are. Other programs (adb, tg, eyepiece-pc) can use the goggles
    *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
+    this.generation++;
+    this.target = undefined;
+    this.pairName = "";
+    this.platformTrial = null;
+    this.needClick = false;
     this.disconnected = true;
     this.deviceQuestion?.answer(false);   // as "Stop here": the connect waiting on it ends
     this.linkBusy = null;
@@ -1372,6 +1525,7 @@ class App {
     this.usb = null;
     this.disconnected = true;
     this.error = null;
+    this.errorFrom = null;
     this.status = null;
     this.fwAccepted = false;
     connection.connected = false;

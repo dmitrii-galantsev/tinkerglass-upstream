@@ -5,7 +5,6 @@
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import Icon from "#web/components/Icon.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
-  import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Install from "#web/components/Install.svelte";
   import MarketplaceInstall from "#web/components/MarketplaceInstall.svelte";
 
@@ -20,7 +19,7 @@
   });
 </script>
 
-<svelte:head><title>tinkerglass — install mods</title></svelte:head>
+<svelte:head><title>tinkerglass: install mods</title></svelte:head>
 
 <svelte:document onpointerdowncapture={blockedPress} />
 
@@ -41,8 +40,6 @@
     <Install />
   {/if}
 </section>
-
-{#if app.fwQuestion}<FirmwareDialog />{/if}
 
 <style>
   .page { padding-block: 28px 40px; }

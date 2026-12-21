@@ -615,6 +615,17 @@ test("mod plan --updates previews installed source's update without device write
     ], { cwd: root, env, encoding: "utf8" });
     assert.equal(ramPreview.status, 1);
     assert.match(JSON.parse(ramPreview.stdout).error, /end the temporary install/);
+    // a plan never changes the goggles: with --undo-ram it says what apply will do and ends nothing
+    const undoPreview = spawnSync(process.execPath, [
+      command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--undo-ram", "--allow-untrusted", "--json",
+    ], { cwd: root, env, encoding: "utf8" });
+    assert.equal(undoPreview.status, 0, undoPreview.stdout + undoPreview.stderr);
+    const undo = JSON.parse(undoPreview.stdout);
+    assert.deepEqual([undo.ok, undo.preview, undo.undoRam, undo.ram], [true, true, true, plan.dir]);
+    const undoText = spawnSync(process.execPath, [
+      command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--undo-ram", "--allow-untrusted",
+    ], { cwd: root, env, encoding: "utf8" });
+    assert.match(undoText.stdout, /^preview only: a temporary install .* runs; nothing changed\nmod apply with the same arguments and --undo-ram ends it first/);
     const temporary = JSON.parse(execFileSync(process.execPath, [
       command, "mod", "plan", `--bundle=${bundle}`, "--updates", "--temporary", "--allow-untrusted", "--json",
     ], { cwd: root, env, encoding: "utf8" }));

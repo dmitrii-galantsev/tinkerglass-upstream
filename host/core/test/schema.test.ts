@@ -93,6 +93,42 @@ test("a setting's when names other bool, enum or int settings of the mod, with v
   ] as const) assert.throws(() => validateManifest(withWhen(when)), error, JSON.stringify(when));
 });
 
+test("sections and setting glyphs are validated; unknown manifest keys stay allowed", () => {
+  const sections = { picture: { label: "Picture tuning", glyph: "picture", summary: "Colour and contrast",
+    hint: "On to adjust colour and contrast", count: true } };
+  const config = {
+    tuning: { type: "enum", label: "Tuning", default: "Off", options: ["Off", "On"], section: "picture", glyph: "settings" },
+    contrast: { type: "int", label: "Contrast", default: 100, min: 0, max: 200, section: "picture", glyph: "contrast", when: { tuning: "On" } },
+  };
+  const m = validateManifest({ ...manifest, sections, config });
+  assert.equal(m.config!.contrast.glyph, "contrast");
+  // Unknown properties remain allowed, so older platforms accept the manifest and ignore sections
+  assert.equal(validateMod({ ...manifest, future: { x: 1 }, sections, config }), true);
+  for (const glyph of ["saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter"]) {
+    assert.doesNotThrow(() => validateManifest({ ...manifest, sections: { s: { label: "S", glyph } } }));
+    assert.doesNotThrow(() => validateManifest({ ...manifest, config: { k: { type: "bool", label: "K", default: true, glyph } } }));
+  }
+  assert.throws(() => validateManifest({ ...manifest, config: { k: { type: "bool", label: "K", default: true, section: "nope" } } }),
+    /config k: section "nope" is not declared in sections/);
+  assert.throws(() => validateManifest({ ...manifest, sections: { s: { label: "S", glyph: "rocket" } } }),
+    /sections s: glyph "rocket" is not one of/);
+  assert.throws(() => validateManifest({ ...manifest, config: { k: { type: "bool", label: "K", default: true, glyph: "rocket" } } }),
+    /config k: glyph "rocket" is not one of/);
+  const tooMany = Object.fromEntries(Array.from({ length: device.limits.settings_sections + 1 }, (_, i) => [`s${i}`, { label: `S${i}` }]));
+  assert.throws(() => validateManifest({ ...manifest, sections: tooMany }), /sections: \d+ sections; a mod has at most/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { Bad: { label: "x" } } }), /\/sections/);
+  assert.throws(() => validateModSchema({ ...manifest, config: { k: { type: "bool", label: "K", default: true, section: "Bad" } } }),
+    /\/config\/k\/section/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", summary: "y".repeat(65) } } }),
+    /\/sections\/s\/summary/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", hint: "y".repeat(65) } } }),
+    /\/sections\/s\/hint/);
+  assert.throws(() => validateModSchema({ ...manifest, sections: { s: { label: "x", count: "yes" } } }),
+    /\/sections\/s\/count/);
+  assert.throws(() => validateModSchema({ ...manifest, config: { k: { type: "bool", label: "x\tz", default: true, glyph: "calm" } } }),
+    /\/config\/k\/label/);
+});
+
 test("build discovery and bundle reader reject schema-invalid manifests", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-schema-"));
   try {

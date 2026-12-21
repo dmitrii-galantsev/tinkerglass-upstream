@@ -1,10 +1,16 @@
 <script lang="ts">
   import type { LocalPlan, MarketplaceChange, MarketplacePlan } from "#core/mod/plan.ts";
   import { changeAction, platformAction, reviewWarnings } from "#web/mod-review.ts";
+  import { IS_STACK } from "#web/stack.ts";
+  import OriginLinks from "./OriginLinks.svelte";
+  import type { Origins } from "#core/mod/origins.ts";
   import Icon from "./Icon.svelte";
 
-  let { prepared, localIds = [], trustedIds = [], currentVersion = null, downgrade = false, endsTry = false }: {
+  let { prepared, origins, currentOrigins, localIds = [], trustedIds = [], buildLabels = {}, platformBuild, currentVersion = null, downgrade = false, endsTry = false }: {
+    origins?: Origins; currentOrigins?: Origins;
     prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
+    buildLabels?: Record<string, string>;
+    platformBuild?: { label: string; runUrl: string; sha256: string };
     /** tinkerglass' version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
@@ -12,8 +18,10 @@
     endsTry?: boolean;
   } = $props();
   const platform = $derived(platformAction(currentVersion, prepared.plan.version, downgrade));
-  const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade" };
-  const warnings = $derived(reviewWarnings(prepared, trustedIds));
+  const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade", try: "Try" };
+  const platformShown = $derived(platformBuild && platform !== "keep" ? "try" : platform);
+  const warnings = $derived(reviewWarnings(prepared, trustedIds, buildLabels));
+  const buildNames = $derived([...(platformBuild ? ["tinkerglass platform"] : []), ...warnings.builds]);
   const names = $derived(new Map(prepared.plan.mods.map(({ manifest }) => [manifest.id, manifest.name])));
   const labels: Record<LocalPlan["changes"][number]["action"] | MarketplaceChange["action"] | "downgrade", string> = {
     keep: "Keep", add: "Add", update: "Update", "replace-source": "Change source", migrate: "Migrate",
@@ -32,15 +40,23 @@
 {#snippet platformCard()}
   <li class="change">
     <div class="change-head">
-      <div class="title"><strong>tinkerglass</strong><span class="small muted">platform</span></div>
+      <div class="title"><strong>tinkerglass</strong><span class="small muted">platform</span>{#if platformBuild}<span class="pill warn">{platformBuild.label.startsWith("PR #") ? "PR build" : "build"}</span>{/if}</div>
       <span class="pill" class:idle={platform === "keep"} class:warn={platform === "downgrade"}
-        class:accent={platform === "install" || platform === "update"}>{platformLabels[platform]}</span>
+        class:accent={platformShown === "install" || platformShown === "update" || platformShown === "try"}>{platformLabels[platformShown]}</span>
     </div>
     <div class="versions">
       <span><span class="muted small">Current</span> {currentVersion ?? "Not installed"}</span>
-      <span aria-hidden="true">→</span>
+
       <span><span class="muted small">Planned</span> {prepared.plan.version}</span>
     </div>
+    <OriginLinks origin={origins?.platform} />
+    {#if platformBuild}
+      <div class="source">
+        <strong>Build</strong>
+        <span>{platformBuild.label} · <a href={platformBuild.runUrl} target="_blank" rel="noopener">GitHub Actions run</a></span>
+        <code>sha256:{platformBuild.sha256}</code>
+      </div>
+    {/if}
   </li>
 {/snippet}
 
@@ -54,9 +70,11 @@
     </div>
     <div class="versions">
       <span><span class="muted small">Current</span> {change.from?.version ?? "Not installed"}</span>
-      <span aria-hidden="true">→</span>
+
       <span><span class="muted small">Planned</span> {change.to?.version ?? "Removed"}</span>
     </div>
+    <OriginLinks origin={change.to ? origins?.mods[change.id] : currentOrigins?.mods[change.id]}
+      release={(change.to ?? change.from)?.identity} fallback="Local archive or older install" />
     {#if change.to?.capabilities.length}<p class="small"><strong>Declared behavior:</strong> {change.to.capabilities.join("; ")}</p>{/if}
     {#if change.to?.panel}<p class="small muted">Includes a web panel</p>{/if}
     <details>
@@ -69,7 +87,8 @@
               <span>{item.value.identity.source} · {item.value.identity.tag}</span>
               <code>sha256:{item.value.identity.sha256}</code>
             {:else if item.value.localSha256}
-              <span>{item.label === "Planned" && localIds.includes(change.id) ? "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
+              <span>{item.label === "Planned" && Object.hasOwn(buildLabels, change.id) ? `Build · ${buildLabels[change.id]}`
+                : item.label === "Planned" && localIds.includes(change.id) ? IS_STACK ? "This site's preview bundle" : "Local directory" : "Local archive"}</span><code>sha256:{item.value.localSha256}</code>
             {:else}
               <span>{item.label === "Current" ? "Legacy or local source unknown" : "Local directory"}</span>
             {/if}
@@ -82,7 +101,7 @@
 
 <div class="review">
   <div class="review-header">
-    <div><span class="eyebrow">Prepared plan</span><h3>Confirm changes</h3></div>
+    <h2>Review changes</h2>
     <span class="small muted mono">{prepared.plan.dir}</span>
   </div>
   {#if warnings.experimental.length}
@@ -90,6 +109,13 @@
       <Icon name="alert" />
       <strong>Experimental mods</strong>
       <span>{warnings.experimental.join(", ")} {warnings.experimental.length === 1 ? "is" : "are"} marked experimental and may behave unexpectedly.</span>
+    </div>
+  {/if}
+  {#if buildNames.length}
+    <div class="note warn" role="alert">
+      <Icon name="shield" />
+      <strong>Builds from pull requests and branches</strong>
+      <span>{buildNames.join(", ")} {buildNames.length === 1 ? "is" : "are"} not releases and nobody vouched for them; review their source. Mods and platform code run with device privileges.</span>
     </div>
   {/if}
   {#if warnings.untrusted.length}
@@ -137,14 +163,14 @@
 <style>
   .review { display: grid; gap: 14px; min-width: 0; }
   .review-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px; }
-  .review-header > div { display: grid; gap: 6px; }
+
   .review-header .mono { overflow-wrap: anywhere; }
   .changes { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
   .change { display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border: 1px solid var(--line);
     border-radius: var(--r-sm); background: var(--surface-2); overflow-wrap: anywhere; }
   .change-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
   .title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
-  .versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+  .versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; }
   details { font-size: 13px; border-top: 1px solid var(--line-strong); padding-top: 8px; }
   details.unchanged { border-top: 0; padding-top: 0; }
   details.unchanged > summary { cursor: pointer; font-weight: 560; }

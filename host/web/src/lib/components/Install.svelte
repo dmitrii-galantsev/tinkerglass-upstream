@@ -12,6 +12,7 @@
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
   import InstallSpace from "./InstallSpace.svelte";
+  import { IS_STACK, tagline } from "#web/stack.ts";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
@@ -52,6 +53,7 @@
 </script>
 
 {#if localModIds.length || app.status?.mods?.some((mod) => mod.kind !== "core") ||
+    IS_STACK ||
     (app.bundle && !app.bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)))}
   <MarketplaceInstall />
 {:else}
@@ -76,7 +78,7 @@
     </div>
     <p class="muted">
       {#if preview}
-        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
+        {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} {IS_STACK ? "A restart ends the trial. Settings, logs and recordings can remain." : "\"Try\" runs it until the goggles restart; nothing stays on them."}
       {:else if reinstall}
         The goggles' menu restarts once with the new choice. Your settings stay.
       {:else}
@@ -98,7 +100,7 @@
               <span class="name"><strong>{x.name}</strong>
                 {#if x.default}<span class="pill accent">Recommended</span>{/if}
                 {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
-              <span class="muted small">{x.summary}</span>
+              <span class="muted small">{IS_STACK ? tagline(x) : x.summary}</span>
               {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
               {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, platform, app.fw.version))}
                 <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([p, range]) => `${p} ${range}`).join(", ")}.</span>
@@ -143,13 +145,13 @@
   .head { align-items: flex-start; }
   .ver { color: var(--muted); font-weight: 500; font-size: 0.7em; }
   .mods { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
-  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: 12px; cursor: pointer;
+  .mod { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: var(--r); cursor: pointer;
     transition: border-color 0.15s, background-color 0.15s; height: 100%; min-height: 44px; }
   .mod:hover { border-color: var(--line-strong); }
   .mod.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface)); }
   .mod input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .mod:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--surface-2); color: var(--muted); flex: none; }
+  .mico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: var(--r); background: var(--surface-2); color: var(--muted); flex: none; }
   .on .mico { background: var(--accent-soft); color: var(--accent); }
   .body { display: grid; gap: 3px; flex: 1; min-width: 0; }
   .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
