@@ -1,0 +1,39 @@
+{
+  "$comment": "Host only (host/core/src/clock.ts): kept out of device.json, which mod panels bundle, so a change here leaves every mod archive as it was.",
+  "clock": {
+    "$comment": "tg clock set: dji_sys's sys_event_set_date (DUSS cmd_set cmd_id, 9-byte payload: local time and the UTC offset in minutes east) through duss_shell with a temporary config that routes from route_host to target_host (dji_sys on glass:1). A config whose target_host is the target itself runs the shell inside dji_sys and fails with -1007. The call also writes the GFSK RTC, so the time survives a reboot (a bare `date` does not). duss_shell's config path is compiled in (config_dir): both steps run in one mount namespace (unshare, firmware 01.00.1600's busybox) with a tmpfs over config_dir, so DJI's directory is never written and a kill leaves nothing to restore; the Network mod's Sync clock does the same. flock is the lock file duss_shell takes for the test/diag role and never removes (DJI's upgrade_test uses that role too): removed only when it was not there before and nobody holds it. sync_log is the logcat line that confirms the RTC write.",
+    "duss_shell": "/system/bin/duss_shell",
+    "unshare": "/system/xbin/busybox unshare -m --propagation private",
+    "config_dir": "/data/dji",
+    "tmpfs_options": "size=64k,mode=0700",
+    "flock": "/tmp/dji_mb_ctrl_0x9001e07.flock",
+    "$send_window_s": "payloads sent along for the seconds duss_shell's config step may take (0.44 s measured)",
+    "send_window_s": 8,
+    "config_id": "0",
+    "config_mid": "0",
+    "route_host": "0x0e03",
+    "self_service": "test",
+    "self_role": "diag",
+    "msg_config_id": "0x0",
+    "target_host": "0x1c01",
+    "cmd_set": "0x00",
+    "cmd_id": "0x4a",
+    "sync_log": "TIME_SYNC: sync time to GFSK success",
+    "logcat_lines": 4000,
+    "timeout_s": 10,
+    "confirm_s": 6,
+    "tolerance_s": 5,
+    "year_min": 1970,
+    "year_max": 2099,
+    "offset_limit_minutes": 840
+  },
+  "ntp": {
+    "$comment": "tg clock ntp: the Network mod's Sync clock menu entry (mods/network/mod.json, the second entry) started as a tap does, with --id=<id>; its answer for that id, <result>-<id> in the run root, says when it is done (key=value: id, ok, epoch, offset_minutes, server, error) and is removed once read. timeout_s covers its NTP timeout, two duss_shell calls and the readback.",
+    "mod": "network",
+    "min_version": "0.5.12",
+    "entry": "network.1",
+    "result": "network/clock",
+    "timeout_s": 30,
+    "poll_ms": 500
+  }
+}

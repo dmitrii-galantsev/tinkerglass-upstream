@@ -3,6 +3,7 @@ import "./commands.ts";
 import "./compat.ts";
 import "./dev.ts";
 import "./devtest.ts";
+import "./mcp.ts";
 import "./mod-attest.ts";
 import "./mod-fetch.ts";
 import "./mod-proxy.ts";

@@ -35,6 +35,15 @@ export interface Device {
 /** Single-quote a value for a POSIX shell. */
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** Shell functions without a program of their own: on the goggles every program costs 45 ms or more (`sleep`
+ *  ~75 ms, `sendevent` ~270 ms). `zz S` waits S seconds by a timed read of the shell's input, which the adb
+ *  shell keeps open and empty; where that input is closed or `read -t` is missing it runs `sleep`. `wr`
+ *  writes escaped bytes in one write (mksh's `print`, elsewhere `printf %b`). */
+export const SHELL_HELPERS = [
+  `zz() { read -t "$1" _zz 2>/dev/null; [ $? -gt 128 ] || sleep "$1"; }`,
+  `if [ -n "$KSH_VERSION" ]; then wr() { print -n -- "$1"; }; else wr() { printf %b "$1"; }; fi`,
+].join("\n");
+
 /** Transports append this to every command to learn the exit code. */
 export const RC_MARK = "__tg_rc=";
 export const wrapRc = (cmd: string) => `${cmd}; echo "${RC_MARK}$?"`;

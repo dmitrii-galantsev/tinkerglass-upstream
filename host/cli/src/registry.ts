@@ -138,14 +138,24 @@ export function oneOf<T extends number>(values: readonly T[]) {
 }
 
 /** Options of a command that talks to the goggles. */
-export interface DeviceOpts { adb?: boolean; serial?: string; verbose?: boolean }
+export interface DeviceOpts { adb?: boolean; serial?: string; goggles?: string; verbose?: boolean }
 
 export const serialOption = () => new Option("--serial <serial>", "ADB device to use (implies --adb)").env("ANDROID_SERIAL");
+
+/** A pair by its Network name over ADB, for pairs that share one serial (tg goggles lists them); TG_GOGGLES is read by adb.ts's target. */
+export const gogglesOption = () => new Option("--goggles <name>", "the goggles to use over ADB: tinkerglass-3c4d, 3c4d or t:21 (implies --adb; also $TG_GOGGLES)")
+  .argParser((v) => {
+    if (!/^(?:(?:tinkerglass-)?[a-f0-9]{4}|t:[1-9]\d*)$/i.test(v)) throw new InvalidArgumentError("needs a name, four hex digits or t:NUMBER");
+    return v;
+  });
+// also before the command (tg --goggles 3c4d status), as the docs and scripts have it
+program.addOption(gogglesOption());
 
 export function deviceOptions(c: Command): Command {
   return c
     .option("--adb", "use ADB instead of a USB link interface")
     .addOption(serialOption())
+    .addOption(gogglesOption())
     .option("--verbose", "show every step");
 }
 

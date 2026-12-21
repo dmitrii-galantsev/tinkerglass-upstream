@@ -19,7 +19,8 @@ import { BootMode as LinkBootMode, Code, LinkError, UsbAction, type OnProgress, 
 import { isHealthy, suspect, type TgdStatus } from "./tgd.ts";
 import { fitsRamInstall, makePlan, type Plan, type Selection } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
-import { sessionView, waitHealthy, type SessionProgress } from "./session.ts";
+import { readInstalledMods, type InstalledMods } from "./mod/installed.ts";
+import { isRunning, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
 
@@ -64,6 +65,10 @@ export interface InstallOpts extends SessionOpts {
   /** over ADB: put the goggles into the tinkerglass USB mode after the commit (the switch ends
    *  the ADB connection: needs `reconnect`) */
   usbSwitch?: boolean;
+  /** RAM only: done when the mods run (the early report); tgd's health check still runs on the
+   *  goggles, and a restart ends the try either way. A real install always waits for the check:
+   *  settling, arming and the rollback depend on it. */
+  untilRunning?: boolean;
 }
 
 export interface SessionResult {
@@ -73,6 +78,8 @@ export interface SessionResult {
 
 export interface InstallResult {
   ok: boolean;
+  /** ok, but tgd's health check was not waited for (`untilRunning`) */
+  unchecked?: boolean;
   plan: Plan;
   status: TgdStatus | null;
   rolledBack: boolean;
@@ -250,6 +257,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   const { log } = opts;
   const c = new Conn(g0, opts);
   const ram = opts.target === "ram";
+  if (opts.untilRunning && !ram) throw new Error("only a RAM try can skip the wait for the health check");
   opts.step?.("check");
   // boot start only where the contract knows a boot trigger; the rc itself is
   // installed either way and is inert until armed
@@ -328,12 +336,16 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
   }
 
   opts.step?.("health");
-  log(`waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
+  log(opts.untilRunning ? "waiting until the mods run…" : `waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
   const after = await waitHealthy(c.g, {
     log, timeoutMs: opts.healthTimeoutMs, progress: opts.session, running: opts.running,
-    notUi: switched ? oldUi : undefined, dir: plan.dir,
+    notUi: switched ? oldUi : undefined, dir: plan.dir, untilRunning: opts.untilRunning,
     reconnect: opts.reconnect && (() => c.relink("health check")),
   });
+  if (opts.untilRunning && !isHealthy(after) && isRunning(after)) {
+    log(`${plan.dir} is running; tgd's health check follows at ${device.limits.health_check_s} s (./tg status)`);
+    return { ok: true, unchecked: true, plan, status: after, rolledBack: false };
+  }
 
   opts.step?.("finish");
   if (isHealthy(after)) {
@@ -401,6 +413,24 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
 export function bootUnconfirmed(st: TgdStatus | null, arm: boolean): string | null {
   if (st && st.armed === arm) return null;
   return `requested boot setting not confirmed (boot start ${!st ? "unknown: no status" : st.armed ? "armed" : "off"})`;
+}
+
+/** The installed set a persistent plan starts from, and the link to go on with. A RAM try in the
+ *  way is refused, naming the flag that ends it (`undoRam`), or ended first; over the USB link that
+ *  ends the link with the session, as a stop does. */
+export async function installedForPersistentPlan(g: LinkGoggles, o: SessionOpts & { undoRam?: boolean }): Promise<{ snapshot: InstalledMods | null; g: LinkGoggles }> {
+  const snapshot = await readInstalledMods(g);
+  if (!snapshot?.ram) return { snapshot, g };
+  if (!o.undoRam)
+    throw new Error("end the temporary install before previewing a persistent marketplace install: add --undo-ram (or run ./tg dev push --undo, or restart the goggles)");
+  o.log("ending the temporary install…");
+  const c = new Conn(g, o);
+  const d = await g.link.leaveRam(o.detail);
+  if (d.ending) {
+    await linkGone(g, device.limits.ui_settle_s * 1000 + 15_000);
+    await c.relink("leave the RAM try", true);
+  }
+  return { snapshot: await readInstalledMods(c.g), g: c.g };
 }
 
 /** Remove tinkerglass (`purge`: with settings and data). `left` counts versions still in use,

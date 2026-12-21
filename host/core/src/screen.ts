@@ -4,7 +4,7 @@
 // (BGRA, 1920x1080 divided by the scale). Needs a running session.
 // `panelShot` (below): what the panel really shows, video included.
 import { device, devPath } from "./contract.ts";
-import { shq, sleep, type Device } from "./device.ts";
+import { SHELL_HELPERS, shq, type Device } from "./device.ts";
 
 export interface Shot {
   w: number;
@@ -24,17 +24,15 @@ export async function screenshot(dev: Device, opts: { scale?: number; opaque?: b
   const want = SCALES.includes(opts.scale ?? 1) ? (opts.scale ?? 1) : 1;
   const req = devPath("run", device.files.screencap_req), cap = devPath("run", device.files.screencap);
   const err = `${cap}.err`;
-  await dev.sh(`rm -f ${shq(cap)} ${shq(err)}; echo ${want} > ${shq(req)}`);
-  const end = Date.now() + (opts.timeoutMs ?? 5000);
-  let ready = false;
-  while (!ready && Date.now() < end) {
-    await sleep(120);
-    // core.display answers with the picture, or with why there is none (an older one: nothing)
-    const r = await dev.sh(`if [ -f ${shq(cap)} ]; then echo ok; elif [ -f ${shq(err)} ]; then cat ${shq(err)}; fi`);
-    if (r.out.trim() === "ok") ready = true;
-    else if (r.out.trim()) throw new Error(`no screenshot: ${r.out.trim()}`);
-  }
-  if (!ready) throw new Error("no screenshot: is a session running with core.display? (status, logs)");
+  // one round trip: the request, then waiting on the goggles (20 ms polls) for the picture or why there is none
+  const polls = Math.ceil((opts.timeoutMs ?? 5000) / 20);
+  const r = await dev.sh([SHELL_HELPERS, `C=${shq(cap)}; E=${shq(err)}`, `rm -f "$C" "$E"; echo ${want} > ${shq(req)}`,
+    `n=0; while [ ! -f "$C" ] && [ ! -f "$E" ] && [ $n -lt ${polls} ]; do zz 0.02; n=$((n+1)); done`,
+    `if [ -f "$C" ]; then echo ok; elif [ -f "$E" ]; then cat "$E"; fi`].join("\n"));
+  const answer = r.out.trim();
+  // an older core.display answers nothing without the picture
+  if (answer && answer !== "ok") throw new Error(`no screenshot: ${answer}`);
+  if (!answer) throw new Error("no screenshot: is a session running with core.display? (status, logs)");
   const bgra = await dev.pull(cap);
   // an older core.display ignores the scale: accept any of the known sizes
   const { w: W, h: H } = device.screen;

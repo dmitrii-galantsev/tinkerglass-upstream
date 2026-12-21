@@ -135,6 +135,9 @@ export function menuText(mods: BundleMod[]): string {
  *   pills <id> <glyph|glyph…>
  *   log   <id> <label> <file in run/<id>/>
  *   page  <id> <idle> <hint>   after home: the mod's page shows its status card (empty: home's wording)
+ *   sect  <id> <section> <label> <glyph> <summary>   before the fields: an extra page of the mod's page
+ *   secthint <id> <section> <text>   after its sect: a muted note while some settings of the section are hidden
+ *   sectcount <id> <section>   after its sect: the row's hint counts active settings (bools on, enums not Off)
  *   bool  <id> <key> <default 1|0> <label>
  *   open  <id> <menu entry id> <label>   before the fields, one per entry that is not hidden, by priority:
  *                           the first rows of the mod's page (its switch, or what starts its app)
@@ -143,8 +146,12 @@ export function menuText(mods: BundleMod[]): string {
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
  *   when  <id> <key> <other key> <value|value…>   after its field, one per key it names: shown only
  *                           while that setting holds one of the values (bool as 1|0)
+ *   glyph  <id> <key> <glyph>   after its field: the icon left of its row
+ *   section <id> <key> <section>   after its field: the setting lives on that section's page
  *   string <id> <key> <default> <label>   read-only on the goggles (no keyboard there): set in the web app
  *   secret <id> <key>      after its string: a password, shown only as set or not
+ *   pin    <id> <key> <default> <label>   a PIN of limits.settings_pin_digits digits, edited on the goggles
+ *                          with an on-screen keypad; shown only as ****
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
@@ -155,10 +162,11 @@ export function settingsText(mods: BundleMod[]): string {
     const fields = Object.entries(m.manifest.config ?? {});
     const h = m.manifest.home;
     const id = m.manifest.id;
+    const sections = Object.entries(m.manifest.sections ?? {});
     // core entries are in the More menu, not on a page
     const entries = isCore(id) ? [] : (m.manifest.menu ?? []).map((e, i) => ({ e, i })).filter(({ e }) => e.kind !== "hidden")
       .sort((a, b) => (a.e.priority ?? 500) - (b.e.priority ?? 500));
-    if (!fields.length && !h && !entries.length) continue;
+    if (!fields.length && !h && !entries.length && !sections.length) continue;
     lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
     if (h) {
       const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
@@ -170,15 +178,23 @@ export function settingsText(mods: BundleMod[]): string {
       for (const l of h.logs ?? []) lines.push(["log", id, l.label, l.file].join("\t"));
       if (m.manifest.page?.status) lines.push(["page", id, clean(m.manifest.page.idle ?? ""), clean(m.manifest.page.hint ?? "")].join("\t"));
     }
+    for (const [sid, s] of sections) {
+      lines.push(["sect", id, sid, clean(s.label), s.glyph ?? "", clean(s.summary ?? "")].join("\t"));
+      if (s.hint) lines.push(["secthint", id, sid, clean(s.hint)].join("\t"));
+      if (s.count) lines.push(["sectcount", id, sid].join("\t"));
+    }
     for (const { e, i } of entries) lines.push(["open", id, `${id}.${i}`, clean(e.page_label ?? e.label)].join("\t"));
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
       else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
+      else if (f.type === "pin") lines.push(["pin", id, k, clean(f.default), clean(f.label)].join("\t"));
       else lines.push(["int", id, k, String(f.default), f.label,
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
       if (f.secret) lines.push(["secret", id, k].join("\t"));
+      if (f.glyph) lines.push(["glyph", id, k, f.glyph].join("\t"));
+      if (f.section) lines.push(["section", id, k, f.section].join("\t"));
       for (const [ref, want] of Object.entries(f.when ?? {}))
         lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
     }
@@ -329,13 +345,16 @@ function diffInstalled(
  * directory, verified and switched as a whole), so it never leaves a half-updated mix behind.
  * Besides tinkerglass' version, every installed mod's version counts: a mod may change in a build
  * that keeps tinkerglass' version. A bundle with an older tinkerglass version, or with the same
- * version and an older mod or core module, is not offered: that would be a downgrade. */
+ * version and an older mod or core module, is not offered: that would be a downgrade.
+ * `anyBuild` (the stack site, whose bundle's version ends in its commit) offers every build that
+ * differs, also one that sorts below the installed version: a pre-release over the same release. */
 export function updateFor(
   installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
   bundle: Bundle,
+  opts: { anyBuild?: boolean } = {},
 ): Update | null {
   const d = diffInstalled(installed, bundle);
-  return d && !d.older ? d.change : null;
+  return d && (opts.anyBuild || !d.older) ? d.change : null;
 }
 
 /** What installing `bundle` would change when that goes back to an older version (the opposite of

@@ -8,12 +8,13 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { MEM_B, buildHostLink, buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { device, firmwareInfo } from "../src/contract.ts";
+import { device, devPath, firmwareInfo } from "../src/contract.ts";
 import { connectAdb } from "../src/adblink.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Code, Role, Topic, type LinkEvent } from "../src/link.ts";
-import { install, reloadSession, setBootMode, startSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
+import { install, installedForPersistentPlan, reloadSession, setBootMode, startSession, uninstall, type InstallOpts, type Step } from "../src/install.ts";
 import { OtherModInstalledError } from "../src/other-mods.ts";
+import { isHealthy } from "../src/tgd.ts";
 import { isRunning, sessionView, watchTiming } from "../src/session.ts";
 import { validateManifest } from "../src/mod/manifest.ts";
 import { makePlan } from "../src/plan.ts";
@@ -744,6 +745,59 @@ test("tg config reads the schema the goggles hold and refuses a value the goggle
   const r = await changeConfig(f.g, "background", { enabled: "off" });
   assert.equal(r.config.enabled, "0");
   assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+});
+
+test("tg config --unset deletes the line through tgd config unset: the key reads as its default, the change asks for a reload", async () => {
+  const f = await goggles();
+  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts());
+  assert.equal(res.ok, true, res.error);
+  const conf = join(f.root, "data/tinkerglass/config/background.conf");
+  await changeConfig(f.g, "background", { enabled: "0" });
+  assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+  // the link's shell, with the goggles' tgd path pointing at this host build
+  const ran: string[] = [];
+  const sh = async (cmd: string) => {
+    ran.push(cmd);
+    const r = spawnSync("sh", ["-c", cmd.replace(`'${devPath("current", device.files.tgd)}'`, TGD)], { env: fakeEnv(f.root), encoding: "utf8" });
+    return { code: r.status ?? 1, out: r.stdout };
+  };
+  const gone = await changeConfig(f.g, "background", {}, ["enabled", "nosuch"], sh);
+  assert.deepEqual(gone.removed, ["enabled"]);
+  assert.equal(gone.reload, true);
+  assert.doesNotMatch(readFileSync(conf, "utf8"), /enabled/);
+  assert.equal(gone.config.enabled, "1", "reads as its default again");
+  assert.deepEqual((await changeConfig(f.g, "background", {}, ["enabled"], sh)).removed, [], "a key that is not there is not an error");
+  assert.ok(ran.every((c) => / config unset 'background' /.test(c)), ran.join("|"));
+  const old = async () => ({ code: 1, out: "usage: tgd config get <mod> | set <mod> key=value ...\n" });
+  await assert.rejects(changeConfig(f.g, "background", {}, ["enabled"], old), /tgd installed on the goggles cannot unset settings/);
+});
+
+test("a persistent plan over a RAM try is refused naming --undo-ram; with it the try is ended and the /vendor set is read", async () => {
+  const f = await goggles();
+  const first = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts());
+  assert.equal(first.ok, true, first.error);
+  const ram = await install(f.g, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, f.opts({ target: "ram" }));
+  assert.equal(ram.ok, true, ram.error);
+  await assert.rejects(installedForPersistentPlan(f.g, f.opts()), /--undo-ram/);
+  assert.equal((await status(f))?.ram, true, "the refusal changed nothing");
+  const lines: string[] = [];
+  const set = await installedForPersistentPlan(f.g, { ...f.opts(), undoRam: true, log: (l) => lines.push(l) });
+  assert.equal(set.snapshot?.ram, false);
+  assert.equal(set.snapshot?.version, "0.1.0");
+  assert.equal((await set.g.status())?.ram, false);
+  assert.deepEqual(lines, ["ending the temporary install…"]);
+  assert.equal((await installedForPersistentPlan(set.g, { ...f.opts(), undoRam: true })).snapshot?.version, "0.1.0", "nothing to end is fine");
+});
+
+test("a quick RAM try is done when the mods run; tgd's check still follows; a real install cannot skip it", async () => {
+  const f = await goggles();
+  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts({ target: "ram", untilRunning: true }));
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.unchecked, true);
+  assert.ok(isRunning(res.status) && !isHealthy(res.status), "returned before tgd's check");
+  for (let i = 0; i < 50 && !isHealthy(await status(f)); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(isHealthy(await status(f)), "the session became healthy on its own");
+  await assert.rejects(install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ untilRunning: true })), /only a RAM try/);
 });
 
 test("a downgrade: this version installs over a newer one whose state files have more fields, and keeps them readable", async () => {

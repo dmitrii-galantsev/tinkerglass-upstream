@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Device } from "../src/device.ts";
-import { compositePanel, downscale, panelShot, parsePanelLayout, parseRegcfg, planeRanges, type PanelLayout } from "../src/screen.ts";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import { tmpDir } from "../../leftovers.ts";
+import { device, devPath } from "../src/contract.ts";
+import { shq, type Device } from "../src/device.ts";
+import { compositePanel, downscale, panelShot, parsePanelLayout, parseRegcfg, planeRanges, screenshot, type PanelLayout } from "../src/screen.ts";
 
 // /proc/display/regcfg and /proc/display/plane as the goggles print them in the 720p mode with
 // the front cameras live (trimmed; addresses are in 16-byte units)
@@ -209,4 +214,37 @@ test("composite: strided NV12 under straight-alpha UI, outside the crop black", 
 test("downscale: box filter", () => {
   const d = downscale(2, 2, new Uint8Array([0, 0, 0, 255, 100, 100, 100, 255, 200, 200, 200, 255, 100, 100, 100, 255]), 2);
   assert.deepEqual([d.w, d.h, ...d.rgba], [1, 1, 100, 100, 100, 255]);
+});
+
+/** A device over a temp root (/data mapped) whose core.display answers the request after `delayMs`
+ *  with a picture of `scale`, or with `error`. */
+function fakeDisplay(opts: { delayMs: number; error?: string }) {
+  const root = tmpDir("tg-screen-");
+  mkdirSync(join(root, "data/tinkerglass/run/display"), { recursive: true });
+  const map = (s: string) => s.replaceAll(device.paths.run, join(root, device.paths.run));
+  const req = map(devPath("run", device.files.screencap_req)), cap = map(devPath("run", device.files.screencap));
+  const calls: string[] = [];
+  const dev = {
+    label: "fake",
+    sh: async (cmd: string) => {
+      calls.push(cmd);
+      const w = device.screen.w / 4, h = device.screen.h / 4;
+      const answer = opts.error ? `echo ${shq(opts.error)} > ${shq(`${cap}.err`)}` : `head -c ${w * h * 4} /dev/zero > ${shq(`${cap}.tmp`)}; mv ${shq(`${cap}.tmp`)} ${shq(cap)}`;
+      const display = `(while [ ! -f ${shq(req)} ]; do sleep 0.01; done; sleep ${opts.delayMs / 1000}; rm -f ${shq(req)}; ${answer}) &`;
+      const r = spawnSync("sh", ["-c", `${display}\n${map(cmd)}`], { encoding: "utf8", timeout: 10_000 });
+      return { out: r.stdout, code: r.status ?? -1 };
+    },
+    pull: async (path: string) => new Uint8Array(readFileSync(map(path))),
+    push: async () => {},
+  } as Device;
+  return { dev, calls };
+}
+
+test("screenshot: the request and the wait for core.display's answer are one shell command", async () => {
+  const { dev, calls } = fakeDisplay({ delayMs: 300 });
+  const shot = await screenshot(dev, { scale: 4 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual([shot.w, shot.h, shot.scale, shot.rgba[3]], [device.screen.w / 4, device.screen.h / 4, 4, 255]);
+  await assert.rejects(screenshot(fakeDisplay({ delayMs: 0, error: "the GUI is hidden" }).dev), /no screenshot: the GUI is hidden/);
+  await assert.rejects(screenshot(fakeDisplay({ delayMs: 2000 }).dev, { timeoutMs: 300 }), /is a session running with core.display/);
 });

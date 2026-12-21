@@ -87,6 +87,7 @@ export function genHeader(platform: string = targetPlatform()): string {
   const bypass = (device.keys as Record<string, { code: number }>)[device.bypass_key];
   L.push(`#define TG_BYPASS_KEY_CODE ${bypass.code}`);
   for (const [k, v] of Object.entries(device.motion)) L.push(`#define TG_MOTION_${up(k)} ${typeof v === "number" ? v : str(v)}`);
+  L.push(`#define TG_KEY_HOLD_MS ${device.key_hold_ms}`);
   L.push("");
   L.push("", "/* usb: DJI's ids and modes, and the tinkerglass USB mode */");
   for (const [k, v] of Object.entries(device.usb)) {
@@ -125,9 +126,13 @@ export function genHeader(platform: string = targetPlatform()): string {
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network]] as const) {
+  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network], ["TG_TEMPERATURE_LOG", device.temperature_log]] as const) {
     for (const [k, v] of Object.entries(block)) {
-      if (!k.startsWith("$")) L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
+      if (k.startsWith("$")) continue;
+      if (Array.isArray(v)) {
+        L.push(`#define ${prefix}_${up(k)}_COUNT ${v.length}`);
+        L.push(`#define ${prefix}_${up(k)} { ${v.map(str).join(", ")} }`);
+      } else L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }
   }
   L.push("", "#endif /* TG_CONTRACT_H */", "");
