@@ -101,6 +101,16 @@ static inline int tg_popup_write_card(tg_popup_hdr *h, const uint32_t *card, int
     return tg_popup_write_areas(h, card, stride, premultiplied, &whole, 1);
 }
 
+/* Writer: as tg_popup_write_areas, for one area */
+static inline int tg_popup_write_px(tg_popup_hdr *h, const uint32_t *card, int stride, tg_popup_rect r, int premultiplied) {
+    return tg_popup_write_areas(h, card, stride, premultiplied, &r, 1);
+}
+
+/* Writer: publish the part `a` of the card out of a canvas of the screen, straight alpha */
+static inline int tg_popup_write_area(tg_popup_hdr *h, const uint32_t *canvas, int stride, tg_popup_rect a) {
+    return tg_popup_write_px(h, canvas + (size_t)h->y * stride + h->x, stride, a, 0);
+}
+
 /* Writer: the card (w x h at the header's place) out of a canvas of the screen, straight alpha */
 static inline int tg_popup_write(tg_popup_hdr *h, const uint32_t *canvas, int stride) {
     return tg_popup_write_card(h, canvas + (size_t)h->y * stride + h->x, stride, 0);
