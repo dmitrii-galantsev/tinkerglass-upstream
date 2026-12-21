@@ -4,6 +4,7 @@
  * written together. Prints one line for pair_race.test.ts. */
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -36,11 +37,11 @@ static void publish(int k) {
     install(pal_path, &f, sizeof f.head);
 }
 
-static volatile int done;
+static atomic_int done;
 static void *writer(void *arg) {
     (void)arg;
     for (int i = 0; i < ROUNDS; i++) { publish(i % 2); usleep(3000); }
-    done = 1;
+    atomic_store(&done, 1);
     return NULL;
 }
 
@@ -53,7 +54,7 @@ int main(void) {
     pthread_t t;
     pthread_create(&t, NULL, writer, NULL);
     long loads = 0, changes = 0, torn = 0, seen[2] = { 0, 0 };
-    while (!done) {
+    while (!atomic_load(&done)) {
         changes += tg_ui_load_palette(ui);
         loads++;
         usleep(100);    /* a load every 0.1 ms still lands between the two renames many times, without a core spinning */
