@@ -202,6 +202,7 @@
     "menu_entries": 32,
     "settings_fields": 32,
     "settings_strings": 6,
+    "settings_options_bytes": 1535,
     "popup_slide_ms": 220,
     "analog_search_fresh_min": 10
   },

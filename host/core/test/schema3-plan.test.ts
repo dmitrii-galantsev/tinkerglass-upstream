@@ -62,6 +62,21 @@ test("an enum config field takes 2 to 24 options", () => {
   assert.throws(() => enumMod(1), /options/);
 });
 
+test("an enum's options fit the goggles' reader in UTF-8 bytes, not only in characters", () => {
+  const enumMod = (options: string[]) =>
+    mod("choices", { config: { pick: { type: "enum", label: "Pick", default: options[0], options } } });
+  // 24 options of 35 characters: 68 bytes each in UTF-8, 1655 with the separators
+  const wide = Array.from({ length: 24 }, (_, i) => `${"é".repeat(33)}${String(i + 1).padStart(2, "0")}`);
+  assert.throws(() => enumMod(wide), /bytes/);
+  // the most the reader holds: 24 options of 63 bytes and 23 separators
+  const most = Array.from({ length: 24 }, (_, i) => `${"é".repeat(30)}x${String(i + 1).padStart(2, "0")}`);
+  assert.equal(new TextEncoder().encode(most.join("|")).length, 1535);
+  assert.ok(enumMod(most));
+  most[0] += "x";
+  assert.throws(() => enumMod(most), /bytes/, "one byte more");
+  assert.ok(enumMod(Array.from({ length: 24 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"))), "24 of 60 ASCII characters");
+});
+
 test("install preflights SDK and firmware before any device operation", async () => {
   let operations = 0;
   const unexpected = async (): Promise<never> => { operations++; throw new Error("unexpected device operation"); };
