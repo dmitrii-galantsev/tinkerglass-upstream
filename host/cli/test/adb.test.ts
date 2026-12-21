@@ -209,6 +209,8 @@ test("CLI lists and selects duplicate-serial goggles without connecting to the o
     assert.deepEqual(r.calls.filter(c => c.endsWith(" probe")).sort(), list.calls);
   }
   assert.ok(shell(["--goggles=3c4d"]).calls.includes("-t 21 shell -T"));
+  const missing = run(["mod", "installed", "--goggles=ffff", "--adb"], {}, 1);
+  assert.deepEqual(missing.calls.sort(), list.calls, "mod installed probes the named pair before opening a link");
   for (const flags of [["--serial=unique"], []]) {
     const r = shell(flags, { ANDROID_SERIAL: "unique", SECOND: "unique" });
     assert.ok(r.calls.every(c => c.startsWith("-s unique ") || c.startsWith("-t 22 ")), r.calls.join("\n"));
