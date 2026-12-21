@@ -197,6 +197,7 @@ Newest first.
   The time is kept while the goggles are off (on the Goggles 3, set it with Analog off). Setting it needs
   tinkerglass installed: hosts ask with the control protocol's `SetClock`, which runs `tgd clock` (on the
   Goggles N3 through `dji_services`).
+- `tg dev test --mod <checkout>` runs an external mod checkout's tests in this tree.
 
 ### Changed
 
