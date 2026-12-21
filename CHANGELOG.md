@@ -11,6 +11,31 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.10.0
+
+- `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_style_ext` and the file
+  `<run>/ui/style_ext` (`files.ui_style_ext`): a theme can change the console's layout and controls,
+  not only its colors and shapes: a ring around the focused row and tab, pill switches, rail tabs with
+  the icon over the label, values with up/down arrows, a centered page title, the rail and the page as
+  two panels, row, rail, tab and header sizes, and a font set. `tg_ui_load_palette` reads it with the palette
+  file, only beside the palette file it names (`tg_style_pair_hash`), so a loader never shows half of
+  two themes. A console without it reads the palette file as before, and a theme without it draws as
+  before, pixel for pixel (`device/core/settings/test/style.test.ts`). Its `font` 1 is the humanist
+  set installed beside the toolkit's own (`humanist-*.tgf`, 73 KB, derived from Adobe's Source Sans 3,
+  SIL OFL 1.1): only the glyphs the UI draws and no title size (large text is its strong face);
+  another character comes from the toolkit's own face.
+- A `TG_UI_DUMP` pattern ending in `.pam` keeps the canvas' alpha in host builds.
+- With steppers (`TG_STYLEX_STEPPER`) the RC Motion 3's pointer steps a choice or a slider with its
+  arrows: `tg_ui_hit` answers `TG_UI_NEXT` (new) on the up arrow and `TG_UI_PREV` on the down arrow;
+  such a slider has no `TG_UI_TRACK`.
+
+### core.settings 1.10.0
+
+- Follows `<run>/ui/style_ext` with the palette file.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The runtime's
+  option storage holds the longest permitted list (24 options of 60 characters).
+- A click on a stepper's arrow changes the choice or the slider by one step.
+
 ### SDK 1.9.0
 
 - The RC Motion 3 drives every app built on `tg_ui`: Back, joystick, wheel and trigger. Its input

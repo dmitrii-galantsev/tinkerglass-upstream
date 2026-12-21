@@ -1,6 +1,6 @@
 tinkerglass bundles the following third-party packages (web build) and fonts
-(goggles UI, pre-rendered from the TTFs in device/lib/ui/font), OSD font art and
-code (mods).
+(goggles UI, pre-rendered from the TTFs named in device/lib/ui/font/gen_font.py),
+OSD font art and code (mods).
 Their licenses are reproduced below, as required.
 
 ===================================================================
@@ -432,6 +432,25 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
+
+===================================================================
+Source Sans 3 3.052R (humanist atlases, device/lib/ui/font/humanist-*.tgf)
+===================================================================
+Derived from Adobe's Source Sans 3, release 3.052R:
+https://github.com/adobe-fonts/source-sans/releases/tag/3.052R
+
+Copyright 2010-2022 Adobe (http://www.adobe.com/), with Reserved Font Name
+'Source'. All Rights Reserved. Source is a trademark of Adobe in the United
+States and/or other countries.
+
+The atlases are a Modified Version of the Regular and Semibold faces: they hold only
+the glyphs the UI draws, rendered to bitmaps at 24 and 30 px (device/lib/ui/font/
+gen_font.py --set=sourcesans). They are named and presented as "humanist", not under
+the Reserved Font Name; Source Sans 3 is named here only to acknowledge its author and
+source.
+
+SIL Open Font License 1.1, reproduced above. The copyright notice above is also in
+device/lib/ui/font/OFL.txt, the licence installed with the atlases.
 
 == nanopb 0.4.9.1 (device/lib/nanopb, the PC Display bridge's protobuf runtime) ==
 

@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 9
+#define TG_SDK_MINOR 10
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.9.0"
+#define TG_SDK_VERSION "1.10.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -99,6 +99,7 @@
 #define TG_FILE_UI_STATE "ui.state"
 #define TG_FILE_UI_STATE_REQ "ui.state.req"
 #define TG_FILE_UI_PALETTE "ui/palette"
+#define TG_FILE_UI_STYLE_EXT "ui/style_ext"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -141,6 +142,16 @@
 #define TG_LIMIT_LOG_LINE 512
 #define TG_LIMIT_UI_STATE_REQ_S 120
 #define TG_LIMIT_UI_SOUND_BATCH 32
+#define TG_LIMIT_UI_STYLE_RING_MAX 8
+#define TG_LIMIT_UI_STYLE_ROW_MIN 56
+#define TG_LIMIT_UI_STYLE_ROW_MAX 200
+#define TG_LIMIT_UI_STYLE_GAP_MAX 40
+#define TG_LIMIT_UI_STYLE_RAIL_MIN 160
+#define TG_LIMIT_UI_STYLE_RAIL_MAX 400
+#define TG_LIMIT_UI_STYLE_TAB_MIN 60
+#define TG_LIMIT_UI_STYLE_TAB_MAX 200
+#define TG_LIMIT_UI_STYLE_HEAD_MIN 64
+#define TG_LIMIT_UI_STYLE_HEAD_MAX 200
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }
 #define TG_LIMIT_HEALTH_CHECK_S 35

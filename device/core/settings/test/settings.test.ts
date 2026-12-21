@@ -95,6 +95,15 @@ test("the goggles' 5 GHz switch reads legacy off before saving the next press", 
   assert.match(conf(r, "network"), /^hotspot_5g=0$/m, "editing the channel does not turn 5 GHz on");
 });
 
+test("an enum of 24 options lists the last one, and the console saves it", () => {
+  const looks = validateManifest({ ...background, config: {
+    look: { type: "enum", label: "Look", default: "Look 1", options: Array.from({ length: 24 }, (_, i) => `Look ${i + 1}`), live: true },
+  } });
+  const r = root(undefined, bundle(looks));
+  run(r, `${RAIL},OK,OK,UP,OK,BACK,BACK`);   // the list wraps from the first option to the last
+  assert.equal(conf(r), "look=Look 24\n");
+});
+
 test("schema lines come from mod.json config (strings too: read-only on the goggles)", () => {
   const named = validateManifest({
     schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },
@@ -149,6 +158,37 @@ test("Apply shows Applied on the title line until the next key", () => {
   assert.equal(notePixels(join(dir, "f-06.ppm")), 0, "nothing before Apply");
   assert.ok(notePixels(join(dir, "f-07.ppm")) > 1000, "the note after Apply");
   assert.equal(notePixels(join(dir, "f-08.ppm")), 0, "gone at the next key");
+});
+
+test("Applied stays inside a style's low header, as tall as in the toolkit's", () => {
+  /** the rows of the accent pill over the page's right end, above the title's rule */
+  const pill = (ppm: string, rule: number) => {
+    const at = pixels(ppm), rows: number[] = [];
+    for (let y = 0; y < rule; y++) for (let x = 1000; x < 1560; x++) if (at(x, y).join() === "255,138,76") { rows.push(y); break; }
+    return [Math.min(...rows), Math.max(...rows)];
+  };
+  const keys = `${RAIL},OK,RIGHT,DOWN,DOWN,OK,BACK,BACK`;
+  const frames = (headH?: number) => {
+    const r = root();
+    writePalette(r, PALETTE_EMBER);
+    if (headH) {
+      const pal = readFileSync(join(r, "data/tinkerglass/run/ui/palette"));
+      let h = 14695981039346656037n;
+      for (const b of pal) h = ((h ^ BigInt(b)) * 1099511628211n) & 0xffffffffffffffffn;
+      const ext = Buffer.alloc(64);
+      ext.writeUInt32LE(0x58534754, 0);
+      ext.writeUInt32LE(1, 4);
+      ext.writeUInt32LE(headH, 8 + 11 * 4);
+      ext.writeUInt32LE(Number(h & 0xffffffffn), 8 + 12 * 4);
+      ext.writeUInt32LE(Number(h >> 32n), 8 + 13 * 4);
+      writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), ext);
+    }
+    const dir = mkdtempSync(join(TMP, "frames-"));
+    run(r, keys, join(dir, "f-%02d.ppm"));
+    return join(dir, "f-07.ppm");
+  };
+  assert.deepEqual(pill(frames(), 211), [211 - 74, 211 - 15], "the toolkit's header: 60 px, 74 above the rule");
+  assert.deepEqual(pill(frames(64), 134), [72, 131], "a 64 px header: centered under the card's top at 70");
 });
 
 // a frame's pixel at x, y as [r, g, b]

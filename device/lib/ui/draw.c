@@ -55,6 +55,25 @@ void tg_ui_set_style(tg_ui *ui, const tg_style *style) {
     ui->pal_stamp = 0;
 }
 
+void tg_ui_set_style_ext(tg_ui *ui, const tg_style_ext *ext) {
+    ui->ext = ext;
+    ui->ext_loaded = 0;
+    ui->pal_stamp = 0;
+    ui_font_set(ui, ext ? ext->font : 0);
+}
+
+static const tg_style_ext NOEXT;
+#define EXT(field) ((ui->ext ? ui->ext : &NOEXT)->field)
+#define EXTED(flag) (EXT(flags) & TG_STYLEX_##flag)
+
+/* A size from the style, or the toolkit's own where it is 0; kept within what the layout can hold. */
+static int ext_size(unsigned v, int dflt, int lo, int hi) {
+    if (!v) return dflt;
+    if (v < (unsigned)lo) return lo;
+    if (v > (unsigned)hi) return hi;
+    return (int)v;
+}
+
 uint32_t tg_ui_color(const tg_ui *ui, int role) {
     if (role < 0 || role >= TG_PAL_COUNT) return 0;
     return (ui && ui->palette ? ui->palette : &ORIGINAL)->color[role];
@@ -75,7 +94,11 @@ static int corner(tg_ui *ui, int r) {
 
 /* ---- fonts ------------------------------------------------------------- */
 
-static const char *const FONT_FILES[TG_FONT_COUNT] = { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf" };
+static const char *const FONT_FILES[UI_FONT_SETS][TG_FONT_COUNT] = {
+    { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf" },
+    /* no title size, to keep within the code budget: large text is the strong face; mono stays the toolkit's */
+    { "humanist-body.tgf", "humanist-strong.tgf", "humanist-small.tgf", NULL, NULL },
+};
 
 static int load_font(ui_font *f, const char *path) {
     FILE *fp = fopen(path, "rb");
@@ -95,39 +118,88 @@ static int load_font(ui_font *f, const char *path) {
     f->count = count;
     f->table = b + 16;
     f->data = f->table + count * 20;
+    f->shared = 0;
     return 0;
 }
 
 int ui_fonts_load(tg_ui *ui, const char *dir) {
+    snprintf(ui->font_dir, sizeof ui->font_dir, "%s", dir);
     for (int i = 0; i < TG_FONT_COUNT; i++) {
         char p[512];
-        snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[i]);
-        if (load_font(&ui->font[i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
+        snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[0][i]);
+        if (load_font(&ui->fonts[0][i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
     }
+    ui->font = ui->fonts[0];
     return 0;
 }
 
-void ui_fonts_free(tg_ui *ui) {
-    for (int i = 0; i < TG_FONT_COUNT; i++) { free(ui->font[i].blob); ui->font[i].blob = NULL; }
+/* The font set a style asks for: set 1 is loaded when first asked for, and where it is not installed or
+ * not valid the toolkit's own set stays (nothing is logged for a set that is not there: a theme may ask
+ * for one a platform does not carry). */
+void ui_font_set(tg_ui *ui, unsigned set) {
+    if (set == 0 || set >= UI_FONT_SETS || !ui->fonts[0][0].blob) { if (ui->fonts[0][0].blob) ui->font = ui->fonts[0]; return; }
+    if (!ui->font_set_tried) {
+        ui->font_set_tried = 1;
+        int ok = 1;
+        for (int i = 0; i < TG_FONT_COUNT && ok; i++) {
+            if (!FONT_FILES[set][i]) {
+                ui->fonts[set][i] = i == TG_FONT_TITLE ? ui->fonts[set][TG_FONT_STRONG] : ui->fonts[0][i];
+                ui->fonts[set][i].shared = 1;
+                continue;
+            }
+            char p[512];
+            snprintf(p, sizeof p, "%s/%s", ui->font_dir, FONT_FILES[set][i]);
+            ok = load_font(&ui->fonts[set][i], p) == 0;
+            if (ok) ui->fonts[set][i].fallback = &ui->fonts[0][i];
+        }
+        if (!ok) {
+            for (int i = 0; i < TG_FONT_COUNT; i++) {
+                if (!ui->fonts[set][i].shared) free(ui->fonts[set][i].blob);
+                ui->fonts[set][i] = (ui_font){ 0 };
+            }
+        }
+    }
+    ui->font = ui->fonts[set][0].blob ? ui->fonts[set] : ui->fonts[0];
 }
 
-typedef struct { uint16_t w, h; int16_t xo, yo; uint16_t adv; uint32_t off; } glyph_t;
+void ui_fonts_free(tg_ui *ui) {
+    for (int s = 0; s < UI_FONT_SETS; s++)
+        for (int i = 0; i < TG_FONT_COUNT; i++) {
+            if (!ui->fonts[s][i].shared) free(ui->fonts[s][i].blob);
+            ui->fonts[s][i].blob = NULL;
+        }
+    ui->font = ui->fonts[0];
+}
 
+typedef struct { uint16_t w, h; int16_t xo, yo; uint16_t adv; uint32_t off; const uint8_t *data; } glyph_t;
+
+/* 0: found, 1: not in this face, -1: its table points outside the file */
+static int glyph_in(const ui_font *f, uint32_t cp, glyph_t *g) {
+    for (int i = 0; i < f->count; i++) {
+        const uint8_t *e = f->table + (size_t)i * 20;
+        uint32_t c = e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24;
+        if (c != cp) continue;
+        g->w = (uint16_t)(e[4] | e[5] << 8);
+        g->h = (uint16_t)(e[6] | e[7] << 8);
+        g->xo = (int16_t)(e[8] | e[9] << 8);
+        g->yo = (int16_t)(e[10] | e[11] << 8);
+        g->adv = (uint16_t)(e[12] | e[13] << 8);
+        g->off = e[16] | e[17] << 8 | e[18] << 16 | (uint32_t)e[19] << 24;
+        g->data = f->data;
+        size_t size = f->size - (size_t)(f->data - f->blob);
+        if (g->off > size || (size_t)g->w * g->h > size - g->off) return -1;
+        return 0;
+    }
+    return 1;
+}
+
+/* A face without the character asks its fallback (a font set that holds only the glyphs it draws well), then
+ * draws '?'. */
 static int glyph(const ui_font *f, uint32_t cp, glyph_t *g) {
     for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < f->count; i++) {
-            const uint8_t *e = f->table + (size_t)i * 20;
-            uint32_t c = e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24;
-            if (c != cp) continue;
-            g->w = (uint16_t)(e[4] | e[5] << 8);
-            g->h = (uint16_t)(e[6] | e[7] << 8);
-            g->xo = (int16_t)(e[8] | e[9] << 8);
-            g->yo = (int16_t)(e[10] | e[11] << 8);
-            g->adv = (uint16_t)(e[12] | e[13] << 8);
-            g->off = e[16] | e[17] << 8 | e[18] << 16 | (uint32_t)e[19] << 24;
-            size_t size = f->size - (size_t)(f->data - f->blob);
-            if (g->off > size || (size_t)g->w * g->h > size - g->off) return -1;
-            return 0;
+        for (const ui_font *face = f; face; face = face->fallback) {
+            int r = glyph_in(face, cp, g);
+            if (r <= 0) return r;
         }
         cp = '?';
     }
@@ -274,8 +346,8 @@ static void span(uint32_t *d, int n, uint32_t argb) {
     }
 }
 
-void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
-    r = corner(ui, r);
+/* tg_ui_rect without the style's rounding of corners: a pill stays a pill. */
+static void rect_exact(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
     if (r * 2 > w) r = w / 2;
     if (r * 2 > h) r = h / 2;
     if (!touch(ui, x, y, w, h, mix(mix(1, (uint32_t)r), argb))) return;
@@ -290,6 +362,10 @@ void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
         span(row + m0, m1 - m0, argb);
         for (int px = m1 > m0 ? m1 : m0; px < x1; px++) { unsigned cov = corner_cov(px, py, x, y, w, h, r); if (cov) blend(&row[px], argb, cov); }
     }
+}
+
+void tg_ui_rect(tg_ui *ui, int x, int y, int w, int h, int r, uint32_t argb) {
+    rect_exact(ui, x, y, w, h, corner(ui, r), argb);
 }
 
 void tg_ui_outline(tg_ui *ui, int x, int y, int w, int h, int r, int t, uint32_t argb) {
@@ -345,7 +421,7 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     int pen = x;
     glyph_t g;
     ui_box ink = { 0 };
-    uint64_t what = mix(mix(3, (uint32_t)font), argb);
+    uint64_t what = mix(mix(3, (uint32_t)font | (uint32_t)(ui->font != ui->fonts[0]) << 8), argb);
     for (const char *p = s; *p; pen += g.adv) {
         uint32_t cp = utf8_next(&p);
         g.adv = 0;
@@ -358,7 +434,7 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     pen = x;
     while (*s) {
         if (glyph(f, utf8_next(&s), &g) < 0) continue;
-        const uint8_t *a = f->data + g.off;
+        const uint8_t *a = g.data + g.off;
         for (int gy = 0; gy < g.h; gy++) {
             int py = y + g.yo + gy;
             if (py < c.y0 || py >= c.y1) continue;
@@ -478,17 +554,20 @@ static void brand_mark(tg_ui *ui, int x, int y, int size) {
 #define C_CARD_EDGE  COLOR(CARD_EDGE)
 #define C_MODAL      (STYLE(modal) >> 24 ? STYLE(modal) : C_CARD)
 
+/* Clear a card's place: its first and last r rows (h: all of them). */
+static void card_clear(tg_ui *ui, int x, int y, int w, int h, int r) {
+    if (!touch(ui, x, y, w, h, 5)) return;
+    const ui_box b = box_cut((ui_box){ x, y, x + w, y + h }, ui->clip);
+    for (int py = b.y0; py < b.y1; py++) {
+        if (py >= y + r && py < y + h - r) continue;
+        memset(ui->px + (size_t)py * TG_UI_W + b.x0, 0, (size_t)(b.x1 - b.x0) * 4);
+    }
+}
+
 /* An empty card at the given place. Only that place is cleared, and of an opaque card only the rows
  * with its corners: it covers the rest, and nothing outside a card is shown. */
 static void card_base(tg_ui *ui, int x, int y, int w, int h) {
-    int r = C_CARD >> 24 == 255 ? corner(ui, 40) : h;
-    if (touch(ui, x, y, w, h, 5)) {
-        const ui_box b = box_cut((ui_box){ x, y, x + w, y + h }, ui->clip);
-        for (int py = b.y0; py < b.y1; py++) {
-            if (py >= y + r && py < y + h - r) continue;
-            memset(ui->px + (size_t)py * TG_UI_W + b.x0, 0, (size_t)(b.x1 - b.x0) * 4);
-        }
-    }
+    card_clear(ui, x, y, w, h, C_CARD >> 24 == 255 ? corner(ui, 40) : h);
     tg_ui_rect(ui, x, y, w, h, 40, C_CARD);
     edge(ui, x, y, w, h, 40, 2, C_CARD_EDGE, 0);
 }
@@ -515,6 +594,16 @@ void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
 #define CHECK_BOX 40
 static int toggle(tg_ui *ui, int x_end, int y, int on) {
     int x = x_end - SWITCH_W;
+    if (EXTED(SWITCH)) {
+        /* a pill of the style's colors and a round knob, no word: the state is the track's color */
+        uint32_t track = EXT(switch_off) ? EXT(switch_off) : C_OFF;
+        if (on) track = EXT(switch_on) ? EXT(switch_on) : C_ACCENT;
+        uint32_t knob = EXT(switch_knob) ? EXT(switch_knob) : C_TEXT;
+        int w = 72, h = 40, sx = x_end - w, sy = y + (SWITCH_H - h) / 2;
+        rect_exact(ui, sx, sy, w, h, h / 2, track);
+        rect_exact(ui, on ? sx + w - h + 4 : sx + 4, sy + 4, h - 8, h - 8, (h - 8) / 2, knob);
+        return w + 20;
+    }
     if (STYLED(CHECKBOX)) {
         x = x_end - CHECK_BOX;
         int by = y + (SWITCH_H - CHECK_BOX) / 2;
@@ -569,13 +658,14 @@ void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index) {
     if (ui->nhits < UI_HITS) ui->hits[ui->nhits++] = (ui_hit){ x, y, w, h, { zone, index, TG_UI_WHOLE, 0 } };
 }
 
-/* a row, with its control on top */
+/* a row, with its controls on top */
 static void hit_row(tg_ui *ui, int x, int y, int w, int h, int index) {
     ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, index);
-    if (!ui->ctl.w || ui->nhits >= UI_HITS) return;
-    ui->ctl.t.zone = TG_UI_ITEM;
-    ui->ctl.t.index = index;
-    ui->hits[ui->nhits++] = ui->ctl;
+    for (int i = 0; i < 2 && ui->ctl[i].w && ui->nhits < UI_HITS; i++) {
+        ui->ctl[i].t.zone = TG_UI_ITEM;
+        ui->ctl[i].t.index = index;
+        ui->hits[ui->nhits++] = ui->ctl[i];
+    }
 }
 
 /* the track's ends are inside the hit rectangle by this much, so both can be reached */
@@ -605,13 +695,18 @@ tg_ui_target ui_hit_at(const tg_ui *ui, int x, int y) {
     return (tg_ui_target){ TG_UI_NOWHERE, 0, 0, 0 };
 }
 
-static void dot(tg_ui *ui, int x, int y, uint32_t c) { tg_ui_rect(ui, x, y, 20, 20, 10, c); }
+/* A status dot: round, also in a style that squares corners, when the style has layout and control looks of its own. */
+static void dot(tg_ui *ui, int x, int y, uint32_t c) {
+    if (EXT(flags)) rect_exact(ui, x, y, 20, 20, 10, c);
+    else tg_ui_rect(ui, x, y, 20, 20, 10, c);
+}
 
 /* ---- the two-pane screen ----------------------------------------------- */
 
 #define PAD 26
 #define RAIL_W 300
 #define PANE_GAP 24
+#define PANEL_GAP 16   /* TG_STYLEX_PANELS: between the rail's panel and the page's */
 #define TAB_H 100
 #define TAB_GAP 10
 #define P_ROW 96
@@ -681,15 +776,50 @@ static void chip(tg_ui *ui, int x, int y, int w, const char *text, uint32_t fg, 
     text_fit(ui, TG_FONT_SMALL, x + 11, y + 3, text, w - 22, fg);
 }
 
+/* A ring: width px inside the box, in the accent (or the color asked), the row's own shape. */
+static int ring_w(tg_ui *ui) {
+    return EXTED(RING) ? ext_size(EXT(ring), 4, 1, TG_LIMIT_UI_STYLE_RING_MAX) : 0;
+}
+
+/* The rail tab of a style that stacks the icon over the label (TG_STYLEX_STACKED): the active tab is dark
+ * with the accent's icon and label, the focused one has the ring too; the others are as flat as the rail.
+ * The focus on the pane does not dim the active tab. */
+static void draw_tab_stacked(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_focus) {
+    int ring = ring_w(ui);
+    uint32_t fg = active ? C_ACCENT : C_TEXT;
+    uint32_t bg = active ? C_ACCENT_DEEP : C_RAIL_ROW;
+    if (active && rail_focus) bg = C_PANE_SEL;   /* focused: the fill of a focused row */
+    tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
+    if (active && rail_focus) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, ring ? ring : 4, C_ACCENT);
+    int lh = tg_ui_line_height(ui, TG_FONT_SMALL), isz = 48, gap = 14;
+    /* a short tab shrinks its icon so that the label stays inside it */
+    if (isz + gap + lh + 4 > r.h) isz = r.h - gap - lh - 4 < 16 ? 16 : r.h - gap - lh - 4;
+    int top = r.y + (r.h - (isz + gap + lh)) / 2;
+    tg_icon(ui, t->icon, r.x + (r.w - isz) / 2, top, isz, 4, fg);
+    int lw = tg_ui_text_width(ui, TG_FONT_SMALL, t->label);
+    if (lw > r.w - 12) lw = r.w - 12;
+    text_fit(ui, TG_FONT_SMALL, r.x + (r.w - lw) / 2, top + isz + gap - 2, t->label, r.w - 12, fg);
+    if (t->value) {
+        int vw = tg_ui_text_width(ui, TG_FONT_SMALL, t->value);
+        tg_ui_text(ui, TG_FONT_SMALL, r.x + r.w - 12 - vw, r.y + 6, t->value, C_MUTED);
+    } else if (t->dot) {
+        dot(ui, r.x + r.w - 26, r.y + 10, t->dot);
+    }
+}
+
 static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_focus, int dim) {
     uint32_t bg, fg;
+    if (EXTED(STACKED)) { draw_tab_stacked(ui, t, r, active, rail_focus && !dim); return; }
     if (dim && active) { bg = C_DIM_BG; fg = C_DIM_ACCENT; }
     else if (dim) { bg = C_RAIL_ROW; fg = C_DIM_TEXT; }
     else if (active && rail_focus) { bg = C_ACCENT; fg = C_ACCENT_INK; }
     else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; }
     else { bg = C_RAIL_ROW; fg = C_MUTED; }
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
-    if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 22, 2, C_ACCENT);
+    /* outside the tab: inside, the accent ring would vanish into the focused tab's accent fill */
+    int ring = ring_w(ui);
+    if (!ring) ring = 2;
+    if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - ring, r.y - ring, r.w + 2 * ring, r.h + 2 * ring, 20 + ring, ring, C_ACCENT);
     else if (!active) edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff, 0);
     tg_icon(ui, t->icon, r.x + 14, r.y + (r.h - 34) / 2, 34, 4, fg);
     int vw = t->value ? tg_ui_text_width(ui, TG_FONT_SMALL, t->value) : 0;
@@ -703,6 +833,12 @@ static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_f
     } else if (t->dot) {
         dot(ui, r.x + r.w - 30, r.y + (r.h - 20) / 2, t->dot);
     }
+}
+
+/* The rail's height taken by the live block: its lines, divider and caption. */
+static int live_h(const tg_ui_screen *s) {
+    int n = s->nlive > 2 ? 2 : s->nlive;
+    return n > 0 ? 22 + n * 42 + 26 + 60 : 0;
 }
 
 static void draw_live(tg_ui *ui, const tg_ui_screen *s, pb r) {
@@ -723,12 +859,22 @@ static void draw_live(tg_ui *ui, const tg_ui_screen *s, pb r) {
     }
 }
 
+/* The page title's rule, from the card's top: the style's header height, or the toolkit's own. */
+static int head_h(tg_ui *ui) {
+    return ext_size(EXT(head_h), PAD + 115, TG_LIMIT_UI_STYLE_HEAD_MIN, TG_LIMIT_UI_STYLE_HEAD_MAX);
+}
+
 static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
-    int y = c.y + PAD, tend = px + pw;
+    int rule = c.y + head_h(ui), y = rule - 115, tend = px + pw;
+    /* a header lower than the toolkit's centers the title in it rather than letting it rise above the card */
+    int title_lh = tg_ui_line_height(ui, TG_FONT_TITLE), centered = c.y + (rule - c.y - title_lh) / 2 - 34;
+    if (y < centered) y = centered;
+    if (y + 34 < c.y) y = c.y - 34;
     int inset = STYLE(title_from) >> 24 ? 16 : 0;
     if (s->head.note && *s->head.note) {
         int nw = tg_ui_text_width(ui, TG_FONT_STRONG, s->head.note) + 44, nh = 60;
-        int nx = tend - nw, ny = y + 34 + (74 - nh) / 2;
+        int nx = tend - nw, ny = rule - 74;
+        if (ny < c.y + (rule - c.y - nh) / 2) ny = c.y + (rule - c.y - nh) / 2;
         tg_ui_rect(ui, nx, ny, nw, nh, nh / 2, s->head.note_failed ? C_FAIL : C_ACCENT);
         tg_ui_text(ui, TG_FONT_STRONG, nx + 22, ny + (nh - 48) / 2 + 2, s->head.note,
                    s->head.note_failed ? ORIGINAL.color[TG_PAL_ACCENT_INK] : C_ACCENT_INK);
@@ -740,17 +886,29 @@ static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
         int spare = tend - px - (s->head.title ? tg_ui_text_width(ui, TG_FONT_TITLE, s->head.title) : 0) - 2 * inset - 22;
         if (spare > max) max = spare;
         if (sw > max) sw = max;
-        text_fit(ui, TG_FONT_SMALL, tend - sw, y + 54, s->head.status, sw, C_MUTED);
+        int sy = EXTED(CENTER) ? c.y + (rule - c.y - tg_ui_line_height(ui, TG_FONT_SMALL)) / 2 : y + 54;
+        text_fit(ui, TG_FONT_SMALL, tend - sw, sy, s->head.status, sw, C_MUTED);
         tend -= sw + 22;
     }
     uint32_t tc = title_band(ui, px, y + 30, tend - px, 80, C_TEXT);
-    text_fit(ui, TG_FONT_TITLE, px + inset, y + 34, s->head.title, tend - px - 2 * inset, tc);
-    tg_ui_rect(ui, px, y + 115, pw, 1, 0, C_LINE);
+    if (EXTED(CENTER) && s->head.title) {
+        int tw = tg_ui_text_width(ui, TG_FONT_STRONG, s->head.title), room = tend - px - 2 * inset;
+        if (tw > room) tw = room;
+        text_fit(ui, TG_FONT_STRONG, px + inset + (room - tw) / 2, c.y + (rule - c.y - tg_ui_line_height(ui, TG_FONT_STRONG)) / 2,
+                 s->head.title, room, tc);
+    } else {
+        text_fit(ui, TG_FONT_TITLE, px + inset, y + 34, s->head.title, tend - px - 2 * inset, tc);
+    }
+    /* two panels: the rule crosses the page's panel, as a panel's own divider */
+    if (EXTED(PANELS)) tg_ui_rect(ui, px - PAD, rule, c.x + c.w - px + PAD, 1, 0, C_LINE);
+    else tg_ui_rect(ui, px, rule, pw, 1, 0, C_LINE);
 }
 
 static void row_shell(tg_ui *ui, pb r, int focused, int danger) {
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 18, focused ? C_PANE_SEL : C_PANE_TILE);
-    if (focused) {
+    if (focused && ring_w(ui)) {
+        tg_ui_outline(ui, r.x, r.y, r.w, r.h, 18, ring_w(ui), danger ? C_DANGER : C_ACCENT);
+    } else if (focused) {
         uint32_t e = danger ? C_DANGER : C_ACCENT;
         tg_ui_outline(ui, r.x, r.y, r.w, r.h, 18, 2, e);
         tg_ui_rect(ui, r.x + 2, r.y + (r.h - 40) / 2, 5, 40, 3, e);
@@ -763,7 +921,7 @@ static void row_shell(tg_ui *ui, pb r, int focused, int danger) {
 
 static void draw_hero(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, focused ? C_PANE_SEL : C_PANE_TILE);
-    if (focused) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, 2, C_ACCENT);
+    if (focused) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, ring_w(ui) ? ring_w(ui) : 2, C_ACCENT);
     else edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x18ffffff, 0);
     int lx = r.x + 22, rx = r.x + r.w - 20;
     tg_icon(ui, it->icon, lx, r.y + 7, 28, it->level, it->dot);
@@ -866,8 +1024,36 @@ static void draw_log(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     text_fit(ui, TG_FONT_MONO, tx, ty, it->label, r.x + r.w - 14 - tx, tc);
 }
 
+/* TG_STYLEX_STEPPER: a value with the two small arrows of a field that steps, ending at rx. Returns the width. */
+static int stepper(tg_ui *ui, pb r, int rx, const char *value) {
+    int cx = rx - 7, ty = r.y + r.h / 2 - 8;
+    for (int k = 0; k < 6; k++) {
+        tg_ui_rect(ui, cx - k, ty + k, 2 * k + 1, 1, 0, C_MUTED);
+        tg_ui_rect(ui, cx - (5 - k), ty + 10 + k, 2 * (5 - k) + 1, 1, 0, C_MUTED);
+    }
+    int max = r.w / 2 - 60, tw = value ? tg_ui_text_width(ui, TG_FONT_BODY, value) : 0;
+    if (tw > max) tw = max;
+    text_fit(ui, TG_FONT_BODY, rx - 14 - 16 - tw, r.y + (r.h - tg_ui_line_height(ui, TG_FONT_BODY)) / 2 + 2, value ? value : "", tw, C_TEXT);
+    return 14 + 16 + tw;
+}
+
+/* The stepper's arrows as targets: 14 px are too small to aim at, so the row's end, its upper half up and its lower half down. */
+static void stepper_hits(tg_ui *ui, pb r, int rx) {
+    int x = rx - 14 - 24, w = r.x + r.w - x;
+    ui->ctl[0] = (ui_hit){ x, r.y, w, r.h / 2, { .part = TG_UI_NEXT } };
+    ui->ctl[1] = (ui_hit){ x, r.y + r.h / 2, w, r.h - r.h / 2, { .part = TG_UI_PREV } };
+}
+
+/* A thin chevron pointing right, ending at x_end and centered on cy. */
+static void chevron(tg_ui *ui, int x_end, int cy, uint32_t c) {
+    for (int i = 0; i < 11; i++) {
+        tg_ui_rect(ui, x_end - 12 + i, cy - 11 + i, 3, 1, 0, c);
+        tg_ui_rect(ui, x_end - 12 + i, cy + 10 - i, 3, 1, 0, c);
+    }
+}
+
 static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
-    ui->ctl.w = 0;
+    ui->ctl[0].w = ui->ctl[1].w = 0;
     if (it->kind == TG_ITEM_HEADER) {
         int sh = tg_ui_line_height(ui, TG_FONT_SMALL), w = text_fit(ui, TG_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
         tg_ui_rect(ui, r.x + w + 18, r.y + 2 + sh / 2, r.w - w - 18, 1, 0, C_LINE);
@@ -893,20 +1079,24 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     case TG_ITEM_TOGGLE:
         vw = toggle(ui, rx, r.y + (r.h - SWITCH_H) / 2, it->value && *it->value == '1');
         break;
-    case TG_ITEM_CHOICE: {
+    case TG_ITEM_CHOICE:
+        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); stepper_hits(ui, r, rx); break; }
+        {
         int aw = tg_ui_text_width(ui, TG_FONT_STRONG, "‹");
         int cw = (it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0) + 44;
         if (cw > r.w / 2 - 2 * aw - 32) cw = r.w / 2 - 2 * aw - 32;
         int ch = lh + 12, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
         vw = aw + 16 + cw + 16 + aw;
-        ui->ctl = (ui_hit){ rx - vw - 16, r.y, aw + 32, r.h, { .part = TG_UI_PREV } };
+        ui->ctl[0] = (ui_hit){ rx - vw - 16, r.y, aw + 32, r.h, { .part = TG_UI_PREV } };
         tg_ui_text(ui, TG_FONT_STRONG, rx - vw, vy, "‹", focused ? C_ACCENT : C_MUTED);
         tg_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, ch / 2, C_PANE_CHIP);
         text_fit(ui, TG_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44, focused ? C_ACCENT : C_TEXT);
         tg_ui_text(ui, TG_FONT_STRONG, rx - aw, vy, "›", focused ? C_ACCENT : C_MUTED);
         break;
     }
-    case TG_ITEM_PICKER: {
+    case TG_ITEM_PICKER:
+        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); break; }
+        {
         int tw = it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0;
         int cw = tw + 70, ch = lh + 14, max = r.w / 2;
         if (cw > max) { tw -= cw - max; cw = max; }
@@ -919,12 +1109,14 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         vw = cw;
         break;
     }
-    case TG_ITEM_SLIDER: {
+    case TG_ITEM_SLIDER:
+        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); stepper_hits(ui, r, rx); break; }
+        {
         int bw = 280, sbh = 12, bx = rx - bw, by = r.y + (r.h - sbh) / 2;
         int64_t span = (int64_t)it->max - it->min;
         int p = it->pos < it->min ? it->min : it->pos > it->max ? it->max : it->pos;
         int fill = span > 0 ? (int)(((int64_t)p - it->min) * bw / span) : 0;
-        ui->ctl = (ui_hit){ bx - TRACK_PAD, r.y, bw + 2 * TRACK_PAD, r.h, { .part = TG_UI_TRACK } };
+        ui->ctl[0] = (ui_hit){ bx - TRACK_PAD, r.y, bw + 2 * TRACK_PAD, r.h, { .part = TG_UI_TRACK } };
         if (STYLED(TRACKBAR)) {
             int gy = r.y + r.h / 2 - 3, tx = bx + fill - 11, ty = r.y + (r.h - 40) / 2;
             tg_ui_rect(ui, bx, gy, bw, 6, 3, C_OFF);
@@ -945,6 +1137,17 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         break;
     }
     case TG_ITEM_SUBMENU: {
+        if (EXTED(STEPPER)) {
+            chevron(ui, rx, r.y + r.h / 2, C_TEXT);
+            vw = 14;
+            if (it->value && *it->value) {
+                int tw = tg_ui_text_width(ui, TG_FONT_BODY, it->value), max = r.w / 2 - 14;
+                if (tw > max) tw = max;
+                text_fit(ui, TG_FONT_BODY, rx - 14 - 16 - tw, r.y + (r.h - tg_ui_line_height(ui, TG_FONT_BODY)) / 2 + 2, it->value, tw, C_MUTED);
+                vw += 16 + tw;
+            }
+            break;
+        }
         int tl = tg_ui_line_height(ui, TG_FONT_TITLE), cw = tg_ui_text_width(ui, TG_FONT_TITLE, "›");
         tg_ui_text(ui, TG_FONT_TITLE, rx - cw, r.y + (r.h - tl) / 2, "›", focused ? C_ACCENT : C_MUTED);
         vw = cw;
@@ -964,11 +1167,11 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
     }
     default: break;
     }
-    int ty = it->detail ? r.y + 8 : r.y + (r.h - lh) / 2 + 2;
+    int ty = it->detail ? r.y + (r.h - 80) / 2 : r.y + (r.h - lh) / 2 + 2;
     if (it->dot) { dot(ui, lx, ty + (lh - 20) / 2, it->dot); lx += 32; }
     int maxw = rx - vw - 24 - lx;
     int tagw = it->tag ? tg_ui_text_width(ui, TG_FONT_SMALL, it->tag) + 34 : 0;
-    int lw = text_fit(ui, focused ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
+    int lw = text_fit(ui, focused && !EXTED(RING) ? TG_FONT_STRONG : TG_FONT_BODY, lx, ty, it->label, maxw - tagw,
                       it->danger ? C_DANGER : C_TEXT);
     if (it->tag) chip(ui, lx + lw + 14, ty + (lh - 34) / 2, tagw - 12, it->tag, C_MUTED, C_PANE_CHIP);
     if (it->detail) text_fit(ui, TG_FONT_SMALL, lx, ty + 46, it->detail, maxw, C_MUTED);
@@ -1003,7 +1206,7 @@ static int row_box(tg_ui *ui, int *x, int *y, int *w, int *h) {
     return 0;
 }
 
-static int item_h(const tg_ui_item *it) {
+static int item_h(tg_ui *ui, const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_HEADER: return P_HEAD;
     case TG_ITEM_HERO: return P_HERO;
@@ -1014,11 +1217,16 @@ static int item_h(const tg_ui_item *it) {
     case TG_ITEM_LOG: return 46;
     case TG_ITEM_FILTER: return P_STRIP;
     case TG_ITEM_METER: return P_METER;
-    default: return P_ROW;
+    default: {
+        int h = ext_size(EXT(row_h), P_ROW, TG_LIMIT_UI_STYLE_ROW_MIN, TG_LIMIT_UI_STYLE_ROW_MAX);
+        /* the detail line sits 46 px under the label's top */
+        int need = 46 + tg_ui_line_height(ui, TG_FONT_SMALL) + 6;
+        return it->detail && h < need ? need : h;
+    }
     }
 }
 
-static int item_gap(const tg_ui_item *it) {
+static int item_gap(tg_ui *ui, const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_FILTER: return P_STRIP_GAP;
     case TG_ITEM_LOG: return 6;
@@ -1029,7 +1237,7 @@ static int item_gap(const tg_ui_item *it) {
     case TG_ITEM_ALERT: return P_ALERT_GAP;
     case TG_ITEM_NOTE: return P_SLIM_GAP;
     case TG_ITEM_METER: return P_METER_GAP;
-    default: return P_ROW_GAP;
+    default: return EXT(row_h) ? ext_size(EXT(row_gap), 0, 0, TG_LIMIT_UI_STYLE_GAP_MAX) : P_ROW_GAP;
     }
 }
 
@@ -1043,40 +1251,40 @@ static int next_row(const tg_ui_item *items, int n, int i) {
     return i;
 }
 
-static int first_visible(const tg_ui_item *items, int n, int target, int height) {
+static int first_visible(tg_ui *ui, const tg_ui_item *items, int n, int target, int height) {
     int first = 0, used = 0;
     for (int i = 0; i < n && i <= target; i = next_row(items, n, i)) {
-        used += item_h(&items[i]);
+        used += item_h(ui, &items[i]);
         while (used > height && first < i) {
-            used -= item_h(&items[first]) + item_gap(&items[first]);
+            used -= item_h(ui, &items[first]) + item_gap(ui, &items[first]);
             first = next_row(items, n, first);
         }
-        used += item_gap(&items[i]);
+        used += item_gap(ui, &items[i]);
     }
     return first;
 }
 
 /* whether the rows from `first` all fit in `height` */
-static int rows_fit(const tg_ui_item *items, int n, int first, int height) {
+static int rows_fit(tg_ui *ui, const tg_ui_item *items, int n, int first, int height) {
     int used = 0;
     for (int i = first; i < n; i = next_row(items, n, i)) {
-        used += item_h(&items[i]);
+        used += item_h(ui, &items[i]);
         if (used > height) return 0;
-        used += item_gap(&items[i]);
+        used += item_gap(ui, &items[i]);
     }
     return 1;
 }
 
 /* whether the list may stay scrolled to `first`: the target's row still shows. Under the pointer
  * it must not move, or the pointer would be on another row each time. */
-static int stays(const tg_ui_item *items, int n, int first, int target, int height) {
+static int stays(tg_ui *ui, const tg_ui_item *items, int n, int first, int target, int height) {
     int i = 0, used = 0;
     while (i < n && i < first) i = next_row(items, n, i);
     if (i != first || target < first) return 0;
     for (; i < n; i = next_row(items, n, i)) {
-        used += item_h(&items[i]);
+        used += item_h(ui, &items[i]);
         if (next_row(items, n, i) > target) return used <= height;
-        used += item_gap(&items[i]);
+        used += item_gap(ui, &items[i]);
     }
     return 0;
 }
@@ -1219,33 +1427,57 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     pb c = cbox(ui);
     part(ui);
     ui->nhits = 0;                   /* per pass: the pane is drawn more than once */
-    card_base(ui, c.x, c.y, c.w, c.h);
-    ui_hit_add(ui, c.x, c.y, c.w, c.h, TG_UI_CARD, 0);
-    pb rail = { c.x + PAD, c.y + PAD, RAIL_W, c.h - 2 * PAD };
+    int tab_h = ext_size(EXT(tab_h), TAB_H, TG_LIMIT_UI_STYLE_TAB_MIN, TG_LIMIT_UI_STYLE_TAB_MAX),
+        tab_gap = EXT(tab_h) ? ext_size(EXT(tab_gap), 0, 0, TG_LIMIT_UI_STYLE_GAP_MAX) : TAB_GAP;
+    int panels = EXTED(PANELS) != 0, tab_in = panels ? 0 : 12;
+    pb rail = { c.x + PAD, c.y + PAD,
+                ext_size(EXT(rail_w), RAIL_W, TG_LIMIT_UI_STYLE_RAIL_MIN, TG_LIMIT_UI_STYLE_RAIL_MAX), c.h - 2 * PAD };
     int px = rail.x + rail.w + PANE_GAP;
+    if (panels) {
+        rail.x = c.x;
+        px = c.x + rail.w + PANEL_GAP + PAD;
+        card_clear(ui, c.x, c.y, c.w, c.h, c.h);   /* the gap between the panels shows the screen */
+        tg_ui_rect(ui, c.x, c.y, rail.w, c.h, 40, C_CARD);
+        edge(ui, c.x, c.y, rail.w, c.h, 40, 1, C_CARD_EDGE, 0);
+        tg_ui_rect(ui, px - PAD, c.y, c.x + c.w - px + PAD, c.h, 40, C_CARD);
+        edge(ui, px - PAD, c.y, c.x + c.w - px + PAD, c.h, 40, 1, C_CARD_EDGE, 0);
+    } else {
+        card_base(ui, c.x, c.y, c.w, c.h);
+    }
+    /* the gap between two panels too: a click that slips off a tab must not close the console */
+    ui_hit_add(ui, c.x, c.y, c.w, c.h, TG_UI_CARD, 0);
     int pw = c.x + c.w - PAD - px;
-    int top = c.y + PAD + 125;
+    int top = c.y + head_h(ui) + 10;
     int hints_y = c.y + c.h - PAD - 37;
     int bar_index = s->n && s->items[s->n - 1].kind == TG_ITEM_BAR ? s->n - 1 : -1;
     int bar_y = hints_y - 12 - P_BAR;
     int foot = bar_index >= 0 ? bar_y - 12 : hints_y - 12;
     int rows = bar_index >= 0 ? bar_index : s->n;
     int pin = s->pinned > 0 && s->pinned <= rows ? s->pinned : 0, pin_h = 0;
-    for (int i = rows - pin; i < rows; i++) pin_h += item_h(&s->items[i]) + (i + 1 < rows ? item_gap(&s->items[i]) : 0);
+    for (int i = rows - pin; i < rows; i++) pin_h += item_h(ui, &s->items[i]) + (i + 1 < rows ? item_gap(ui, &s->items[i]) : 0);
     /* contract limits.settings_strings (6) keeps a console page's strings and header (272 px) under this
      * half of the pane even with an Apply bar (309 px) */
     if (pin_h > (foot - top) / 2) pin = pin_h = 0;
     int pin_y = foot - pin_h;
     int bottom = pin ? pin_y - 12 : foot;
 
-    tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
-    edge(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE, 1);
+    if (!panels) {
+        tg_ui_rect(ui, rail.x, rail.y, rail.w, rail.h, 28, C_RAIL);
+        edge(ui, rail.x, rail.y, rail.w, rail.h, 28, 1, C_LINE, 1);
+    }
     int bx = rail.x + 22, by = rail.y + 18;
     brand_mark(ui, bx, by + 1, 34);
-    tg_ui_text(ui, TG_FONT_STRONG, bx + 64, by - 2, "tinkerglass", C_TEXT);
+    text_fit(ui, TG_FONT_STRONG, bx + 64, by - 2, "tinkerglass", rail.w - 22 - 64 - 2, C_TEXT);
     tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
-    for (int i = 0; i < s->ntabs && i < 8; i++) {
-        pb t = { rail.x + 12, rail.y + 92 + i * (TAB_H + TAB_GAP), rail.w - 24, TAB_H };
+    int ntabs = s->ntabs < 8 ? s->ntabs : 8, room = rail.h - 92 - 12 - (live_h(s) ? live_h(s) + 12 : 0);
+    /* the style's sizes give way to the rail, less the live block: the gaps first, then the tabs */
+    if (EXT(tab_h) && ntabs > 0 && room > 0 && ntabs * tab_h + (ntabs - 1) * tab_gap > room) {
+        tab_gap = 0;
+        if (ntabs > 1 && room > ntabs * tab_h) tab_gap = (room - ntabs * tab_h) / (ntabs - 1);
+        if (ntabs * tab_h > room) tab_h = room / ntabs;
+    }
+    for (int i = 0; i < ntabs; i++) {
+        pb t = { rail.x + tab_in, rail.y + 92 + i * (tab_h + tab_gap), rail.w - 2 * tab_in, tab_h };
         part(ui);
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
         ui_hit_add(ui, t.x, t.y, t.w, t.h, TG_UI_TAB, i);   /* also from a page over the rail */
@@ -1261,7 +1493,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     int n = rows - pin;
     int sel = s->focus && !s->scroll ? s->sel : -1;
     int target = sel >= n ? n - 1 : sel;
-    int first = s->scroll ? 0 : first_visible(s->items, n, target, bottom - top);
+    int first = s->scroll ? 0 : first_visible(ui, s->items, n, target, bottom - top);
     for (int k = s->scroll && s->focus ? s->sel : 0; k > 0; k--) {
         int next = first < n ? next_row(s->items, n, first) : n;
         if (next >= n) break;
@@ -1269,12 +1501,12 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     }
     /* rows hidden below: a marker under the last row shown says how many, in room kept for it */
     int mark_h = tg_ui_line_height(ui, TG_FONT_SMALL) + 8;
-    if (!rows_fit(s->items, n, first, bottom - top)) {
+    if (!rows_fit(ui, s->items, n, first, bottom - top)) {
         bottom -= mark_h;
-        if (!s->scroll) first = first_visible(s->items, n, target, bottom - top);
+        if (!s->scroll) first = first_visible(ui, s->items, n, target, bottom - top);
     }
-    if (ui->pointing && !rows_fit(s->items, n, 0, bottom - top) &&
-        stays(s->items, n, ui->scroll_first, target, bottom - top)) first = ui->scroll_first;
+    if (ui->pointing && !rows_fit(ui, s->items, n, 0, bottom - top) &&
+        stays(ui, s->items, n, ui->scroll_first, target, bottom - top)) first = ui->scroll_first;
     ui->scroll_first = first;
     int y = top, end = top, more = 0;
     for (int i = first; i < n;) {
@@ -1282,7 +1514,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
         int k = next_row(s->items, n, i) - i;
         part(ui);
         if (it->kind == TG_ITEM_HERO) {
-            int h = item_h(it);
+            int h = item_h(ui, it);
             if (y + h > bottom) { more = n - i; break; }
             int tw = (pw - P_HERO_GAP * (k - 1)) / k;
             for (int j = 0; j < k; j++) {
@@ -1292,7 +1524,7 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
                 if (selectable(&s->items[i + j])) ui_hit_add(ui, r.x, r.y, r.w, r.h, TG_UI_ITEM, i + j);
             }
             end = y + h;
-            y += h + item_gap(it);
+            y += h + item_gap(ui, it);
             i += k;
             continue;
         }
@@ -1317,13 +1549,13 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
             i += k;
             continue;
         }
-        int h = item_h(it);
+        int h = item_h(ui, it);
         if (y + h > bottom) { more = n - i; break; }
         pb r = { px, y, pw, h };
         pane_row(ui, it, r, i == sel && s->focus == 1);
         if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
         end = y + h;
-        y += h + item_gap(it);
+        y += h + item_gap(ui, it);
         i++;
     }
     ui->pane_more = more;
@@ -1336,11 +1568,11 @@ static void pane_draw(tg_ui *ui, const tg_ui_screen *s) {
     if (first > 0) tg_ui_text(ui, TG_FONT_SMALL, px + pw / 2, top - 28, "···", C_MUTED);
     for (int i = n, py = pin_y; i < rows; i++) {
         const tg_ui_item *it = &s->items[i];
-        pb r = { px, py, pw, item_h(it) };
+        pb r = { px, py, pw, item_h(ui, it) };
         part(ui);
         pane_row(ui, it, r, i == sel && s->focus == 1);
         if (selectable(it)) hit_row(ui, r.x, r.y, r.w, r.h, i);
-        py += r.h + item_gap(it);
+        py += r.h + item_gap(ui, it);
     }
     if (bar_index >= 0) {
         pb r = { px, bar_y, pw, P_BAR };
@@ -1694,7 +1926,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
             ui_hit_add(ui, x + 12, oy, w - 24, rowh - 6, TG_UI_ITEM, i);
             if (i == sel) {
                 tg_ui_rect(ui, x + 12, oy, w - 24, rowh - 6, 14, C_PANE_SEL);
-                tg_ui_outline(ui, x + 12, oy, w - 24, rowh - 6, 14, 2, C_ACCENT);
+                tg_ui_outline(ui, x + 12, oy, w - 24, rowh - 6, 14, ring_w(ui) ? ring_w(ui) : 2, C_ACCENT);
             }
             text_fit(ui, TG_FONT_STRONG, x + 32, oy + (rowh - 6 - 48) / 2 + 2, options[i], w - 100,
                      i == current ? C_ACCENT : C_TEXT);

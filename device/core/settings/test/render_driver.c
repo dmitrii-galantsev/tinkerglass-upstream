@@ -1,10 +1,28 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <string.h>
+#include <sys/statvfs.h>
+
+/* Home's "Data N% used" reads the filesystem the test runs on, which other processes fill and empty: a fixed
+ * reading keeps a refresh from drawing for a reason the test does not control. */
+static int fixed_statvfs(const char *path, struct statvfs *v) {
+    (void)path;
+    memset(v, 0, sizeof *v);
+    v->f_blocks = 100;
+    v->f_bfree = 90;
+    return 0;
+}
+#define statvfs(path, v) fixed_statvfs(path, v)
+
 #define main settings_main
 #include "../settings.c"
 #undef main
 
+#include "frame_hash.h"
+#include "ui_internal.h"
+
 /* The console's loop one step per line, so a host test can change files between refreshes:
- * "poll" refreshes with the last CPU sample old enough for a share, "early" with one that is not, "down" is a key on the rail (and redraws, like main); each step renders. */
+ * "poll" refreshes with the last CPU sample old enough for a share, "early" with one that is not, "down" is a key on the rail (and redraws, like main); each step renders. With TG_FRAME_HASH
+ * set, each answer also carries the hash of the frame (frame_hash.h), so a test needs no dump to compare them. */
 int main(void) {
     g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
@@ -23,7 +41,9 @@ int main(void) {
             refresh(ui, &c);
         }
         render(ui, &c, &f);
-        printf("%s\n", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
+        printf("%s", tg_ui_move(f.it, f.n, 0, 0) >= 0 ? "items" : "empty");
+        if (getenv("TG_FRAME_HASH")) printf(" %016llx", (unsigned long long)frame_hash(ui->px, (size_t)TG_UI_W * TG_UI_H));
+        printf("\n");
         fflush(stdout);
     }
     return 0;

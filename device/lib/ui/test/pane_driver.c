@@ -24,13 +24,16 @@ static tg_ui_item any_item(void) {
                          .keys = MAYBE("OK  open") };
 }
 
-static void themed(tg_ui *a, tg_ui *b, tg_palette *pal, tg_style *st) {
+static void themed(tg_ui *a, tg_ui *b, tg_palette *pal, tg_style *st, tg_style_ext *ext) {
     for (int i = 0; i < TG_PAL_COUNT; i++) pal->color[i] = (rnd(4) ? 0xff000000u : (uint32_t)rnd(256) << 24) | (rnd(4096) << 12 | rnd(4096));
     *st = (tg_style){ .square = rnd(3) * 50, .flags = rnd(8), .bevel_light = 0xffffffffu, .bevel_dark = 0xff000000u,
                       .title_from = rnd(2) ? 0xff000080u : 0, .title_to = 0xff1084d0u, .title_text = 0xffffffffu, .field = 0xffffffffu,
                       .field_edge = 0xff808080u, .check = 0xff000000u, .thumb = 0xffc0c0c0u };
+    *ext = (tg_style_ext){ .flags = rnd(64), .ring = rnd(9), .row_h = rnd(2) * 106, .row_gap = rnd(20), .rail_w = rnd(2) * 244,
+                           .tab_h = rnd(2) * 124, .tab_gap = 8, .font = rnd(2), .head_h = rnd(2) * 78 };
+    const tg_style_ext *looks = rnd(3) ? ext : NULL;
     tg_ui *both[] = { a, b };
-    for (int i = 0; i < 2; i++) { tg_ui_set_palette(both[i], pal); tg_ui_set_style(both[i], st); }
+    for (int i = 0; i < 2; i++) { tg_ui_set_palette(both[i], pal); tg_ui_set_style(both[i], st); tg_ui_set_style_ext(both[i], looks); }
 }
 
 int main(int argc, char **argv) {
@@ -48,6 +51,7 @@ int main(int argc, char **argv) {
 
     static tg_palette pal[2];
     static tg_style st[2];
+    static tg_style_ext ext[2];
     tg_ui_tab tabs[4] = { { "Home", 1, 0, NULL }, { "Mods", 2, 0, "11" }, { "Logs", 3, TG_UI_DOT_AMBER, NULL }, { "System", 4, 0, NULL } };
     tg_ui_line live[2] = { { "Link", "90 %", TG_UI_DOT_AMBER }, { "Video", "off", 0 } };
     tg_ui_item it[12];
@@ -61,7 +65,7 @@ int main(int argc, char **argv) {
         else if (what == 3) { s.head = (tg_ui_head){ .title = TEXT, .status = MAYBE(TEXT), .note = MAYBE("Saved"), .note_failed = rnd(2) }; }
         else if (what == 4) { tabs[rnd(4)].value = MAYBE("7"); live[rnd(2)].value = TEXT; }
         else if (what == 5) { it[rnd((unsigned)n)] = any_item(); }
-        else if (what == 6 && !rnd(4)) { int k = i & 1; themed(ui, full, &pal[k], &st[k]); }
+        else if (what == 6 && !rnd(4)) { int k = i & 1; themed(ui, full, &pal[k], &st[k], &ext[k]); }
         else if (what == 7) {            /* something over the pane, shown or not */
             int x = ui->pop_x + (int)rnd(900), y = ui->pop_y + (int)rnd(800);
             uint32_t c = 0x80ff0000u | rnd(256);
