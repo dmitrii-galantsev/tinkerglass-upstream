@@ -143,9 +143,10 @@ export interface DeviceOpts { adb?: boolean; serial?: string; goggles?: string; 
 export const serialOption = () => new Option("--serial <serial>", "ADB device to use (implies --adb)").env("ANDROID_SERIAL");
 
 /** A pair by its Network name over ADB, for pairs that share one serial (tg goggles lists them); TG_GOGGLES is read by adb.ts's target. */
+const GOGGLES_NAME = /^(?:(?:tinkerglass-)?[a-f0-9]{4}|t:[1-9]\d*)$/i;
 export const gogglesOption = () => new Option("--goggles <name>", "the goggles to use over ADB: tinkerglass-3c4d, 3c4d or t:21 (implies --adb; also $TG_GOGGLES)")
   .argParser((v) => {
-    if (!/^(?:(?:tinkerglass-)?[a-f0-9]{4}|t:[1-9]\d*)$/i.test(v)) throw new InvalidArgumentError("needs a name, four hex digits or t:NUMBER");
+    if (!GOGGLES_NAME.test(v)) throw new InvalidArgumentError("needs a name, four hex digits or t:NUMBER");
     return v;
   });
 // also before the command (tg --goggles 3c4d status), as the docs and scripts have it
@@ -219,7 +220,7 @@ function inspectArgv(argv: string[]): Inspected {
     if (found.cmd.commands.length) { found.unknown ??= a; continue; }
     if (found.cmd.parent === dev && found.cmd.name() === "shell") {
       const rest = argv.slice(i + 1), end = rest.indexOf("--");
-      found.stray = (end < 0 ? rest : rest.slice(0, end)).find((t) => /^--(serial|adb|verbose)(=|$)/.test(t));
+      found.stray = (end < 0 ? rest : rest.slice(0, end)).find((t) => /^--(serial|goggles|adb|verbose)(=|$)/.test(t));
       break;
     }
   }
@@ -255,6 +256,8 @@ export async function run(argv: string[], out?: Out): Promise<number> {
     const raw = (e instanceof Error ? e.message : String(e)).replace(/^error: /, "");
     // a mistyped `--psk=SECRET` or `--show-psk SECRET` must not echo the secret
     let msg = (switchWithValue(raw, found.cmd) ?? raw).replace(/(too many arguments.* but got \d+): .*$/s, "$1.");
+    // agents have written the pair where the command goes (`tg 3c4d status`)
+    if (found.unknown && GOGGLES_NAME.test(found.unknown)) msg += `; a goggles name goes with the flag: tg --goggles=${found.unknown} <command>`;
     for (const a of argv) if (a.startsWith("-") && a.includes("=")) msg = msg.split(a).join(a.slice(0, a.indexOf("=")));
     // with --stdout the frames own stdout, here as in the command's own errors
     if (found.cmd.name() === "screencast" && argv.includes("--stdout")) process.stderr.write(`error: ${msg}\n`);

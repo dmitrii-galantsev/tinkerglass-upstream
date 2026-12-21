@@ -1,0 +1,49 @@
+{
+  "upstream": {
+    "url": "https://github.com/tinkerglass-org/tinkerglass",
+    "branch": "main"
+  },
+  "fork": "https://github.com/dmitrii-galantsev/tinkerglass-upstream",
+  "verify": [
+    "node_modules/.bin/tsc -p tsconfig.json",
+    "node bin/tg.js dev build --experimental"
+  ],
+  "mods": {
+    "aircraft_list": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-aircraft-list",
+      "track": "release",
+      "ref": "v1.1.3",
+      "rev": "c6b5493bb9eb2f55df5437ffcf5336869fe22971"
+    },
+    "analog": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
+      "track": "users/dgalants/analog-best",
+      "ref": "users/dgalants/analog-best",
+      "rev": "9c5836d4d4aafb4423fba1a98e6b7bdbdbc5dcb7"
+    },
+    "background": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
+      "track": "release",
+      "ref": "v4.6.1",
+      "rev": "cb494566c2c876023697a1dec0e28afff5d351a4"
+    },
+    "osd_fonts": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-osd-fonts",
+      "track": "release",
+      "ref": "v0.4.1",
+      "rev": "53f95a4ed865730c4f79a9fa3abf1706f0e0ded5"
+    },
+    "sounds": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
+      "track": "release",
+      "ref": "v1.3.1",
+      "rev": "7763cc82fa8933df03bbaebe04cb3a4de3b63eb1"
+    },
+    "themes": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
+      "track": "users/dgalants/dji-theme",
+      "ref": "users/dgalants/dji-theme",
+      "rev": "b3ca64f43dd0b52d57ef45ba25fdea9fed4eca96"
+    }
+  }
+}

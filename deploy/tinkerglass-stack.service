@@ -1,0 +1,13 @@
+[Unit]
+Description=TinkerGlass stack: base, mods, bumps and installs as a local page (tg dev stack gui)
+
+[Service]
+WorkingDirectory=%h/git/ai/tinkerglass-upstream-mods
+ExecStart=/usr/bin/env node %h/git/ai/tinkerglass-upstream-mods/bin/tg.js dev stack gui --port=8177
+# node, tg's helpers (decide), git and gh, adb
+Environment=PATH=%h/.local/share/nvm-current/bin:%h/.local/bin:%h/.local/state/nix/profile/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

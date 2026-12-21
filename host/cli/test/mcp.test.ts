@@ -48,10 +48,10 @@ test("key_press needs --allow-keys; every press goes in one command, with no sen
   assert.ok(bad.result.isError);
 });
 
-test("a goggles name that lost its --goggles is taken as the pair, and one in the command's place says where it goes", () => {
+test("--goggles without its name is refused, and a name in the command's place says where it goes", () => {
   const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", join(ROOT, "host/cli/src/main.ts"), "--json", ...args], { encoding: "utf8", cwd: ROOT, timeout: 30000 });
   const lost = JSON.parse(run("--goggles", "--json", "c0de", "nosuch").stdout);
-  assert.match(lost.error, /^unknown command nosuch$/, "c0de went to --goggles, not to the command");
+  assert.match(lost.error, /option '--goggles <name>' argument missing/);
   const placed = JSON.parse(run("c0de", "status").stdout);
   assert.match(placed.error, /--goggles=c0de/);
 });
