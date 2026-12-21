@@ -30,9 +30,10 @@ tg screencast --stdout | ffmpeg -f h264 -i - -c copy lv.mp4
 Or the Screen Cast panel in the web app (format "H.264 liveview", the default; "Drone camera"
 is shown with a canvas conversion of the NV12 frames). The liveview decodes with WebCodecs, so
 it needs a browser that has them, e.g. Chrome or Edge, and says so when it does not. Both start
-the bridge through the control link and read its link stream, so the mods must be running (over
-a USB link interface in the tinkerglass USB mode, or over ADB; `tg screencast` takes the second
-interface when it is free, leaving the first to the web app). On the goggles, More → tinkerglass → Mods → Screen Cast
+the bridge through the control link and read its link stream, so the mods must be running. The
+panel works over a USB link interface in the tinkerglass USB mode or over ADB; `tg screencast`
+needs the USB mode and takes the second link interface when it is free, leaving the first to the
+web app. On the goggles, More → tinkerglass → Mods → Screen Cast
 opens its page; OK on its **Screen Cast** switch starts the bridge too: a PC then has 30 s to connect.
 
 `--tcp` listens on 127.0.0.1 only, but every program and every user account on this computer
@@ -120,10 +121,9 @@ more. A slow viewer jumps to the next key frame alone, counted in its own `dropp
 stays open `linger_ms` (2 s) after the last viewer leaves, so a reconnecting page does not
 resubscribe, and a new viewer starts at the next key frame. Every bridge, also one that serves only
 USB, watches its run directory for request files (`run/screencast/req-<writer>-<pid>-<n>`, one line
-`usb` or `net`, taken by renaming it away; one older than a minute is ignored). `usb` takes the
-video interface (never from PC Display: the log names the holder), waits `first_client_s` for a
-HELO, serves that PC as one more viewer without ending the others, and gives the interface back
-when it leaves; `net` starts serving the network link (the log says why when it is not up). A
+`usb` or `net`, taken by renaming it away; one older than a minute is ignored). `usb` waits up to
+`first_client_s` for a link stream and again for HELO, then serves that PC as one more viewer
+without ending the others. `net` starts serving the network link (the log says why when it is not up). A
 bridge with no network ends with its USB PC; one that serves the network stays. `bridge.lock` says
 `usb`, `net` or `usb+net`. A stop, or the link going, gives every viewer a `DONE` within `stop_ms`
 (2 s), after which no thread or descriptor of the bridge is left. Listeners for other transports

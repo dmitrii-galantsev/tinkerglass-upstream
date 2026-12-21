@@ -459,6 +459,30 @@ async function usbServer(path: string) {
   };
 }
 
+test("a network bridge accepts StreamOpen even before it reads the request file", async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  mkdirSync(join(g.dir, "screencast"));
+  const bridge = g.tap({ TG_TEST_REAL_STREAM: "1" });
+  const exited = once(bridge, "exit");
+  let pc: Socket | undefined;
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    pc = connect(join(g.dir, "screencast", device.files.stream_socket));
+    await once(pc, "connect");
+    writeFileSync(join(g.dir, "req-test-1-1"), "usb\n");
+    const u = watcher(pc, 9);
+    u.send();
+    await u.until(() => u.frames > 2, "frames on the link stream");
+    assert.match(g.logText(), /link stream send buffer \d+ KB/);
+  } finally {
+    pc?.destroy();
+    bridge.kill();
+    await exited;
+  }
+});
+
 test("USB joins a running network bridge through a request file and leaves without ending the network viewers", { timeout: 40000 }, async () => {
   const [port] = await freePorts(1);
   const g = goggles();
