@@ -69,9 +69,10 @@ typedef struct {
  *
  * The two files are each installed whole (written aside, renamed over), but not as a pair. So the file names the
  * palette file it goes with: palette_hash is tg_style_pair_hash of the exact bytes of that palette file, and a reader
- * uses the file only beside the palette file it names. Beside any other it is ignored, and while the palette file it
- * names is not there yet the reader keeps what it shows. A writer installs this file first, then the palette file, and
- * removes this file before installing a palette file that has none. */
+ * uses the file only beside the palette file it names. Beside the palette file a reader shows, one that names another
+ * changes nothing (the next pair is half installed); beside a new palette file it is ignored. A writer installs this
+ * file first, then the palette file. For a palette file that has none, it installs the palette file, then removes this
+ * file; its removal takes the looks away even when the palette file's bytes are the same. */
 /* FNV-1a, 64 bit, of the bytes of a palette file. Never 0 (0 names no palette file). */
 static inline uint64_t tg_style_pair_hash(const void *bytes, size_t n) {
     const unsigned char *p = bytes;

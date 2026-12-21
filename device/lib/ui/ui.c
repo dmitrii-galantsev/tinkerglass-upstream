@@ -156,9 +156,9 @@ int tg_ui_load_palette(tg_ui *ui) {
                             : !ui->style_loaded;
     int same_ext = ext_ok ? ui->ext_loaded && memcmp(&ui->ext_buf, &ext, sizeof ext) == 0 : !ui->ext_loaded;
     int same_palette = ui->pal_loaded && memcmp(&ui->pal_buf, &f.head.palette, sizeof f.head.palette) == 0 && same_style;
-    /* A style file that does not belong to the palette file shown (left from another theme, or the writer's first
-     * half of the next pair) is not used, and does not take away the one that does. */
-    if (same_palette && (same_ext || !ext_ok)) return 0;
+    /* A style file that names another palette file (the writer's first half of the next pair) does not take away the
+     * one shown. No style file beside the palette file does: the writer removes it last, for a theme without one. */
+    if (same_palette && (same_ext || (ext_valid && !ext_ok))) return 0;
     ui->pal_buf = f.head.palette;
     ui->pal_loaded = 1;
     ui->palette = &ui->pal_buf;

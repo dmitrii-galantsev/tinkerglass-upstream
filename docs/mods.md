@@ -578,8 +578,9 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   the palette file as before and a theme without it draws as before. The two files are each installed
   by atomic rename, but not as a pair, so the style file names the palette file it goes with
   (`tg_style_pair_hash` of that file's bytes): a loader uses it only beside that palette file and,
-  while a pair is half installed, keeps what it shows. A writer installs the style file first and
-  removes it before installing a palette file that has none. Without a palette file, or of another
+  while the next pair is half installed, keeps what it shows. A writer installs the style file
+  first. For a palette file that has none, it installs the palette file, then removes the style
+  file, which takes the looks away even if the palette file's bytes are the same. Without a palette file, or of another
   size or version than `TG_STYLE_EXT_VERSION`, the file is not used: a console that does not know a
   later version draws that theme with its palette and style only.
   A `TG_UI_DUMP` pattern ending in `.pam` writes the canvas with its alpha, to see a translucent

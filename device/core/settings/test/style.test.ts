@@ -547,14 +547,54 @@ test("an open console shows a palette file with its own style file only, whichev
     assert.equal(await step(), refs.A, "the new style file beside the old palette file: nothing changes");
     put(r, "palette", B);
     assert.equal(await step(), refs.B, "the pair is whole");
-    unlinkSync(join(r, "data/tinkerglass/run/ui/style_ext"));   // B -> C, a theme without a style file: it goes first
-    assert.equal(await step(), refs.B, "the old palette file without a style file: nothing changes");
-    put(r, "palette", C);
+    put(r, "palette", C);                                      // B -> C, a theme without a style file: it goes last
+    assert.equal(await step(), refs["C plain"], "B's style file beside C's palette file is not used");
+    unlinkSync(join(r, "data/tinkerglass/run/ui/style_ext"));
     assert.equal(await step(), refs["C plain"]);
     put(r, "style_ext", eB);
     assert.equal(await step(), refs["C plain"], "a style file that names another palette file is not used");
     unlinkSync(join(r, "data/tinkerglass/run/ui/palette"));
     assert.notEqual(await step(), refs["C plain"], "no palette file: the toolkit's own");
+  });
+  rmSync(r, { recursive: true, force: true });
+});
+
+test("an open console drops the style file when it goes, with the same palette bytes, a stale one, or no palette", async () => {
+  const A = palette(colors()), B = palette(colors({ 8: 0xff010203 }));
+  const eA = pairedExt(A, [RING | SWITCH | STACKED, 4, 0, 0, 244, 124, 8]);
+  const refs: Record<string, string> = {};
+  for (const [name, pal, x] of [["A", A, eA], ["A plain", A, undefined], ["B plain", B, undefined], ["none", undefined, undefined]] as const) {
+    const r = root();
+    if (pal) put(r, "palette", pal);
+    if (x) put(r, "style_ext", x);
+    await live(r, async (step) => { refs[name] = await step(); });
+    rmSync(r, { recursive: true, force: true });
+  }
+  assert.ok(refs.A !== refs["A plain"] && refs["A plain"] !== refs["B plain"] && refs["B plain"] !== refs.none, "the looks differ");
+  const ext = (r: string) => join(r, "data/tinkerglass/run/ui/style_ext");
+  const r = root();
+  put(r, "palette", A);
+  put(r, "style_ext", eA);
+  await live(r, async (step) => {
+    assert.equal(await step(), refs.A);
+    put(r, "palette", A);                    // the same theme's colors without its looks: the palette file again
+    assert.equal(await step(), refs.A, "its style file still names it");
+    unlinkSync(ext(r));                      // then the style file goes
+    assert.equal(await step(), refs["A plain"], "the same palette bytes do not keep the looks");
+    assert.equal(await step(), refs["A plain"]);
+    put(r, "style_ext", eA);
+    put(r, "palette", A);
+    assert.equal(await step(), refs.A, "the pair again");
+    put(r, "palette", B);                    // a switch to a theme without looks whose removal failed
+    assert.equal(await step(), refs["B plain"], "a stale style file beside a new palette file is not used");
+    assert.equal(await step(), refs["B plain"]);
+    put(r, "style_ext", eA);
+    put(r, "palette", A);
+    assert.equal(await step(), refs.A);
+    unlinkSync(join(r, "data/tinkerglass/run/ui/palette"));   // Original: the palette file goes first
+    assert.equal(await step(), refs.none, "no palette file: the toolkit's own, the style file left");
+    unlinkSync(ext(r));
+    assert.equal(await step(), refs.none);
   });
   rmSync(r, { recursive: true, force: true });
 });
