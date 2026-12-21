@@ -185,8 +185,6 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
   });
 }
 
-export const TEST_COPY_MARK = ".tg-dev-test-copy";
-
 export function localBuildModDirs(root: string): string[] {
   syncStock(root);   // the stock mods stack.json pins, unless a local checkout provides the id
   const dir = join(root, "mods-external");
