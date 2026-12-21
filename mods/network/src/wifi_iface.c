@@ -33,6 +33,55 @@ static long wifi_number(const char *name) {
 
 int iface_wifi(const char *ifname) { return wifi_number(ifname) >= 0; }
 
+int iface_id(const char *ifname, char *out, size_t n) {
+    if (!out || n < 5) return -1;
+    out[0] = 0;
+    char saved[NET_PATH_MAX], p[NET_PATH_MAX], b[64];
+    sys_path(saved, sizeof saved, "%s/" TG_NETWORK_MOD "/" TG_NETWORK_ID_FILE, TG_PATH_DATA);
+    int len = sys_read(saved, b, sizeof b);
+    if ((len == 4 || (len == 5 && b[4] == '\n')) && strspn(b, "0123456789abcdefABCDEF") == 4) {
+        for (int i = 0; i < 4; i++) out[i] = (char)tolower((unsigned char)b[i]);
+        out[4] = 0;
+        return 0;
+    }
+    sys_path(p, sizeof p, "/sys/class/net/%s/address", ifname);
+    if (sys_read(p, b, sizeof b) > 0) {
+        char hex[16];
+        int k = 0;
+        for (const char *q = b; *q && k < 12; q++) {
+            const unsigned char c = (unsigned char)*q;
+            if (c == ':' || c == '-' || c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) { k = 0; break; }
+            hex[k++] = (char)(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c);
+        }
+        if (k == 12) {
+            snprintf(out, n, "%.4s", hex + 8);
+            hex[12] = '\n';
+            if (sys_publish(saved, 0644, hex + 8, 5, 0) < 0)
+                dprintf(2, "network: cannot save device id: %s\n", strerror(errno));
+            return 0;
+        }
+    }
+    sys_path(p, sizeof p, "%s/%s", TG_PATH_STATE, TG_FILE_INSTALL_ID);
+    if (sys_read(p, b, sizeof b) > 0) {
+        char *sp = strchr(b, ' ');
+        if (sp) {
+            sp++;
+            size_t k = 0;
+            while (sp[k] && ((sp[k] >= '0' && sp[k] <= '9') || (sp[k] >= 'a' && sp[k] <= 'f') || (sp[k] >= 'A' && sp[k] <= 'F'))) k++;
+            if (k >= 4) {
+                for (size_t i = 0; i < 4; i++) {
+                    char c = sp[k - 4 + i];
+                    out[i] = (char)(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c);
+                }
+                out[4] = 0;
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
 /* the lowest-numbered one */
 int iface_find(char *out, size_t n) {
     char p[NET_PATH_MAX];
@@ -114,6 +163,14 @@ int iface_bring(char *out, size_t n, char *err, size_t en) {
 }
 
 int iface_addr(const char *ifname, char *out, size_t n) {
+    if (wifi_dry_run()) {
+        /* a test's address for the interface: dry/addr.<ifname> */
+        char p[NET_PATH_MAX];
+        sys_path(p, sizeof p, "/dry/addr.%s", ifname);
+        if (sys_read(p, out, n) <= 0) return -1;
+        out[strcspn(out, "\r\n")] = 0;
+        return 0;
+    }
     int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (s < 0) return -1;
     struct ifreq ifr;
