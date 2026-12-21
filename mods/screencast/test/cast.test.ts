@@ -269,6 +269,24 @@ test("a launch failure keeps its own reason when the bridge log cannot be read",
     /^Error: control link closed$/);
 });
 
+test("cancelling a pending stream open ends at once and closes the late stream", async () => {
+  const controller = new AbortController();
+  const f = fakeClient({});
+  const health = new Health(false);
+  const opening = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  f.client.stream.open = () => { started.resolve(); return opening.promise; };
+  const cast = startPanelCast({ client: f.client, health, want: { format: "h264" }, onFrame: () => {}, signal: controller.signal });
+  await started.promise;
+  controller.abort();
+  await assert.rejects(Promise.race([cast, sleep(500)]), /cancelled/);
+  assert.equal(health.snapshot().state, "ended");
+  assert.equal(f.closed(), 0);
+  opening.resolve();
+  await sleep(0);
+  assert.equal(f.closed(), 1);
+});
+
 test("cancelling while the launch waits opens no stream and starts nothing else", async () => {
   const controller = new AbortController();
   const f = fakeClient({
