@@ -24,7 +24,8 @@
 
 ---
 
-tinkerglass installs, configures and runs mods on the DJI Goggles 3 over USB. Open the web
+tinkerglass installs, configures and runs mods on the DJI Goggles 3 over USB, and experimentally on
+the DJI Goggles N3 (firmware `01.00.0900` only). Open the web
 app in Chrome or Edge (desktop or Android), click **Install**, and the mods show up in the
 goggles' own menu. There is nothing to download and no account, the stock system partitions
 are never modified, and one click puts the goggles back the way they were.
@@ -93,6 +94,8 @@ iPhone and iPad can't connect: iOS has no WebUSB.
 - **[Discord](https://discord.gg/VDQUHDF6An):** questions, ideas for mods, and showing what you built.
 - **[Issues](https://github.com/tinkerglass-org/tinkerglass/issues):** bugs and feature requests. `./tg logs` output and your firmware version help a lot.
 - **[Discussions](https://github.com/tinkerglass-org/tinkerglass/discussions):** longer-form questions and proposals.
+
+The code is hosted on [github.com/tinkerglass-org](https://github.com/tinkerglass-org), with a mirror at [codeberg.org/tinkerglass](https://codeberg.org/tinkerglass).
 
 ## Development
 
