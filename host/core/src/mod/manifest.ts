@@ -228,14 +228,14 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
     if (f.type === "enum") {
-      for (const option of f.options!)
+      const encoder = new TextEncoder();
+      for (const option of f.options!) {
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
+        if (encoder.encode(option).length > device.limits.settings_value_bytes)
+          fail(`config ${k}: option ${JSON.stringify(option)} exceeds ${device.limits.settings_value_bytes} UTF-8 bytes`);
+      }
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
-      // the goggles hold a value and the list in buffers of these many bytes (device/runtime/common/tgc.h): text counts characters
-      for (const option of f.options!)
-        if (new TextEncoder().encode(option).length > device.limits.settings_value_bytes)
-          fail(`config ${k}: option ${JSON.stringify(option)} takes more than the ${device.limits.settings_value_bytes} UTF-8 bytes of a value on the goggles`);
-      const bytes = new TextEncoder().encode(f.options!.join("|")).length;
+      const bytes = encoder.encode(f.options!.join("|")).length;
       if (bytes > device.limits.settings_options_bytes)
         fail(`config ${k}: options take ${bytes} UTF-8 bytes; the goggles hold ${device.limits.settings_options_bytes}`);
     }

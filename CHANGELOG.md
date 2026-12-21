@@ -169,9 +169,9 @@ Newest first.
 ### core.settings 1.7.0
 
 - Follows `<run>/ui/style_ext` with the palette file.
-- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The runtime's
-  option storage holds the longest permitted list: `limits.settings_options_bytes` (1535) UTF-8 bytes
-  with the separators, which a mod's check now enforces beside the 60 characters an option may have.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The host checks
+  that each option fits in 95 UTF-8 bytes and the list, including separators, in 1,535 bytes. Install
+  plans reject a combined settings file over 65,535 bytes rather than silently losing later settings.
 
 ### core.settings 1.6.0
 

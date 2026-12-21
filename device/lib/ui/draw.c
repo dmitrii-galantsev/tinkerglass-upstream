@@ -656,7 +656,8 @@ static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_f
     else { bg = C_RAIL_ROW; fg = C_MUTED; }
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
     /* outside the tab: inside, the accent ring would vanish into the focused tab's accent fill */
-    int ring = ring_w(ui) ? ring_w(ui) : 2;
+    int ring = ring_w(ui);
+    if (!ring) ring = 2;
     if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - ring, r.y - ring, r.w + 2 * ring, r.h + 2 * ring, 20 + ring, ring, C_ACCENT);
     else if (!active) edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff, 0);
     tg_icon(ui, t->icon, r.x + 14, r.y + (r.h - 34) / 2, 34, 4, fg);
