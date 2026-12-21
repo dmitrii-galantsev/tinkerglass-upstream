@@ -889,7 +889,7 @@ program.command("goggles").description("list goggles by Network name, ADB transp
     out(describeGoggles(goggles), { ok: true, goggles });
   }));
 
-deviceOptions(dev.command("shell").description("run a command in the goggles' root shell, stdout and stderr together (no args: interactive root shell over the control link); options go before the command"))
+bundleOptions(deviceOptions(dev.command("shell")).description("run a command in the goggles' root shell, stdout and stderr together (no args: interactive root shell over the control link); options go before the command"))
   .argument("[command...]", "the command and its arguments")
   .passThroughOptions()
   .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g }) => {

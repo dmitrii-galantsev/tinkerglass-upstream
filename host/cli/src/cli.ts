@@ -9,6 +9,7 @@ import "./mod-fetch.ts";
 import "./mod-proxy.ts";
 import "./mod-proxy-admin.ts";
 import "./mod-review.ts";
+import "./stack.ts";
 import "./ui.ts";
 import "./web.ts";
 import { run, type Out } from "./registry.ts";

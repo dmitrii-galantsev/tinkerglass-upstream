@@ -1,5 +1,5 @@
-// Self-contained mod web pages as one committed file: `./tg dev viewer --dir=<mod checkout>`
-// bundles <mod>/web/viewer/main.ts, and `./tg dev gui --dir=<mod checkout>` bundles
+// Self-contained mod web pages as one committed file: `tg dev viewer --dir=<mod checkout>`
+// bundles <mod>/web/viewer/main.ts, and `tg dev gui --dir=<mod checkout>` bundles
 // <mod>/web/gui/main.ts, with esbuild (already in node_modules through vite) and inlines the result
 // into the source page. Size limits come from the mod's contract.json. A host test rebuilds the
 // page and fails when the committed file is stale.
