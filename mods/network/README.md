@@ -268,7 +268,7 @@ values are out of range. Screen Cast writes it in 0.4.0.
 ### Goggle GUI (`/gui`, also `/control`)
 
 The portal serves a single self-contained web page built from `web/gui/` with
-`./tg dev gui --dir=mods/network` into `assets/gui.html` (checked fresh by
+`tg dev gui --dir=mods/network` into `assets/gui.html` (checked fresh by
 `test/gui-asset.test.ts`). It is a plain HTTP web app for iOS Safari, the captive-portal webview and
 PC browsers, with a compact responsive touch layout whose inline icons follow the repo's icon set,
 and home-screen metadata: a web-app manifest plus 192/512/maskable PNG icons served next to the
