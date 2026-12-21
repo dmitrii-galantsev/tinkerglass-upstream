@@ -3,12 +3,13 @@
 // /vendor through dji_services and the rest to /data/tinkerglass/current, and gives a start and the
 // boot trigger to the tgd there (flatsession.ts). Everything else goes through the server.
 import type { Backend, HostOpts } from "./backend.ts";
-import { device, type FirmwareInfo } from "./contract.ts";
+import { device, platformName, type FirmwareInfo } from "./contract.ts";
 import { shq, shOk } from "./device.ts";
 import { installFlat, readFlatSnapshot, rollbackFlat, sweepFlat, uninstallFlat } from "./flatinstall.ts";
 import { domainTgd, endOldLauncher } from "./flatsession.ts";
 import { bootUnconfirmed, Conn, reloadSession, setBootMode, type BootMode, type SessionOpts, type SessionResult } from "./install.ts";
 import { makeFlatPlan } from "./flat.ts";
+import { readInstalledMods } from "./mod/installed.ts";
 import { makePlan } from "./plan.ts";
 import { assertNoOtherMods } from "./other-mods.ts";
 import { waitHealthy } from "./session.ts";
@@ -95,6 +96,11 @@ export const flatBackend = (fw: FirmwareInfo): Backend => {
     ...PARTS,
     start,
     reload: (g, o) => reloadSession(g, o, () => start(g, o)),
+
+    async installedForPersistentPlan(g, o) {
+      if (o.undoRam) throw new Error(`--undo-ram is not available on the ${platformName(fw.platform)}`);
+      return { snapshot: await readInstalledMods(g), g };
+    },
 
     async setBootMode(g, mode: BootMode, o) {
       if (mode === "never") return setBootMode(g, mode, o.detail);

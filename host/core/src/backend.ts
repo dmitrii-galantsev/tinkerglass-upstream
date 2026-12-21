@@ -11,7 +11,7 @@ import type { Bundle } from "./bundle.ts";
 import { device, platformName, type FirmwareInfo } from "./contract.ts";
 import { flatBackend } from "./flatbackend.ts";
 import type { LinkGoggles } from "./goggles.ts";
-import { install, reloadSession, setBootMode, startSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
+import { install, installedForPersistentPlan, reloadSession, setBootMode, startSession, uninstall, type BootMode, type InstallOpts, type InstallResult, type SessionOpts, type SessionResult } from "./install.ts";
 import type { Plan, Selection } from "./plan.ts";
 import type { TgdStatus } from "./tgd.ts";
 import type { ServiceRunner } from "./vendorpush.ts";
@@ -41,6 +41,7 @@ export interface Backend extends BackendParts {
   /** everything of ours on the goggles, as shell words (may hold a glob) */
   readonly ownPaths: readonly string[];
   installBytes(plan: Plan, fw: FirmwareInfo): Promise<{ vendor: number; data: number }>;
+  installedForPersistentPlan: typeof installedForPersistentPlan;
   install(g: LinkGoggles, bundle: Bundle, sel: Selection, opts: InstallOpts & HostOpts): Promise<InstallResult>;
   uninstall(g: LinkGoggles, purge: boolean, o: SessionOpts & HostOpts): Promise<{ left: number | null; status: TgdStatus | null }>;
   start(g: LinkGoggles, o: SessionOpts & HostOpts): Promise<SessionResult>;
@@ -57,7 +58,7 @@ const versionedBackend: Backend = {
     return { vendor: plan.files.reduce((sum, f) => sum + f.data.length, index), data: 0 };
   },
   ram: true, usbMode: true, rollback: true,
-  install, uninstall,
+  install, uninstall, installedForPersistentPlan,
   start: startSession,
   reload: (g, o) => reloadSession(g, o),
   setBootMode: (g, mode, o) => setBootMode(g, mode, o.detail),

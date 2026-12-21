@@ -68,3 +68,13 @@ test("the Goggles 3 backend never opens the service channel", async () => {
   await g3.setBootMode(g, "off", o);
   assert.equal(asked, "uninstall boot");
 });
+
+test("persistent planning reads either platform, but only Goggles 3 can end a RAM try", async () => {
+  const g = { status: async () => null } as unknown as LinkGoggles;
+  const o = { log: () => {} };
+  const g3 = backendOf(firmwareInfo("01.00.1600", "zv902"));
+  const n3 = backendOf(firmwareInfo("01.00.0900", "zv300"));
+  assert.deepEqual(await g3.installedForPersistentPlan(g, { ...o, undoRam: true }), { snapshot: null, g });
+  assert.deepEqual(await n3.installedForPersistentPlan(g, o), { snapshot: null, g });
+  await assert.rejects(n3.installedForPersistentPlan(g, { ...o, undoRam: true }), /--undo-ram is not available on the DJI Goggles N3/);
+});

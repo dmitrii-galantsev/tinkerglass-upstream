@@ -6,8 +6,6 @@ import { createInterface } from "node:readline";
 import { device } from "../../core/src/contract.ts";
 import { retrying, type Device } from "../../core/src/device.ts";
 import { pressKeys, isKey, type KeyName } from "../../core/src/input.ts";
-import type { LinkGoggles } from "../../core/src/goggles.ts";
-import { reloadSession } from "../../core/src/install.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { deviceTransport, describeUi, runUiCommand, runUiScript, tokenize, UiDriver } from "../../core/src/ui.ts";
@@ -49,12 +47,13 @@ export interface McpOptions {
 }
 
 /** One server; `connect` opens the control link on the first tool call and again after the link went. */
-export function mcpServer(connect: () => Promise<LinkGoggles>, opts: McpOptions) {
-  let g: LinkGoggles | null = null;
+export function mcpServer(connect: () => ReturnType<typeof openGoggles>, opts: McpOptions) {
+  let session: Awaited<ReturnType<typeof openGoggles>> | null = null;
   let dev: Device | null = null;
   let ui: UiDriver | null = null;
-  const goggles = async () => (g ??= await connect());
-  const conn = async () => (dev ??= (await goggles()).device(async () => (g = await connect())));
+  const current = async () => (session ??= await connect());
+  const goggles = async () => (await current()).g;
+  const conn = async () => (dev ??= (await goggles()).device(async () => (session = await connect()).g));
   const text = (s: string, isError = false): Json => ({ content: [{ type: "text", text: s }], ...(isError ? { isError } : {}) });
   const onDev = async <T>(fn: (d: Device) => Promise<T>) => { const d = await conn(); return retrying(d, () => fn(d), 4); };
 
@@ -99,11 +98,11 @@ export function mcpServer(connect: () => Promise<LinkGoggles>, opts: McpOptions)
         const values = Object.fromEntries(Object.entries((p.values ?? {}) as Json).map(([k, v]) => [k, String(v)]));
         const unset = ((p.unset as string[]) ?? []).map(String);
         if (!Object.keys(values).length && !unset.length) return text("nothing to change: give values and/or unset", true);
-        const link = await goggles();
+        const { g: link, reload } = await current();
         const r = await changeConfig(link, String(p.mod), values, unset, (c) => link.link.shellExec(c, 30_000));
         const notLive = r.reload ? [...Object.keys(values), ...r.removed].filter((k) => !r.schema?.[k]?.live) : [];
         if (r.reload) {
-          const s = await reloadSession(link, { log: () => {} });
+          const s = await reload();
           if (!s.ok) return text("the settings are saved, but the mods did not come back after the reload (tg logs)", true);
         }
         return text(JSON.stringify({ config: r.config, reload: r.reload, removed: r.removed, notLive }));
@@ -133,7 +132,7 @@ export function mcpServer(connect: () => Promise<LinkGoggles>, opts: McpOptions)
       return { jsonrpc: "2.0", id, error: { code: -32601, message: `unknown method ${String(m.method)}` } };
     },
     /** withdraw the UI state request */
-    async close() { await ui?.end().catch(() => {}); await g?.link.close().catch(() => {}); },
+    async close() { await ui?.end().catch(() => {}); await session?.g.link.close().catch(() => {}); },
   };
 }
 

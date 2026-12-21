@@ -16,7 +16,7 @@ import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart, type ServiceChannel } from "../../core/src/backend.ts";
 import { installsEnforcing } from "../../core/src/selinux.ts";
-import { BOOT_MODES, enterUsbMode, installedForPersistentPlan, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
 import { readInstalledLocalMod, readInstalledMods } from "../../core/src/mod/installed.ts";
@@ -125,7 +125,7 @@ const buildFirmware = (build: string): FirmwareInfo => {
 };
 
 /** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
-const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+const serviceChannel = (r: Pick<DevRun, "opts" | "json" | "out">, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
   if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   let usbMod: UsbModule;
   try { usbMod = (await import("usb")) as unknown as UsbModule; }
@@ -171,8 +171,14 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
 }
 
 /** The goggles linked for a long-lived caller (tg mcp), which closes the link itself. */
-export async function openGoggles(o: DeviceOpts & BundleOpts): Promise<LinkGoggles> {
-  return (await linked(o)).g;
+export async function openGoggles(o: DeviceOpts & BundleOpts) {
+  const { g, firmware } = await linked(o);
+  const reload = async () => {
+    const fw = firmware(await g.status());
+    const quiet = () => {};
+    return backendOf(fw).reload(g, { log: quiet, service: serviceChannel({ opts: o, json: true, out: quiet }, fw) });
+  };
+  return { g, reload };
 }
 
 /** Run with the goggles linked; the link closes afterwards (also the one a reconnect made). */
@@ -288,7 +294,8 @@ async function marketplaceCmd(r: Run<MarketOpts>, apply: boolean): Promise<numbe
     const platform = await readBundle(new Uint8Array(readFileSync(file)), "local");
     return withGoggles(r, async ({ g: g0, firmware: fwOf, o }) => {
     const cur = await g0.status();
-    const firmware = fwOf(cur);
+    const firmware = fwOf(cur), backend = backendOf(firmware);
+    if (temporary) requirePart(firmware, "ram", "a temporary install");
     // A plan changes nothing: the RAM try hides the /vendor set the plan needs, so it says what apply does instead.
     if (!apply && opts.undoRam && cur?.ram) {
       out([
@@ -299,7 +306,7 @@ async function marketplaceCmd(r: Run<MarketOpts>, apply: boolean): Promise<numbe
       return 0;
     }
     const persistent = temporary ? { snapshot: await readInstalledMods(g0), g: g0 }
-      : await installedForPersistentPlan(g0, { ...o(out), undoRam: !!opts.undoRam });
+      : await backend.installedForPersistentPlan(g0, { ...o(out), undoRam: !!opts.undoRam });
     const { snapshot, g } = persistent;
     const readExact = (source: ModSource, identity: ModReleaseIdentity) =>
       read(source, identity.tag, { sha256: identity.sha256 });
@@ -357,7 +364,7 @@ async function marketplaceCmd(r: Run<MarketOpts>, apply: boolean): Promise<numbe
         throw new Error("installed set changed before installation");
       let live = g;
       const base = o(out);
-      const result = await backendOf(firmware).install(g, prepared.bundle, {
+      const result = await backend.install(g, prepared.bundle, {
         mods: prepared.plan.mods.filter((mod) => !mod.manifest.id.startsWith("core.")).map((mod) => mod.manifest.id),
         bootStart: bootStart && !temporary,
       }, {
