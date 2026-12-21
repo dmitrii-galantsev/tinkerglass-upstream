@@ -226,6 +226,7 @@
     "settings_sections": 8,
     "settings_strings": 6,
     "settings_pin_digits": 4,
+    "settings_options_bytes": 1535,
     "popup_slide_ms": 160,
     "analog_search_fresh_min": 10
   },
