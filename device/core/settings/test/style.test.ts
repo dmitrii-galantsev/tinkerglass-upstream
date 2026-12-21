@@ -455,6 +455,10 @@ test("tabs of the style's sizes give way to the rail when they do not fit it", (
   const tall = render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 200, 40]), keys: "" });
   assert.ok(below(tall) <= 1010 - 26 - 12, `the last tab ends in the rail: ${below(tall)}`);
   assert.deepEqual(runs(tall, 400, ROW, 150, 1010), [3 * 196], "no gaps, then 196 px tabs: (888 - 92 - 12) / 4");
+  // tabs that fit with smaller gaps keep their height: 4 * 190 + 3 * 8 = 784
+  assert.deepEqual(runs(render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 190, 40]), keys: "" }), 400, ROW, 150, 1010), [190, 190, 190]);
+  // a gap without a tab height is not the style's: the toolkit's tabs
+  assert.ok(render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 0, 40]), keys: "" }).equals(render({ palette: pal, ext: ext(STACKED), keys: "" })));
 });
 
 test("a low header keeps the page title and its note inside the card", () => {

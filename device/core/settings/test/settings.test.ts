@@ -159,6 +159,37 @@ test("Apply shows Applied on the title line until the next key", () => {
   assert.equal(notePixels(join(dir, "f-09.ppm")), 0, "gone at the next key");
 });
 
+test("Applied stays inside a style's low header, as tall as in the toolkit's", () => {
+  /** the rows of the accent pill over the page's right end, above the title's rule */
+  const pill = (ppm: string, rule: number) => {
+    const at = pixels(ppm), rows: number[] = [];
+    for (let y = 0; y < rule; y++) for (let x = 1000; x < 1560; x++) if (at(x, y).join() === "255,138,76") { rows.push(y); break; }
+    return [Math.min(...rows), Math.max(...rows)];
+  };
+  const keys = `${RAIL},OK,RIGHT,DOWN,DOWN,OK,BACK,BACK`;
+  const frames = (headH?: number) => {
+    const r = root();
+    writePalette(r, PALETTE_EMBER);
+    if (headH) {
+      const pal = readFileSync(join(r, "data/tinkerglass/run/ui/palette"));
+      let h = 14695981039346656037n;
+      for (const b of pal) h = ((h ^ BigInt(b)) * 1099511628211n) & 0xffffffffffffffffn;
+      const ext = Buffer.alloc(64);
+      ext.writeUInt32LE(0x58534754, 0);
+      ext.writeUInt32LE(1, 4);
+      ext.writeUInt32LE(headH, 8 + 11 * 4);
+      ext.writeUInt32LE(Number(h & 0xffffffffn), 8 + 12 * 4);
+      ext.writeUInt32LE(Number(h >> 32n), 8 + 13 * 4);
+      writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), ext);
+    }
+    const dir = mkdtempSync(join(TMP, "frames-"));
+    run(r, keys, join(dir, "f-%02d.ppm"));
+    return join(dir, "f-08.ppm");
+  };
+  assert.deepEqual(pill(frames(), 211), [211 - 74, 211 - 15], "the toolkit's header: 60 px, 74 above the rule");
+  assert.deepEqual(pill(frames(64), 134), [72, 131], "a 64 px header: centered under the card's top at 70");
+});
+
 // a frame's pixel at x, y as [r, g, b]
 function pixels(ppm: string) {
   const b = readFileSync(ppm);
