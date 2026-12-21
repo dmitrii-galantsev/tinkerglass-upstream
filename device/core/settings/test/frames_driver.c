@@ -55,7 +55,7 @@ static int fixed_statvfs(const char *path, struct statvfs *v) {
 
 typedef struct { char line[8192]; char *root, *keys, *fonts, *what; pid_t pid; slot_t *slot; } job_t;
 static job_t g_jobs[MAX_GROUP];
-static unsigned char g_frame[64 + FRAME_PX * 4];
+static unsigned char g_frame[128 + FRAME_PX * 4];   /* a PAM header is 71 bytes */
 
 static FILE *g_answers;
 
