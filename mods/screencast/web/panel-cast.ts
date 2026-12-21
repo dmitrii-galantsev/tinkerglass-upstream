@@ -56,13 +56,18 @@ export async function startPanelCast(o: PanelCastOptions): Promise<Cast> {
     let r: { pid: number; alreadyRunning: boolean };
     try { r = await o.client.launch(0, [], { replace: false }); }
     catch (e) { throw await launchError(o.client, e); }
-    if (r.alreadyRunning) await requestBridge(o.client, "usb", o.onLog);
+    if (r.alreadyRunning && !o.signal?.aborted) await requestBridge(o.client, "usb", o.onLog);
     return r;
   })();
   const launched = await Promise.race([asking, cancelled]).catch((e) => { throw fail(e); });
   if (launched === "cancelled" || o.signal?.aborted) throw fail(new Error("the start was cancelled"));
-  try { await o.client.stream.open({ pid: launched.pid }); }
-  catch (e) { throw fail(e); }
+  const opening = o.client.stream.open({ pid: launched.pid });
+  const result = await Promise.race([opening, cancelled]).catch((e) => { throw fail(e); });
+  if (result === "cancelled" || o.signal?.aborted) {
+    // StreamClose can wait for a reply timeout. Let the caller leave now.
+    void opening.then(() => o.client.stream.close()).catch(() => {});
+    throw fail(new Error("the start was cancelled"));
+  }
   const pipe: Pipe = {
     send: (b) => o.client.stream.send(b),
     recv: () => o.client.stream.recv(),
