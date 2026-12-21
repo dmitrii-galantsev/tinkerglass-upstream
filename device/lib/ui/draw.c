@@ -633,6 +633,8 @@ static void draw_tab_stacked(tg_ui *ui, const tg_ui_tab *t, pb r, int active, in
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
     if (active && rail_focus) tg_ui_outline(ui, r.x, r.y, r.w, r.h, 20, ring ? ring : 4, C_ACCENT);
     int lh = tg_ui_line_height(ui, TG_FONT_SMALL), isz = 48, gap = 14;
+    /* a short tab shrinks its icon so that the label stays inside it */
+    if (isz + gap + lh + 4 > r.h) isz = r.h - gap - lh - 4 < 16 ? 16 : r.h - gap - lh - 4;
     int top = r.y + (r.h - (isz + gap + lh)) / 2;
     tg_icon(ui, t->icon, r.x + (r.w - isz) / 2, top, isz, 4, fg);
     int lw = tg_ui_text_width(ui, TG_FONT_SMALL, t->label);
@@ -672,6 +674,12 @@ static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_f
     } else if (t->dot) {
         dot(ui, r.x + r.w - 30, r.y + (r.h - 20) / 2, t->dot);
     }
+}
+
+/* The rail's height taken by the live block: its lines, divider and caption. */
+static int live_h(const tg_ui_screen *s) {
+    int n = s->nlive > 2 ? 2 : s->nlive;
+    return n > 0 ? 22 + n * 42 + 26 + 60 : 0;
 }
 
 static void draw_live(tg_ui *ui, const tg_ui_screen *s, pb r) {
@@ -1007,7 +1015,12 @@ static int item_h(tg_ui *ui, const tg_ui_item *it) {
     case TG_ITEM_NOTE: return P_NOTE;
     case TG_ITEM_LOG: return 46;
     case TG_ITEM_FILTER: return P_STRIP;
-    default: return ext_size(EXT(row_h), P_ROW, TG_LIMIT_UI_STYLE_ROW_MIN, TG_LIMIT_UI_STYLE_ROW_MAX);
+    default: {
+        int h = ext_size(EXT(row_h), P_ROW, TG_LIMIT_UI_STYLE_ROW_MIN, TG_LIMIT_UI_STYLE_ROW_MAX);
+        /* the detail line sits 46 px under the label's top */
+        int need = 46 + tg_ui_line_height(ui, TG_FONT_SMALL) + 6;
+        return it->detail && h < need ? need : h;
+    }
     }
 }
 
@@ -1237,8 +1250,8 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     brand_mark(ui, bx, by + 1, 34);
     text_fit(ui, TG_FONT_STRONG, bx + 64, by - 2, "tinkerglass", rail.w - 22 - 64 - 2, C_TEXT);
     tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
-    int ntabs = s->ntabs < 8 ? s->ntabs : 8, room = rail.h - 92 - 12;
-    /* the style's sizes give way to the rail: the gaps first, then the tabs */
+    int ntabs = s->ntabs < 8 ? s->ntabs : 8, room = rail.h - 92 - 12 - (live_h(s) ? live_h(s) + 12 : 0);
+    /* the style's sizes give way to the rail, less the live block: the gaps first, then the tabs */
     if (EXT(tab_h) && ntabs > 0 && room > 0 && ntabs * tab_h + (ntabs - 1) * tab_gap > room) {
         tab_gap = 0;
         if (ntabs > 1 && room > ntabs * tab_h) tab_gap = (room - ntabs * tab_h) / (ntabs - 1);
