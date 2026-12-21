@@ -265,7 +265,10 @@ platform requirements. PC Display's bridge and hub integration tests require Lin
 `tg dev test --mod <checkout> [test file ...]` runs one checkout's tests in this tree: their
 imports reach `host/testing.ts`, so it copies the checkout (a real copy without `.git` and
 `node_modules`; a symlink breaks the imports) to `mods-external/<id>` for the run and puts back what
-was there.
+was there. Use a trusted checkout: tests run on the host, not in a sandbox, and `--container` is
+refused. Relative symlinks keep their targets as written; links outside the copy can still write
+outside it. Local mod discovery skips marked copies. Do not replace the directory or run builds,
+`tg web` or working-tree pushes in the same tree until the original is back.
 
 ## Testing a branch or a PR
 

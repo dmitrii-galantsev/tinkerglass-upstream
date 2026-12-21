@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { Option } from "commander";
+import { TEST_COPY_MARK } from "./build.ts";
 import { act, dev, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
@@ -80,9 +81,6 @@ function modId(dir: string): string | null {
   return id;
 }
 
-// marks a copy as this command's, so another run, or one after an interrupted run, does not take it for a checkout
-const COPY_MARK = ".tg-dev-test-copy";
-
 function testFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (e.isDirectory()) return testFiles(join(dir, e.name));
@@ -108,25 +106,33 @@ export function withModCopy<T>(root: string, dir: string, run: (modDir: string) 
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     throw new Error(`${relative(root, lock)} is held by another run, running or interrupted: delete it once none runs, then try again`);
   }
-  try { return copyIn(root, src, id, dir, run); } finally { rmSync(lock, { recursive: true, force: true }); }
+  try { return copyIn(root, src, id, dir, lock, run); } finally { rmSync(lock, { recursive: true, force: true }); }
 }
 
-function copyIn<T>(root: string, src: string, id: string, dir: string, run: (modDir: string) => T): T {
+function copyIn<T>(root: string, src: string, id: string, dir: string, lock: string, run: (modDir: string) => T): T {
   const ext = join(root, "mods-external"), dest = join(ext, id);
   const aside = join(root, "out", `.dev-test-mod-${id}`);
   if (exists(aside)) throw new Error(`${relative(root, aside)} is left by an interrupted run: put it back as ${relative(root, dest)} (or delete it), then try again`);
-  if (exists(join(dest, COPY_MARK))) throw new Error(`${relative(root, dest)} is the copy of another run, running or interrupted: delete it once none runs, then try again`);
+  if (exists(join(dest, TEST_COPY_MARK))) throw new Error(`${relative(root, dest)} is the copy of another run, running or interrupted: delete it once none runs, then try again`);
   if (exists(dest) && !lstatSync(dest).isSymbolicLink() && realpathSync(dest) === src) throw new Error(`${dir} is mods-external/${id} itself: run its tests with tsx directly`);
   mkdirSync(ext, { recursive: true });
+  // Publish the marker with the directory: even an interrupted run must not look like a checkout.
+  const ready = join(lock, "ready");
+  mkdirSync(ready);
+  writeFileSync(join(ready, TEST_COPY_MARK), "");
   const had = exists(dest);
   if (had) renameSync(dest, aside);
+  let published = false;
   try {
-    mkdirSync(dest);
-    writeFileSync(join(dest, COPY_MARK), "");
-    cpSync(src, dest, { recursive: true, filter: (from) => !/(^|[\\/])(\.git|node_modules)$/.test(from) });
+    renameSync(ready, dest);
+    published = true;
+    cpSync(src, dest, {
+      recursive: true, verbatimSymlinks: true,
+      filter: (from) => from !== join(src, TEST_COPY_MARK) && !/(^|[\\/])(\.git|node_modules)$/.test(from),
+    });
     return run(dest);
   } finally {
-    removeCopy(dest, had ? aside : null);
+    if (published) removeCopy(dest, ready, had ? aside : null);
     if (had) renameSync(aside, dest);
   }
 }
@@ -141,10 +147,14 @@ function writable(dir: string): void {
 }
 
 /** The copy goes, or what was there before stays put aside and the error says where. */
-function removeCopy(dest: string, aside: string | null): void {
+function removeCopy(dest: string, ready: string, aside: string | null): void {
   try {
-    if (exists(dest)) writable(dest);
-    rmSync(dest, { recursive: true, force: true });
+    if (!exists(dest)) return;
+    if (!lstatSync(dest).isSymbolicLink() && !exists(join(dest, TEST_COPY_MARK))) throw new Error("test copy marker missing");
+    writable(dest);
+    // Recursive removal can delete the marker before mod.json. Leave discovery first.
+    renameSync(dest, ready);
+    rmSync(ready, { recursive: true, force: true });
   } catch (e) {
     const kept = aside ? `; what was there before is kept in ${aside}` : "";
     throw new Error(`cannot remove the copy ${dest} (${(e as Error).message})${kept}`);
@@ -161,9 +171,9 @@ function modTests(dir: string, only: string[]): number {
 
 dev.command("test").description("every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman)")
   .argument("[file...]", "with --mod: only these test files of the checkout")
-  .option("--mod <checkout>", "a mod checkout's tests, from a copy at mods-external/<id>; what was there comes back")
+  .addOption(new Option("--mod <checkout>", "a mod checkout's tests, from a copy at mods-external/<id>; what was there comes back").conflicts("container"))
   .addOption(new Option("--native", "run here regardless (what needs Linux or a C compiler is skipped)").conflicts("container"))
-  .addOption(new Option("--container", "run in the container").conflicts("native"))
+  .addOption(new Option("--container", "run in the container").conflicts(["native", "mod"]))
   .action(act<{ mod?: string; native?: boolean; container?: boolean }>(({ opts, args }) => {
     if (opts.mod) return modTests(opts.mod, args);
     if (args.length) throw new Error("test files are only taken with --mod <checkout>");
