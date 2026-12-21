@@ -343,7 +343,7 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     reconnect: opts.reconnect && (() => c.relink("health check")),
   });
   if (opts.untilRunning && !isHealthy(after) && isRunning(after)) {
-    log(`${plan.dir} is running; tgd's health check follows at ${device.limits.health_check_s} s (./tg status)`);
+    log(`${plan.dir} is running; tgd's health check follows at ${device.limits.health_check_s} s (tg status)`);
     return { ok: true, unchecked: true, plan, status: after, rolledBack: false };
   }
 
@@ -422,7 +422,7 @@ export async function installedForPersistentPlan(g: LinkGoggles, o: SessionOpts 
   const snapshot = await readInstalledMods(g);
   if (!snapshot?.ram) return { snapshot, g };
   if (!o.undoRam)
-    throw new Error("end the temporary install before previewing a persistent marketplace install: add --undo-ram (or run ./tg dev push --undo, or restart the goggles)");
+    throw new Error("end the temporary install before previewing a persistent marketplace install: add --undo-ram (or run tg dev push --undo, or restart the goggles)");
   o.log("ending the temporary install…");
   const c = new Conn(g, o);
   const d = await g.link.leaveRam(o.detail);

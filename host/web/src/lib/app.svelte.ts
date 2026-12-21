@@ -1091,7 +1091,7 @@ class App {
         throw new Error("platform build version does not match its descriptor");
       platform = localPlatformBundle(full);
       if (platform.meta.sdk !== device.sdk)
-        throw new Error(`This platform build uses SDK ${platform.meta.sdk}; this app uses ${device.sdk}. Try it from an app of the same SDK (./tg web --pr=<n>).`);
+        throw new Error(`This platform build uses SDK ${platform.meta.sdk}; this app uses ${device.sdk}. Try it from an app of the same SDK (tg web --pr=<n>).`);
       if (snapshot && this.status?.version !== snapshot.version)
         throw new Error("installed version changed; refresh the status and preview again");
       downgrade = null;

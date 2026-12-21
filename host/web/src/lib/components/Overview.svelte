@@ -355,7 +355,7 @@
       <div class="card danger-zone">
         <h3>Uninstall</h3>
         <p class="muted small">Removes tinkerglass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>
-        <p class="muted small">Undo from the command line: <code>./tg rollback</code> swaps back to the version installed before.</p>
+        <p class="muted small">Undo from the command line: <code>tg rollback</code> swaps back to the version installed before.</p>
         {#if !confirmRemove}
           <div><button class="danger" onclick={() => (confirmRemove = true)} disabled={!!app.busy}><Icon name="trash" size={18} /> Uninstall…</button></div>
         {:else}

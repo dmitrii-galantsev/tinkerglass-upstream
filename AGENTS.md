@@ -23,6 +23,7 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 | [device/runtime/loader](device/runtime/loader) | the always-preloaded library |
 | [device/runtime/usbd](device/runtime/usbd) | `tg-usbd`: holds `ep0` of our USB interfaces (the two link interfaces, the placeholders) in the USB mode; init service, outlives sessions (docs/architecture.md, "USB mode") |
 | [device/core](device/core) | `core.display`, `core.menu`, `core.settings`, `core.hub` (the process that owns shared hardware: the head IMU; tests in `hub/test`) |
+| [mods](mods) | in-tree mods: `mod.json`, C, assets, optional `web/Panel.svelte` |
 | External mod repositories (any name, e.g. `tinkerglass-mod-<id>`) | one repository per mod; ID from `mod.json`: `mod.json`, C, assets, optional `web/Panel.svelte` |
 | [host/core](host/core) | TypeScript shared by web and CLI: DUML, bundle, plan, install, control link (USB, or ADB through `adblink.ts`); `backend.ts` picks how the connected goggles are installed and started |
 | [host/cli](host/cli) | `tg` |
@@ -48,11 +49,11 @@ tg adb                     # root ADB over USB (DUML); SELinux stays as it is un
 tg status | tg doctor (tools + goggles) | tg dev snap [--scale=2]
 tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
 tg ui go "Mods/Button sounds" && tg ui set Volume 30   # drive our console by meaning (docs/dev.md)
-tg ui state | tg ui expect "row:Volume=30" | tg ui run steps.txt
+tg ui state | tg ui expect "row:Volume=30" | tg ui run steps.txt | tg mcp [--allow-config]
 tg dev key DOWN OK --snap=ui.png   # raw buttons + screenshot: DJI's own UI only
 tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 tg dev shell <cmd>                 # stderr and exit code shown
-tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
+tg dev push [mod...] [--pr=<n>] [--quick] # RAM install of the working tree or a PR bundle (reboot undoes it); --quick: done when the mods run
 tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never | tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # permissive
@@ -62,8 +63,9 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never |
 
 1. Edit a mod checkout under `mods-external/<id>` (or use `mods-external/` itself as a single checkout).
 2. `tg dev build`: compile errors, ELF dependency check, size budget.
-3. `tg dev push <id>`: RAM install with the same code path as a real install. It waits for
-   the health check and reports a suspect if the start fails.
+3. `tg dev push <id> --quick`: RAM install with the same code path as a real install; returns
+   once the mods run. `tg status` shows tgd's health check after; without `--quick` it waits for
+   the check and reports a suspect if the start fails.
 4. `tg logs --mod=<id>`, `tg status --json`, `tg dev snap`.
 5. UI changes: drive our console with `tg ui go/set/expect` (or a `tg ui run` script): every
    key is acknowledged by the goggles and every step checked against the state they report; add
@@ -88,6 +90,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
 | Goggles 3 and N3 are installed and run differently | never branch on the layout in a host: use the control protocol, and where the two differ add the operation or a part to `host/core/src/backend.ts` (`host/core/test/backend.test.ts` checks it) |
+| Two goggles can share an ADB serial | `tg goggles` lists them read-only; use `--goggles 3c4d` or `TG_GOGGLES=tinkerglass-1a2b`. `--goggles t:21` lasts only until ADB re-enumerates. Enable ADB one pair at a time. |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
 | SELinux enforcing after a stock boot (BACK bypass, boot start off) | on the Goggles 3 the host's server (`tinkerglass_link --socket`) makes it permissive when it starts, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), it exits with `enforcing` and `tg` and the app refuse with why (`StaysEnforcing`), once, without retrying |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |
@@ -96,6 +99,7 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never |
 | The web app's service worker | production builds only (`tg web` registers none); it serves every page, asset and the bundle of one build from its cache, so test offline/update behaviour with `tg web --build` and a static server (docs/dev.md); new files the app fetches must be in the build (the site test fails otherwise) |
 | The MCU head-attitude stream (`0x15/0x31` to `imu:2`) | only `core.hub` switches it; a program subscribes through `tg_hub.h`. Recovery: `tinkerglass_hub -Z` (leaves a running hub's stream alone; `-f` forces). A forgotten stop floods `/blackbox` |
 | Shell patterns that match their own command line | `grep`/`case` over `/proc/*/cmdline` sees the shell running it: write the pattern so it can't match itself (`inje[c]t.sh`) |
+| No `awk` in the goggles' shell (toybox 0.7.6) | `/system/xbin/busybox` (1.26.2, on PATH, no applet links) has it: `busybox awk`; also `busybox fuser`, `lsof`, `pgrep`, `ps`, `top` (who holds `/dev/input/event0`: `busybox fuser /dev/input/event0`) |
 
 ## Definition of done
 
@@ -115,3 +119,21 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off|never |
   `users/<username>/<feature>`.
 - Code comments say what the code cannot: why, a constraint, a measured fact, a source. Don't
   restate the code, its arguments or the call sequence; a few lines at most, details in `docs/`.
+
+## This branch
+
+It is upstream's `main` plus a few commits, and takes unchanged mods (Analog FPV among them) from
+upstream's mod repositories at the releases `stack.json` pins: [docs/stack.md](docs/stack.md).
+
+- `mods/analog` and the other tracked copies of stock mods are upstream's old ones and are not
+  built. Never edit them; the built source is `mods-external/<id>` (`tg dev stack` says which).
+- A change to a stock mod is made in a sibling checkout of its repository, selected with
+  `tg dev stack pick <id> local <checkout>`. Never edit a pinned checkout in `mods-external` in place.
+- `tg dev stack refresh` rebases onto upstream and moves the pins, verified, and keeps the last
+  good state on any failure. Use it instead of rebasing or editing `stack.json` by hand; after a
+  conflict, finish the rebase as docs/stack.md says.
+- `tg dev stack bump` and `undo` rewrite a branch of the owner's (a clean sibling checkout, with a
+  backup ref), and `push` writes to his fork: run them only when he asked for that, never to try
+  something out. `sources`, `platform`, `diff`, `hint` and `pick` are safe to run.
+- The page at http://127.0.0.1:8177/ (`tinkerglass-stack.service`, `tg dev stack gui`) is the same
+  commands. Its goggles buttons are the owner's to click.

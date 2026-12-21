@@ -41,7 +41,7 @@
     },
     "themes": {
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
-      "track": "users/dgalants/dji-theme",
+      "track": "users/dgalants/themes-stack",
       "ref": "users/dgalants/dji-theme",
       "rev": "b3ca64f43dd0b52d57ef45ba25fdea9fed4eca96"
     }

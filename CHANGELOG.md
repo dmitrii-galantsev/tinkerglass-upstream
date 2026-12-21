@@ -11,6 +11,39 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.11.0
+
+What this stack adds on top of SDK 1.10.0 (earlier stack builds carried it under 1.2.0, 1.5.0, then 1.8.0).
+- [tg_ui.h](device/lib/ui/tg_ui.h): `tg_ui_open_overlay`, `tg_ui_present_rects` (changed rectangles
+  only), `tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_item.dim`, and
+  `tg_ui_report_screen`/`tg_ui_report_fields`/`tg_ui_report_wanted` for apps that draw their own
+  screens so `tg ui` and `tg mcp` can drive them.
+- [tg_popup.h](device/sdk/tg_popup.h): `tg_popup_write_px` and `tg_popup_write_area` publish only a
+  changed rectangle of the card.
+- [tg_status.h](device/sdk/tg_status.h): a `pill` line with glyph `-` leaves that pill out.
+- Home: the `film` glyph in `home.glyphs`, the UI toolkit icon set and core.display's pills.
+- `pin` config fields (`limits.settings_pin_digits` digits).
+- Platform contract: `files.screencast_req`, `network.id_file`, `adb_identity`, `temperature_log`
+  and `limits.settings_pin_digits`.
+- Panel client: `writeRunFile`, `launch(..., { replace })` (answers the pid and `alreadyRunning`),
+  `switchUsb()` and the `usb` status mark.
+
+### core.settings 1.11.0
+
+What this stack adds on top of core.settings 1.10.0 (earlier stack builds numbered these 1.7.0 to 1.10.0).
+- Section pages for a mod's `sections` (`section` and `glyph` on config entries), live refresh of
+  values changed from outside with a coalesced toast, and the `saturation`, `contrast`, `brightness`,
+  `gamma` and `calm` glyphs.
+- Section `hint` notes while `when` hides settings, section `count` row hints (active settings) and
+  the `hud` and `filter` glyphs.
+- `pin` config fields: masked on the goggles with a keypad editor, marked secret, hidden in
+  `tg config` unless `--show-secrets`, and never usable in `when`.
+
+### core.display 1.3.0
+
+- The pills know the `film` glyph, and a status `pill` line with glyph `-` leaves that pill out.
+- The pills stay while a hidden-GUI lease still shows the GUI (its alpha is above 0).
+
 ### SDK 1.10.0
 
 - `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_style_ext` and the file
@@ -128,6 +161,96 @@ Newest first.
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
 - Web app: a one-time risk dialog (warranty, no guarantees, what can break, removing other mods first) before ADB is first enabled over DUML; previews link to tinkerglass.org.
+- Network 0.5.13 and Screen Cast 0.9.1: upstream's 0.4.0 and 0.6.1 merged (screenshots; Screen Cast accepts any
+  Network from 0.5.0 up to 1.0.0). The stack pins Analog FPV 0.9.0+tg.31, Themes 0.3.3, Aircraft List 1.2.0 and
+  Background 4.7.0.
+- Screen Cast 0.9.0: over USB the PC watches through a link stream (control protocol 2) instead of the
+  removed USB video interface; a bridge that serves the network offers it to a PC as one more viewer.
+- Network 0.5.12: Sync clock on its page sets the goggles' clock from an NTP server (checked as RFC 4330 asks)
+  through DJI's date service, with `duss_shell`'s config on a tmpfs in a mount namespace of its own; Sync clock
+  on connect does it each time the link comes up. `tg clock ntp` starts it and prints its answer.
+- `tg config --unset=key[,key]` deletes keys so they read as their defaults, through tgd's new
+  `tgd config unset` (the writer's lock and atomic rewrite); against an older tgd it says so.
+- `tg mod apply` takes `--undo-ram`: a RAM try in the way of a persistent install is ended first instead
+  of refused. `tg mod plan --undo-ram` changes nothing: with a RAM try running it says what apply will do.
+  A plan that reinstalls the installed build warns that it can remove the versions `tg rollback` goes back to.
+- `tg dev test --mod <checkout>` runs a mod checkout's tests in this tree.
+- `tg dev key --gap=<ms>`: the time between a release and the next press.
+- Screen Cast 0.8.1: the viewer's tile overlay follows Analog 0.6.0+tg.14's three-tile mosaic (one big tile,
+  two small ones beside it).
+- Screen Cast 0.8.0: with Analog FPV's Audience grid running, the viewer page labels its tiles and a
+  tap picks one (`GET /cast/audience`, `POST /cast/audience/pick?slot=N`). Needs Analog FPV 0.6.0+tg.12
+  with the Audience.
+- Network 0.5.10: the goggle GUI's Version is read from the running platform's index on the goggles, so the
+  Network archive stays the same across platform builds.
+- `tg clock`: show and set the goggles' time.
+- Screen Cast 0.7.0: the analog picture at up to 60 fps while a viewer asks for it, and the viewer page
+  picks the codec and frame rate itself; its labels clear a phone's notch and grow with the screen.
+  Needs Analog FPV 0.6.0+tg.11 for 60 fps.
+- Network 0.5.9 goggle GUI: fills a phone on its side and a big screen.
+- Network 0.5.9: the control PIN is asked once per browser. A browser that asks to be remembered
+  (the goggle GUI's Remember box, the connect page) gets a 30-day token the goggles keep only as a
+  hash in the mod's data folder, with nothing derived from the PIN: it survives a portal restart, a
+  UI reload and a reboot, is not bound to the client address, can be listed and forgotten in the
+  GUI's Info tab, and ends when the PIN changes or Forget all advances its persisted generation floor,
+  or after 30 idle days on a time scale the portal keeps itself. Every session token, short or remembered, keeps its local or
+  hosted origin scope. PIN sessions slide while used instead of ending an hour after login, end when the PIN changes, and
+  the cookie is scoped to `/` and named for the goggles. The connect page shows the goggles' screen
+  in a sandboxed viewer, buttons and settings after one PIN, in Chrome and Edge.
+- Screen Cast 0.6.0: with Analog FPV showing a picture, browsers get Analog's clean decoded picture
+  (no DJI UI or HUD) as JPEG from the goggles' hardware JPEG core, or as H.264 from a second H.264 core
+  session, at a bitrate that follows each viewer's link. The plain-HTTP page starts with JPEG and
+  switches to H.264 when JPEG can't keep up. Needs Analog FPV 0.6.0+tg.10 for the analog picture.
+- `core.settings` 1.8.0: a section's `hint` shows as a muted note on its page while some of its
+  settings are hidden by `when`, a section's `count` makes its row hint count active settings, the
+  `hud` and `filter` glyphs are in the icon set, and seven rows fit on a page without scrolling.
+- `core.settings` 1.7.0: a mod's `sections` declare extra pages on the mod page (a row per section
+  with glyph, label, summary and value hint; the section page shows its fields with their `glyph`,
+  sliders with units, and Back returns to the same row). An open page follows setting changes made
+  from outside at once, keeps the cursor and shows a short toast that coalesces bursts. New
+  console/toolkit glyphs `saturation`, `contrast`, `brightness`, `gamma` and `calm`
+  (`contract/device.json` `home.glyphs`, limit `limits.settings_sections`).
+- Network 0.5.8: the hosted web app can read non-Network mod settings and start or stop Screen Cast
+  over the portal. Hosted config reads omit Network and all its values, hosted writes refuse secrets,
+  PINs and every Network key, and power and reload stay forbidden there. Local GUI reads are unchanged.
+- Screen Cast 0.5.2: the panel's H.264 view runs on a shared `CastSession` (`web/session.ts`), which the
+  web app's Screen page uses too; the bridge is unchanged apart from its version.
+- Network 0.5.7: the welcome page (captive portal and the PIN-guarded goggle GUI) is off on a
+  fresh install; turn it on and set a PIN on the goggles, in the panel or with
+  `tg network --portal=on --control_pin=NNNN`. A saved `portal=` setting is kept.
+- Network 0.5.6: the hotspot and join band default to 2.4 GHz; a saved 5 GHz choice is set back
+  once by the first `up`, and Home, the panel, the log, `tg network`, `status --json` and `signal`
+  warn while 5 GHz is selected.
+- Network 0.5.5: a PIN-guarded goggle web GUI at `/gui` (also `/control`) on the captive portal, usable
+  from iOS Safari, the captive-portal webview and PC browsers: live Screen Cast view via the existing
+  viewer, installed mod settings through the shared schema, battery/link status, buttons, app launches,
+  Screen Cast start/stop, UI reload and power off/reboot. A web-app manifest, 192/512/maskable icons
+  and Apple home-screen tags give it home-screen metadata. The portal root opens the GUI (so a phone's
+  captive portal lands on it), answers mDNS for `tinkerglass.local` and a per-goggles
+  `tinkerglass-<id>.local` name, and lets the hosted web app find and control goggles on the local
+  network through `/api/services` and `/control/api`.
+- `pin` config settings: fixed-length numeric secrets, masked on the goggles with an on-screen keypad,
+  a password field in the web app, hidden by `tg config` unless `--show-secrets`, never usable in
+  `when`. Network's `control_pin` uses it (default `0000`); `tg network` shows it only as default or set.
+- `core.settings`: the goggles' temperatures from DJI's log appear on Home.
+- Screen Cast 0.5.1: several viewers from one source subscription (threaded fan-out), a browser viewer
+  and HTTP stream on port 47802 (`/cast/stream`, `/cast/live.h264`, `/`), request files so `tg screencast`
+  and the panel can join or ask a running bridge, and standalone panels for Network and Screen Cast.
+- Web app: local-network discovery of goggles and Remote control (keys, app launch, status) over the
+  goggle control API; the preview site can install the mods in its own bundle.
+- `tg ui` and `tg mcp`: drive apps that draw their own screens through their reported `ui.state`
+  screens and live fields; `tg mcp` serves the same commands plus `snap`, `status`, `logs` and config
+  on stdio; `tg goggles` lists pairs by Network name and ADB transport (`--goggles`, `TG_GOGGLES`);
+  `tg dev push --quick` returns when the mods run and `--remove=` drops mods from a local try.
+- `tg dev gui` bundles the self-contained goggle GUI page from `web/gui/` into `assets/gui.html`.
+
+- Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
+  or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
+  PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds
+  are try-until-restart only with selectable in-tree mods.
+- Mod proxy: build routes (`POST .../-/builds`, `GET .../builds/<commit>/archive`) for cached,
+  validated Actions artifacts, `/discover`, and `/health` feature flags; `mod-build.yaml` uploads
+  PR builds as artifact `mod`; platform CI keeps `bundle-full` alongside the core-only `bundle`.
 - Web app: manual light, dark, and system theme switcher in the header, synced across tabs and sandboxed mod panels.
 - `tg` is published to npm: `npm i -g tinkerglass` (or `npx tinkerglass`) needs only Node.js. Each version
   carries its own device bundle and web app, so `tg install` installs and `tg web` serves them without
@@ -147,6 +270,18 @@ Newest first.
   the default, or the nearest value in range, in its place (still so when the goggles' settings file
   cannot be read). It also takes the secret marks from the installed version, so it no longer needs
   the mod's checkout to show a setting.
+- `tg config` reads the schema (types, ranges, live and secret marks) from the installed version's
+  settings file, so it needs no checkout of the mod, and checks each value against it: an unknown key
+  or a value the goggles would replace by the default or bring into range refuses the whole change
+  and writes nothing. A change that is not live says it restarts the mods.
+- `tg dev key`, `tg mcp`'s `key_press` and `tg ui` press keys by shell builtins in one shell, with no
+  program started per key change (a `sendevent` costs about 270 ms on the goggles); the web remote
+  still uses `sendevent`.
+- `tg ui go` and `tg ui state` wait a few seconds for an app's first pane instead of failing on its
+  Starting pane.
+- `tg` reuses an ADB transport it identified before, rechecked by its first command, instead of three
+  shells per command to identify the pair.
+- The build's code-size budget is 4 MiB, above what the field bundle ships.
 - Web app: centralize update, star, and status colors in CSS tokens and share mod icons across catalog and overview.
 - USB mode: two identical link interfaces (9 and 10) instead of control 0, control 1 and video
   (bcdDevice 0x0542); hosts claim the lowest free one, the web app only the first (held by another
@@ -160,6 +295,11 @@ Newest first.
   stops with "needs a checkout" for what builds from source (`tg web --build`, `tg dev build`, …).
 - Web app: marketplace mods with maturity alpha are listed only in Developer mode; one that is
   installed as alpha stays listed and keeps getting alpha updates.
+- Platform contract: mod-only analog paths, file names and limits moved to the mods' own
+  `contract.json`; shared Screen Cast listener defaults stay in `contract/device.json` and the rest
+  are in `mods/screencast/contract.json`.
+- `device/sdk/tg_contract.h` and `tg_network_contract.h` regenerate from the contracts; pin settings
+  and temperature limits are in `contract/device.json` and the mod schema.
 
 ### Fixed
 
@@ -168,6 +308,17 @@ Newest first.
   panel the frames (`capture.start()` in the panel client); panels stay in the opaque-origin sandbox.
 - `core.menu`: menu icons copy the stock bitmap's frame count, so an entry's icon stays visible when its
   row is selected on the Goggles N3 main sidebar.
+- `tg ui go` (and MCP `ui_go`) presses OK only on rows that open a page: going to a switch, a choice
+  or an action selects it instead of changing it.
+- `tg clock set` no longer writes DJI's `/data/dji/duss_shell.conf` or removes other roles'
+  `dji_mb_ctrl_*.flock` files: `duss_shell` runs in a mount namespace of its own with a tmpfs over
+  `/data/dji`, as Network's Sync clock does, and only its own lock file goes, when it is free.
+- Analog FPV 0.7.0+tg.21: the rest of a long DJI log line goes to the file its start went to, and the
+  2.4 GHz module counts as quiet only after ten quiet transfers.
+- Screen Cast 0.8.3 and Analog FPV 0.7.0+tg.20: the analog picture ring is fenced on both sides (a
+  release fence after Analog marks a slot busy, an acquire fence before each of Screen Cast's
+  rechecks), as the audio ring already was. The layout is unchanged, so either works with the other's
+  earlier version.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
 

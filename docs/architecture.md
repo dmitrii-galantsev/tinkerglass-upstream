@@ -77,8 +77,10 @@ relabel leaves it alone. Versions up to 0.3.0 used `/data/vendor/tinkerglass`. O
 init relabels everything under `/data/vendor` to `vendor_data_file` early in the boot (seen on
 one 01.00.1600 unit at every boot: the directories' change time is about a second after
 power-on; on another 01.00.1600 unit the labels survived, cause unknown). There `tgd boot` could
-not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
-data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
+not open its own tree and every boot start ended in the stock UI. Such a tree exists only while
+the version on `/vendor` is one up to 0.3.0, so it is that version's data: a commit moves it over
+(config, data, state, log, replacing what `/data/tinkerglass` has) and removes it. A RAM try
+copies it instead and leaves it, since that version reads it again after a restart. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
 policy or `file_contexts` file is edited.
 
@@ -794,7 +796,10 @@ console with a rail of five categories: Home (status: cards, a row per mod that
 declares one, devices and viewers, recent errors; OK on a card or row flips the mod's switch or starts
 its app: [mods.md](mods.md#home)), Mods (one row per mod;
 its page holds everything of it: first its menu entries by their `kind`, a switch or what starts its
-app, then its status card if its `page` block asks for one, its settings, and read-only the strings only the web app sets),
+app, then its status card if its `page` block asks for one, a row per `sections` entry that opens
+that section's own page (a section's `hint` is a muted note while `when` hides some of its settings;
+its `count` row hint counts active settings), its settings (sliders with units and per-setting
+glyphs), and read-only the strings only the web app sets),
 Logs (tinkerglass.log and the logs mods
 declare, in Atkinson Hyperlegible Mono with INF/WRN/ERR badges, warnings and errors by default;
 three dropdowns pick the log, the level and the mod, Left/Right move between them and OK on a line
@@ -812,7 +817,12 @@ Up/Down stop at the ends. Right or OK enters a category that has a row to select
 errors or a mod that has a menu entry has none), or Info while rows are hidden below; there Up/Down scroll a row at a time (the
 toolkit's `scroll` mode: `sel` is how many rows are above); Left or Back returns to the rail; Back
 on the rail closes. The Mods list is in name order; a row only opens its page (Right or OK); on the page Left/Right
-adjust a field or flip the switch, and Back returns to the list.
+adjust a field or flip the switch, a section row opens its section page, and Back returns to the
+page (or to the list); from a section page Back returns to the same row. On an open mod or section
+page a change made from outside (the link, the app, `tg config`) shows at once: the console checks
+the mod's config file stamp in its UI loop, reloads only changed values, keeps the cursor on its
+row (a `when` change repositions it sensibly) and shows a short toast for about 2 s, coalescing
+bursts ("Analog FPV: Contrast 110%" or "3 settings changed").
 With an RC Motion 3 pointing at a row selects it and a trigger click is OK; on a choice its left
 arrow steps back and anything else forward, on a slider only the bar reacts and sets the value
 clicked. A click beside the card closes the console (a mod's page is applied first). A category is
@@ -823,7 +833,8 @@ The rail's LIVE footer shows the mods that declare a `footer`. The host writes t
 settings schema into the installed version (`settings`). A setting marked `"live"` in `mod.json`
 is saved to `config/<id>.conf` as it changes and its mod notices the change itself, so a choice
 (a sound, a background, an OSD font) is heard or seen at once. The others are staged until Back or
-Apply; only pages with such settings have an Apply bar. On closing, the console requests a UI
+Apply; only pages with such settings have an Apply bar. A section's Back or Apply saves only that
+section, while Back on the main page saves them all. On closing, the console requests a UI
 reload (`run/reload.req`, a flag any writer may set) if a staged write required one. What a page
 starts after such a change would die with that reload, so it goes to the next UI instead: the
 console leaves tgd a request of its own (`run/launch.after-*`, one id per line) before the flag,
@@ -860,6 +871,8 @@ same code ([tgc.c](../device/runtime/common/tgc.c), `tgc_cfg_*`):
 - **Writing** (the settings app, the link's `set_config`, `tgd config set` for ADB clients): the
   given keys only, checked the same way, merged with the file's other lines under a lock and
   written atomically. Two clients changing different settings at the same time both win.
+  `tgd config unset` (`tg config --unset`) deletes keys under the same lock and rewrite, so they
+  read as their defaults; nothing else writes a conf file.
 - **Noticing a change**: the loader watches each module's config file and data folder (twice a
   second, one thread for all) and calls the module's optional `tg_mod_changed(what)`. `background`
   redraws on it, `sounds` plays the new choice once; a mod that only uses a value when something
@@ -1074,6 +1087,15 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs
    (the goggles' log, the PC Display bridge's, this computer's USB/ADB log, the report), More
    (pause, developer mode, uninstall, disconnect).
+
+#### Watch the cast
+
+The Screen Cast standalone web panel (`mods/screencast/web/Panel.svelte`) watches the cast over
+the USB video interface or the bridge's HTTP stream, and the Network standalone panel
+(`mods/network/web/Panel.svelte`) sets the hotspot or joined network. The platform web app carries
+no mod-specific card or source import: panels use `PanelClient` (`launch` without replacing,
+`writeRunFile` for request files, `video`, and the USB mode mark) and plain `fetch` on the
+network.
 
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload

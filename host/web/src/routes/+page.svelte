@@ -54,14 +54,14 @@
   const cli = $derived(`git clone ${src} tg && cd tg
 git checkout ${facts.head?.slice(0, 12) ?? "main"} && pnpm install
 curl -fsSO ${site}bundle/tinkerglass.zip
-./tg adb                  # root ADB over USB
-./tg install --bundle=tinkerglass.zip
+pnpm tg adb               # root ADB over USB
+pnpm tg install --bundle=tinkerglass.zip
 
 # goggles that already have mods
 curl -fsSO ${site}files/core-bundle.zip
 for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.zip; done
-./tg mod installed        # ids not listed above go in --remove
-./tg mod apply --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")} --remove=ID,ID`);
+pnpm tg mod installed     # ids not listed above go in --remove
+pnpm tg mod apply --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")} --remove=ID,ID`);
 
   let sums = $state<{ file: string; sha: string }[]>([]);
   onMount(() => {
@@ -188,7 +188,7 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
             {/each}
           </tbody>
         </table></div>
-        <p class="pf">Undo: <code>./tg rollback</code> swaps back to the version installed before. Remove: Goggles, More, Uninstall, or <code>./tg uninstall</code>.</p>
+        <p class="pf">Undo: <code>pnpm tg rollback</code> swaps back to the version installed before. Remove: Goggles, More, Uninstall, or <code>pnpm tg uninstall</code>.</p>
       </section>
 
       <section class="c6 panel" aria-labelledby="h-need">
@@ -213,7 +213,7 @@ for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.
       <section class="c12 panel" id="cli" aria-labelledby="h-cli">
         <div class="ph"><h2 id="h-cli">Command line</h2><span class="m">Node 24, pnpm, adb</span></div>
         <pre class="cmd">{cli}</pre>
-        <p class="pf"><code>./tg status</code> checks the result. Windows: <code>.\tg</code>.</p>
+        <p class="pf"><code>pnpm tg status</code> checks the result.</p>
       </section>
 
       <section class="c6 panel" id="changes" aria-labelledby="h-size">
