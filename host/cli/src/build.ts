@@ -12,7 +12,7 @@ import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateMa
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
+import { INSTALLED, packageVersion, requireCheckout, TEST_COPY_MARK } from "./registry.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
@@ -635,4 +635,3 @@ export async function packMod(root: string, dir: string, panelDir?: string, log?
   for (const { path, archive } of archives) writeFileSync(path, archive);
   return { zips: archives.map(({ path }) => relative(root, path)), warnings: [...warnings] };
 }
-

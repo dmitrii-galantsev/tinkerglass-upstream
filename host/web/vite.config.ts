@@ -25,6 +25,7 @@ const base = (process.env.TG_BASE ?? "") as "" | `/${string}`;
 const staticAdapter = adapter({ strict: true, fallback: "fallback.html" });
 
 const factsId = "virtual:tg-facts";
+const bundle = fileURLToPath(new URL(`static/${bundles.zv902.path}`, import.meta.url));
 const facts = {
   name: "tg-facts",
   resolveId: (id: string) => (id === factsId ? `\0${factsId}` : undefined),
