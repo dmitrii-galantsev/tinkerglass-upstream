@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bundle, BundleMod } from "../src/bundle.ts";
 import { authorNames, isAlpha, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/mod/manifest.ts";
-import { defaultSelection, resolveSelection } from "../src/plan.ts";
-import { firmwareInfo } from "../src/contract.ts";
+import { defaultSelection, makePlan, resolveSelection } from "../src/plan.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import { install } from "../src/install.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
@@ -75,6 +75,33 @@ test("an enum's options fit the goggles' reader in UTF-8 bytes, not only in char
   most[0] += "x";
   assert.throws(() => enumMod(most), /bytes/, "one byte more");
   assert.ok(enumMod(Array.from({ length: 24 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"))), "24 of 60 ASCII characters");
+});
+
+test("an enum option fits the goggles' value of 95 UTF-8 bytes", () => {
+  const enumMod = (options: string[]) =>
+    mod("choices", { config: { pick: { type: "enum", label: "Pick", default: options[0], options } } });
+  assert.ok(enumMod(["a", `${"é".repeat(47)}x`]), "95 bytes");
+  assert.throws(() => enumMod(["a", "é".repeat(48)]), /bytes/, "96 bytes in 48 characters");
+});
+
+test("a plan whose settings file the goggles would cut is refused, on each platform", async () => {
+  // mods that each pass every per-mod rule (7 enums of 60-character ASCII options stay under the 12 KiB manifest)
+  const wide = (id: string, n: number) => mod(id, {
+    platforms: { zv902: "1.0.1600", zv300: "1.0.900" },
+    config: Object.fromEntries(Array.from({ length: 7 }, (_, f) => {
+      const options = Array.from({ length: n }, (_, i) => `${id} look ${String(f).padStart(2, "0")}.${String(i).padStart(2, "0")} `.padEnd(60, "x"));
+      return [`look${f}`, { type: "enum", label: `Look ${f}`, default: options[0], options }];
+    })),
+  });
+  for (const platform of ["zv902", "zv300"]) {
+    const fw = firmwareInfo(null, platform).latest;
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+    const plan = (n: number) => makePlan(bundle(ids.map((id) => wide(id, n))), { mods: ids, bootStart: false }, fw, platform);
+    const fits = await plan(16);   // seven such mods were a valid plan with 16 options
+    const size = fits.files.find((f) => f.path === device.files.settings)!.data.length;
+    assert.ok(size <= device.limits.settings_file_max, `${platform}: ${size}`);
+    await assert.rejects(plan(24), /settings.*bytes/, `${platform}: 24 options each`);
+  }
 });
 
 test("install preflights SDK and firmware before any device operation", async () => {

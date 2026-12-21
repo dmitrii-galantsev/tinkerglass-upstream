@@ -619,7 +619,7 @@ static modset_t *mod_slot(modset_t *m) {
 static int load_schema(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, tgc_current_dir(), TG_FILE_SETTINGS);
-    static char buf[65536];
+    static char buf[TG_LIMIT_SETTINGS_FILE_MAX + 1];
     if (tgc_read(p, buf, sizeof buf) < 0) return -1;
     char *save = NULL;
     modset_t *m = NULL;

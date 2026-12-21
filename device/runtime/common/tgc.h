@@ -111,7 +111,7 @@ int tgc_valid_token(const char *s, size_t max);  /* [A-Za-z0-9._+-] */
  * only those set. A value is checked against its field: an unknown enum option, or a bool or
  * number that is not one, becomes the default; numbers are clamped to their range. */
 #define TGC_CFG_KEY 40
-#define TGC_CFG_VALUE 96
+#define TGC_CFG_VALUE (TG_LIMIT_SETTINGS_VALUE_BYTES + 1)
 typedef struct {
     char type[8];                        /* bool, int, enum, string */
     char key[TGC_CFG_KEY];
