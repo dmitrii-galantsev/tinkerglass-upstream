@@ -26,6 +26,7 @@ const manifest = validateManifest({
     power: { type: "int", label: "Power", default: 20, min: 10, max: 50, step: 10, unit: "%" },
     offset: { type: "int", label: "Offset", default: 0, min: -5, max: 5 },
     bandwidth: { type: "enum", label: "Bandwidth", default: "20 MHz", options: ["10 MHz", "20 MHz"] },
+    pin: { type: "pin", label: "PIN", default: "0000" },
   },
 });
 const settings = settingsText([{ manifest, files: [] } as BundleMod]);
@@ -46,6 +47,7 @@ const cases: [string, string[]][] = [
   ["power", ["30", "+50", "10", "25", "5", "60", "45"]],
   ["offset", ["-5", "-0", "+0", "5", "-6", "-2"]],
   ["bandwidth", ["20 MHz", "10 MHz", "20 mhz", "20MHz", " 20 MHz", "bogus", "", "10 MHz|20 MHz"]],
+  ["pin", ["0042", "1234", "123", "12345", "12a4", " 123", "+123", ""]],
 ];
 
 test("a value the host accepts is stored unchanged by the goggles; one it refuses they replace, clamp, or take off its step", () => {

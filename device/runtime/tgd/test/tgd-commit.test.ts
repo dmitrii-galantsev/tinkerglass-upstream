@@ -842,6 +842,49 @@ describe("commit", () => {
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")), "the second receipt slot of earlier builds goes");
   });
 
+  const legacyTree = (r: ReturnType<typeof makeRoot>) => {
+    const old = join(r.dir, "data/vendor/tinkerglass");
+    for (const d of ["config", "data/demo", "state", "log"]) mkdirSync(join(old, d), { recursive: true });
+    writeFileSync(join(old, "config/demo.conf"), "x=1\n");
+    writeFileSync(join(old, "data/demo/pic"), "p");
+    writeFileSync(join(old, "log/tinkerglass.log"), "earlier\n");
+    writeFileSync(join(old, "state/armed"), "1\n");
+    return old;
+  };
+
+  test("a RAM commit copies the /data/vendor tree and leaves it for the version on /vendor", () => {
+    const r = makeRoot();
+    const old = legacyTree(r);
+    const res = tgd(r, "commit", stage(r), "--ram");
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=1\n");
+    assert.equal(read(r, "data/tinkerglass/data/demo/pic"), "p");
+    assert.equal(read(r, "data/tinkerglass/state/armed"), "1\n");
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /^earlier\n[\s\S]*data tree copied/);
+    assert.equal(read(r, "data/vendor/tinkerglass/state/armed"), "1\n", "the old tree is untouched");
+    assert.equal(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), "earlier\n");
+    assert.ok(!existsSync(join(old, "state/install_id")), "the receipt goes to the new tree only");
+  });
+
+  test("a /vendor commit after a RAM try takes the old tree as it is then, and removes it", () => {
+    const r = makeRoot();
+    const old = legacyTree(r);
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram").ok, true);
+    writeFileSync(join(r.dir, "data/tinkerglass/config/demo.conf"), "x=ram\n");
+    // the version on /vendor ran in between and changed its tree
+    writeFileSync(join(old, "config/demo.conf"), "x=3\n");
+    rmSync(join(old, "state/armed"));
+    writeFileSync(join(old, "state/disabled"), "1\n");
+    const res = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=3\n");
+    assert.equal(read(r, "data/tinkerglass/state/disabled"), "1\n");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/armed")), "replaced, not merged");
+    assert.equal(installId(r), res.install_id, "the new receipt is written after the replace");
+    assert.ok(!existsSync(old), "old tree removed");
+    assert.deepEqual(readdirSync(join(r.dir, "data/tinkerglass")).filter((n) => n.includes(".legacy-")), []);
+  });
+
   test("a commit removes the second receipt slot an earlier build left", () => {
     const r = makeRoot();
     installArmed(r);

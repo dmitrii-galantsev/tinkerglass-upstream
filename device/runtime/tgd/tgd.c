@@ -17,6 +17,7 @@
  *   tgd config get <mod>      a mod's settings, defaults filled in
  *   tgd config set <mod> k=v… change some (checked against the schema, merged, atomic); says
  *                             whether a changed one needs a UI reload
+ *   tgd config unset <mod> k… delete some, so they read as their defaults (same lock and rewrite)
  *   tgd journal <text>        add a line to the log (host actions)
  *   tgd usb [on|off|switch]   the tinkerglass USB mode
  *
@@ -162,9 +163,9 @@ static void print_config(const char *mod) {
     }
 }
 
-/* tgd config get <mod> | set <mod> key=value ... */
+/* tgd config get <mod> | set <mod> key=value ... | unset <mod> key ... */
 static int cmd_config(int argc, char **argv) {
-    if (argc < 4 || !tgc_valid_token(argv[3], 63)) return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
+    if (argc < 4 || !tgc_valid_token(argv[3], 63)) return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ... | unset <mod> key ...");
     const char *mod = argv[3];
     int reload = 0;
     if (!strcmp(argv[2], "set")) {
@@ -184,8 +185,26 @@ static int cmd_config(int argc, char **argv) {
         if (tgc_cfg_set(mod, n, keys, vals, &reload, bad, sizeof bad) < 0)
             return bad[0] ? tgd_fail("%s has no setting \"%s\"", mod, bad) : tgd_fail("cannot save the settings of %s: %s", mod, strerror(errno));
         tgc_log('I', "tgd", "settings of %s changed (%d key%s)%s", mod, n, n == 1 ? "" : "s", reload ? ", reload needed" : "");
+    } else if (!strcmp(argv[2], "unset")) {
+        enum { MAXK = 32 };
+        int n = argc - 4, removed[MAXK];
+        if (n < 1 || n > MAXK) return tgd_fail("usage: tgd config unset <mod> key ...");
+        const char *const *keys = (const char *const *)argv + 4;
+        for (int i = 0; i < n; i++)
+            if (!tgc_valid_token(keys[i], TGC_CFG_KEY - 1)) return tgd_fail("\"%s\" is not a setting name", keys[i]);
+        if (tgc_cfg_unset(mod, n, keys, removed, &reload) < 0)
+            return tgd_fail("cannot save the settings of %s: %s", mod, strerror(errno));
+        int count = 0;
+        for (int i = 0; i < n; i++) count += removed[i];
+        if (count) tgc_log('I', "tgd", "settings of %s unset (%d key%s)%s", mod, count, count == 1 ? "" : "s", reload ? ", reload needed" : "");
+        print_config(mod);
+        fputs("removed:", stdout);
+        for (int i = 0; i < n; i++) if (removed[i]) printf(" %s", keys[i]);
+        putchar('\n');
+        if (reload) puts("a changed setting takes effect after a UI reload");
+        return 0;
     } else if (strcmp(argv[2], "get")) {
-        return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
+        return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ... | unset <mod> key ...");
     }
     print_config(mod);
     if (reload) puts("a changed setting takes effect after a UI reload");
@@ -345,7 +364,7 @@ static void usage(void) {
 #ifndef TG_FLAT
           "           commit <stage> [--ram]|finalize|settle <dir> <install-id> arm|disarm|rollback|revert <from> <install-id> <to>|uninstall [--purge]|leave-ram|usb [on|off]|\n"
 #endif
-          "           power reboot|off|config get|set <mod> [key=value ...]|journal <text>|version\n",
+          "           power reboot|off|config get|set|unset <mod> [key=value|key ...]|journal <text>|version\n",
           stderr);
 }
 

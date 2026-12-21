@@ -7,9 +7,11 @@
 enum tg_ui_icon {
     TG_ICON_NONE, TG_ICON_HOME, TG_ICON_APPS, TG_ICON_SETTINGS, TG_ICON_SYSTEM, TG_ICON_WIFI,
     TG_ICON_CAST, TG_ICON_SIGNAL, TG_ICON_ROUTER, TG_ICON_DEVICES, TG_ICON_LOGS, TG_ICON_FAULT,
-    TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_REBOOT, TG_ICON_DISABLE,
+    TG_ICON_PERSON, TG_ICON_DISPLAY, TG_ICON_PICTURE, TG_ICON_FILM, TG_ICON_REBOOT, TG_ICON_DISABLE,
     TG_ICON_UNINSTALL, TG_ICON_INFO, TG_ICON_CLOCK, TG_ICON_STORAGE, TG_ICON_TAG, TG_ICON_CPU,
     TG_ICON_MEMORY, TG_ICON_THERMOMETER, TG_ICON_BATTERY, TG_ICON_FAN,
+    TG_ICON_SATURATION, TG_ICON_CONTRAST, TG_ICON_BRIGHTNESS, TG_ICON_GAMMA, TG_ICON_CALM,
+    TG_ICON_HUD, TG_ICON_FILTER,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -17,7 +19,9 @@ static inline int tg_ui_icon_named(const char *name) {
         { "signal", TG_ICON_SIGNAL }, { "router", TG_ICON_ROUTER }, { "wifi", TG_ICON_WIFI },
         { "cast", TG_ICON_CAST }, { "display", TG_ICON_DISPLAY }, { "picture", TG_ICON_PICTURE },
         { "person", TG_ICON_PERSON }, { "devices", TG_ICON_DEVICES }, { "fault", TG_ICON_FAULT },
-        { "settings", TG_ICON_SETTINGS },
+        { "settings", TG_ICON_SETTINGS }, { "film", TG_ICON_FILM },
+        { "saturation", TG_ICON_SATURATION }, { "contrast", TG_ICON_CONTRAST }, { "brightness", TG_ICON_BRIGHTNESS },
+        { "gamma", TG_ICON_GAMMA }, { "calm", TG_ICON_CALM }, { "hud", TG_ICON_HUD }, { "filter", TG_ICON_FILTER },
     };
     for (size_t i = 0; i < sizeof glyphs / sizeof glyphs[0]; i++)
         if (name && !strcmp(name, glyphs[i].name)) return glyphs[i].icon;
@@ -104,6 +108,10 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
         on = FRAME(2, 3, 22, 21) || DISC(8, 8.5f, 1.6f) || LINE(4, 17, 9, 12) || LINE(9, 12, 12, 15) ||
              LINE(12, 15, 16, 10) || LINE(16, 10, 20, 14);
         break;
+    case TG_ICON_FILM:
+        on = BOX(3, 2, 21, 22) && !BOX(9, 4, 15, 11) && !BOX(9, 13, 15, 20) &&
+             !((BOX(5, 4, 7, 20) || BOX(17, 4, 19, 20)) && (int)(y - 4) % 4 < 2);
+        break;
     case TG_ICON_REBOOT:
         on = (RING(12, 12, 8) && !(x > 15 && y < 10)) || LINE(20, 4, 20, 10) || LINE(20, 10, 14, 10);
         break;
@@ -148,6 +156,34 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
     case TG_ICON_FAN:
         on = RING(12, 12, 10) || DISC(12, 12, 1.6f) || DISC(12, 7, 2.6f) || DISC(17, 12, 2.6f) ||
              DISC(12, 17, 2.6f) || DISC(7, 12, 2.6f);
+        break;
+    case TG_ICON_SATURATION:
+        on = RING(12, 12, 8) || DISC(12, 12, 4);
+        break;
+    case TG_ICON_CONTRAST:
+        on = RING(12, 12, 8) || (DISC(12, 12, 6.5f) && x < 12);
+        break;
+    case TG_ICON_BRIGHTNESS:
+        on = RING(12, 12, 4.5f) || DISC(12, 12, 1.8f) ||
+             LINE(12, 2, 12, 5) || LINE(12, 19, 12, 22) || LINE(2, 12, 5, 12) || LINE(19, 12, 22, 12) ||
+             LINE(5, 5, 7, 7) || LINE(17, 17, 19, 19) || LINE(5, 19, 7, 17) || LINE(17, 7, 19, 5);
+        break;
+    case TG_ICON_GAMMA:
+        on = LINE(4, 4, 4, 20) || LINE(4, 20, 20, 20) ||
+             LINE(5, 19, 8, 12) || LINE(8, 12, 13, 7) || LINE(13, 7, 19, 5);
+        break;
+    case TG_ICON_CALM:
+        on = LINE(3, 9, 7, 7) || LINE(7, 7, 11, 9) || LINE(11, 9, 15, 7) || LINE(15, 7, 19, 9) ||
+             LINE(5, 14, 9, 12) || LINE(9, 12, 13, 14) || LINE(13, 14, 17, 12) || LINE(17, 12, 21, 14);
+        break;
+    case TG_ICON_HUD:
+        on = LINE(2, 8, 2, 2) || LINE(2, 2, 8, 2) || LINE(16, 2, 22, 2) || LINE(22, 2, 22, 8) ||
+             LINE(2, 16, 2, 22) || LINE(2, 22, 8, 22) || LINE(16, 22, 22, 22) || LINE(22, 22, 22, 16) ||
+             LINE(7, 10, 17, 10) || LINE(9, 14, 15, 14);
+        break;
+    case TG_ICON_FILTER:
+        on = LINE(3, 4, 21, 4) || LINE(3, 4, 10, 13) || LINE(21, 4, 14, 13) ||
+             LINE(10, 13, 10, 21) || LINE(14, 13, 14, 21) || LINE(10, 21, 14, 21);
         break;
     default: break;
     }

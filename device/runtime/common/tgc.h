@@ -52,6 +52,9 @@ int tgc_mkdirs(const char *path, mode_t mode);
 int tgc_rm_rf(const char *path);
 int tgc_fsync_dir(const char *dir);
 int tgc_copy_file(const char *src, const char *dst, mode_t mode);
+/* Recursive copy to a new `dst`, modes kept; symlinks and special files are skipped. A
+ * failure leaves a partial `dst` for the caller to remove. */
+int tgc_copy_tree(const char *src, const char *dst);
 
 /* The session's line in run/session (tgd writes it; `version` is the supervisor's build) and the
  * loader's report in run/health; `tgd status` and core.link read them back (state.c). Fields are
@@ -135,6 +138,11 @@ int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *
  * 0, or -1 with errno. */
 int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
                 int *reload, char *bad, size_t badn);
+/* Delete some keys of one mod from its config file, under set's lock and atomically, so they read
+ * as their defaults; a key the schema does not have is deleted too. removed[i] (may be NULL): key i
+ * was stored. *reload: a deleted key is not live and its stored value was not the default.
+ * 0 (also when nothing was stored), or -1 with errno. */
+int tgc_cfg_unset(const char *mod, int count, const char *const *keys, int *removed, int *reload);
 /* The ids of the mods with settings, '\n'-separated; how many. */
 int tgc_cfg_mods(char *out, size_t n);
 
