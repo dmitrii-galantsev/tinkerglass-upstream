@@ -24,6 +24,7 @@ typedef struct {
     int channel;                /* ap only: channel_5g when set, else channel */
     wifi_band_t band;
     char country[3];            /* a 5 GHz hotspot's regulatory country (hostapd country_code); "" when unset */
+    int portal;                 /* the captive portal (port 80, and DNS in ap); 0 is the link without it */
 } net_cfg_t;
 
 typedef struct {
@@ -75,13 +76,30 @@ static inline int wifi_dry_run(void) {
 static inline int wifi_dry_run(void) { return 0; }
 #endif
 
-/* net_cli.c */
+/* net_cli.c; net_log: a line in network.log (and on stderr); net_status_refresh: Home's status written again */
 int net_cli(int argc, char **argv);
+void net_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void net_status_refresh(void);
+
+/* net_clock.c: `network clock` (0 synced, 1 failed, 2 usage); net_clock_line: the last sync for the status, 0 when
+ * there was none; the rest is exposed for the host test */
+int net_clock(int argc, char **argv);
+int net_clock_line(char *out, size_t n, int brief);
+/* the clock_sync setting: a link that comes up starts one sync */
+int net_clock_auto_on(void);
+int ntp_reply(const unsigned char tx[8], const unsigned char *r, size_t n, long long t1, long long t4, long long *now_ms,
+              char *err, size_t en);
+int clock_payload(long long epoch, long long offset, unsigned char out[9], char *err, size_t en);
+int clock_duss_result(const char *text, char *err, size_t en);
 
 /* net_config.c: $TG_CONFIG_FILE (config/network.conf); a missing or malformed value keeps the default.
  * net_config_mode: the settings as they would be in that mode. */
 void net_config_mode(net_cfg_t *c, net_mode_t mode);
 void net_config(net_cfg_t *c);
+/* the config file it reads: TG_CONFIG_FILE or config/network.conf (the portal reads the control PIN from it) */
+void net_config_path(char *out, size_t n);
+/* the hotspot password a fresh install has (the default of mod.json's ap_psk, which the Panel shows) */
+const char *net_default_psk(void);
 int net_cfg_check(const net_cfg_t *c, char *err, size_t n);
 int net_cfg_same(const net_cfg_t *a, const net_cfg_t *b);
 /* key's value in key=value text (the first line of it); 1 when there */
@@ -119,6 +137,8 @@ pid_t proc_find(const char *comm);
 unsigned long long proc_start(const char *proc, pid_t pid);
 int daemon_alive(const char *comm);
 int daemon_start(const char *comm, const char *const argv[], char *err, size_t n);
+/* one recorded daemon of ours: SIGTERM, SIGKILL after ms; 1 when it was ours and is stopped */
+int daemon_stop(const char *comm, int ms);
 void daemon_pidfile(char *out, size_t n, const char *comm);
 /* stops our daemons (by pidfile, proved by name, start time and config); how many were ours */
 int daemons_stop(int ms);
@@ -127,6 +147,7 @@ int daemons_stop(int ms);
 int iface_find(char *out, size_t n);
 /* the name is one iface_find could pick: interface_prefix + digits, wireless */
 int iface_wifi(const char *ifname);
+int iface_id(const char *ifname, char *out, size_t n);
 int iface_bring(char *out, size_t n, char *err, size_t en);
 int iface_addr(const char *ifname, char *out, size_t n);
 int iface_prefix(const char *ifname);
@@ -142,6 +163,12 @@ int wifi_up(const net_cfg_t *c, const volatile sig_atomic_t *stop, net_addr_t *a
 void wifi_down(void);
 int wifi_alive(const net_cfg_t *c, char *why, size_t n);
 void wifi_adopt(const char *ifname);
+
+/* wifi.c portal wiring: recorded as the fourth daemon; a failed bind or start never fails the link */
+int portal_start(const net_cfg_t *c, const net_addr_t *a, char *err, size_t n);
+int portal_running(void);
+int portal_alive(void);
+int portal_keep(const net_cfg_t *c, const net_addr_t *a);
 
 /* wifi_ap.c, wifi_join.c: a->ifname is set; they set a->ip */
 int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);
@@ -169,8 +196,7 @@ const char *band_text(wifi_band_t b);
 int band_list(wifi_band_t b, char sep, char *out, size_t n);
 int chan_freq(int channel);
 int freq_chan(int mhz);
-/* why a channel from lo to hi MHz is a bad place near an O3 air unit (2.4 GHz uplink, 5.725 to 5.850 GHz video),
- * or NULL */
+/* why a channel from lo to hi MHz is a bad place for the goggles' Wi-Fi (5 GHz: README, Band), or NULL */
 const char *band_warning(int lo, int hi, char *out, size_t n);
 /* -1 with the reason when `wpa_cli scan_results` shows c->ssid only on channels its band does not allow; else 0 */
 int band_seen(const net_cfg_t *c, const char *scan_results, char *err, size_t n);
