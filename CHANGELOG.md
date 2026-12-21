@@ -66,7 +66,8 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
 
 - Follows `<run>/ui/style_ext` with the palette file.
 - An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The runtime's
-  option storage holds the longest permitted list (24 options of 60 characters).
+  option storage holds the longest permitted list: `limits.settings_options_bytes` (1535) UTF-8 bytes
+  with the separators, which a mod's check now enforces beside the 60 characters an option may have.
 - A click on a stepper's arrow changes the choice or the slider by one step.
 
 ### SDK 1.9.0
