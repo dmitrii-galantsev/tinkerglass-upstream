@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { makeSink, type ScreencastOpts } from "../src/screencast.ts";
-import { PIXFMT, type Info } from "../../../mods/screencast/web/wire.ts";
+import { PIXFMT, type Info } from "../src/screencast-wire.ts";
 
 const info = { w: 1920, h: 1080, fps: 30, pixfmt: PIXFMT.H264 } as Info;
 

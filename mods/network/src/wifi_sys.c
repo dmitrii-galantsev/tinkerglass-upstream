@@ -17,7 +17,7 @@
 #include "tg_contract.h"
 #include "tg_network_contract.h"
 
-static const char *const DAEMONS[] = { "hostapd", "dnsmasq", "wpa_supplicant" };
+static const char *const DAEMONS[] = { "hostapd", "dnsmasq", "wpa_supplicant", "network_portal" };
 #define NDAEMONS (sizeof DAEMONS / sizeof *DAEMONS)
 
 static const volatile sig_atomic_t *g_stop;
@@ -179,7 +179,10 @@ void sys_test_pause(const char *name) {
     if (access(p, F_OK)) return;
     snprintf(file, sizeof file, "%s.paused", name);
     sys_run_path(at, sizeof at, file);
-    sys_write(at, 0644, "", 0);
+    if (sys_write(at, 0644, "", 0) < 0) {
+        perror(at);
+        exit(EXIT_FAILURE);
+    }
     while (access(p, F_OK) == 0) usleep(20000);
 #else
     (void)name;
@@ -279,6 +282,7 @@ static void exec_child(const char *const argv[], int outfd) {
     dup2(outfd, 1);
     dup2(outfd, 2);
     for (int fd = 3; fd < 1024; fd++) close(fd);
+    unsetenv("LD_PRELOAD");
     execv(argv[0], (char *const *)argv);
     dprintf(2, "%s: %s", argv[0], strerror(errno));
     _exit(127);
@@ -337,9 +341,10 @@ static int run(const char *const argv[], int ms, int stoppable, char *out, size_
     } else {
         outfd = open("/dev/null", O_RDWR | O_CLOEXEC);
     }
+    if (outfd < 0) return RUN_FAILED;
     pid_t pid = fork();
     if (pid == 0) exec_child(argv, outfd);
-    if (outfd >= 0) close(outfd);
+    close(outfd);
     if (pid < 0) {
         if (c.fd >= 0) close(c.fd);
         return RUN_FAILED;
@@ -525,6 +530,28 @@ static void pidfile_remove(const char *comm) {
     char p[NET_PATH_MAX];
     daemon_pidfile(p, sizeof p, comm);
     unlink(p);
+}
+
+int daemon_stop(const char *comm, int ms) {
+    unsigned long long start;
+    pid_t pid = pidfile_pid(comm, &start);
+    if (!alive(pid, start, comm)) {
+        pidfile_remove(comm);
+        return 0;
+    }
+    if (wifi_dry_run()) {
+        dry_log("kill %s %d", comm, (int)pid);
+        pidfile_remove(comm);
+        return 1;
+    }
+    kill(pid, SIGTERM);
+    for (long long end = sys_ms() + ms; alive(pid, start, comm) && sys_ms() < end;) usleep(20000);
+    if (alive(pid, start, comm)) {
+        kill(pid, SIGKILL);
+        usleep(100000);
+    }
+    if (!alive(pid, start, comm)) pidfile_remove(comm);
+    return 1;
 }
 
 /* Our daemons, by pidfile: SIGTERM, SIGKILL after ms. A pidfile whose process is not the daemon it recorded

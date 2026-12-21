@@ -7,10 +7,13 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 (settings, the CLI, the state file and `network up hotspot|join` use the lower-case values).
 
 - **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
-  `tinkerglass`) on 5 GHz channel 36 by default, or 2.4 GHz when **5 GHz hotspot** is off;
+  `tinkerglass`) on 2.4 GHz channel 6 by default, or 5 GHz channel 36 when **5 GHz hotspot** is on;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
-  dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
-- **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 or 5 GHz, kept to `band`) with `psk`
+  dnsmasq. With the welcome page off no gateway is handed out, so a PC keeps its own internet route.
+  With the welcome page on (off by default) the lease names the goggles as router and DNS: iOS runs its
+  captive check only when DHCP gives a gateway, and `network_portal` answers only the system
+  connectivity-check names and refuses everything else at once, so other resolvers still work.
+- **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 GHz by default, kept to `band`) with `psk`
   (empty: open) and take an address by DHCP (busybox udhcpc, no default route is added).
 - **DJI's Wi-Fi comes first**: `dji_network` owns the radio while the goggles' own Wi-Fi is on.
   While a hostapd or wpa_supplicant not ours runs, `up` refuses with its pid and touches nothing.
@@ -25,7 +28,7 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 
 ## Settings (`tg network`, the app's Network panel, the goggles' Network page)
 
-On the goggles, More → tinkerglass → Mods → Network starts with the switch, then the link's status, then the
+On the goggles, More → tinkerglass → Mods → Network starts with the switch and Sync clock, then the link's status, then the
 settings. Names, passwords and the country are set in the web app or with `tg network` (the goggles have no
 keyboard): the page lists the ones the mode uses under "Set in the web app", a password only as set, not set or
 the default.
@@ -37,11 +40,15 @@ the default.
 | `psk` | empty | `join` only, a secret setting: empty (open) or 8 to 63 printable ASCII characters, same exclusions |
 | `ap_ssid` | `tinkerglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
 | `ap_psk` | `tinkerglass` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
-| `hotspot_5g` | on | `hotspot` only: turn off to use 2.4 GHz. A legacy `channel_5g=off` keeps 5 GHz off; a stored 5 GHz channel stays selected |
+| `hotspot_5g` | off | `hotspot` only: turn on to use 5 GHz. A stored `channel_5g` alone does not turn it on |
 | `channel` | `6` | 2.4 GHz hotspot channel, 1 to 13 |
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
-| `band` | `both` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
+| `band` | `24` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
+| `portal` | off | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`, `/gui` and `/control`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
+| `control_pin` | `0000` | `portal` only: 4-digit PIN for the goggle GUI (`limits.settings_pin_digits`). Type `pin`: shown as `****` on the goggles, edited there with a keypad (OK on the row), hidden by `tg config` unless `--show-secrets`. Default is public: change it on a shared network |
+| `clock_sync` | off | Sync clock on connect: one clock sync each time the link comes up ([Clock](#clock)) |
+| `ntp_server` | `pool.ntp.org` | the NTP server Sync clock asks: a host name or IPv4 address, 1 to 127 characters |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
 mode uses, takes the link down and runs `up` again; a link that is down
@@ -59,6 +66,7 @@ tg network                                        # show (the password only with
 tg network --mode=hotspot --ap_psk='a long passphrase' --hotspot_5g=off --channel=11
 tg network --mode=hotspot --channel_5g=36 --country=DE
 tg network --mode=join --ssid=home --psk='example-passphrase'   # --psk= for an open network
+tg network --portal=on --control_pin=4821         # welcome page and PIN-guarded GUI on port 80
 tg dev open network                               # the switch: starts the link, or stops it when it is up
 ```
 
@@ -84,14 +92,22 @@ which is the default anyway; `--mode=ap` and `network up ap` are refused.
 
 A DJI O3 air unit sends its video to the goggles on 5725 to 5850 MHz and listens for them on 2.4
 and 5.8 GHz (DJI's O3 specifications); the goggles' Wi-Fi radio sits in the same housing as their
-receiver. The default 5 GHz hotspot stays clear of both 2.4 GHz and the 5.725 to 5.850 GHz video band used by DJI O3/O4. `band` limits where a join can scan and associate:
+receiver. 5 GHz Wi-Fi in the goggles was seen to disturb DJI drones' links and the analog picture,
+so both modes default to 2.4 GHz, and Home, the panel, the settings' help and `band_warning` warn
+while 5 GHz is selected. 2.4 GHz is a DJI band too; nothing warns about it.
+
+A 5 GHz choice saved before 2.4 GHz became the default (`hotspot_5g` on, a `band` other than `24`)
+is set back to 2.4 GHz once, by the first `up` after the update, which logs it. A choice saved after
+the update but before that `up` is set back with it; one made later stays.
+
+`band` limits where a join can scan and associate:
 
 | `band` | Channels | |
 |---|---|---|
 | `both` | any | 2.4 and 5 GHz, the driver's choice |
-| `5low` | 36 to 48 (5180 to 5240 MHz) | the setting for flying a DJI O3; the hotspot's `channel_5g` choices are the same channels, but a join has no channel to choose, so this stays a band |
+| `5low` | 36 to 48 (5180 to 5240 MHz) | the hotspot's `channel_5g` choices are the same channels, but a join has no channel to choose, so this stays a band |
 | `5` | 36 to 64, 100 to 140 | every 5 GHz channel whose 20 MHz stays below 5725 MHz |
-| `24` | 1 to 13 | 2.4 GHz only |
+| `24` | 1 to 13 | 2.4 GHz only, the default |
 
 - **join**: wpa_supplicant scans and joins only on the band's channels (`freq_list`, `scan_freq`)
   and never scans in the background (`bgscan=""`). When the network is not found in time, one
@@ -110,9 +126,8 @@ receiver. The default 5 GHz hotspot stays clear of both 2.4 GHz and the 5.725 to
   for using the correct country and complying with local power and outdoor-use rules. Set the actual
   country with `tg network --country=CC` or in the web panel, or turn **5 GHz hotspot** off.
 - `status --json` and `signal` report `band_setting`, `allowed_mhz` (`null` for `both`), where the
-  radio is (`band` `2.4|5|6`, `channel`, `freq_mhz`) and `band_warning` when the channel it
-  occupies (its width, for a join) reaches an O3 band (2.4 GHz, or 5725 to 5850 MHz). The hotspot
-  uses 20 MHz (`ieee80211n` without HT40).
+  radio is (`band` `2.4|5|6`, `channel`, `freq_mhz`) and `band_warning` while it is on
+  5 GHz. The hotspot uses 20 MHz (`ieee80211n` without HT40).
 
 ## The program: `mods/network/bin/network`
 
@@ -123,6 +138,7 @@ network down --holder=PID:START   take it down only if that holder (as `up` prin
 network status [--json]
 network signal [--json] [--peer IP]   the link's signal strength, as JSON
 network toggle                    the menu entry: down when up, else up
+network clock [--auto] [--id=ID]  Sync clock: set the goggles' clock from ntp_server (below, Clock)
 ```
 
 Run it with the environment of a mod's program (`TG_RUN_DIR` = `$TG_RUN_ROOT/network`,
@@ -170,6 +186,206 @@ answer (`signal_error: "the link is down"`, exit 0), not a failure. A hotspot wh
 status` gives no `freq` reports the channel of the `hostapd.conf` it was started with, not the
 settings (the holder brings it up again with those within a second).
 
+### Captive portal (`portal=on`; off by default)
+
+`mods/network/bin/network_portal` is started as the fourth recorded daemon, on the link's address
+only: `up` starts it before dnsmasq (hotspot) or after the lease (join), and `down` stops it with the
+other daemons. It binds its sockets, forks into the background and the starter's command returns
+(the exit status is the answer: 1 when a socket it needs cannot be bound, with the reason on stderr).
+The network program writes `network_portal.conf` in the run directory: `address=`, `mode=`, `port=`,
+`dns=` the UDP port or 0, `run=` the run root the registrations and control requests are read from,
+and `config=` the network config file the PIN is read from. Ordinary requests write no file; the
+GUI writes only its bounded launch/reload/power requests and atomic config saves under the config
+lock. It logs to stderr.
+
+The link never depends on it. A portal that cannot start leaves the link up, `portal=` in the state
+file empty and, in hotspot mode, option 6 of the lease empty as it is with the portal off (no lease
+names a DNS server that is not there). The holder looks at it every poll: a portal that died is
+removed from `portal=` at once and started again, at most every 5 s. dnsmasq's option 6 is fixed when
+the link comes up: a portal that could not start then gives that link no DNS option even after it is
+started again later (until the link is brought up again), and one that dies later leaves leases naming a
+DNS server that does not answer until it is back; in join mode a portal started for an address the network has
+since renewed is stopped and started again for the current one.
+
+| Request on port 80 | Answer |
+|---|---|
+| `Host` is `captive.apple.com` (or the agent is `CaptiveNetworkSupport`) and that client called `/release` | `200` with Apple's `Success` page |
+| any other `Host` that is not the link's address or mDNS name | `302` to `http://<address>/` (which opens the GUI), never `204`, so a phone keeps mobile data |
+| `GET /` | `302` to `http://<address>/gui`: the root always opens the GUI, so a phone's captive portal lands on it |
+| `GET /api/services` | `{"name":"tinkerglass","id":"<4 hex>","hostname":"tinkerglass-<id>.local","address":…,"mode":"ap"&#124;"join","services":[{"id":…,"title":…,"port":…,"path":…}]}`, including the built-in `control` entry |
+| `OPTIONS /api/services` | `200` CORS preflight (`Access-Control-Allow-Methods: GET, OPTIONS`, `Access-Control-Allow-Headers: *`, `Access-Control-Max-Age: 600`) |
+| `GET /release` | the client's address is marked released (32 in RAM, gone with the link), `204` |
+| `GET /gui`, `GET /control` | the self-contained goggle GUI page (`assets/gui.html`; 65,536 bytes in the contract), no CORS, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, CSP with `frame-src` only for the Screen Cast HTTP port |
+| `GET /gui/manifest.webmanifest`, `GET /gui/icon-*.png` | the phone web-app manifest and its icons (`icon-192.png`, `icon-512.png`, `maskable-512.png` beside `gui.html`); the same paths under `/control/` also answer |
+| `GET /control/api/devices`, `POST /control/api/devices` | session required, local GUI only: the remembered browsers and forgetting them |
+| `GET /control/api/state`, `GET /control/api/config` | session required; JSON status/apps and the settings schema with secret and PIN values left out |
+| `POST /control/api/login`, `/logout`, `/action`, `/config` | `X-Tinkerglass-Control: 1` and own `Origin` when sent, with the hosted remote exception below; login establishes the session |
+| anything else, or not a `GET` | `404` / `405` (POST is allowed only under `/control/api/`) |
+
+In hotspot mode it also answers UDP 53 for `wifi.portal_names` (contract): `A` with the link's
+address and TTL 0, an empty answer for `AAAA`, `REFUSED` at once for every other name, at most
+`network.portal_dns_per_s` answers a second. A packet that is truncated, oversized, a response, has
+more than one question, a name with a dot or a NUL inside a label, or a compression pointer that
+does not point back into the question is dropped without a reply.
+
+In both modes the portal also answers mDNS on UDP 5353 for `tinkerglass.local` (contract
+`network.portal_mdns_name`) and for `tinkerglass-<id>.local`, an A record with the link's address
+and TTL 120, to multicast `224.0.0.251` or back to the sender when the query sets the QU bit. A
+non-legacy reply (multicast, or unicast for a QU query) has no question section (Avahi drops
+replies that carry one) and ID 0; a legacy query from another port gets its ID and question
+echoed, with TTL 10. Names in a query may be
+compressed (Avahi sends A and AAAA in one packet, the second name a pointer); pointers that go
+forward, into the header or in a loop are dropped. The
+short `id` comes from the last two bytes of the Wi-Fi interface's MAC address. Network saves it
+in `data/network/device_id` for later links and for `tg goggles`, even with the portal off. If
+neither the saved id nor the MAC is available, the install receipt supplies a temporary id.
+The portal receives `id=`; two goggles on the same network therefore
+each have their own name (`http://tinkerglass-ab12.local/gui`), while `tinkerglass.local` stays
+as the shared legacy name. The goggle GUI shows the name under Status. The mDNS socket binds every
+address and joins the multicast group on the link's address; if that fails the portal still serves
+HTTP and logs the reason. `network_portal.conf` `mdns=0` turns it off (tests do).
+
+Limits and rules (section 5 of the plan): 8 connections, one request head of at most 2048 bytes and
+2 s in total (a client that drips bytes is closed too, with no answer); header names are read
+case-blind and only up to the blank line; a second `Host` or a malformed head is `400`; the
+`Location` of a redirect is always the link's own address, never the client's `Host`; a `Host` that
+is not the link's address (a slash, an at sign, another suffix) is a foreign host. Outside the GUI and control API, CORS follows the cast
+bridge's rule: `https://` origins and `http://localhost`
+or `http://127.0.0.1` (any port) are echoed with `Vary: Origin` and
+`Access-Control-Allow-Private-Network: true`, nothing else is; `/api/services` also answers the
+`OPTIONS` preflight, so the hosted web app can find goggles on the local network once the browser
+grants local network access. `/release` keeps 32 addresses; a 33rd pushes out the oldest, so a client
+that releases late still gets in.
+Registrations are regular files only (no link, no FIFO), at most eight, listed by mod id, with a
+title of printable ASCII and a path of `[A-Za-z0-9/_.~%?=-]`.
+
+**Registering an app** (no mod is known by name): a mod that serves HTTP on the link writes
+`run/<mod>/portal` (`network.portal_entry` in `contract.json`), `key=value` lines beginning with
+`pid=` and `start=` as its status file does, then `title=`, `port=`, `path=` (a leading `/`).
+The portal reads the run root on each request and ignores a file whose writer is gone or whose
+values are out of range. Screen Cast writes it in 0.4.0.
+
+### Goggle GUI (`/gui`, also `/control`)
+
+The portal serves a single self-contained web page built from `web/gui/` with
+`./tg dev gui --dir=mods/network` into `assets/gui.html` (checked fresh by
+`test/gui-asset.test.ts`). It is a plain HTTP web app for iOS Safari, the captive-portal webview and
+PC browsers, with a compact responsive touch layout whose inline icons follow the repo's icon set,
+and home-screen metadata: a web-app manifest plus 192/512/maskable PNG icons served next to the
+page, and Apple mobile-web-app meta/link tags. Settings mods and controls fold into collapsible sections.
+The portal is plain HTTP, so on Android Chrome/Vanadium it is not a secure origin: the browser
+offers only a home-screen shortcut that opens in the browser, not a standalone app install.
+
+**Hosted remote.** On `https://tg.popi.tech/app/`, choose **Use Wi-Fi instead** and **Find goggles**.
+Allow local network access for discovery. The app checks `192.168.4.1`, `tinkerglass.local` and
+addresses you entered. Use a device-specific `.local` name or IP for multiple goggles on one network.
+**Remote** asks for the control PIN and provides status, buttons, app launch, Screen Cast start/stop
+and installed mod settings (not secrets or Network's own settings). Only this exact HTTPS origin gets
+control preflights and CORS responses on `/control/api/{login,state,config,action,logout}`.
+Hosted config GET omits the Network mod and all of its values, including `ap_psk`; local GUI reads are unchanged.
+The hosted app uses `token=1&remember=1` and keeps the 30-day token in the browser's local storage, per goggles id (never the PIN), and sends no cookies. Script running in that origin could read it: the app turns no text into markup or code and loads no third-party script, and mod panels run in opaque-origin sandboxes (docs/safety.md, "Remembered browsers"). Hosted requests cover
+`login`, `logout`, `state`, `config` (read and save) and `action`; hosted actions are limited to keys,
+launching apps and `screencast` (`on`/`off`). Hosted config writes refuse every secret value and PIN
+and all of the Network mod's own settings (Wi-Fi credentials, hotspot, portal and PIN choices).
+`reload` and `power` stay forbidden, including a hosted `apply=1` that would need a reload; save such
+a change with `apply=0` and reload on the goggles. Use trusted Wi-Fi: the local HTTP hop, including the PIN, is not
+encrypted. For live video with buttons, older portals or a browser that blocks local HTTP,
+open the goggle GUI in its own tab. A sandboxed mod panel has an opaque origin, which the cast bridge
+does not accept for network streams; USB Remote uses its separate video interface instead.
+
+- **PIN login**: `POST /control/api/login` reads `control_pin` and its stat from one open file description
+  on each attempt, retrying a write that changes metadata during the read. A large config is read only to
+  the bound; an unreadable or unstable config answers 503 rather than guessing the public default. The
+  PIN and store generation are reconciled before a credential is created. PINs compare in constant time,
+  and any wrong PIN returns `401 Not accepted`. Five failures per
+  client address lock it for 30 s (`429 Too many attempts`). A correct PIN opens a session:
+  `tgctl[-<id>]=<32 hex>; HttpOnly; SameSite=Strict; Path=/` (no `Max-Age`: a session cookie). A
+  PIN session lives in RAM, is bound to the client address, keeps at most 8 slots and ends after an
+  hour **without use** (every request moves the end); a PIN change, a portal restart, a UI reload
+  or a reboot ends it. The cookie is named for the goggles' id, so two goggles that share `tinkerglass.local`
+  do not sign each other out, and the server tries every cookie of the name (a 0.5.8 cookie scoped
+  to `/control` is put away at each login and never hides the new one). Webviews that drop cookies
+  can ask for `token=1`; the response then also carries the token for the
+  `X-Tinkerglass-Control-Token` header, kept in local storage under that goggles' id (the older unnamed
+  key is used only when no id is reported). The PIN is never logged, returned or shown in status.
+  Every session token keeps the scope it was minted in: a hosted session works only with the hosted
+  origin and a local session never works there. `logout` clears the session and cookie.
+- **Remember this browser**: `login` with `remember=1` (and an optional `label=`, at most 32
+  printable characters) makes a **remembered browser** instead: a 48-digit random token, kept on the
+  goggles only as its SHA-256 in `data/network/control_devices` (format 3: a header line with the PIN
+  generation and the config file's stat, then a line per browser: id, hash, generation, scope, created,
+  last used, label; mode 0600, written whole with fsync and an atomic rename; at most 16, the oldest by
+  time, or the least recently used while times are unknown, makes room). `control_devices_generation`
+  keeps the highest generation as a floor, so an older or exact pre-forget backup cannot revive a browser.
+  Restoring the whole directory can roll back both files and is outside that guarantee.
+  **Nothing in either file is derived from the PIN.** A store that another user owns or that anyone can
+  write is refused for authentication, although Forget all can still remove it when the floor is verified.
+  An unverifiable floor blocks generation changes rather than being replaced. The token is the cookie (`Max-Age`
+  30 days, renewed at most every 10 minutes while the browser is used) or, for webviews and the hosted app,
+  the `token` in the answer. It is **not** bound to the client address, so a phone that comes back with another
+  lease stays in; it survives a portal restart, a UI reload and a reboot. It ends 30 days after its last use,
+  when the control PIN changes, when it is forgotten, or when the file is removed (the file is read again
+  whenever it changes, so deleting it forgets every browser at once).
+  - *PIN change.* The store's generation moves on whenever the PIN changes and a record of another generation is
+    never honoured. The portal compares the PIN and stat from the same file description, including ctime, even
+    when the stat is unchanged, and the store keeps that stat for restart checks. A restored store below the
+    persisted floor is revoked. Forget all advances the floor before it reports success. A PIN written while
+    the portal was not running cannot be told from another Network setting written then, so such a change
+    signs everyone out (never in).
+  - *Time.* On a scale of its own: seconds follow `CLOCK_MONOTONIC` from the moment the wall clock is trusted
+    (at or after November 2023 and not earlier than the newest time in the store), wall-clock jumps after that
+    are ignored, and until then nothing expires and a browser in use is dated, from its use, once the clock is
+    trusted. The periodic portal tick also anchors a trustworthy clock without waiting for a control request. A browser in use also trusts a set clock that is earlier than the store's newest time and moves
+    future timestamps to it. No record outlives 30 days from its next use; an unused one is never extended.
+    The policy and its limits are in docs/safety.md, "Remembered browsers".
+  - Failed logins count and lock as before; a request that carries a token is not a login attempt, so a lock does
+    not sign remembered browsers out. A remembered browser's scope is fixed when it is made, like a session's: a token
+    made for the hosted app works only with that origin (and keeps the hosted limits below), a local one never
+    with it.
+  - `GET /control/api/devices` lists them (id, label, scope, `current`, seconds idle; never a token or a hash),
+    `POST /control/api/devices` with `revoke=<id>` or `revoke=all` forgets them (local GUI only; the CSRF header
+    applies), and `logout` forgets only the credential that authenticated it (the token header first when both are
+    present). A failed revocation answers 503 and leaves that credential available to retry; both logout and
+    `revoke=all` retry a pending floor write before completing it. Only a failed Forget all creates a retry receipt:
+    it has a fixed one-session-lifetime expiry, and a login alone does not clear it. A completed retry needs the same
+    credential; a PIN-session receipt also keeps its client-address binding and is superseded by a later enrollment
+    or generation. An authenticated helper can finish a pending operation without replacing the original receipt.
+    The portal's own tries at a pending write (every loop wake-up) back off 250 ms, 500, 1000, 2000, then every 4 s;
+    a request that asks for the retry still tries at once. The Info tab of the GUI shows the list with Forget and
+    Forget all. A write that cannot be kept (no data folder, full disk) leaves a plain PIN session and the answer says `"remembered":false`.
+- **Live view**: when Screen Cast is running on the network link, the Live tab embeds its existing
+  viewer (`http://<link address>:<http_port>/`) in an iframe sandboxed to scripts and its own origin,
+  inheriting the viewer's WebCodecs or fMP4/ManagedMediaSource player (the iOS path). Other tabs keep the same player above the page
+  or beside the Control buttons on wider screens. Expand returns to Live. Hide preview keeps the
+  stream connected; use Stop on Live to end the cast. `frame-src` in the
+  page CSP allows only that host and port. Start/stop uses core.menu launch requests
+  (`screencast --network` and `screencast --stop`), so it starts on the network link only.
+- **Settings**: `GET /control/api/config` reads the installed settings schema (`current/settings`)
+  and each mod's `config/<id>.conf`, hides all secret and PIN values, and returns field metadata
+  (type, options, range, unit, `live`, `when`, and for secret strings whether a value is set).
+  `POST /control/api/config` accepts one mod's changed fields (`mod=`, `<key>=`, `apply=1`),
+  validates and normalizes them like the console/config writer, and saves under
+  `config/.lock` with temp file, fsync and atomic rename, preserving unknown lines. Live fields
+  apply without a reload; any changed non-live field returns `reload_needed` and with `apply=1`
+  writes `run/reload.req` atomically and returns `reloading`. The PIN change applies to new logins
+  at once. For the hosted origin every secret value, PIN and Network setting is refused with `403`,
+  and no field is changed.
+- **Status and info**: `GET /control/api/state` returns the build version, battery from the pack's
+  MCU line in `/blackbox/system/system.log`, the Network state file, Screen Cast status and
+  configured HTTP port, and the launchable menu apps. All fresh state-changing actions require the
+  session and CSRF header.
+- **Actions**: `key` (`UP`/`DOWN`/`LEFT`/`RIGHT`/`OK`/`BACK` writes the same evdev events as
+  `tg dev key`), `launch` (a non-hidden, non-toggle menu entry through a core.menu launch
+  request), `screencast` (`on`/`off`), `reload` (`run/reload.req`) and `power` (`off`/`reboot`,
+  `run/power.req`). There is no shell or arbitrary command endpoint. Bodies are limited to
+  `network.control_body_max` bytes and oversized requests are refused with `413`.
+- **Headers**: the page has a strict CSP (`default-src 'none'`, inline styles/scripts only,
+  `connect-src 'self'`, `img-src 'self'` (the page's icon), `frame-src` the Screen Cast port, `frame-ancestors 'none'`, `base-uri 'none'`,
+  `form-action 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and no CORS.
+- **Hardware status**: host-tested only; key injection from `network_portal`, live view inside the
+  iOS captive-portal sheet, Screen Cast launch requests and power requests have not been tried on
+  goggles (docs/safety.md).
+
 ### State file `$TG_RUN_ROOT/network/network.state`
 
 `key=value` lines, mode 0644, replaced atomically:
@@ -186,6 +402,7 @@ ssid=home
 since=1764937000         unix seconds
 band=5low                the band setting the link came up with
 country=                 hostapd country on a 5 GHz hotspot, empty otherwise
+portal=80                the captive portal's port while it runs; empty with portal off or a portal that is gone
 starter_pid=1233         the process that reserved this attempt, retained when the holder takes over
 starter_start=8812300    its /proc start time, paired with starter_pid
 ```
@@ -205,8 +422,10 @@ The mod's row and card on the goggles' Home, its line in the LIVE footer and its
 file changes and by the holder each poll, only when its text changes. It names the state's `pid` and
 `start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
-and `signal`'s dBm as bars; amber below `network.weak_dbm`), starting or stopping (amber). While
-the link is down there is no file and Home shows Off. A press that brings nothing up leaves a red file without `pid`
+and `signal`'s dBm as bars; amber below `network.weak_dbm`; the tag reads `public pw` while the
+default hotspot password is in use), starting or stopping (amber); an up link's line ends with the last clock
+sync. While the link is down there is no file and Home shows Off, or after a clock sync a grey file without `pid`:
+Off, with that sync under it. A press that brings nothing up leaves a red file without `pid`
 that says why and what to do, until the next state change replaces it; the Network page shows it under the switch:
 
 | Cause | Reading | Line under it |
@@ -219,6 +438,53 @@ that says why and what to do, until the next state change replaces it; the Netwo
 
 The link's `up` tells them apart by its return value (`NET_FAIL_*` in `src/net_internal.h`); the log keeps the
 full reason. The switch is on while the state file's holder lives.
+
+### Clock
+
+**Sync clock** on the Network page (`network clock`; `tg clock ntp` from a computer starts the same entry) sets
+the goggles' clock from the NTP server in `ntp_server` (default `pool.ntp.org`, set in the web panel or with
+`tg config network ntp_server=<host>`). With **Sync clock on connect** (`clock_sync`, off by default) the holder
+starts one sync each time the link comes up, in a process of its own (`network clock --auto`) that the link never
+waits for. It takes any route the goggles have, the link's or USB's. One sync runs at a time (`clock.lock` in the
+run directory); a second press says so and does nothing.
+
+- **The query**: one SNTP request (RFC 4330) whose transmit field carries 8 random bytes. The reply counts only
+  from the address and port asked, with mode 4, version 3 or 4, leap indicator not 3, stratum 1 to 15 (a stratum
+  0 kiss-o'-death is refused with its code), non-zero receive and transmit times, and our random bytes as its
+  origin. The time is the four-timestamp offset added to the goggles' clock at the reply, and must lie between
+  2026-12-20 (`ntp.floor_s`) and 20 years after it; NTP's 2036 wrap is handled inside that span. Plain SNTP is
+  not authenticated: anyone on the network path can answer with a false time that passes these checks.
+- **The set**: DJI's date service (`dji_sys`'s `sys_event_set_date`, DUSS ids in `contract.json` `duss`,
+  measured on firmware 01.00.1600 only) through `/system/bin/duss_shell`, as `tg clock set` does: it writes the
+  time and the whole-hour UTC offset the goggles keep, and the clock survives a reboot. The payload is the time
+  when `msg_send` starts, sent `duss.send_lead_ms` early. Then the system clock must agree within 2 s.
+- **DJI's files**: `duss_shell` keeps its route in `/data/dji/duss_shell.conf`, a path compiled into it. The
+  sync runs it in a mount namespace of its own with a tmpfs over `/data/dji` (`/data` made private first), so
+  DJI's directory is never opened for writing, and when the sync ends in any way, a kill or a power cut
+  included, the mount is gone with it: there is nothing to restore. If the namespace cannot be made, the sync
+  stops before `duss_shell` runs. `duss_shell` also takes `/tmp/dji_mb_ctrl_0x9001e07.flock` (the lock of its
+  route role `test/diag`, which DJI's `upgrade_test` uses too) and never removes it: the sync removes that one
+  file, by name, only when it was not there before and nobody holds its lock; a leftover is harmless (the lock
+  dies with its holder, `/tmp` is cleared at boot).
+- **Analog**: the call goes through DJI's 2.4 GHz agent (`dji_gfsk_agent`, route host `0x0e03`), which Analog
+  FPV stops while it is on. A sync then fails at once, before any query, with "Analog is on: DJI's 2.4 GHz
+  service, which carries the call, is stopped" when the agent is in fact stopped; on connect it is skipped and
+  logged. Leaving analog brings the agent back within a second.
+- **What it says**: `clock` in the run directory (`id`, `ok`, `epoch`, `offset_minutes`, `server`, `auto`,
+  `error`; the latest sync), with `--id=<id>` also `clock-<id>`, which no later sync overwrites (the caller
+  removes it; the oldest go beyond `network.clock_keyed`, 8), a line in `network.log`, and the status: while the link is down the reading is Off with the last
+  sync under it ("Clock synced 2026-12-20 10:57 GMT-6", or "Clock not set: " and why); while it is up the line
+  ends with "clock 12-20 10:57" or "clock not set". `network clock` exits 0 when synced, 1 when not, 2 on bad
+  usage, and prints the `clock` file.
+- **Checked on hardware** (one Goggles 3, firmware 01.00.1600, 2026-12-20, an SNTP responder on a computer
+  over the USB network): with the clock an hour behind, Sync clock from `tg clock ntp` and from the console
+  left it 3 to 13 ms off the computer's; Sync clock on connect synced once, 4 s after the hotspot came up,
+  and with Analog on it logged the skip and did nothing; with Analog on a press refused at once, and after
+  leaving analog it worked again. A wrong origin, stratum 0, a time in 2099 and no answer were each refused
+  as above. SIGKILL of the sync, of its `duss_shell` or of both, during `config` and during `msg_send`: DJI's
+  `/data/dji` unchanged (listing, times), no mount left in any process; a sync killed while its `duss_shell`
+  ran on left that `duss_shell`'s lock file in `/tmp`. **Not checked**: an NTP server on the internet (the
+  goggles had no route), the web panel's two fields, power loss during a sync, other firmwares.
 
 ### Asking for a link from another mod
 
@@ -285,5 +551,18 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
 command order, refusals, board ini, stale daemons, down, the command runner (exit status, timeout,
 stop), udhcpc's script and the lease renewal, band (scan lists, the out-of-band verdict, the
 hotspot toggle and country, roaming out), `signal`, and the CLI contract (state file, holder,
-`changed`, exit codes, toggle, `status --json`). `test/settings.test.ts`: the checks the app and
-`tg network` share. Screen Cast's `test/net_ask.test.ts` runs its side against this program.
+`changed`, exit codes, toggle, `status --json`), the portal's start order, `portal=` and the off
+case byte for byte, a portal that dies or a joined address that changes under the holder, the
+default password's single source. `test/clock.test.ts`: Sync clock against a local SNTP server and a fake
+`duss_shell` (the isolation needs unprivileged user namespaces, `unshare -Ur`; those tests are skipped without
+them): DJI's directory and older lock files untouched, each refused reply, the 2036 wrap, the Analog refusal,
+`--auto`, one sync at a time and a stop mid-call. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
+the portal program built for the host (under the address and undefined-behaviour sanitizers when the
+compiler has them), its policy table row by row, DNS on loopback sockets and a seeded in-process fuzz
+of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its
+bound, the sockets bound to the link's address only, no file written for ordinary requests, the real
+program's detach and failed binds, PIN sessions and the token fallback, bounded key/launch/Screen
+Cast/reload/power actions, state and settings API
+masking/validation/atomic saves, and the GUI page headers. `test/gui-asset.test.ts` checks the committed `assets/gui.html` equals a fresh esbuild
+bundle and fits the contract. Screen Cast's `test/net_ask.test.ts` runs its side against this
+program.
