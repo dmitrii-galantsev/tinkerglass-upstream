@@ -744,7 +744,7 @@ static void *g_badge_group, *g_badge_parent, *g_badge_raw;
 static void *g_badge_spare;   /* a bitmap a failed construction left: the retry reuses it, not a new one */
 
 static void badge_load(void) {
-    static char text[65536];
+    static char text[TG_LIMIT_SETTINGS_FILE_MAX + 1];
     char p[300];
     snprintf(p, sizeof p, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
     if (tg_status_read(p, text, sizeof text) < 0) return;

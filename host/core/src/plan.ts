@@ -207,6 +207,9 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   };
   files.push({ path: menuEntry.path, data: menu, entry: menuEntry });
   const settings = new TextEncoder().encode(settingsText(mods));
+  // the goggles' readers take this much of it and drop the rest without a word: the later mods' settings
+  if (settings.length > device.limits.settings_file_max)
+    throw new Error(`the selected mods' settings take ${settings.length} bytes; the goggles read ${device.limits.settings_file_max}: select fewer mods`);
   files.push({
     path: device.files.settings, data: settings,
     entry: { path: device.files.settings, sha256: await sha256Hex(settings), size: settings.length, mode: "0644", label: "file" },

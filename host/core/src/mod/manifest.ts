@@ -231,7 +231,10 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
       for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
-      // the goggles read the list into a buffer of this many bytes (device/runtime/common/tgc.h): text counts characters
+      // the goggles hold a value and the list in buffers of these many bytes (device/runtime/common/tgc.h): text counts characters
+      for (const option of f.options!)
+        if (new TextEncoder().encode(option).length > device.limits.settings_value_bytes)
+          fail(`config ${k}: option ${JSON.stringify(option)} takes more than the ${device.limits.settings_value_bytes} UTF-8 bytes of a value on the goggles`);
       const bytes = new TextEncoder().encode(f.options!.join("|")).length;
       if (bytes > device.limits.settings_options_bytes)
         fail(`config ${k}: options take ${bytes} UTF-8 bytes; the goggles hold ${device.limits.settings_options_bytes}`);
