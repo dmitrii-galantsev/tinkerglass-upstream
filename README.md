@@ -51,7 +51,9 @@ are never modified, and one click puts the goggles back the way they were.
 Mods are small add-ons that extend the goggles with new features, such as screen streaming, custom sounds or analog video, and appear in the goggles' own menu.
 
 - **[`tinkerglass-mod` topic](https://github.com/topics/tinkerglass-mod):** mods on GitHub. Tag your repository with it to be found.
-- **[`mods/`](mods/):** mods whose sources live in this repository. See [Writing a mod](docs/mods.md).
+- **[`mods/`](mods/):** mods whose sources live in this repository, among them [Network](mods/network)
+  (Wi-Fi hotspot or join, captive portal, PIN-guarded web GUI) and [Screen Cast](mods/screencast) (the
+  goggles' liveview to a PC or phone). See [Writing a mod](docs/mods.md).
 
 In every build, select the mods you want before installing: only the selected mods are
 installed, and the preselection may not include everything you need (analog video, for
@@ -148,7 +150,7 @@ that a restart brings back the stock goggles.
 
 ```text
 contract/        Single source of truth for device paths, labels, limits, and firmware matrix
-device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
+device/sdk/      Mod SDK (tg.h), shared hardware hub interface (tg_hub.h)
 device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
 device/core/     core.display, core.menu, core.settings, core.hub
 host/core/       Shared TypeScript core used by both the web app and CLI
