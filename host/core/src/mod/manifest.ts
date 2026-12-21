@@ -18,7 +18,7 @@ export interface MenuEntry {
 }
 
 export interface ConfigField {
-  type: "bool" | "string" | "enum" | "int";
+  type: "bool" | "string" | "enum" | "int" | "pin";
   label: string;
   default: boolean | string | number;
   options?: string[];     // enum: the values, shown as they are written
@@ -28,8 +28,19 @@ export interface ConfigField {
   unit?: string;          // int: shown after the value, e.g. "%"
   live?: boolean;         // the mod picks up a change by itself: saving needs no UI reload
   secret?: boolean;       // string: a password; tg config and the app's form hide it
+  section?: string;       // the id of a sections entry: the setting lives on that section's page in the console
+  glyph?: string;         // one of contract home.glyphs: the icon left of the setting's row
   help?: string;
   when?: Record<string, ConfigValue | ConfigValue[]>;   // shown only while these settings hold one of these values
+}
+
+/** An extra settings page on the mod's page in the goggles' console (docs/mods.md). */
+export interface SectionDecl {
+  label: string;          // the row's label on the mod's page and its page's title
+  glyph?: string;         // one of contract home.glyphs
+  summary?: string;       // one short line under the row's label
+  hint?: string;          // a muted note shown on the page while some of its settings are hidden by when
+  count?: boolean;        // the row shows how many settings are active instead of the first bool/enum value
 }
 
 export type ConfigValue = boolean | string | number;
@@ -138,6 +149,7 @@ interface ManifestFields {
   data?: Record<string, DataSlot>;
   home?: HomeDecl;
   page?: PageDecl;
+  sections?: Record<string, SectionDecl>;
   web?: { panel?: string };
 }
 
@@ -222,11 +234,27 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const strings = fields.filter((f) => f.type === "string").length;
   if (strings > device.limits.settings_strings)
     fail(`config: ${strings} string settings; a mod's page on the goggles shows ${device.limits.settings_strings}`);
+  const sections = Object.entries(x.sections ?? {});
+  if (sections.length > device.limits.settings_sections)
+    fail(`sections: ${sections.length} sections; a mod has at most ${device.limits.settings_sections}`);
+  for (const [sid, section] of sections) {
+    if (section.glyph !== undefined && !HOME_GLYPHS.includes(section.glyph))
+      fail(`sections ${sid}: glyph ${JSON.stringify(section.glyph)} is not one of ${HOME_GLYPHS.join(", ")}`);
+  }
   for (const [k, f] of Object.entries(x.config ?? {})) {
     // labels and values travel in the device's tab-separated settings file, which C reads as a string
     const text = /^[^\t\r\n|\0]{1,60}$/;
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
+    if (f.section !== undefined && !Object.hasOwn(x.sections ?? {}, f.section))
+      fail(`config ${k}: section ${JSON.stringify(f.section)} is not declared in sections`);
+    if (f.glyph !== undefined && !HOME_GLYPHS.includes(f.glyph))
+      fail(`config ${k}: glyph ${JSON.stringify(f.glyph)} is not one of ${HOME_GLYPHS.join(", ")}`);
     if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
+    if (f.type === "pin") {
+      const digits = device.limits.settings_pin_digits;
+      if (typeof f.default !== "string" || !new RegExp(`^\\d{${digits}}$`).test(f.default))
+        fail(`config ${k}: a pin default must be ${digits} digits, e.g. "0000"`);
+    }
     if (f.type === "enum") {
       for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
@@ -240,8 +268,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
     for (const [ref, want] of Object.entries(f.when ?? {})) {
       const r = ref !== k && Object.hasOwn(x.config!, ref) ? x.config![ref] : undefined;
-      // the goggles leave string settings out, so they could not evaluate a condition on one
-      if (!r || r.type === "string") fail(`config ${k}: when needs another bool, enum or int setting of this mod, not ${ref}`);
+      // the goggles leave string and pin settings out of the condition, so they could not evaluate one on them
+      if (!r || r.type === "string" || r.type === "pin") fail(`config ${k}: when needs another bool, enum or int setting of this mod, not ${ref}`);
       const fits = (v: ConfigValue) => r!.type === "bool" ? typeof v === "boolean"
         : r!.type === "enum" ? typeof v === "string" && r!.options!.includes(v)
         : typeof v === "number" && v >= (r!.min ?? 0) && v <= (r!.max ?? 100);
@@ -318,10 +346,10 @@ export function needsReload(m: Manifest, keys: string[]): boolean {
 /** The keys of values to hide unless the user asks for secrets: only a key `m` declares, and not as
  *  secret, is shown. `m` is the installed version's schema, or a local checkout's manifest, which
  *  may not match the installed version. */
-export function hiddenSettings(m: { config?: Record<string, { secret?: boolean }> } | undefined, values: Record<string, unknown>): string[] {
+export function hiddenSettings(m: { config?: Record<string, { secret?: boolean; type?: string }> } | undefined, values: Record<string, unknown>): string[] {
   return Object.keys(values).filter((k) => {
     const f = m?.config && Object.hasOwn(m.config, k) ? m.config[k] : undefined;
-    return !f || f.secret === true;
+    return !f || f.secret === true || f.type === "pin";
   });
 }
 
@@ -336,7 +364,7 @@ export interface SettingRule {
 
 export type SettingCheck =
   | { ok: true; value: string }
-  | { ok: false; reason: string; allowed: { values: string[] } | { options: string[] } | { min?: number; max?: number; step: number } };
+  | { ok: false; reason: string; allowed: { values: string[] } | { options: string[] } | { min?: number; max?: number; step: number } | { digits: number } };
 
 const BOOL_ON = ["1", "true", "on"], BOOL_OFF = ["0", "false", "off"];
 
@@ -347,7 +375,7 @@ const onStep = (n: number, base: number, step: number) =>
 /** Whether the goggles take `raw` as it is, and the form they store. The rules are tgc_cfg_normalize's
  *  (device/runtime/common/tgc.c), except that a value it would replace by the default or clamp, and an
  *  int off its step, is refused; device/runtime/common/test/cfg-normalize.test.ts compares the two. */
-export function checkSettingValue(f: SettingRule, raw: string): SettingCheck {
+export function checkSettingValue(f: SettingRule, raw: string, pinDigits: number = device.limits.settings_pin_digits): SettingCheck {
   if (f.type === "bool") {
     if (BOOL_ON.includes(raw)) return { ok: true, value: "1" };
     if (BOOL_OFF.includes(raw)) return { ok: true, value: "0" };
@@ -358,6 +386,10 @@ export function checkSettingValue(f: SettingRule, raw: string): SettingCheck {
     const options = f.options ?? [];
     if (options.includes(raw)) return { ok: true, value: raw };
     return { ok: false, reason: `is not one of ${options.join(", ")}`, allowed: { options } };
+  }
+  if (f.type === "pin") {
+    if (raw.length === pinDigits && /^[0-9]+$/.test(raw)) return { ok: true, value: raw };
+    return { ok: false, reason: `is not ${pinDigits} digits`, allowed: { digits: pinDigits } };
   }
   if (f.type !== "int") return { ok: true, value: raw };
   const { min, max } = f;

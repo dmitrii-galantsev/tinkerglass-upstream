@@ -20,7 +20,7 @@ function manager() {
 }
 
 export function sameUsbDevice(a: USBDevice, b: USBDevice): boolean {
-  return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.serialNumber === b.serialNumber);
+  return a === b || (!!a.serialNumber && a.vendorId === b.vendorId && a.productName === b.productName && a.serialNumber === b.serialNumber);
 }
 
 /** The device another driver gives for the same goggles as `usb`: by serial number, or the only one when a side has none. */

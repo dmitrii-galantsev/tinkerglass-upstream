@@ -30,7 +30,7 @@
   <ModStats {stars} {downloads} {attestations} {trust} />
   {#each platforms ? releasePlatforms(manifest) : [] as id (id)}<span class="fact"><Icon name="chip" size={14} /> {platformShortName(id)}</span>{/each}
   {#if sourceUrl}<a class="fact link" href={source && tag ? modReleaseUrl(source, tag) : sourceUrl}
-    target={github ? "_blank" : undefined} rel={github ? "noopener noreferrer" : undefined}>{#if github}<Icon name="github" size={14} />{/if} {github ? "GitHub" : "Source"} ↗</a>{/if}
+    target={github ? "_blank" : undefined} rel={github ? "noopener noreferrer" : undefined}>{#if github}<Icon name="github" size={14} />{/if} {github ? "GitHub" : "Source"}</a>{/if}
   {#if local}<span class="fact" title="Installed from a local build">Local</span>{/if}
   {#if maturity !== "stable"}<span class="fact warn"><Icon name="flag" size={14} /> {maturityLabel(maturity)}</span>{/if}
   {#if trust && !isTrusted(trust)}<span class="fact bad" title={trustReason(trust, attestations)}>Untrusted</span>{/if}
@@ -38,10 +38,10 @@
 
 <style>
   .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: relative; z-index: 2; }
-  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 6px; background: var(--surface-2);
-    color: var(--muted); font-size: 12px; font-weight: 600; }
-  .fact.warn { background: var(--warn-soft); color: var(--warn); }
-  .fact.bad { background: var(--bad-soft); color: var(--bad); }
-  .link { color: var(--accent); text-decoration: none; }
+  .fact { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--line2);
+    color: var(--tx2); font: 500 var(--f-xs)/1.5 var(--f-mono); }
+  .fact.warn { border-color: #6a4626; color: var(--warn); }
+  .fact.bad { border-color: #6a2e27; color: var(--bad); }
+  .link { color: var(--tx1); text-decoration: none; }
   .link:hover { text-decoration: underline; }
 </style>

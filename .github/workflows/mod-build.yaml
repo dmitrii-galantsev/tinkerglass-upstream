@@ -73,3 +73,9 @@ jobs:
           if [ "$HAS_PANEL" = true ]; then args+=(--panel="out/panels/$MOD_ID"); fi
           if [ "$HAS_ASSETS" = true ]; then args+=(--assets=../generated); fi
           pnpm tg dev pack "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mod
+          path: platform/out/tinkerglass-mod.zip
+          if-no-files-found: error
+          retention-days: 14
