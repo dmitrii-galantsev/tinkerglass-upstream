@@ -18,13 +18,11 @@
  * that PC leaves, or when none opens it and says HELO within FIRST_CLIENT_S each.
  * Network: the bridge reads the network mod's link with `network status` (net_ask.c; only the Network
  * switch starts or stops it), listens on TCP on the link's address and answers UDP discovery on its
- * interface (net.c), writes ready, and serves each connection in a process of its own, one casting
- * PC at a time, until stopped or NET_IDLE_S without a casting PC or a discovery request. The source
- * runs only while a PC is there. The bridge leaves the display
- * alone; it writes only its run dir. Wire format: bridge.h.
+ * interface (net.c), writes ready, and serves until stopped or idle without a viewer or discovery
+ * request. The bridge leaves the display alone; it writes only its run dir.
  *
  * A network bridge serves one thread per connection (client_slots of them) and, on a `usb` request
- * file in its run directory, offers the link stream again and serves the PC that opens it as one
+ * file in its run directory, accepts the link stream and serves the PC that opens it as one
  * more viewer without ending the others; it stays while it serves the network. Wire format: bridge.h.
  */
 #ifndef _GNU_SOURCE
@@ -852,6 +850,14 @@ static int usb_session(void) {
         else vlog("the link stream: %s", strerror(e));
         return 0;
     }
+    /* Linux doubles the requested buffer. A whole liveview key frame should fit in one send. */
+    int sndbuf = TG_CAST_NET_SENDBUF_BYTES;
+    socklen_t len = sizeof sndbuf;
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof sndbuf) < 0 ||
+        getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, &len) < 0)
+        vlog("link stream send buffer: %s", strerror(errno));
+    else
+        vlog("link stream send buffer %d KB", sndbuf / 1024);
     atomic_store(&g_live_used, 1);
     conn_t c;
     memset(&c, 0, sizeof c);
@@ -1235,6 +1241,8 @@ static int run(const net_link_t *first_link, int usb_first) {
     memset(&n, 0, sizeof n);
     n.l.tcp = n.l.udp = -1;
     watch_run_dir();
+    /* StreamOpen can beat the request file's inotify event. Listen before advertising network readiness. */
+    if (first_link) g_sls = tg_stream_listen("screencast");
     if (first_link && net_up(&n, first_link) < 0) return g_exit ? 0 : 1;
     int asked_usb = usb_first, asked_net = 0;
     take_requests(&asked_usb, &asked_net);

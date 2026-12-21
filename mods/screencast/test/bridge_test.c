@@ -38,7 +38,7 @@ static int g_listens, g_accepts;
 /* TG_TEST_USB_SOCK: each stream is a connection to the test's server (the PC); else none comes.
  * TG_TEST_NO_LINK: no link server to offer the stream to (tg_stream_listen fails). */
 static int fake_stream_listen(const char *mod) {
-    (void)mod;
+    if (getenv("TG_TEST_REAL_STREAM")) return tg_stream_listen(mod);
     g_listens++;
     if (getenv("TG_TEST_NO_LINK")) {
         errno = ECONNREFUSED;
@@ -47,7 +47,7 @@ static int fake_stream_listen(const char *mod) {
     return open("/dev/null", O_RDONLY | O_CLOEXEC);
 }
 static int fake_stream_accept(int fd, int timeout_ms) {
-    (void)fd;
+    if (getenv("TG_TEST_REAL_STREAM")) return tg_stream_accept(fd, timeout_ms);
     g_accepts++;
     if (!getenv("TG_TEST_USB_SOCK")) {
         usleep((useconds_t)(timeout_ms < 0 ? 200 : timeout_ms) * 1000);
