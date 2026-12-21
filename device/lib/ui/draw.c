@@ -655,7 +655,9 @@ static void draw_tab(tg_ui *ui, const tg_ui_tab *t, pb r, int active, int rail_f
     else if (active) { bg = C_ACCENT_DEEP; fg = C_ACCENT; }
     else { bg = C_RAIL_ROW; fg = C_MUTED; }
     tg_ui_rect(ui, r.x, r.y, r.w, r.h, 20, bg);
-    if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 22, 2, C_ACCENT);
+    /* outside the tab: inside, the accent ring would vanish into the focused tab's accent fill */
+    int ring = ring_w(ui) ? ring_w(ui) : 2;
+    if (active && rail_focus && !dim) tg_ui_outline(ui, r.x - ring, r.y - ring, r.w + 2 * ring, r.h + 2 * ring, 20 + ring, ring, C_ACCENT);
     else if (!active) edge(ui, r.x, r.y, r.w, r.h, 20, 1, 0x14ffffff, 0);
     tg_icon(ui, t->icon, r.x + 14, r.y + (r.h - 34) / 2, 34, 4, fg);
     int vw = t->value ? tg_ui_text_width(ui, TG_FONT_SMALL, t->value) : 0;
@@ -696,10 +698,15 @@ static int head_h(tg_ui *ui) {
 
 static void draw_head(tg_ui *ui, const tg_ui_screen *s, pb c, int px, int pw) {
     int rule = c.y + head_h(ui), y = rule - 115, tend = px + pw;
+    /* a header lower than the toolkit's centers the title in it rather than letting it rise above the card */
+    int title_lh = tg_ui_line_height(ui, TG_FONT_TITLE), centered = c.y + (rule - c.y - title_lh) / 2 - 34;
+    if (y < centered) y = centered;
+    if (y + 34 < c.y) y = c.y - 34;
     int inset = STYLE(title_from) >> 24 ? 16 : 0;
     if (s->head.note && *s->head.note) {
         int nw = tg_ui_text_width(ui, TG_FONT_STRONG, s->head.note) + 44, nh = 60;
-        int nx = tend - nw, ny = y + 34 + (74 - nh) / 2;
+        int nx = tend - nw, ny = rule - 74;
+        if (ny < c.y + (rule - c.y - nh) / 2) ny = c.y + (rule - c.y - nh) / 2;
         tg_ui_rect(ui, nx, ny, nw, nh, nh / 2, s->head.note_failed ? C_FAIL : C_ACCENT);
         tg_ui_text(ui, TG_FONT_STRONG, nx + 22, ny + (nh - 48) / 2 + 2, s->head.note,
                    s->head.note_failed ? ORIGINAL.color[TG_PAL_ACCENT_INK] : C_ACCENT_INK);
@@ -1229,7 +1236,14 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     brand_mark(ui, bx, by + 1, 34);
     text_fit(ui, TG_FONT_STRONG, bx + 64, by - 2, "tinkerglass", rail.w - 22 - 64 - 2, C_TEXT);
     tg_ui_rect(ui, rail.x + 22, rail.y + 74, rail.w - 44, 1, 0, C_LINE);
-    for (int i = 0; i < s->ntabs && i < 8; i++) {
+    int ntabs = s->ntabs < 8 ? s->ntabs : 8, room = rail.h - 92 - 12;
+    /* the style's sizes give way to the rail: the gaps first, then the tabs */
+    if (EXT(tab_h) && ntabs > 0 && room > 0 && ntabs * tab_h + (ntabs - 1) * tab_gap > room) {
+        tab_gap = 0;
+        if (ntabs > 1 && room > ntabs * tab_h) tab_gap = (room - ntabs * tab_h) / (ntabs - 1);
+        if (ntabs * tab_h > room) tab_h = room / ntabs;
+    }
+    for (int i = 0; i < ntabs; i++) {
         pb t = { rail.x + tab_in, rail.y + 92 + i * (tab_h + tab_gap), rail.w - 2 * tab_in, tab_h };
         draw_tab(ui, &s->tabs[i], t, i == s->tab, s->focus == 0, s->dim_rail);
     }

@@ -437,6 +437,39 @@ test("a ring around the focused rail tab, and stacked tabs", () => {
   assert.deepEqual(runs(stacked, 420, ACCENT, 180, 330).slice(0, 2), [4, 4]);
 });
 
+test("a ring of the style's width around the focused rail tab that does not stack", () => {
+  const pal = palette(colors());
+  // the focused tab is filled with the accent: its ring lies outside it, so a column across it is tab and ring
+  const across = (b: Buffer) => Math.max(...[...Array(240).keys()].map((i) => Math.max(0, ...runs(b, 400 + i, ACCENT, 150, 400))));
+  assert.equal(across(render({ palette: pal, keys: "" })), 100 + 2 * 2, "the toolkit's own: 2 px");
+  assert.equal(across(render({ palette: pal, ext: ext(RING, [6]), keys: "" })), 100 + 2 * 6);
+});
+
+test("tabs of the style's sizes give way to the rail when they do not fit it", () => {
+  const ROW = 0xff445566;
+  const pal = palette(colors({ 11: ROW }));
+  // the other tabs are flat, of the rail row's color; the rail ends 26 px above the card's bottom at 1010
+  const below = (b: Buffer) => Math.max(...[...Array(1080).keys()].filter((y) => same(reader(b)(400, y), ROW)));
+  const fits = render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 124, 8]), keys: "" });
+  assert.deepEqual(runs(fits, 400, ROW, 150, 1010), [124, 124, 124], "sizes that fit stay");
+  const tall = render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 200, 40]), keys: "" });
+  assert.ok(below(tall) <= 1010 - 26 - 12, `the last tab ends in the rail: ${below(tall)}`);
+  assert.deepEqual(runs(tall, 400, ROW, 150, 1010), [3 * 196], "no gaps, then 196 px tabs: (888 - 92 - 12) / 4");
+});
+
+test("a low header keeps the page title and its note inside the card", () => {
+  const pal = palette(colors());
+  const above = (b: Buffer) => {
+    const at = reader(b);
+    let n = 0;
+    for (let y = 0; y < 70; y++) for (let x = 700; x < 1580; x++) if (at(x, y).some((v) => v)) n++;
+    return n;
+  };
+  assert.equal(above(render({ palette: pal, keys: SCREENS.mods })), 0);
+  const low = render({ palette: pal, ext: ext(0, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64]), keys: SCREENS.mods });
+  assert.equal(above(low), 0, "nothing above the card's top");
+});
+
 test("translucent colors reach the frame as alpha", () => {
   const pal = palette(colors({ 8: 0xf2151718, 12: 0x00151718, 13: 0xb3000000 }));
   const frame = render({ palette: pal, keys: SCREENS.mods, alpha: true });
