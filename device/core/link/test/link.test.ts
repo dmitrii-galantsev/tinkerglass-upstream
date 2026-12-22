@@ -1168,7 +1168,7 @@ describe("core.link --socket (the host's server over ADB)", { timeout: 60_000 },
     const fail = await dev.sh("echo nope; exit 7");
     assert.equal(fail.code, 7);
     assert.equal(fail.out.trim(), "nope");
-    // output larger than one 8 KB ShellData chunk and larger than PAYLOAD_MAX (16 KB)
+    // output larger than one 8 KB ShellData chunk and larger than PAYLOAD_MAX (20 KB)
     const big = await dev.sh("head -c 25000 /dev/zero | tr '\\0' 'x'");
     assert.equal(big.code, 0);
     assert.equal(big.out.length, 25000);

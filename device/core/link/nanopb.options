@@ -26,7 +26,7 @@ tinkerglass.control.v1.ConfigChanged.mod max_size:64
 tinkerglass.control.v1.Closing.reason max_size:200
 tinkerglass.control.v1.GetManifest.mod max_size:64
 tinkerglass.control.v1.ModManifest.mod max_size:64
-tinkerglass.control.v1.ModManifest.manifest max_size:12290
+tinkerglass.control.v1.ModManifest.manifest max_size:16386
 tinkerglass.control.v1.TgdStatus.tgd max_size:48
 tinkerglass.control.v1.TgdStatus.version max_size:64
 tinkerglass.control.v1.TgdStatus.dir max_size:128

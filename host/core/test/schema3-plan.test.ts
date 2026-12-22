@@ -85,7 +85,7 @@ test("an enum option fits the goggles' value of 95 UTF-8 bytes", () => {
 });
 
 test("a plan whose settings file the goggles would cut is refused, on each platform", async () => {
-  // mods that each pass every per-mod rule (7 enums of 60-character ASCII options stay under the 12 KiB manifest)
+  // mods that each pass every per-mod rule (7 enums of 60-character ASCII options stay under the 16 KiB manifest)
   const wide = (id: string, n: number) => mod(id, {
     platforms: { zv902: "1.0.1600", zv300: "1.0.900" },
     config: Object.fromEntries(Array.from({ length: 7 }, (_, f) => {

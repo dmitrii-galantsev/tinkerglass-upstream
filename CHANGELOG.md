@@ -266,6 +266,10 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
 
 - The support report lists each log of the goggles as one string per line, and the app's own log has the
   time of every line. The report format is now 2.
+- A `mod.json` may be up to 16 KiB as compact JSON (`limits.mod_manifest_max`, was 12 KiB), and a
+  control frame up to 20 KiB (`limits.link_payload_max`, was 16 KiB) so `GetManifest` still answers
+  in one frame. An older `tg` or app refuses a mod above 12 KiB, and a client built before this
+  drops a `GetManifest` answer above 16 KiB: such a mod needs this platform and its clients.
 - `tg config` checks each value against the installed version's settings schema and refuses the
   whole change for an unknown key or a value the schema does not allow; before, the goggles stored
   the default, or the nearest value in range, in its place (still so when the goggles' settings file

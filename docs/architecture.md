@@ -596,9 +596,9 @@ that stops reading holds up only its own events. The session's connections exist
 session runs: a client takes silence on a link interface as "the mods are not running".
 
 **Frames and connections.** A frame's header carries a channel: 0 for the protobuf messages
-(at most 16 KiB), 1–255 for the streams opened on that connection (raw bytes, at most
-`limits.link_stream_chunk`, 64 KiB, per frame). Per connection core.link runs a reader (it reads
-every frame and hands control messages to a bounded queue), a worker (it answers them in order,
+(at most `limits.link_payload_max`, 20 KiB: room for a whole `get_manifest` answer), 1–255 for
+the streams opened on that connection (raw bytes, at most `limits.link_stream_chunk`, 64 KiB, per
+frame). Per connection core.link runs a reader (it reads every frame and hands control messages to a bounded queue), a worker (it answers them in order,
 so a long one, such as a commit's `tgd` run of up to minutes, holds up the client's next ones),
 an event thread, one pump per stream, and a writer thread that alone writes the endpoint. Senders
 queue a stack frame around their own buffer and wait for its write: no copy, no producer holding

@@ -623,8 +623,10 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   validate glyph names against their own contract, so a new glyph name needs a platform that includes it.
 - A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
-- The whole `mod.json` is at most 12 KiB as compact JSON (`limits.mod_manifest_max`): the install
+- The whole `mod.json` is at most 16 KiB as compact JSON (`limits.mod_manifest_max`): the install
   keeps it on the goggles and clients get it whole in one control-link answer (`get_manifest`).
+  Older platforms allow 12 KiB: their `tg` and app refuse a larger `mod.json`, so such a mod needs
+  this platform.
 - `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
   leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
   opens an on-screen keypad to edit it; in the app it is a numeric password field, the settings
