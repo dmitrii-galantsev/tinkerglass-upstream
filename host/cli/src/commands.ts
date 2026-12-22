@@ -140,23 +140,24 @@ const serviceChannel = (r: Pick<DevRun, "opts" | "json" | "out">, fw: FirmwareIn
 };
 
 /** Every device command: a USB link interface first (the lowest free one), falling back to ADB
- *  with the host's own server (same rule as the web app). `--adb`, `--serial=S` or
- *  $ANDROID_SERIAL forces ADB (USB picks the first goggles it finds, not the named ones). */
+ *  with the host's own server (same rule as the web app). `--adb`, `--serial=S`, `--goggles t:N` or
+ *  $ANDROID_SERIAL forces ADB (a serial or transport says nothing about which goggles a USB link is);
+ *  `--goggles NAME` takes only the link of the goggles with that saved name, so a hung adbd does not stop it. */
 async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean }): Promise<{
   g: LinkGoggles;
   reconnect: Reconnect;
   firmware: (s: TgdStatus | null) => FirmwareInfo;
   dev: () => AdbDevice | null;
 }> {
-  // a pair named by --goggles (two pairs may share one serial) is found by its ADB transport
   const pair = target(o);
-  const forceAdb = !!opts?.forceAdb || !!o.adb || !!pair.serial || !!pair.goggles;
+  const byTransport = !!pair.goggles?.startsWith("t:");
+  const forceAdb = !!opts?.forceAdb || !!o.adb || !!pair.serial || byTransport;
   let lastDev: AdbDevice | null = null;
   const { g, reconnect } = await openCliGoggles({
     forceAdb,
     tryUsb: async () => {
       // the client name as over ADB, where it is the server's build: this tree's
-      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`);
+      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`, pair.goggles);
       return link ? new LinkGoggles(link, "usb") : null;
     },
     connectAdb: async () => {

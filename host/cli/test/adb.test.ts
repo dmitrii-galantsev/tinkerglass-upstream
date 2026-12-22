@@ -11,6 +11,7 @@ import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { BUNDLE_SCHEMA, writeBundle } from "../../core/src/bundle.ts";
 import { device } from "../../core/src/contract.ts";
 import { readyLine, socketPipe } from "../src/adb.ts";
@@ -159,11 +160,18 @@ case "$4" in
 esac
 `, { mode: 0o755 });
   let caches = 0;
+  // no USB devices: real goggles on this machine's USB would otherwise answer before the fake adb
+  const noUsb = join(root, "no-usb.mjs");
+  writeFileSync(noUsb, `import { registerHooks } from "node:module";
+registerHooks({ resolve: (s, c, next) => s === "usb"
+  ? { url: "data:text/javascript,export class WebUSB { async getDevices() { return []; } }", shortCircuit: true } : next(s, c) });
+`);
+  const NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(noUsb).href}`;
   // a cache of its own per run unless given: each run identifies the pairs anew
   const run = (args: string[], env: Record<string, string> = {}, expected = 0) => {
     writeFileSync(log, "");
     const r = spawnSync(process.execPath, [join(import.meta.dirname, "../src/main.ts"), ...args], {
-      encoding: "utf8", env: { ...process.env, ADB: adb, FIXTURE: root, ADB_LOG: log, ANDROID_SERIAL: "", TG_GOGGLES: "",
+      encoding: "utf8", env: { ...process.env, NODE_OPTIONS, ADB: adb, FIXTURE: root, ADB_LOG: log, ANDROID_SERIAL: "", TG_GOGGLES: "",
         XDG_CACHE_HOME: join(root, `cache-${caches++}`), ...env },
     });
     assert.equal(r.status, expected, `${args}: ${r.stdout} ${r.stderr}`);
@@ -181,7 +189,7 @@ esac
   const shell = (args: string[], env: Record<string, string> = {}) => {
     writeFileSync(log, "");
     const r = spawnSync(process.execPath, [join(import.meta.dirname, "../src/main.ts"), "dev", "shell", `--bundle=${platform}`, ...args, "true"], {
-      encoding: "utf8", env: { ...process.env, ADB: adb, FIXTURE: root, ADB_LOG: log, ANDROID_SERIAL: "", TG_GOGGLES: "",
+      encoding: "utf8", env: { ...process.env, NODE_OPTIONS, ADB: adb, FIXTURE: root, ADB_LOG: log, ANDROID_SERIAL: "", TG_GOGGLES: "",
         XDG_CACHE_HOME: join(root, `cache-${caches++}`), ...env },
     });
     const out = r.stdout + r.stderr;

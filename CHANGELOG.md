@@ -92,6 +92,8 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
 
 ### Tooling
 
+- `tg --goggles NAME` takes the USB link of the pair with that saved name before ADB, as `tg` without
+  `--goggles` does, so `status`, `reboot` and the rest reach it while adbd hangs.
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
   ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
   data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
