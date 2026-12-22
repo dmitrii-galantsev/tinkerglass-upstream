@@ -1,7 +1,7 @@
 // CLI control link over USB, on the lowest free link interface (as every host).
 // Uses koffi + WinUSB on Windows (per-interface, avoiding libusb's whole-device open) and
 // node-usb's WebUSB layer on Linux/macOS. Any failure returns null so the caller falls back to ADB.
-import { device } from "../../core/src/contract.ts";
+import { device, devPath } from "../../core/src/contract.ts";
 import { ControlLink, Role, connectLink, hasLink } from "../../core/src/link.ts";
 import { LinkGoggles } from "../../core/src/goggles.ts";
 import type { Reconnect } from "../../core/src/install.ts";
@@ -9,21 +9,31 @@ import { openWindowsLinkPipe } from "./winusb-pipe.ts";
 
 const HELLO_CLOSE_MS = 1500;
 
+const idFile = devPath("data", `${device.network.mod}/${device.network.id_file}`);
+
+/** Is this link the pair `--goggles` names? Its saved name is the one ADB's selection uses (adb.ts idFromFacts). */
+async function isPair(link: ControlLink, pair: string): Promise<boolean> {
+  const id = await link.readWhole(idFile, 64).catch(() => null);
+  return !!id && new TextDecoder().decode(id).trim().toLowerCase() === pair;
+}
+
 /** Open a link interface of the goggles over USB and complete Hello. Returns null when the goggles
- *  are absent, not in tinkerglass USB mode, both link interfaces are held by other programs, or the
- *  protocol version does not match (caller falls back to ADB with its own server). */
-export async function connectCliUsb(client: string): Promise<ControlLink | null> {
+ *  are absent, not in tinkerglass USB mode, both link interfaces are held by other programs, the
+ *  protocol version does not match, or none of them is `pair` (caller falls back to ADB with its own server). */
+export async function connectCliUsb(client: string, pair?: string): Promise<ControlLink | null> {
   if (process.platform === "win32") {
     const pipe = await openWindowsLinkPipe().catch(() => null);
     if (!pipe) return null;
     const link = new ControlLink(pipe);
     try {
       await link.hello(Role.CLI, client);
-      return link;
     } catch {
       await Promise.race([pipe.close().catch(() => {}), new Promise((r) => setTimeout(r, HELLO_CLOSE_MS))]);
       return null;
     }
+    if (!pair || await isPair(link, pair)) return link;
+    await link.close().catch(() => {});
+    return null;
   }
 
   let WebUSB: new (opts: { allowAllDevices: boolean }) => { getDevices(): Promise<USBDevice[]> };
@@ -33,20 +43,27 @@ export async function connectCliUsb(client: string): Promise<ControlLink | null>
     return null;
   }
   const webusb = new WebUSB({ allowAllDevices: true });
-  let dev: USBDevice | undefined;
+  let devs: USBDevice[];
   try {
-    dev = (await webusb.getDevices())
-      .find((d) => d.vendorId === device.usb.vid && d.productId === device.usb.pid && hasLink(d));   // not a Goggles N3 next to them
+    devs = (await webusb.getDevices())
+      .filter((d) => d.vendorId === device.usb.vid && d.productId === device.usb.pid && hasLink(d));   // not a Goggles N3 next to them
   } catch {
     return null;
   }
-  if (!dev) return null;
-  try {
-    return await connectLink(dev, Role.CLI, client);
-  } catch {
+  // without a pair: the first goggles found, as before
+  for (const dev of pair ? devs : devs.slice(0, 1)) {
+    let link: ControlLink;
+    try {
+      link = await connectLink(dev, Role.CLI, client);
+    } catch {
+      try { if (dev.opened) await dev.close(); } catch { /* ignore */ }
+      continue;
+    }
+    if (!pair || await isPair(link, pair)) return link;
+    await link.close().catch(() => {});
     try { if (dev.opened) await dev.close(); } catch { /* ignore */ }
-    return null;
   }
+  return null;
 }
 
 export interface FallbackDeps {

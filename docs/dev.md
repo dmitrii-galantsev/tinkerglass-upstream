@@ -92,6 +92,8 @@ Network saves the last four hex digits of the Wi-Fi MAC in `data/network/device_
 when it first brings up a link with a readable address, even with the portal off. `tg` and
 Network use that file first, so the name survives Wi-Fi shutdown and reinstalls that keep
 mod data. After upgrading, bring up Network once to save the name. `tg` never writes it.
+A name selects the pair over its USB link interface when that pair is in the USB mode and has
+the name saved, so commands still reach it when adbd hangs; otherwise over ADB.
 
 Without a saved id, both use the lowest-numbered wireless `wlan` interface's MAC, then the
 install receipt. The receipt name is temporary: it can change when Wi-Fi starts or after
