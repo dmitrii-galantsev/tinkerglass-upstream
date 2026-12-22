@@ -145,9 +145,9 @@ export interface DeviceOpts { adb?: boolean; serial?: string; goggles?: string; 
 
 export const serialOption = () => new Option("--serial <serial>", "ADB device to use (implies --adb)").env("ANDROID_SERIAL");
 
-/** A pair by its Network name over ADB, for pairs that share one serial (tg goggles lists them); TG_GOGGLES is read by adb.ts's target. */
+/** A pair by its Network name (or ADB transport), for pairs that share one serial (tg goggles lists them); TG_GOGGLES is read by adb.ts's target. */
 const GOGGLES_NAME = /^(?:(?:tinkerglass-)?[a-f0-9]{4}|t:[1-9]\d*)$/i;
-export const gogglesOption = () => new Option("--goggles <name>", "the goggles to use over ADB: tinkerglass-3c4d, 3c4d or t:21 (implies --adb; also $TG_GOGGLES)")
+export const gogglesOption = () => new Option("--goggles <name>", "the goggles to use: tinkerglass-3c4d or 3c4d (their USB link when it has that saved name, else ADB), or the ADB transport t:21 (also $TG_GOGGLES)")
   .argParser((v) => {
     if (!GOGGLES_NAME.test(v)) throw new InvalidArgumentError("needs a name, four hex digits or t:NUMBER");
     return v;
