@@ -629,7 +629,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   - `flags`: `TG_STYLEX_RING` a ring around the focused row, rail tab and list entry instead of an outline
     and an accent bar; `TG_STYLEX_SWITCH` a pill switch without the ON/OFF word;
     `TG_STYLEX_STACKED` rail tabs with the icon over the label; `TG_STYLEX_STEPPER` choices,
-    pickers and sliders as a value with up/down arrows, sub-pages with a thin chevron;
+    pickers and sliders as a value with up/down arrows, sub-pages with a thin chevron (the pointer
+    steps a choice or a slider on them: `TG_UI_NEXT`, `TG_UI_PREV`, and there is no `TG_UI_TRACK`);
     `TG_STYLEX_CENTER` the page title centered over its rule; `TG_STYLEX_PANELS` the rail and the
     page as two panels with a 1 px edge and the screen between them, the rail's tabs and the
     title's rule across their panels.

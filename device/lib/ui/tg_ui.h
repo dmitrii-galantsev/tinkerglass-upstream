@@ -46,8 +46,9 @@ enum tg_ui_zone {
 };
 enum tg_ui_part {
     TG_UI_WHOLE,      /* the tab or item, outside its controls */
-    TG_UI_PREV,       /* a choice's left arrow */
+    TG_UI_PREV,       /* a choice's left arrow; with TG_STYLEX_STEPPER a choice's or slider's down arrow */
     TG_UI_TRACK,      /* a slider's bar; see at */
+    TG_UI_NEXT,       /* with TG_STYLEX_STEPPER: the up arrow of a choice, or of a slider, which then has no bar */
 };
 typedef struct {
     int zone;

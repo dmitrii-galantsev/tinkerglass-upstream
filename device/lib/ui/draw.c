@@ -658,13 +658,14 @@ void ui_hit_add(tg_ui *ui, int x, int y, int w, int h, int zone, int index) {
     if (ui->nhits < UI_HITS) ui->hits[ui->nhits++] = (ui_hit){ x, y, w, h, { zone, index, TG_UI_WHOLE, 0 } };
 }
 
-/* a row, with its control on top */
+/* a row, with its controls on top */
 static void hit_row(tg_ui *ui, int x, int y, int w, int h, int index) {
     ui_hit_add(ui, x, y, w, h, TG_UI_ITEM, index);
-    if (!ui->ctl.w || ui->nhits >= UI_HITS) return;
-    ui->ctl.t.zone = TG_UI_ITEM;
-    ui->ctl.t.index = index;
-    ui->hits[ui->nhits++] = ui->ctl;
+    for (int i = 0; i < 2 && ui->ctl[i].w && ui->nhits < UI_HITS; i++) {
+        ui->ctl[i].t.zone = TG_UI_ITEM;
+        ui->ctl[i].t.index = index;
+        ui->hits[ui->nhits++] = ui->ctl[i];
+    }
 }
 
 /* the track's ends are inside the hit rectangle by this much, so both can be reached */
@@ -1036,6 +1037,13 @@ static int stepper(tg_ui *ui, pb r, int rx, const char *value) {
     return 14 + 16 + tw;
 }
 
+/* The stepper's arrows as targets: 14 px are too small to aim at, so the row's end, its upper half up and its lower half down. */
+static void stepper_hits(tg_ui *ui, pb r, int rx) {
+    int x = rx - 14 - 24, w = r.x + r.w - x;
+    ui->ctl[0] = (ui_hit){ x, r.y, w, r.h / 2, { .part = TG_UI_NEXT } };
+    ui->ctl[1] = (ui_hit){ x, r.y + r.h / 2, w, r.h - r.h / 2, { .part = TG_UI_PREV } };
+}
+
 /* A thin chevron pointing right, ending at x_end and centered on cy. */
 static void chevron(tg_ui *ui, int x_end, int cy, uint32_t c) {
     for (int i = 0; i < 11; i++) {
@@ -1045,7 +1053,7 @@ static void chevron(tg_ui *ui, int x_end, int cy, uint32_t c) {
 }
 
 static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
-    ui->ctl.w = 0;
+    ui->ctl[0].w = ui->ctl[1].w = 0;
     if (it->kind == TG_ITEM_HEADER) {
         int sh = tg_ui_line_height(ui, TG_FONT_SMALL), w = text_fit(ui, TG_FONT_SMALL, r.x, r.y + 2, it->label, r.w, C_ACCENT);
         tg_ui_rect(ui, r.x + w + 18, r.y + 2 + sh / 2, r.w - w - 18, 1, 0, C_LINE);
@@ -1072,14 +1080,14 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         vw = toggle(ui, rx, r.y + (r.h - SWITCH_H) / 2, it->value && *it->value == '1');
         break;
     case TG_ITEM_CHOICE:
-        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); break; }
+        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); stepper_hits(ui, r, rx); break; }
         {
         int aw = tg_ui_text_width(ui, TG_FONT_STRONG, "‹");
         int cw = (it->value ? tg_ui_text_width(ui, TG_FONT_STRONG, it->value) : 0) + 44;
         if (cw > r.w / 2 - 2 * aw - 32) cw = r.w / 2 - 2 * aw - 32;
         int ch = lh + 12, cy = r.y + (r.h - ch) / 2, vy = r.y + (r.h - lh) / 2 + 2;
         vw = aw + 16 + cw + 16 + aw;
-        ui->ctl = (ui_hit){ rx - vw - 16, r.y, aw + 32, r.h, { .part = TG_UI_PREV } };
+        ui->ctl[0] = (ui_hit){ rx - vw - 16, r.y, aw + 32, r.h, { .part = TG_UI_PREV } };
         tg_ui_text(ui, TG_FONT_STRONG, rx - vw, vy, "‹", focused ? C_ACCENT : C_MUTED);
         tg_ui_rect(ui, rx - aw - 16 - cw, cy, cw, ch, ch / 2, C_PANE_CHIP);
         text_fit(ui, TG_FONT_STRONG, rx - aw - 16 - cw + 22, vy, it->value ? it->value : "", cw - 44, focused ? C_ACCENT : C_TEXT);
@@ -1102,13 +1110,13 @@ static void pane_row(tg_ui *ui, const tg_ui_item *it, pb r, int focused) {
         break;
     }
     case TG_ITEM_SLIDER:
-        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); break; }
+        if (EXTED(STEPPER)) { vw = stepper(ui, r, rx, it->value); stepper_hits(ui, r, rx); break; }
         {
         int bw = 280, sbh = 12, bx = rx - bw, by = r.y + (r.h - sbh) / 2;
         int64_t span = (int64_t)it->max - it->min;
         int p = it->pos < it->min ? it->min : it->pos > it->max ? it->max : it->pos;
         int fill = span > 0 ? (int)(((int64_t)p - it->min) * bw / span) : 0;
-        ui->ctl = (ui_hit){ bx - TRACK_PAD, r.y, bw + 2 * TRACK_PAD, r.h, { .part = TG_UI_TRACK } };
+        ui->ctl[0] = (ui_hit){ bx - TRACK_PAD, r.y, bw + 2 * TRACK_PAD, r.h, { .part = TG_UI_TRACK } };
         if (STYLED(TRACKBAR)) {
             int gy = r.y + r.h / 2 - 3, tx = bx + fill - 11, ty = r.y + (r.h - 40) / 2;
             tg_ui_rect(ui, bx, gy, bw, 6, 3, C_OFF);

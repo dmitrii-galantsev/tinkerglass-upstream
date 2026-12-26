@@ -1499,7 +1499,7 @@ static void switch_tab(console_t *c, int tab) {
 }
 
 /* The pointer selects what it is over; a click on it is OK, on a choice's left arrow Left, on a
- * slider's bar that value. A category is chosen by clicking it. */
+ * slider's bar that value, on a stepper's arrow one step. A category is chosen by clicking it. */
 static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     tg_ui_target t = tg_ui_hit(ui);
     if (t.zone == TG_UI_TAB && key == TG_UI_CLICK) {
@@ -1519,6 +1519,8 @@ static int pointer_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
     anchor_selection(c, f);
     if (key != TG_UI_CLICK) return 0;
     int kind = f->it[t.index].kind;
+    if (kind == TG_ITEM_SLIDER && (t.part == TG_UI_PREV || t.part == TG_UI_NEXT))
+        return handle_key(ui, c, f, t.part == TG_UI_PREV ? TG_UI_LEFT : TG_UI_RIGHT);
     if (kind == TG_ITEM_SLIDER) {            /* only its bar sets it */
         if (c->page >= 0 && t.part == TG_UI_TRACK && g_rows[t.index].what == ROW_FIELD) {
             modset_t *m = &g_mods[c->page];

@@ -543,15 +543,20 @@ function saved(id: string, o: Render): string {
   }
 }
 
-test("the pointer's targets are where a style draws its tabs and rows", () => {
+test("the pointer's targets are where a style draws its tabs, rows and steppers", () => {
   const look = { palette: palette(colors()), ext: ext(PANELS | RING | STACKED | STEPPER | SWITCH, [4, 106, 0, 244, 124, 8]), conf: "volume=50\n" };
   // tabs: 244 x 124 from 340,188 every 132 px. Rows: 106 px from y 221, x 626 to 1554, no gaps. Each y is
   // outside the same tab or row of the toolkit's own sizes, and x 345 is left of its tabs.
   const after = (clicks: string) => saved("sounds", { ...look, keys: `CLICK@345:430,CLICK@900:430,${clicks}` });
+  const choice = (y: number) => saved("background", { ...look, keys: `CLICK@345:430,CLICK@900:225,CLICK@1523:${y}` });
+  assert.match(after("CLICK@1523:350"), /^volume=60$/m, "the up arrow");
+  assert.match(after("CLICK@1523:410"), /^volume=40$/m, "the down arrow");
   assert.match(after("CLICK@1300:380"), /^volume=50$/m, "where the toolkit's own bar would be");
+  assert.match(choice(350), /^screensaver=Background$/m, "a choice's up arrow");
+  assert.match(choice(410), /^screensaver=My picture$/m, "its down arrow");
   assert.match(after("CLICK@900:535"), /^all=0$/m, "a switch, at its row's foot");
   // between the two panels: the card, not beside it, which would close the console
-  assert.match(after("CLICK@592:900,CLICK@900:535"), /^all=0$/m);
+  assert.match(after("CLICK@592:900,CLICK@1523:350"), /^volume=60$/m);
 });
 
 test("every flag on screens of every kind draws without crashing, with hostile sizes too", () => {

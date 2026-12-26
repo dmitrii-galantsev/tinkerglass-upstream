@@ -25,6 +25,9 @@ Newest first.
   SIL OFL 1.1): only the glyphs the UI draws and no title size (large text is its strong face);
   another character comes from the toolkit's own face.
 - A `TG_UI_DUMP` pattern ending in `.pam` keeps the canvas' alpha in host builds.
+- With steppers (`TG_STYLEX_STEPPER`) the RC Motion 3's pointer steps a choice or a slider with its
+  arrows: `tg_ui_hit` answers `TG_UI_NEXT` (new) on the up arrow and `TG_UI_PREV` on the down arrow;
+  such a slider has no `TG_UI_TRACK`.
 
 ### core.settings 1.10.0
 
@@ -32,6 +35,7 @@ Newest first.
 - An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The host checks
   that each option fits in 95 UTF-8 bytes and the list, including separators, in 1,535 bytes. Install
   plans reject a combined settings file over 65,535 bytes rather than silently losing later settings.
+- A click on a stepper's arrow changes the choice or the slider by one step.
 
 ### SDK 1.9.0
 
