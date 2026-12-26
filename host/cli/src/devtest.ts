@@ -4,7 +4,7 @@
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { Option } from "commander";
 import { act, dev, ROOT, TEST_COPY_MARK } from "./registry.ts";
 
@@ -161,6 +161,9 @@ function removeCopy(dest: string, ready: string, aside: string | null): void {
 }
 
 function modTests(dir: string, only: string[]): number {
+  // ../other/a.test.ts would run another checkout's test and pass for this one's
+  const outside = only.find((f) => isAbsolute(f) || normalize(f).split(sep)[0] === "..");
+  if (outside) throw new Error(`${outside} is not inside the checkout: name test files relative to it`);
   return withModCopy(ROOT, dir, (modDir) => {
     const files = (only.length ? only.map((f) => join(modDir, f)) : testFiles(modDir)).map((f) => relative(ROOT, f));
     if (!files.length) throw new Error(`${dir} has no *.test.ts files`);
