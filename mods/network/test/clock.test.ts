@@ -284,7 +284,8 @@ test("one sync at a time; a stop while duss_shell runs ends it and says the cloc
   const [code] = await exited;
   server.close();
   assert.equal(code, 1);
-  assert.ok(Date.now() - killed < 1000, `ended ${Date.now() - killed} ms after SIGTERM; tgd sends SIGKILL after 3 s`);
+  // where nothing reaps the killed group's orphans, the runner waits its whole GROUP_GONE_MS (1 s) for them
+  assert.ok(Date.now() - killed < 2000, `ended ${Date.now() - killed} ms after SIGTERM; tgd sends SIGKILL after 3 s`);
   assert.match(out, /\nerror=duss_shell msg_send failed \(interrupted\); the clock may have been set\n/);
   assert.deepEqual(readdirSync(f.dji), []);
   assert.deepEqual(readdirSync(f.tmp), []);
