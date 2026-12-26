@@ -7,6 +7,7 @@
 static int fixed_statvfs(const char *path, struct statvfs *v) {
     (void)path;
     memset(v, 0, sizeof *v);
+    v->f_frsize = 4096;
     v->f_blocks = 100;
     v->f_bfree = 90;
     return 0;
