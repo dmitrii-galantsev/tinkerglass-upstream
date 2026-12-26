@@ -6,7 +6,8 @@ from pathlib import Path
 c = json.loads(Path(sys.argv[1]).read_text())
 root, rev = Path(c['root']), c['rev']
 D = Path(c['work']) / 'build' / rev
-env = dict(os.environ)
+# the build names its zip by git's short id, which grows with the repository; every other step uses 8 digits
+env = {**os.environ, 'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'core.abbrev', 'GIT_CONFIG_VALUE_0': '8'}
 if c.get('path'): env['PATH'] = c['path'] + os.pathsep + env['PATH']
 
 def run(*cmd, **kw):
