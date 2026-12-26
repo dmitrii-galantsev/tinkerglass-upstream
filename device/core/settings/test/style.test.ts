@@ -208,15 +208,17 @@ export function pairedExt(pal: Buffer, words: number[]): Buffer {
 
 /** ext: the words of a style_ext file made for this palette file, or the bytes of one as they are */
 export interface Render { bin?: string; palette?: Buffer; ext?: Buffer | number[]; keys: string; alpha?: boolean; fonts?: string; conf?: string; relabel?: [string, string] }
+/** a root with what the run asks for in it */
+function rootOf(o: Render): string {
+  const r = root(o.relabel);
+  if (o.palette) writeFileSync(join(r, "data/tinkerglass/run/ui/palette"), o.palette);
+  if (o.ext) writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), Array.isArray(o.ext) ? pairedExt(o.palette!, o.ext) : o.ext);
+  if (o.conf) writeFileSync(join(r, "data/tinkerglass/config/sounds.conf"), o.conf);
+  return r;
+}
 /** runs that share a driver (o.bin), with a root each */
 function draw(os: Render[], what: Answer): (string | Buffer)[] {
-  const roots = os.map((o) => {
-    const r = root(o.relabel);
-    if (o.palette) writeFileSync(join(r, "data/tinkerglass/run/ui/palette"), o.palette);
-    if (o.ext) writeFileSync(join(r, "data/tinkerglass/run/ui/style_ext"), Array.isArray(o.ext) ? pairedExt(o.palette!, o.ext) : o.ext);
-    if (o.conf) writeFileSync(join(r, "data/tinkerglass/config/sounds.conf"), o.conf);
-    return r;
-  });
+  const roots = os.map(rootOf);
   try {
     return driver(os[0].bin ?? NEW_BIN).ask(os.map((o, i) => ({ root: roots[i], keys: o.keys, fonts: o.fonts ?? join(REPO, "device/lib/ui/font"), what })));
   } finally {
@@ -451,12 +453,12 @@ test("tabs of the style's sizes give way to the rail when they do not fit it", (
   // the other tabs are flat, of the rail row's color; the rail ends 26 px above the card's bottom at 1010
   const below = (b: Buffer) => Math.max(...[...Array(1080).keys()].filter((y) => same(reader(b)(400, y), ROW)));
   const fits = render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 124, 8]), keys: "" });
-  assert.deepEqual(runs(fits, 400, ROW, 150, 1010), [124, 124, 124], "sizes that fit stay");
+  assert.deepEqual(runs(fits, 400, ROW, 150, 1010), [124, 124, 124, 124], "sizes that fit stay");
   const tall = render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 200, 40]), keys: "" });
   assert.ok(below(tall) <= 1010 - 26 - 12, `the last tab ends in the rail: ${below(tall)}`);
-  assert.deepEqual(runs(tall, 400, ROW, 150, 1010), [3 * 196], "no gaps, then 196 px tabs: (888 - 92 - 12) / 4");
-  // tabs that fit with smaller gaps keep their height: 4 * 190 + 3 * 8 = 784
-  assert.deepEqual(runs(render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 190, 40]), keys: "" }), 400, ROW, 150, 1010), [190, 190, 190]);
+  assert.deepEqual(runs(tall, 400, ROW, 150, 1010), [4 * 156], "no gaps, then 156 px tabs: (888 - 92 - 12) / 5");
+  // tabs that fit with smaller gaps keep their height: 5 * 150 + 4 * 8 = 782
+  assert.deepEqual(runs(render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 150, 40]), keys: "" }), 400, ROW, 150, 1010), [150, 150, 150, 150]);
   // a gap without a tab height is not the style's: the toolkit's tabs
   assert.ok(render({ palette: pal, ext: ext(STACKED, [0, 0, 0, 0, 0, 40]), keys: "" }).equals(render({ palette: pal, ext: ext(STACKED), keys: "" })));
 });
@@ -528,6 +530,28 @@ test("a character the humanist set lacks is drawn from the toolkit's own face, n
     assert.ok(!lack.equals(question), `${label} is drawn, not replaced by ?`);
     assert.ok(!lack.equals(render({ palette: pal, ext: ext(STEPPER), keys, relabel: ["Melody / Mute", label] })), "in the humanist set");
   }
+});
+
+/** a mod's saved settings after these keys */
+function saved(id: string, o: Render): string {
+  const r = rootOf(o);
+  try {
+    driver(NEW_BIN).ask([{ root: r, keys: o.keys, fonts: join(REPO, "device/lib/ui/font"), what: "hash" }]);
+    return readFileSync(join(r, "data/tinkerglass/config", `${id}.conf`), "utf8");
+  } finally {
+    rmSync(r, { recursive: true, force: true });
+  }
+}
+
+test("the pointer's targets are where a style draws its tabs and rows", () => {
+  const look = { palette: palette(colors()), ext: ext(PANELS | RING | STACKED | STEPPER | SWITCH, [4, 106, 0, 244, 124, 8]), conf: "volume=50\n" };
+  // tabs: 244 x 124 from 340,188 every 132 px. Rows: 106 px from y 221, x 626 to 1554, no gaps. Each y is
+  // outside the same tab or row of the toolkit's own sizes, and x 345 is left of its tabs.
+  const after = (clicks: string) => saved("sounds", { ...look, keys: `CLICK@345:430,CLICK@900:430,${clicks}` });
+  assert.match(after("CLICK@1300:380"), /^volume=50$/m, "where the toolkit's own bar would be");
+  assert.match(after("CLICK@900:535"), /^all=0$/m, "a switch, at its row's foot");
+  // between the two panels: the card, not beside it, which would close the console
+  assert.match(after("CLICK@592:900,CLICK@900:535"), /^all=0$/m);
 });
 
 test("every flag on screens of every kind draws without crashing, with hostile sizes too", () => {
