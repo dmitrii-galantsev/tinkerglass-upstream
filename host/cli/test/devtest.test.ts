@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { containerRuntime, withModCopy } from "../src/devtest.ts";
 import { localBuildModDirs } from "../src/build.ts";
-import { commands } from "../src/registry.ts";
+import { run } from "../src/registry.ts";
 import { tmpDir } from "../../leftovers.ts";
 
 test("container detection checks the engine version for podman", { skip: process.platform === "win32" }, () => {
@@ -38,9 +38,14 @@ function mod(dir: string, id: string) {
   writeFileSync(join(dir, ".git/HEAD"), "ref");
 }
 
-test("tg dev test --mod refuses --container before looking for a checkout", () => {
-  const flags = new Map<string, true>([["mod", true], ["container", true]]);
-  assert.throws(() => commands["dev test"].run({ cmd: "dev test", pos: ["missing"], flags, json: false }, () => {}), /--mod.*--container/);
+test("tg dev test --mod refuses --container before looking for a checkout, and test files need --mod", async () => {
+  const said: string[] = [];
+  const code = await run(["dev", "test", "--mod=missing", "--container"], (human) => { said.push(human); });
+  assert.equal(code, 1);
+  assert.match(said.join("\n"), /--container.*--mod/);
+  said.length = 0;
+  assert.equal(await run(["dev", "test", "a.test.ts"], (human) => { said.push(human); }), 1);
+  assert.match(said.join("\n"), /--mod <checkout>/);
 });
 
 test("tg dev test --mod keeps relative fixture links inside the copy", { skip: process.platform === "win32" }, () => {

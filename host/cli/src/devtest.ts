@@ -5,8 +5,9 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { Option } from "commander";
 import { TEST_COPY_MARK } from "./build.ts";
-import { DEV, register, ROOT } from "./registry.ts";
+import { act, dev, ROOT } from "./registry.ts";
 
 const IMAGE = "tinkerglass-dev";
 const STORE = "tinkerglass-dev-pnpm-store";   // volume: pnpm's package store, kept between runs
@@ -44,7 +45,7 @@ function native(): number {
   // which only a shell starts
   const code = run("npm run --silent test", [], true);
   if (process.platform !== "linux" || !ok("gcc", ["--version"])) {
-    process.stderr.write(`(skipped ${BRIDGE_TESTS}: needs Linux and gcc; ./tg dev test --container runs it)\n`);
+    process.stderr.write(`(skipped ${BRIDGE_TESTS}: needs Linux and gcc; tg dev test --container runs it)\n`);
     return code;
   }
   return run("bash", [BRIDGE_TESTS]) || code;
@@ -53,7 +54,7 @@ function native(): number {
 function container(): number {
   const rt = containerRuntime();
   if (!rt) throw new Error(`no container for the tests that need Linux and a C compiler: ${noRuntimeReason()}. `
-    + "./tg dev test --native runs the rest (those are reported as skipped)");
+    + "tg dev test --native runs the rest (those are reported as skipped)");
   // pnpm at package.json's version ("pnpm@12.23.0" is also what npm installs)
   const pnpm = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).packageManager ?? "pnpm").split("+")[0];
   const built = run(rt, ["build", "--quiet", "--build-arg", `PNPM=${pnpm}`, "--tag", IMAGE, join(ROOT, "host/dev")]);
@@ -168,19 +169,15 @@ function modTests(dir: string, only: string[]): number {
   });
 }
 
-register(`${DEV}test`, {
-  summary: "every host test (--mod <checkout>: one mod checkout's tests): natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
-  usage: "tg dev test [--native|--container]\n       tg dev test --mod <checkout> [test file ...]   a mod checkout's tests, from a copy at mods-external/<id>; what was there comes back",
-  run: (a) => {
-    if (a.flags.has("mod")) {
-      if (a.flags.has("container")) throw new Error("--mod runs tests on the host and cannot be combined with --container");
-      const given = a.flags.get("mod");
-      const [dir, ...only] = typeof given === "string" ? [given, ...a.pos] : a.pos;
-      if (!dir) throw new Error("usage: tg dev test --mod <checkout> [test file ...]");
-      return modTests(dir, only);
-    }
-    if (a.flags.has("native")) return native();
-    if (a.flags.has("container") || !nativeComplete()) return container();
+dev.command("test").description("every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); with --mod, one mod checkout's tests")
+  .argument("[files...]", "with --mod: the checkout's test files to run, relative to it (default: every *.test.ts)")
+  .addOption(new Option("--native", "run here regardless (what needs Linux or a C compiler is skipped)").conflicts("container"))
+  .addOption(new Option("--container", "run in the container").conflicts(["native", "mod"]))
+  .addOption(new Option("--mod <checkout>", "run this mod checkout's tests on this machine, from a copy at mods-external/<id>; what was there comes back").conflicts("container"))
+  .action(act<{ native?: boolean; container?: boolean; mod?: string }>(({ opts, args }) => {
+    if (opts.mod) return modTests(opts.mod, args);
+    if (args.length) throw new Error("test files are named together with --mod <checkout>");
+    if (opts.native) return native();
+    if (opts.container || !nativeComplete()) return container();
     return native();
-  },
-});
+  }));
