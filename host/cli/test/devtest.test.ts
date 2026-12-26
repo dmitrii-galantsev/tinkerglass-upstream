@@ -48,6 +48,16 @@ test("tg dev test --mod refuses --container before looking for a checkout, and t
   assert.match(said.join("\n"), /--mod <checkout>/);
 });
 
+test("tg dev test --mod refuses test files outside the checkout", async () => {
+  const src = tmpDir("tg-modtest-src-");
+  mod(src, "tg_outside");
+  for (const file of ["../other/a.test.ts", "test/../../other/a.test.ts", join(src, "test/a.test.ts")]) {
+    const said: string[] = [];
+    assert.equal(await run(["dev", "test", `--mod=${src}`, file], (human) => { said.push(human); }), 1);
+    assert.match(said.join("\n"), /not inside the checkout/);
+  }
+});
+
 test("tg dev test --mod keeps relative fixture links inside the copy", { skip: process.platform === "win32" }, () => {
   const root = tmpDir("tg-modtest-root-");
   const src = tmpDir("tg-modtest-src-");
