@@ -28,6 +28,8 @@ void tgd_status_fill(struct _tinkerglass_control_v1_TgdStatus *st);
 const char *tgd_session_mode(int mode);
 /* Load the index of the current version. 0 ok. */
 int tgd_load_current(idx_t *x, char *err, int errlen);
+/* Without the SDK check: for a switch, which hands a version of another SDK to its own tgd. */
+int tgd_read_current(idx_t *x, char *err, int errlen);
 /* Name of the directory `current` points to (no path), "" if there is none. -1 if unreadable. */
 int tgd_current_dir(char *out, int n);
 /* The installed version's directory as a real path; -1 when nothing is installed. */
