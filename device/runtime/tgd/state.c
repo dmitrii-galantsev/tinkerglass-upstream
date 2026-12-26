@@ -85,6 +85,12 @@ int tgd_load_current(idx_t *x, char *err, int errlen) {
     return idx_load(x, p, err, errlen);
 }
 
+int tgd_read_current(idx_t *x, char *err, int errlen) {
+    char p[TGC_PATH_MAX];
+    PJ(p, TG_PATH_CURRENT, TG_FILE_INDEX);
+    return idx_read(x, p, err, errlen);
+}
+
 void tgd_build_id(char *out, int n) {
     static const char *props[] = TG_INIT_BUILD_PROPERTIES;
     int off = 0;

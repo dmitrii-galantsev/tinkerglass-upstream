@@ -320,6 +320,9 @@ so the new `tgd` takes the locks again. The new `tgd` starts the new UI at once 
 past its settle time). `--handover` tells it that no UI runs: a stop asked for during the switch
 is not stale for it, and when it does not start (that stop, a failure) it starts
 the stock UI. This is what lets an update over a session's connection (the USB link) change `tgd` without ADB:
+It also carries a move to another SDK, whose index the old `tgd` reads but leaves to the new one.
+The host checks that the session runs the new version; one that kept its own (a `tgd` up to SDK 1.11
+refuses another SDK's index) is stopped and started instead.
 core.link restarts with the session, the USB functions stay (they belong to `tg-usbd`, not the
 session), and the client reconnects on the same interface, with no re-enumeration.
 `run/session` names the supervisor's build (`version=`): a supervisor without it predates the

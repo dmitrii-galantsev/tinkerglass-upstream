@@ -8,11 +8,11 @@ import { tgdSources } from "../../../../host/cli/src/build.ts";
 import { gen, genHeader } from "../../../../host/cli/src/gen.ts";
 import { device, firmwareInfo } from "../../../../host/core/src/contract.ts";
 
-/** tgd for the Goggles 3, or as it is built for `platform`: its contract header lies next to `out`. */
-export function buildHostTgd(repo: string, out: string, platform?: string): void {
+/** tgd for the Goggles 3, or as it is built for `platform` or another `sdk`: its contract header lies next to `out`. */
+export function buildHostTgd(repo: string, out: string, platform?: string, sdk?: string): void {
   gen(repo, false);   // the contract header, as tg dev build writes it
-  const header = platform ? [`${out}.contract.h`] : [];
-  for (const h of header) writeFileSync(h, genHeader(platform));
+  const header = platform || sdk ? [`${out}.contract.h`] : [];
+  for (const h of header) writeFileSync(h, sdk ? genHeader(platform).replace(/(TG_SDK_VERSION) ".*"/, `$1 "${sdk}"`) : genHeader(platform));
   const control = join(repo, "device/core/link/gen"), pb = join(repo, "device/lib/nanopb");
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",

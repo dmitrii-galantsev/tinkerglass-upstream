@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { TGD, makeRoot, stage, tgd, healthyNow, read, ctl, sleep, until, session, killUi, exited, installArmed, describe, test } from "./tgd.fixture.ts";
+import { device } from "../../../../host/core/src/contract.ts";
+import { buildHostTgd } from "./hostbuild.ts";
+import { BIN_DIR, REPO, TGD, makeRoot, stage, tgd, healthyNow, read, ctl, sleep, until, session, killUi, exited, installArmed, describe, test } from "./tgd.fixture.ts";
 
 describe("start", () => {
   test("a UI is never stopped in its first seconds", async () => {
@@ -242,6 +244,27 @@ describe("start", () => {
       await until(() => healthyNow(r) && read(r, "data/tinkerglass/run/session").includes(`dir=${v3} `));
       assert.equal(read(r, "data/tinkerglass/log/tinkerglass.log").match(/handing the session over/g)?.length, 1);
       assert.equal(readlinkSync(`/proc/${worker.pid}/exe`), join(vendor, v2, "bin/tgd") , "still the tgd it handed over to");
+    } finally { tgd(r, "stop"); await exited(worker); }
+  });
+
+  test("a switch to another SDK hands over to that version's tgd; without one of its own it is refused", async () => {
+    const r = makeRoot(), vendor = join(r.dir, "vendor/tinkerglass"), old = join(BIN_DIR, "tgd-old-sdk");
+    buildHostTgd(REPO, old, undefined, "1.0.0");
+    const own = readFileSync(old), log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
+    const first = spawnSync(old, ["commit", stage(r, { sdk: "1.0.0", binaries: { "bin/tgd": own } })], { env: r.env, encoding: "utf8" });
+    assert.equal(first.status, 0, first.stdout);
+    const v1 = String(tgd(r, "status").dir);
+    const worker = spawn(join(vendor, v1, "bin/tgd"), ["start"], { env: r.env, stdio: "ignore" });
+    try {
+      await until(() => healthyNow(r));
+      tgd(r, "commit", stage(r, { version: "0.2.0", binaries: { "bin/tgd": own } }));
+      writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+      await until(() => log().includes(`cannot load the installed version (index SDK ${device.sdk}, runtime SDK 1.0.0)`));
+      assert.ok(read(r, "data/tinkerglass/run/session").includes(`dir=${v1} `), "the old version keeps running");
+      const v3 = String(tgd(r, "commit", stage(r, { version: "0.3.0", binaries: { "bin/tgd": readFileSync(TGD) } })).dir);
+      writeFileSync(join(r.dir, "data/tinkerglass/run/switch.req"), "");
+      await until(() => healthyNow(r) && read(r, "data/tinkerglass/run/session").includes(`dir=${v3} `));
+      assert.equal(readlinkSync(`/proc/${worker.pid}/exe`), join(vendor, v3, "bin/tgd"));
     } finally { tgd(r, "stop"); await exited(worker); }
   });
 
