@@ -210,6 +210,18 @@ test("sync also brings the files the fork's mod.json names as assets, which the 
   assert.deepEqual(again.files, ["LICENSE"], "a named file that changes is followed, not skipped");
 });
 
+test("sync leaves out a file whose change the tree already has", async () => {
+  const w = world();
+  const to = commit(w.modRepo, { "mod.json": manifest("1.1.0"), "main.c": "two\n" }, "cast 1.1.0");
+  commit(w.work, { "mods/cast/main.c": "two\n" }, "platform: the same change here");
+  const plan = await syncMod(w.work, "cast", { to });
+  assert.ok(plan.applies, plan.detail);
+  assert.deepEqual(plan.files, ["mod.json"]);
+  assert.match(plan.detail ?? "", /already in the tree: main\.c/);
+  commit(w.work, { "mods/cast/main.c": "three\n" }, "platform: something else");
+  assert.equal((await syncMod(w.work, "cast", { to })).applies, false, "a real conflict still refuses");
+});
+
 /** a gh stand-in: logs every call, keeps release assets in a directory */
 function fakeGh(base: string, opts: { digest?: string } = {}) {
   const log = join(base, "gh.log"), store = join(base, "gh-store");

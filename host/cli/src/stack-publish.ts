@@ -355,10 +355,18 @@ export async function syncMod(root: string, id: string, opts: { repo?: string; t
     .map((l) => l.split("\t")[1]).filter((f) => !existsSync(join(dir, f)));
   skip.push(...absent.map((f) => `:!${f}`));
   const tmp = mkdtempSync(join(tmpdir(), "tg-sync-")), pf = join(tmp, "p.diff");
-  writeFileSync(pf, execFileSync("git", ["-C", repo, "diff", "--binary", "--no-renames", from, to, "--", ".", ...skip], { maxBuffer: 1 << 28 }));
+  const patch = (...paths: string[]) => writeFileSync(pf, execFileSync("git", ["-C", repo, "diff", "--binary", "--no-renames", from, to, "--", ...paths], { maxBuffer: 1 << 28 }));
+  const applies = (...how: string[]) => exec("git", ["-C", root, "apply", "--check", ...how, `--directory=mods/${id}`, pf]).code === 0;
+  // a change the platform made to the tree's copy too would fail to apply a second time
+  const present = (tryGit(repo, "diff", "--name-only", "--no-renames", "--diff-filter=M", from, to, "--", ".", ...skip) ?? "").split("\n").filter(Boolean)
+    .filter((f) => { patch(f); return !applies() && applies("-R"); });
+  skip.push(...present.map((f) => `:!${f}`));
+  patch(".", ...skip);
   const empty = readFileSync(pf).length === 0;
   const files = [...(tryGit(repo, "diff", "--name-only", "--no-renames", from, to, "--", ".", ...skip) ?? "").split("\n").filter(Boolean), ...missing];
   const check = empty ? { code: 0, err: "" } : exec("git", ["-C", root, "apply", "--check", "--3way", `--directory=mods/${id}`, pf]);
+  // with --check, a three-way merge that conflicts still exits 0
+  const conflicts = check.code !== 0 || / with conflicts/.test(check.err);
   // the in-tree manifest is formatted its own way: a change of plain values is made in place, anything else rewrites it
   const hereText = readFileSync(join(dir, "mod.json"), "utf8"), here = json(hereText)!;
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k]));
@@ -374,7 +382,8 @@ export async function syncMod(root: string, id: string, opts: { repo?: string; t
   }
   if (manifest === "rewritten") manifestText = (tryGit(repo, "show", `${to}:mod.json`) ?? "") + "\n";
   const plan: SyncPlan = { id, from, to, version: { tree: treeVersion, fork: forkVersion }, files: [...files, ...(manifest !== "same" ? ["mod.json"] : [])],
-    applies: check.code === 0, detail: [check.code ? check.err.split("\n").slice(-4).join("\n") : "", absent.length ? `left out (not in the tree): ${absent.join(", ")}` : "",
+    applies: !conflicts, detail: [conflicts ? check.err.split("\n").slice(-4).join("\n") : "", absent.length ? `left out (not in the tree): ${absent.join(", ")}` : "",
+      present.length ? `already in the tree: ${present.join(", ")}` : "",
       missing.length ? `brought along (mod.json names them, the tree lacked them): ${missing.join(", ")}` : ""].filter(Boolean).join("\n") || undefined, manifest };
   if (!opts.confirm) { rmSync(tmp, { recursive: true, force: true }); return plan; }
   const refuse = (why: string) => { rmSync(tmp, { recursive: true, force: true }); return new Error(why); };
