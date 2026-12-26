@@ -820,10 +820,16 @@ static int session(int boot, int detach, int handover) {
             int nexp = 0, npin;
             tgd_cores ncores;
             char *npre = NULL;
-            if (tgd_load_current(&nx, err, sizeof err) == 0) {
+            if (tgd_read_current(&nx, err, sizeof err) == 0) {
                 char terr[300] = "";
                 if (tgd_tree_ensure(&nx, terr, sizeof terr) != 0) tgc_log('W', "tgd", "%s: %s", mode, terr);
                 npre = load_version(&nx, &nexp, &ncores, nreal, &npin);
+                if (npre && strcmp(nx.sdk, TG_SDK_VERSION) && !tgd_changes(nreal)) {
+                    snprintf(err, sizeof err, "index SDK %s, runtime SDK %s", nx.sdk, TG_SDK_VERSION);
+                    free(npre);
+                    close(npin);
+                    npre = NULL;
+                }
                 idx_free(&nx);
             }
             close(selecting);
