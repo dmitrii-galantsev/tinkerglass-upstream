@@ -119,11 +119,12 @@ const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } ca
 /** A checkout this module made (its marker is in .git), whatever happened to it since. */
 const isOurs = (dir: string) => !isLink(dir) && existsSync(join(dir, ".git", MARKER));
 
-/** The revision of a checkout we made that nobody changed since, else null. */
+/** The revision of a checkout we made that nobody changed since, else null. The contract header does not
+ *  count: a build regenerates it, and a mod may have committed one from another generator. */
 export function pristine(dir: string): string | null {
   if (!isOurs(dir)) return null;
   const rev = readFileSync(join(dir, ".git", MARKER), "utf8").trim();
-  try { return git(dir, "rev-parse", "HEAD") === rev && !git(dir, "status", "--porcelain") ? rev : null; } catch { return null; }
+  try { return git(dir, "rev-parse", "HEAD") === rev && !git(dir, "status", "--porcelain", "--", ".", ":(exclude,glob)gen/tg_*_contract.h") ? rev : null; } catch { return null; }
 }
 
 const said = new Set<string>();

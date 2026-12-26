@@ -496,7 +496,8 @@ dev.command("stack").description("this branch's upstream base and where each mod
   .passThroughOptions()
   .action(act(async ({ args, out, json }) => {
     const a = { ...stackArgs(args), json };
-    const [verb = "status", ...rest] = a.pos;
+    const [named = "status", ...rest] = a.pos;
+    const verb = a.flags.has("help") ? "help" : named;   // Commander passes a verb's --help on; the verb must not run
     const log = a.json ? (s: string) => out("", { log: s }) : (s: string) => out(s);
     const flag = (name: string) => { const v = a.flags.get(name); return typeof v === "string" ? v : ""; };
     const done = (message: string, data: object = {}) => { out(message, { ok: true, message, ...data }); return 0; };
