@@ -29,6 +29,6 @@ test("Screen Cast with the committed Network passes the planner when Network is 
 });
 
 test("a Network outside the range Screen Cast requires is refused", () => {
-  assert.throws(() => resolveSelection(bundle("0.6.0"), ["network", "screencast"], null), /screencast requires network .*selected 0\.6\.0/);
+  assert.throws(() => resolveSelection(bundle("1.0.0"), ["network", "screencast"], null), /screencast requires network .*selected 1\.0\.0/);
   assert.throws(() => resolveSelection(bundle("0.4.9"), ["network", "screencast"], null), /screencast requires network/);
 });
