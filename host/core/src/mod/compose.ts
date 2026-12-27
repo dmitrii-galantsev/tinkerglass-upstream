@@ -3,7 +3,7 @@ import { device } from "../contract.ts";
 import type { GitHubRelease } from "../github-mod.ts";
 import { isCore } from "./manifest.ts";
 import type { ModReleaseIdentity } from "./identity.ts";
-import { readModRelease, sdkCompatible, type ModRelease } from "./release.ts";
+import { readModRelease, sdkCompatible, writeModRelease, type ModRelease } from "./release.ts";
 import { modSource, sameModSource } from "./source.ts";
 
 function addPanelFiles(id: string, mod: ModRelease, files: Map<string, Uint8Array>, entries: FileEntry[]): void {
@@ -77,8 +77,20 @@ export interface LocalModRelease {
   mod: ModRelease;
 }
 
+/** The mod as a local install writes it: without its screenshots, which nothing on the goggles shows and which took
+ *  more than half of a version's space on /vendor. */
+export function withoutImages(mod: ModRelease): ModRelease {
+  const manifest = { ...mod.meta.manifest };
+  delete manifest.images;
+  return { ...mod, meta: { ...mod.meta, manifest }, images: new Map() };
+}
+
+/** A local archive as it is installed; the digest is the installed content's, so the same archive is recognised again. */
 export async function readLocalModRelease(archive: Uint8Array): Promise<LocalModRelease> {
-  return { sha256: await sha256Hex(archive), mod: await readModRelease(archive) };
+  const read = await readModRelease(archive);
+  if (!read.images.size) return { sha256: await sha256Hex(archive), mod: read };
+  const mod = withoutImages(read);
+  return { sha256: await sha256Hex(writeModRelease(mod.meta, mod.files, mod.panel)), mod };
 }
 
 /** Add validated local releases, including their unpacked panels, to an install. */

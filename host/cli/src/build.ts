@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { BUNDLE_SCHEMA, bundleFileName, readBundle, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
 import { firmwareInfo, KNOWN_PLATFORMS, targetPlatform, type FlatInstallConfig } from "../../core/src/contract.ts";
-import { composeLocalMods, type LocalModRelease } from "../../core/src/mod/compose.ts";
+import { composeLocalMods, withoutImages, type LocalModRelease } from "../../core/src/mod/compose.ts";
 import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
@@ -553,8 +553,8 @@ async function buildIn(root: string, out: string, work: string, opts: BuildOpts)
           ...(panelMeta ? { panel: panelMeta } : {}) };
         const native = new Map(built.files.map((file) => [file.path, data.get(file.path)!]));
         const archive = writeModRelease(releaseMeta, native, panel, readModImages(dir, manifest));
-        const release = await readModRelease(archive);
-        const canonical = writeModRelease(release.meta, release.files, release.panel, release.images);
+        const release = withoutImages(await readModRelease(archive));
+        const canonical = writeModRelease(release.meta, release.files, release.panel);
         releases.push({ sha256: await sha256Hex(canonical), mod: release });
         for (const file of built.files) nativePaths.add(file.path);
       }
