@@ -1203,7 +1203,7 @@ class App {
       const descriptor = selection.build.mod!;
       const archive = await downloadBrowserBuild(selection.build);
       const release = await readLocalModRelease(archive);
-      if (stableJson(release.mod.meta.manifest) !== stableJson(descriptor.manifest))
+      if (stableJson(release.mod.meta.manifest) !== stableJson({ ...descriptor.manifest, images: undefined }))
         throw new Error(`${descriptor.manifest.id}: build archive does not match the descriptor`);
       const firmware = this.fw?.version ?? "";
       if (firmware && !compatibleManifest(release.mod.meta.manifest, this.platform, firmware, false, platform.meta.sdk))

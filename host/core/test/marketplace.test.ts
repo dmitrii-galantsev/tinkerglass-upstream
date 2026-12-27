@@ -9,9 +9,9 @@ import { device, firmwareInfo } from "../src/contract.ts";
 import type { Device } from "../src/device.ts";
 import { install } from "../src/install.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
-import { composeLocalMods, composeMods } from "../src/mod/compose.ts";
+import { composeLocalMods, composeMods, readLocalModRelease } from "../src/mod/compose.ts";
 import { fetchInstalledMods, installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, type InstalledMods } from "../src/mod/installed.ts";
-import { planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod/plan.ts";
+import { localBuildRelease, planLocalMods, planMarketplace, planMarketplaceUpdates } from "../src/mod/plan.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
   manifest: validateManifest({
@@ -325,6 +325,21 @@ test("local ZIP mods retain verified unpacked files and panels across marketplac
   disk.set(`${root}/mods/alpha/${device.files.mod_images}/screens/menu.png`, image);
   disk.set(`${root}/${path}`, strToU8("corrupt"));
   await assert.rejects(retain(), /hash mismatch/);
+});
+
+test("a local archive is installed without its screenshots and recognised again", async () => {
+  const lib = strToU8("library"), path = "mods/alpha/alpha.so";
+  const meta: ModReleaseMeta = {
+    schema: 1, sdk: device.sdk, manifest: mod("alpha", { images: ["menu.png"] }).manifest,
+    files: [{ path, size: lib.length, sha256: await sha256Hex(lib), mode: "0644", label: "lib" }],
+  };
+  const archive = writeModRelease(meta, new Map([[path, lib]]), undefined, new Map([["menu.png", strToU8("image")]]));
+  const local = await readLocalModRelease(archive);
+  const composed = await composeLocalMods(bundle([]), [local]);
+  assert.deepEqual([...composed.files.keys()].filter((file) => file.startsWith("mods/alpha/")).sort(), [path, "mods/alpha/release.json"]);
+  const built = await localBuildRelease(composed, composed.meta.mods.find((item) => item.manifest.id === "alpha")!);
+  assert.equal(built.sha256, local.sha256);
+  assert.equal((await readLocalModRelease(archive)).sha256, local.sha256);
 });
 
 test("remote panels are indexed, read offline and rejected when incomplete or corrupted", async () => {
