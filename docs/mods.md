@@ -816,13 +816,14 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
   "glyph": "display",          // signal router wifi cast display picture person devices fault settings film
-                               // saturation contrast brightness gamma calm hud filter (also section and setting icons)
+                               // saturation contrast brightness gamma calm hud filter
+                               // radio chip (also section and setting icons)
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it
   "card": true,                // a card at the top of Home
   "footer": "Mine",            // a line in the rail's LIVE footer, with this label
-  "pills": ["display", "person"],            // pills by DJI's readouts; these glyphs in grey while idle
+  "pills": ["display", "person"],            // pills by DJI's readouts; these glyphs in grey while idle ("-": a reading)
   "logs": [{ "label": "Mine", "file": "my_tool.log" }]   // files in run/<id>/ for the Logs screen
 }
 ```
@@ -855,7 +856,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts) |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts). A pill declared as `"-"` is a reading (SDK 1.13.0), drawn like DJI's own readouts, without a pill: its glyph and, as the count, a value of `0-9 . % V` no wider than `100%` (`47%`, `7.9V`), or `-` for the glyph alone. White when `green` or `blue`, `amber`, `red`, and dimmed when `grey`, for a last value that is no longer fresh. It has a fixed place left of the pills, so its icon never moves, and the place stays empty while its glyph is `-` or the mod is idle. There are two such places in all |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
