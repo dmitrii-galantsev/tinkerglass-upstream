@@ -9,6 +9,43 @@
 #include "tg_network_contract.h"
 
 #define DNSMASQ_WAIT_MS 2000
+#define SCAN_MS 5000
+
+/* What Wi-Fi of `scan` (iw's) reaches channel ch: a 20 MHz channel covers its neighbours up to 4 away */
+static int channel_load(const char *scan, int ch) {
+    int load = 0, freq = 0;
+    for (const char *l = scan; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        double dbm;
+        if (!strncmp(l, "BSS ", 4)) freq = 0;
+        else if (sscanf(l, " freq: %d", &freq) == 1) continue;
+        else if (freq && sscanf(l, " signal: %lf", &dbm) == 1) {
+            const int apart = abs(freq - chan_freq(ch)) / 5;
+            if (apart < 5 && dbm > -100) load += (5 - apart) * (int)(dbm + 100);
+        }
+    }
+    return load;
+}
+
+/* The channel of 1, 6 and 11 with the least Wi-Fi on and beside it. Before hostapd: this driver finds nothing
+ * while it is an access point. Without a scan the first. */
+static int ap_channel(const char *ifname) {
+    static const int channels[] = { 6, 1, 11 };
+    static char scan[65536];
+    const char *argv[32] = { TG_WIFI_IW, "dev", ifname, "scan", "freq" };
+    char freqs[TG_WIFI_CHANNEL_MAX][8], err[160];
+    for (int i = 0; i < TG_WIFI_CHANNEL_MAX; i++) {
+        snprintf(freqs[i], sizeof freqs[i], "%d", chan_freq(i + 1));
+        argv[5 + i] = freqs[i];
+    }
+    if (iface_up(ifname, err, sizeof err) || sys_run_stoppable(argv, SCAN_MS, scan, sizeof scan)) return channels[0];
+    int best = 0, load[3];
+    for (int i = 0; i < 3; i++) {
+        load[i] = channel_load(scan, channels[i]);
+        if (load[i] < load[best]) best = i;
+    }
+    dprintf(2, "network: channel %d; Wi-Fi around 6, 1, 11: %d, %d, %d\n", channels[best], load[0], load[1], load[2]);
+    return channels[best];
+}
 
 /* hostapd refuses a 5 GHz channel in the world regulatory domain the driver starts in; a country lifts that */
 static int hostapd_conf(char *buf, size_t n, const char *ifname, const char *sock, const net_cfg_t *c) {
@@ -97,8 +134,10 @@ static int check_running(const char *ifname, char *err, size_t n) {
 int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n) {
     const char *ifname = a->ifname;
     char sock[NET_PATH_MAX];
+    net_cfg_t run = *c;
     sys_sockets_dir(sock, sizeof sock);
-    if (start_hostapd(c, ifname, sock, err, n) || wait_enabled(ifname, sock, err, n) || set_address(ifname, err, n)) return -1;
+    if (!run.channel) run.channel = ap_channel(ifname);
+    if (start_hostapd(&run, ifname, sock, err, n) || wait_enabled(ifname, sock, err, n) || set_address(ifname, err, n)) return -1;
     snprintf(a->ip, sizeof a->ip, "%s", TG_WIFI_AP_ADDRESS);
     /* before dnsmasq: the lease's option 6 points at us, so the listener should already be there;
      * a portal that cannot start leaves the link up and the log says why */

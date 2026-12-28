@@ -84,7 +84,7 @@ const file = (e: Env, name: string) => readFileSync(join(e.run, name), "utf8");
 test("config: defaults (mod.json's) without a file; valid values; bad ones fall back; first duplicate wins", () => {
   const d = Object.fromEntries(Object.entries(manifest.config).map(([k, f]) => [k, f.default]));
   const defaults = `mode=${d.mode} ssid=${d.ap_ssid} psk=${d.ap_psk} channel=${d.channel} band=${d.band} country=${d.country} portal=0`;
-  assert.deepEqual([d.mode, d.hotspot_5g, d.channel, d.channel_5g, d.band, d.country], ["hotspot", false, 6, "36", "24", contract.wifi.fallback_country]);
+  assert.deepEqual([d.mode, d.hotspot_5g, d.channel, d.channel_5g, d.band, d.country], ["hotspot", false, 0, "36", "24", contract.wifi.fallback_country]);
   assert.deepEqual(drive(fakeRoot(), "config"), [defaults]);
   const e = fakeRoot({ conf: "mode=join\nssid=My Home\npsk=\nchannel=20\nssid=other\nband=5low\ncountry=DE\n" });
   assert.deepEqual(drive(e, "config"), ["mode=join ssid=My Home psk= channel=13 band=5low country=DE portal=0"]);
@@ -150,6 +150,26 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
     `/system/bin/dnsmasq -C <root>/run/dnsmasq.conf`,
   ]);
   assert.match(file(e, "network_portal.conf"), new RegExp(`^address=192\\.168\\.4\\.1\\nmode=ap\\nport=80\\ndns=53\\nrun=${e.root}/data/tinkerglass/run\\nconfig=${e.conf}\\n$`));
+});
+
+test("AP: an automatic channel is the one of 1, 6 and 11 with the least Wi-Fi on and beside it", () => {
+  const start = (scan: string | null, conf = "") => {
+    const e = fakeRoot({ conf: `mode=hotspot\n${conf}` });
+    if (scan !== null) setDry(e, "iw", scan);
+    assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
+    return { channel: /^channel=(\d+)$/m.exec(file(e, "hostapd.conf"))?.[1], commands: commands(e) };
+  };
+  const bss = (freq: number, dbm: number) => `BSS 02:11:22:33:44:55(on wlan0)\n\tfreq: ${freq}\n\tbeacon interval: 100 TUs\n\tsignal: ${dbm.toFixed(2)} dBm\n\tSSID: x\n`;
+  assert.equal(start(bss(2422, -25)).channel, "11", "a strong network on 3 reaches 1 and 6");
+  assert.equal(start(bss(2437, -40) + bss(2462, -40)).channel, "1");
+  assert.equal(start(bss(2412, -50) + bss(2437, -80) + bss(2462, -50)).channel, "6", "all taken: the weakest");
+  assert.equal(start(bss(2437, -40) + bss(2412, -90) + bss(5180, -20)).channel, "11", "5 GHz does not count");
+  assert.equal(start(null).channel, "6");
+  const { channel, commands: ran } = start(bss(2422, -25), "channel=0\n");
+  assert.equal(channel, "11");
+  assert.deepEqual(ran.slice(0, 3).map((c) => c.split(" ").slice(0, 6).join(" ")),
+    ["/system/bin/ip link set wlan0 up", "/system/bin/iw dev wlan0 scan freq 2412", "/system/bin/ip addr flush dev wlan0"], "before hostapd");
+  assert.ok(!start(bss(2422, -25), "channel=3\n").commands.some((c) => c.includes("/iw ")), "a chosen channel is not scanned for");
 });
 
 test("AP: the portal config carries the interface's short device id", () => {
@@ -362,10 +382,10 @@ test("bad ssid, psk and channel are refused before anything runs", () => {
     [["hotspot", "net", "short", "6"], /psk must be empty/],
     [["hotspot", "net", "x".repeat(64), "6"], /psk must be empty/],
     [["join", "net", "pass\"word1", "6"], /psk cannot contain/],
-    [["hotspot", "net", "secret123", "14"], /channel must be 1 to 13 \(2\.4 GHz\) or 36, 40, 44 or 48 \(5 GHz\)/],
-    [["hotspot", "net", "secret123", "0"], /channel must be 1 to 13/],
-    [["hotspot", "net", "secret123", "52"], /channel must be 1 to 13/],
-    [["hotspot", "net", "secret123", "149"], /channel must be 1 to 13/],
+    [["hotspot", "net", "secret123", "14"], /channel must be 0 \(automatic\) to 13 \(2\.4 GHz\) or 36, 40, 44 or 48 \(5 GHz\)/],
+    [["hotspot", "net", "secret123", "-1"], /channel must be 0/],
+    [["hotspot", "net", "secret123", "52"], /channel must be 0/],
+    [["hotspot", "net", "secret123", "149"], /channel must be 0/],
   ];
   for (const [args, re] of bad) {
     const e = fakeRoot();
