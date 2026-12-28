@@ -30,8 +30,8 @@ test("tg network turns flags into checked settings", () => {
   assert.throws(() => networkChanges(flags({ mode: "ap" })), /--mode must be hotspot or join/);
   assert.throws(() => networkChanges(flags({ psk: "short" })), /--psk must be empty .* or 8 to 63/);
   assert.throws(() => networkChanges(flags({ ssid: "a".repeat(33) })), /--ssid must be 1 to 32 bytes/);
-  assert.throws(() => networkChanges(flags({ channel: "14" })), /--channel must be 1 to 13/);
-  assert.throws(() => networkChanges(flags({ channel: "36" })), /--channel must be 1 to 13/);
+  assert.throws(() => networkChanges(flags({ channel: "14" })), /--channel must be 0 to 13/);
+  assert.throws(() => networkChanges(flags({ channel: "36" })), /--channel must be 0 to 13/);
   assert.deepEqual(networkChanges(flags({ channel_5g: "36", band: "5low", country: "DE" })), { hotspot_5g: true, channel_5g: "36", band: "5low", country: "DE" });
   assert.deepEqual(networkChanges(flags({channel_5g: "off"})), {hotspot_5g: false});
   assert.throws(() => networkChanges(flags({ channel_5g: "52" })), /--channel_5g must be 36, 40, 44, 48/);
@@ -79,7 +79,7 @@ test("the join band and default hotspot country show, with the 2.4 GHz default a
   assert.match(text, /country: +US \(5 GHz hotspot/);
   assert.match(text, /warning: 5 GHz Wi-Fi in the goggles can disturb DJI drones and the analog picture/);
   assert.doesNotMatch(networkText({ ...n, country: "US", hotspot_5g: false, band: "24" }, false), /warning|refuses/);
-  assert.match(networkText({ ...n, hotspot_5g: false }, false), /channel: {3}6 \(2\.4 GHz, --channel, hotspot only\)/);
+  assert.match(networkText({ ...n, hotspot_5g: false }, false), /channel: {3}automatic \(2\.4 GHz, --channel, hotspot only\)/);
   assert.match(networkText({ ...n, mode: "join" }, false), /warning: 5 GHz Wi-Fi/);
   assert.doesNotMatch(networkText({ ...n, mode: "join", band: "24", hotspot_5g: false }, false), /5 GHz Wi-Fi/);
 });

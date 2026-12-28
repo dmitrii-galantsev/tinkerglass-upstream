@@ -21,7 +21,7 @@ typedef struct {
     cfg_source_t source;
     char ssid[64];
     char psk[96];
-    int channel;                /* ap only: channel_5g when set, else channel */
+    int channel;                /* ap only: channel_5g when set, else channel (0: automatic) */
     wifi_band_t band;
     char country[3];            /* a 5 GHz hotspot's regulatory country (hostapd country_code); "" when unset */
     int portal;                 /* the captive portal (port 80, and DNS in ap); 0 is the link without it */
