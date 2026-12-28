@@ -248,7 +248,7 @@
     </section>
   {/if}
   <div hidden={!!preview}>
-  <details class="custom" open={!IS_STACK}>
+  <details class="custom" open={!IS_STACK || !!snapshotError}>
   <summary>{IS_STACK ? "Choose mods, keep or remove what is installed" : "Mods"}</summary>
   <section class="section" aria-label="Available mods">
     {#if installed.some((mod) => mod.incompatible)}
