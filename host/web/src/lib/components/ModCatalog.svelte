@@ -4,6 +4,7 @@
   import { app } from "#web/app.svelte.ts";
   import { PREVIEW_PR } from "#web/site.ts";
   import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "#core/contract.ts";
+  import { stackMod } from "#web/stack-install.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
   import {
@@ -11,7 +12,6 @@
     type CatalogMod,
     type KnownMod,
   } from "#web/mod-proxy.ts";
-  import { modSource } from "#core/mod/source.ts";
   import {
     availableUpdates,
     catalogChoices,

@@ -12,7 +12,7 @@ import { tmpDir } from "../../leftovers.ts";
 import { gui } from "../src/stack-gui.ts";
 
 const dir = tmpDir("stackgui-"), log = join(dir, "tg.log");
-const C1 = "1".repeat(64), C2 = "2".repeat(64), SHA = "a".repeat(40);
+const SHA = "a".repeat(40);
 const stack = { ok: true, branch: "b", head: SHA, mods: [{ id: "analog", off: false }, { id: "network", off: false }, { id: "sounds", off: true }], bumps: [] };
 writeFileSync(join(dir, "tg"), `#!/bin/sh
 echo "$*" >> ${log}
@@ -21,12 +21,9 @@ case "$*" in
   "dev stack refresh --dry-run --json") echo '{"log":"looking at upstream"}'; echo '{"ok":true,"steps":[{"what":"mod analog","result":"pending","from":"v1","to":"v2"}]}';;
   "dev stack refresh --json") echo '{"log":"analog: checking v2"}'; echo '{"ok":false,"steps":[{"what":"mod analog","result":"kept","from":"v1","to":"v2","detail":"does not build"}]}'; exit 1;;
   "goggles --json") echo '{"ok":true,"goggles":[{"id":"3c4d","transportId":"7","name":"tinkerglass-3c4d","version":"0.5.0"}]}';;
-  "--goggles 3c4d dev push analog network --preview --json") echo '{"ok":true,"preview":true,"confirm":"${C1}","changes":[{"action":"update","id":"analog"}],"warnings":[]}';;
-  "--goggles 3c4d dev push analog network --confirm=${C1}") echo "uploading"; echo "running from RAM and healthy";;
   "dev stack pack --json") echo '{"log":"packing analog"}'; echo '{"ok":true,"core":"/x/core.zip","mods":[{"id":"analog","zip":"/x/analog.zip"},{"id":"network","zip":"/x/network.zip"}]}';;
-  "--goggles 3c4d mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json") echo '{"ok":true,"preview":true,"confirm":"${C2}","changes":[],"warnings":["w"],"bootStart":true}';;
-  "--goggles 3c4d mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}") echo "installed and healthy";;
-  "--goggles 3c4d dev push --undo") echo "temporary install ended";;
+  "--goggles 3c4d install --bundle=/x/core.zip /x/analog.zip /x/network.zip --dry-run --json") cat ${join(dir, "review.json")};;
+  "--goggles 3c4d install --bundle=/x/core.zip /x/analog.zip /x/network.zip --yes") echo "uploading"; echo "installed and healthy";;
   "--goggles 3c4d rollback") echo '{"ok":false,"error":"nothing to roll back to"}'; exit 1;;
   "dev build --experimental") echo "compiling"; exec sleep 30;;
   "dev stack pick analog pr 21 --json") echo '{"ok":true,"message":"analog: pull request #21"}';;
@@ -41,6 +38,8 @@ case "$*" in
 esac
 `);
 chmodSync(join(dir, "tg"), 0o755);
+const reviewed = (id: string) => writeFileSync(join(dir, "review.json"), `${JSON.stringify({ ok: true, dryRun: true, dir: "v1-abc", changes: [{ action: "update", id }], warnings: ["w"], bootStart: true })}\n`);
+reviewed("analog");
 
 const server: Server = gui(dir, { tg: [join(dir, "tg")] });
 await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -128,33 +127,31 @@ test("picks and switches are tg dev stack commands with checked arguments", asyn
     assert.equal((await call("/api/pick", bad)).status, 400, JSON.stringify(bad));
 });
 
-test("the goggles are touched only by what was clicked: find, preview, then exactly the previewed plan", async () => {
-  const hardware = () => calls().filter((c) => /goggles|push|mod plan|mod apply|rollback/.test(c) && !c.startsWith("dev stack"));
+test("the goggles are touched only by what was clicked: find, review, then exactly the reviewed install", async () => {
+  const hardware = () => calls().filter((c) => /goggles|push|install|rollback/.test(c) && !c.startsWith("dev stack"));
+  const files = "--bundle=/x/core.zip /x/analog.zip /x/network.zip";
+  const dry = `--goggles 3c4d install ${files} --dry-run --json`, yes = `--goggles 3c4d install ${files} --yes`;
   assert.deepEqual(hardware(), [], "nothing reached for the goggles so far");
-  assert.equal((await call("/api/op", { kind: "try-preview", goggles: "3c4d" })).status, 400, "not before the goggles were found");
+  assert.equal((await call("/api/op", { kind: "install-review", goggles: "3c4d" })).status, 400, "not before the goggles were found");
   assert.equal((await op("goggles")).json.result.goggles[0].name, "tinkerglass-3c4d");
-  assert.equal((await call("/api/op", { kind: "try-preview", goggles: "ffff" })).status, 400, "only a pair that was found");
-  assert.equal((await call("/api/op", { kind: "try", confirm: C1 })).status, 400, "no try without a preview");
+  assert.equal((await call("/api/op", { kind: "install-review", goggles: "ffff" })).status, 400, "only a pair that was found");
+  assert.equal((await call("/api/op", { kind: "install", confirm: "1".repeat(64) })).status, 400, "no install without a review");
 
-  const preview = await op("try-preview", { goggles: "3c4d" });
-  assert.equal(preview.json.result.confirm, C1);
-  assert.deepEqual((await call("/api/state")).json.pending.try.mods, ["analog", "network"], "the mod switched off is left out");
-  assert.equal((await call("/api/op", { kind: "try", confirm: C2 })).status, 400);
-  const tried = await op("try", { confirm: C1 });
-  assert.deepEqual([tried.json.code, tried.json.lines.at(-1)], [0, "running from RAM and healthy"]);
-  assert.equal((await call("/api/op", { kind: "try", confirm: C1 })).status, 400, "a preview is good for one try");
+  const first = await op("install-review", { goggles: "3c4d" });
+  assert.ok(first.json.lines.includes("packing analog"));
+  assert.equal((await call("/api/state")).json.pending.confirm, first.json.result.confirm);
+  assert.equal((await call("/api/op", { kind: "install", confirm: "1".repeat(64) })).status, 400);
+  reviewed("sounds");
+  const changed = await op("install", { confirm: first.json.result.confirm });
+  assert.deepEqual([changed.json.code, changed.json.lines.at(-1)], [1, "error: the changes are no longer the reviewed ones: review again"]);
+  assert.ok(!hardware().includes(yes));
 
-  const plan = await op("install-plan", { goggles: "3c4d" });
-  assert.deepEqual([plan.json.result.confirm, plan.json.lines.includes("packing analog")], [C2, true]);
-  assert.equal((await call("/api/op", { kind: "install", confirm: C1 })).status, 400);
-  assert.equal((await op("install", { confirm: C2 })).json.lines.at(-1), "installed and healthy");
-  assert.equal((await op("end-try", { goggles: "3c4d" })).json.code, 0);
+  const second = await op("install-review", { goggles: "3c4d" });
+  assert.equal((await op("install", { confirm: second.json.result.confirm })).json.lines.at(-1), "installed and healthy");
+  assert.equal((await call("/api/op", { kind: "install", confirm: second.json.result.confirm })).status, 400, "a review is good for one install");
   const back = await op("rollback", { goggles: "3c4d" });
   assert.deepEqual([back.json.code, back.json.lines.at(-1)], [1, "error: nothing to roll back to"]);
-
-  assert.deepEqual(hardware(), ["goggles --json", "--goggles 3c4d dev push analog network --preview --json", `--goggles 3c4d dev push analog network --confirm=${C1}`,
-    "--goggles 3c4d mod plan --bundle=/x/core.zip /x/analog.zip /x/network.zip --json", `--goggles 3c4d mod apply --bundle=/x/core.zip /x/analog.zip /x/network.zip --confirm=${C2}`,
-    "--goggles 3c4d dev push --undo", "--goggles 3c4d rollback"]);
+  assert.deepEqual(hardware(), ["goggles --json", dry, dry, dry, dry, yes, "--goggles 3c4d rollback"]);
 });
 
 test("bump, push and undo name their target and carry the confirmed commit", async () => {

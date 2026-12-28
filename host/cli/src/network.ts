@@ -108,10 +108,9 @@ export function networkJson(n: Network, showPsk: boolean) {
     ...(showPsk ? { psk, ap_psk } : {}), address: n.mode === "hotspot" ? AP_ADDRESS : null, problems: problems(n) };
 }
 
-/** A session restart (install, push, undo) stops the Network mod's holder, and nothing stored says the link was up, so
- *  it stays off until the switch is pressed. A line to print when the mod is in the install; `undone`: the mods are not
- *  running at all until tg start. */
-export function networkLinkHint(modIds: readonly string[], undone = false): string | null {
+/** A session restart (install, push) stops the Network mod's holder, and nothing stored says the link was up, so
+ *  it stays off until the switch is pressed. A line to print when the mod is in the install. */
+export function networkLinkHint(modIds: readonly string[]): string | null {
   if (!modIds.includes(device.network.mod)) return null;
-  return `the Network link is off: ${undone ? "tg start, then " : ""}tg dev open network`;
+  return "the Network link is off: tg dev open network";
 }

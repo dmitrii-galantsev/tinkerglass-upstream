@@ -12,10 +12,10 @@ pins forward, and keeps what it had whenever a step fails.
 | `network: add captive portal, goggle GUI and cast viewer`, `network: fix mDNS discovery for Avahi` | Network 0.5.5 (captive portal, PIN-guarded goggle GUI, mDNS name per pair), multi-viewer Screen Cast 0.5.1 with the browser page, `tg goggles` / `--goggles`, `tg mcp`, `tg dev push --quick`, Home temperatures. Both mods stay in `mods/`: their host code imports them |
 | `network: …`, `mods: sync Network …` | Network 0.5.6 (2.4 GHz default) to 0.5.13: welcome page off by default, hosted settings and Screen Cast control, remembered browsers, the version from the platform's index, Sync clock over NTP, upstream's 0.4.0 merged |
 | `screencast: …`, `mods: sync Screen Cast …` | Screen Cast 0.9.1: upstream's 0.6.1 merged, link streams, shared H.264, the clean analog picture, 60 fps and Audience tiles |
-| `web: …` | try mods and platform PRs from GitHub builds, pick the goggles pair, the dashboard, the site in upstream's visual language, the connect and screen pages, dense settings forms |
+| `web: …` | mods and platform PRs from GitHub builds, pick the goggles pair, the dashboard, the site in upstream's visual language, the connect and screen pages, dense settings forms |
 | `settings: …` | console section pages, live refresh, toasts, hints and overlay helpers (SDK 1.11.0) |
 | `ui: expose theme layout and control looks` | humanist fonts and `tg_style_ext` (SDK 1.10.0) |
-| `cli: …`, `config: …`, `ui: …`, `adb: …`, `screen: …`, `clock: …`, `tgd: …` | `tg clock`, `tg config` against the installed schema with `--unset` through `tgd config unset`, `--undo-ram`, `tg dev test --mod`, keys by shell builtins, `tg ui go` waiting for an app's pane, the ADB transport cache |
+| `cli: …`, `config: …`, `ui: …`, `adb: …`, `screen: …`, `clock: …`, `tgd: …` | `tg clock`, `tg config` against the installed schema with `--unset` through `tgd config unset`, `tg dev test --mod`, keys by shell builtins, `tg ui go` waiting for an app's pane, the ADB transport cache |
 | `docs: …`, `tests: …`, `build: …`, `host: …` | safety.md rows and changelog entries for the above, test fixes, the code-size budget |
 | `stack: …`, `mods: update stock …` | this file, `stack.json`, `tg dev stack` and its page, the pins moving forward |
 
@@ -46,12 +46,12 @@ tg dev stack gui --open          # or the service below: http://127.0.0.1:8177/
 
 Everything in this file is also one local page: the base and each mod with its source and whether
 an update waits, the sources a mod could use instead, how each branch differs from upstream and
-why, bump and push, build, a try in RAM and a lasting install on a chosen pair, undo. The page has
+why, bump and push, build, an install on a chosen pair, undo. The page has
 no logic of its own: every button runs the `tg` command named here and shows its output while it
 runs, one at a time, with Cancel (as Ctrl-C would: it ends `tg`; a step already sent to the goggles
 finishes). It listens on 127.0.0.1 only, refuses a foreign `Host` or `Origin`, and every call
 carries a token the page was served with. Nothing touches the goggles until a button is clicked;
-a try and an install first show their plan and run only the plan that was shown.
+an install first shows its review and runs only what was shown.
 
 The service is `deploy/tinkerglass-stack.service` (user unit `tinkerglass-stack`, port 8177), linked
 from `~/.config/systemd/user`. It runs from this worktree: `systemctl --user restart tinkerglass-stack`
@@ -182,17 +182,17 @@ commit a regenerated `device/sdk/tg_contract.h` (its merge driver keeps the base
 
 ## Installing for good
 
-`tg dev push` is a try in RAM that a restart undoes. A lasting install is upstream's marketplace
-flow, with a core-only build of this branch and one archive per mod built from the same checkouts:
+Every install is permanent. This one is upstream's `tg install`, with a core-only build of this
+branch and one archive per mod built from the same checkouts:
 
 ```sh
 tg dev stack pack               # out/stack/install: the core bundle and one zip per mod (not those switched off)
-tg --goggles <pair> mod plan --bundle=<core zip> <mod zip>...   # then mod apply with its --confirm
+tg --goggles <pair> install --bundle=<core zip> <mod zip>... --dry-run   # the review; then --yes instead
 ```
 
-The page's Plan an install and Install do exactly this; `tg dev stack off <id>` (the row's checkbox)
-leaves a mod out of it and of a try. `pack` was run here (2026-12-17, 12 s for eight mods).
-`mod plan` and `mod apply` with its output were not: no goggles were used for this branch.
+The page's Review an install and Install do exactly this; `tg dev stack off <id>` (the row's checkbox)
+leaves a mod out of it. A mod that is installed and not named stays. To test one mod, `tg dev push <id>
+--yes --no-boot-start` installs it with start at power-on off, so a restart brings back the stock goggles.
 
 ## Publishing
 

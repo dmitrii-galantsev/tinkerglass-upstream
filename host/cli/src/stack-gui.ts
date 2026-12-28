@@ -5,7 +5,7 @@
 // carries the token the page was served with. The goggles are touched only by an operation the
 // page asked for.
 import { spawn, type ChildProcess } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -32,7 +32,7 @@ export function gui(root: string, opts: GuiOptions = {}): Server {
   const page = readFileSync(join(import.meta.dirname, "stack-gui.html"), "utf8").replaceAll("__TOKEN__", token).replaceAll("__NONCE__", nonce);
   let op: Op | null = null, child: ChildProcess | null = null, seq = 0;
   let check: { at: number; steps: unknown } | null = null, goggles: Body[] | null = null;
-  const pending: { try?: Body; install?: Body } = {};
+  let pending: Body | null = null;
   const cache = new Map<string, { at: number; value: Promise<Run> }>();
 
   /** One tg command to its end. `sink`: its lines as they come ({"log": ...} lines of --json commands become plain lines). */
@@ -97,36 +97,35 @@ export function gui(root: string, opts: GuiOptions = {}): Server {
     if (typeof t.fork === "string" && /^[\w./-]+$/.test(t.fork)) return [id, "fork", t.fork];
     throw new Error("bad target");
   };
-  const ids = async () => ((await run(["dev", "stack", "--json"])).json?.mods as { id: string; off: boolean }[]).filter((m) => !m.off).map((m) => m.id);
+  /** What tg install would change, and a digest of it. */
+  const review = async (say: (s: string) => void, g: string[], files: string[]) => {
+    const r = await step(say, [...g, "install", ...files, "--dry-run", "--json"]);
+    return { r, confirm: createHash("sha256").update(JSON.stringify([r.dir, r.changes, r.warnings, r.bootStart])).digest("hex") };
+  };
 
   const ops: Record<string, (b: Body) => [string, Step]> = {
     check: () => ["Check for updates", async (say) => { const r = await step(say, ["dev", "stack", "refresh", "--dry-run", "--json"]); check = { at: Date.now(), steps: r.steps }; return r; }],
     refresh: () => ["Refresh", (say) => step(say, ["dev", "stack", "refresh", "--json"])],
     build: () => ["Build", (say) => step(say, ["dev", "build", "--experimental"])],
     goggles: () => ["Find goggles", async (say) => { const r = await step(say, ["goggles", "--json"]); goggles = (r.goggles as Body[]) ?? []; say(`${goggles.length} pair(s)`); return r; }],
-    "try-preview": (b) => { const g = pair(b); return ["Preview a try in RAM", async (say) => {
-      const mods = await ids(), r = await step(say, [...g, "dev", "push", ...mods, "--preview", "--json"]);
-      pending.try = { goggles: g[1], mods, confirm: r.confirm, changes: r.changes, warnings: r.warnings };
-      return r;
-    }]; },
-    try: (b) => {
-      const p = pending.try;
-      if (!p || p.confirm !== str(b, "confirm", /^[0-9a-f]{64}$/)) throw new Error("preview first: the confirmation does not match the last preview");
-      return ["Try in RAM", async (say) => { delete pending.try; return step(say, ["--goggles", p.goggles as string, "dev", "push", ...(p.mods as string[]), `--confirm=${p.confirm}`]); }];
-    },
-    "install-plan": (b) => { const g = pair(b); return ["Plan an install", async (say) => {
+    "install-review": (b) => { const g = pair(b); return ["Review an install", async (say) => {
       const packed = await step(say, ["dev", "stack", "pack", "--json"]);
       const files = ["--bundle=" + packed.core, ...(packed.mods as { zip: string }[]).map((m) => m.zip)];
-      const r = await step(say, [...g, "mod", "plan", ...files, "--json"]);
-      pending.install = { goggles: g[1], files, confirm: r.confirm, changes: r.changes, warnings: r.warnings, platform: r.platform, bootStart: r.bootStart };
-      return r;
+      const { confirm, r } = await review(say, g, files);
+      pending = { goggles: g[1], files, confirm, changes: r.changes, warnings: r.warnings, platform: r.platform, bootStart: r.bootStart };
+      return { ...r, confirm };
     }]; },
     install: (b) => {
-      const p = pending.install;
-      if (!p || p.confirm !== str(b, "confirm", /^[0-9a-f]{64}$/)) throw new Error("plan first: the confirmation does not match the last plan");
-      return ["Install", async (say) => { delete pending.install; return step(say, ["--goggles", p.goggles as string, "mod", "apply", ...(p.files as string[]), `--confirm=${p.confirm}`]); }];
+      const p = pending;
+      if (!p || p.confirm !== str(b, "confirm", /^[0-9a-f]{64}$/)) throw new Error("review first: the confirmation does not match the last review");
+      return ["Install", async (say) => {
+        pending = null;
+        const g = ["--goggles", p.goggles as string], files = p.files as string[];
+        // tg install --yes checks no earlier review, so what it would do now must still be what was shown
+        if ((await review(say, g, files)).confirm !== p.confirm) throw new Error("the changes are no longer the reviewed ones: review again");
+        return step(say, [...g, "install", ...files, "--yes"]);
+      }];
     },
-    "end-try": (b) => { const g = pair(b); return ["End the try", (say) => step(say, [...g, "dev", "push", "--undo"])]; },
     rollback: (b) => { const g = pair(b); return ["Roll back the install", (say) => step(say, [...g, "rollback"])]; },
     bump: (b) => { const t = target(b); return [`Bump ${t.slice(0, 2).join(" ")}`, (say) => step(say, ["dev", "stack", "bump", ...t, "--json"])]; },
     "bump-all": () => ["Bump all", (say) => step(say, ["dev", "stack", "bump", "all", "--json"])],
