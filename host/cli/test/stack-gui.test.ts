@@ -2,6 +2,7 @@
 // and that the goggles commands are exactly the ones a click asked for, with the confirmation the
 // preview gave. No real tg, git, gh or adb runs here.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -166,4 +167,12 @@ test("bump, push and undo name their target and carry the confirmed commit", asy
   assert.equal((await call("/api/op", { kind: "push", target: { id: "analog", fork: "x; y" }, confirm: SHA })).status, 400);
   assert.equal((await call("/api/op", { kind: "bump", target: { id: "analog", local: "relative/path" } })).status, 400);
   assert.ok(!calls().some((c) => c.startsWith("unexpected")));
+});
+
+test("the real tg answers a verb's --json as JSON, wherever the flag stands", () => {
+  const root = join(import.meta.dirname, "../../..");
+  for (const args of [["help", "--json"], ["--json", "help"]]) {
+    const said = execFileSync(process.execPath, [join(root, "bin/tg.js"), "dev", "stack", ...args], { cwd: root, encoding: "utf8" });
+    assert.equal((JSON.parse(said) as { ok: boolean }).ok, true);
+  }
 });
