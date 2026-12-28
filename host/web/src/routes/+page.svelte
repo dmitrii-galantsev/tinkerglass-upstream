@@ -86,14 +86,6 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
     ["usb", "USB-C cable that carries data, not charge-only"],
     ["shield", "On Windows: WinUSB for the goggles' BULK Interface (Interface 4), once (Zadig). A browser cannot use DJI's own driver"],
   ];
-  // host/desktop/build.mjs names the files; a development build's are artifacts of its CI run
-  const release = `${REPO_URL}/releases/latest`;
-  const downloads = [
-    { system: "Windows", files: [["tinkerglass-windows-x64.exe", "x64"]] },
-    { system: "macOS", files: [["tinkerglass-macos-arm64.dmg", "Apple silicon"]] },
-    { system: "Linux (AppImage)", files: [["tinkerglass-linux-x64.AppImage", "x64"]] },
-    { system: "Debian, Ubuntu (.deb)", files: [["tinkerglass-linux-x64.deb", "x64"]] },
-  ];
 </script>
 
 <svelte:head>
@@ -227,8 +219,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
         <div class="pb small">
           <p>The app is tinkerglass in a window of its own. On Windows it works with the USB driver of DJI Assistant 2, which a browser cannot use.
             {#if IS_STACK}It installs upstream's build, not this one.{/if}</p>
-          <p>{#each downloads as d, i (d.system)}{i ? " · " : ""}{#each d.files as [name, note] (name)}<a href="{release}/download/{name}">{d.system}, {note}</a>{/each}{/each}
-            · <a href={release}>all files and release notes</a></p>
+          <p><a href="{REPO_URL}/releases">Upstream's releases</a> carry it from the first one after 0.4.0.</p>
         </div>
       </section>
 
