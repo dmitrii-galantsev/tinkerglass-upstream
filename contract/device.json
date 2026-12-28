@@ -3,7 +3,7 @@
   "name": "tinkerglass",
   "platform": "zv902",
   "adb_identity": { "wifi_interfaces": "/sys/class/net/wlan[0-9]*" },
-  "sdk": "1.12.0",
+  "sdk": "1.13.0",
   "index_format": 1,
   "paths": {
     "vendor_mount": "/vendor",
@@ -290,7 +290,7 @@
   "home": {
     "$comment": "What a mod's mod.json `home` declares and the status file it writes (docs/mods.md, Home): core.settings' Home, its rail's LIVE footer and Logs, and core.display's pills. glyphs: the names a mod may use (device/lib/ui and core.display draw them; also console section and setting icons); status: the default status file name in the mod's run dir; status_max: the bytes of it a reader takes; order: the Home order of a mod that declares none. cards: cards at the top of Home; mods: mod rows before `N more mods in Settings`; devices: DEVICES & VIEWERS rows; errors: RECENT ERRORS rows; footer: lines in the LIVE footer; logs: log sources one mod declares; sources: the Logs screen's sources in all, tinkerglass.log first; pills: pills one mod declares; peers: device and viewer lines a reader takes from one status file.",
     "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film",
-               "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter"],
+               "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter", "radio", "chip"],
     "status": "status",
     "status_max": 2048,
     "order": 500,
@@ -305,12 +305,14 @@
     "peers": 8
   },
   "status_badge": {
-    "$comment": "core.display's status pills on the goggles' screen: a card left of DJI's own bottom readouts, as tall as their icons, with the pills mods declare (mod.json home.pills, docs/mods.md) right-aligned in Home order, at most max; the leftmost that do not fit in w are left out. Each pill is its status file's pill= line (glyph, tone, count, level), or the declared glyph in grey while the mod writes no live status. core.display's status_icons: all shows every pill, grey ones muted; active only the coloured ones; off none. It is hidden while an app holds the display lease and while the UI is busy. x/y/w/h are full-res screen pixels; poll_ms: how often the status files are read.",
-    "x": 990,
+    "$comment": "core.display's status pills on the goggles' screen: a card left of DJI's own bottom readouts, as tall as their icons, with the pills mods declare (mod.json home.pills, docs/mods.md) right-aligned in Home order, at most max; the leftmost that do not fit in pills_w, the right part of w, are left out. Left of them are readings slots for the pills declared as '-': readings, drawn like DJI's own readouts, each in a fixed place that stays empty while there is nothing to say. Each pill is its status file's pill= line (glyph, tone, count or reading, level), or the declared glyph in grey while the mod writes no live status. core.display's status_icons: all shows every pill, grey ones muted; active only the coloured ones and readings; off none. It is hidden while an app holds the display lease and while the UI is busy. x/y/w/h are full-res screen pixels; poll_ms: how often the status files are read.",
+    "x": 718,
     "y": 974,
-    "w": 260,
+    "w": 532,
+    "pills_w": 260,
     "h": 40,
     "max": 4,
+    "readings": 2,
     "poll_ms": 1000
   },
   "liveview": {

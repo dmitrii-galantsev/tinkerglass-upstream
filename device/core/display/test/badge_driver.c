@@ -4,12 +4,12 @@
 
 #include "badge.h"
 
-#define W 260
 #define H 40
 
 static badge_state st;
 static badge_show show = BADGE_SHOW_ALL;
-static uint32_t px[W * H];
+static int W = 260;        /* `width`: another card's */
+static uint32_t px[TG_STATUS_BADGE_W * H];
 
 static const char *glyph_name(int icon) {
     static const char *const names[] = TG_HOME_GLYPHS;
@@ -59,11 +59,17 @@ int main(void) {
         } else if (!strncmp(line, "show ", 5)) {
             show = badge_show_of(line + 5);
         } else if (!strcmp(line, "slots")) {
-            int x[TG_STATUS_BADGE_MAX];
+            int x[BADGE_SLOTS];
             badge_slots(show, &st, W, x);
             printf("slots");
             for (int i = 0; i < st.n; i++) printf(" %d:%s:%d:%d", x[i], glyph_name(st.p[i].glyph), st.p[i].tone, st.p[i].count);
+            for (int i = 0; i < st.n; i++) if (*st.p[i].reading) printf(" reading:%s", st.p[i].reading);
             printf("\n");
+        } else if (!strncmp(line, "width ", 6)) {
+            W = atoi(line + 6);
+        } else if (!strncmp(line, "dump ", 5)) {
+            FILE *f = fopen(line + 5, "wb");
+            if (!f || fwrite(px, 4, (size_t)(W * H), f) != (size_t)(W * H) || fclose(f)) return 1;
         } else if (!strcmp(line, "render")) {
             badge_render(px, W, H, show, &st);
             printf("rendered\n");
@@ -98,7 +104,7 @@ int main(void) {
             badge_state next = badge_visible(&st, show, W, 0);
             printf("changed=%d\n", !badge_same(&last, &next));
             last = next;
-            st.n = 0;
+            st = (badge_state){0};
         } else if (!strncmp(line, "shown ", 6)) {
             /* shown <lease held> <ui busy> [<lease alpha> [<popup>]] */
             int lease, busy, alpha = 0, popup = 0;
