@@ -66,7 +66,7 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
     }
     return null;
   };
-  const pins = (() => { try { return (JSON.parse(readFileSync(join(repo, "stack.json"), "utf8")) as { mods?: Record<string, { ref?: string; rev?: string }> }).mods ?? {}; } catch { return {}; } })();
+  const pins = (() => { try { return (JSON.parse(readFileSync(join(repo, "stack.json"), "utf8")) as { mods?: Record<string, { url?: string; ref?: string; rev?: string }> }).mods ?? {}; } catch { return {}; } })();
   const dirOf = (id: string) => {
     const dir = isCore(id) ? join("device/core", id.slice(5)) : join("mods", id);
     return existsSync(join(repo, dir)) ? dir : null;
@@ -78,11 +78,12 @@ export function buildFacts(repo: string, bundlePath: string): Facts {
         try { return execFileSync("git", ["-C", ext, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); }
         catch { return null; }
       };
-      const url = githubUrl(xgit("remote", "get-url", "origin"));
       const rev = xgit("rev-parse", "HEAD");
+      const pin = pins[manifest.id];
+      // a pin `refresh --local` took from a checkout has that folder as its origin
+      const url = githubUrl(xgit("remote", "get-url", "origin")) ?? (pin?.rev === rev ? githubUrl(pin?.url) : null);
       const count = xgit("rev-parse", "--is-shallow-repository") === "false" ? xgit("rev-list", "--count", "HEAD") : null;
       const last = commit(xgit("log", "-1", FORMAT) ?? "");
-      const pin = pins[manifest.id];
       return {
         id: manifest.id, name: manifest.name, version: manifest.version, summary: manifest.summary,
         maturity: modMaturity(manifest), core: false,
