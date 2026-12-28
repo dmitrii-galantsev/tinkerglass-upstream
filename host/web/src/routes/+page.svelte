@@ -61,7 +61,7 @@ pnpm tg install --bundle=tinkerglass.zip
 curl -fsSO ${site}files/core-bundle.zip
 for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.zip; done
 pnpm tg mod installed     # ids not listed above go in --remove
-pnpm tg mod apply --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")} --remove=ID,ID`);
+pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")} --remove=ID,ID`);
 
   let sums = $state<{ file: string; sha: string }[]>([]);
   onMount(() => {

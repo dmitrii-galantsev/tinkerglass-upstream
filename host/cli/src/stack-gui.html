@@ -113,7 +113,7 @@ const api = async (path, body) => {
   return j;
 };
 
-const S = { last: null, stack: null, op: null, check: null, goggles: null, pending: {}, platform: null, platformErr: "", open: new Set(), sources: {}, why: {}, lines: [], pair: localStorage.getItem("tg.pair") || "", seenOp: 0, note: "" };
+const S = { last: null, stack: null, op: null, check: null, goggles: null, pending: null, platform: null, platformErr: "", open: new Set(), sources: {}, why: {}, lines: [], pair: localStorage.getItem("tg.pair") || "", seenOp: 0, note: "" };
 const busy = () => !!(S.op && S.op.running);
 
 function btn(label, icon, fn, opts = {}) {
@@ -133,7 +133,7 @@ const ab = (x) => x && x.ahead !== undefined ? h("span", { className: "ab mn" },
 async function load() {
   try {
     const s = await api(`/api/state?since=${S.lines.length}`);
-    Object.assign(S, { stack: s.stack, check: s.check, goggles: s.goggles, pending: s.pending || {} });
+    Object.assign(S, { stack: s.stack, check: s.check, goggles: s.goggles, pending: s.pending });
     takeOp(s.op);
     fill("fatal", s.stack.ok === false ? h("div", { className: "err" }, s.stack.error) : "");
   } catch (e) { fill("fatal", h("div", { className: "err" }, `${e.message}. Is the service running? Reload the page.`)); }
@@ -278,11 +278,11 @@ const KIND = { release: ["release", "stock release"], tag: ["release", "held rel
 function renderMods() {
   const s = S.stack;
   if (!s || !s.mods) return fill("mods");
-  fill("mods", h("div", { className: "ph" }, h("h2", {}, "Mods"), h("span", { className: "dim" }, "checked: part of a try or an install")),
+  fill("mods", h("div", { className: "ph" }, h("h2", {}, "Mods"), h("span", { className: "dim" }, "checked: part of an install")),
     s.mods.flatMap((m) => {
       const step = stepFor(`pick ${m.id}`) || stepFor(`mod ${m.id}`), open = S.open.has(m.id), pinned = ["release", "tag", "pr", "branch"].includes(m.kind);
       return [h("div", { className: "row" },
-        h("input", { type: "checkbox", checked: !m.off, disabled: busy(), title: "part of a try or an install", on: { change: (e) => edit("/api/off", { id: m.id, off: !e.target.checked }) } }),
+        h("input", { type: "checkbox", checked: !m.off, disabled: busy(), title: "part of an install", on: { change: (e) => edit("/api/off", { id: m.id, off: !e.target.checked }) } }),
         h("span", { className: "id" }, m.id), h("span", { className: "ver mn" }, m.version),
         h("span", { className: "src" }, svg(KIND[m.kind][0]), " ", h("span", { className: "dim" }, KIND[m.kind][1]), " ", m.kind === "tree" ? "" : ["release", "tag", "pr"].includes(m.kind) ? m.ref : m.source, m.rev ? h("span", { className: "mn dim" }, ` ${short(m.rev)}`) : "",
           m.kind === "local" && m.stock ? h("span", { className: "dim" }, ` (stock is ${m.stock})`) : ""),
@@ -334,12 +334,12 @@ function sourcesOf(m) {
   ];
 }
 
-function plan(title, p, kind) {
+function review(p) {
   if (!p) return null;
   const line = (c) => { const v = (x) => x ? `${x.version}${x.identity ? ` ${x.identity.tag}` : x.localSha256 ? ` local ${x.localSha256.slice(0, 8)}` : ""}` : "none"; return `${c.action} ${c.id}: ${v(c.from)} to ${v(c.to)}`; };
-  return h("div", { className: "plan" }, h("b", {}, `${title} on ${p.goggles}`), (p.changes || []).map((c) => h("div", { className: "mn" }, line(c))), (p.changes || []).length ? null : h("div", { className: "dim" }, "no changes"),
-    (p.warnings || []).map((w) => h("div", { className: "warn" }, w)), p.bootStart !== undefined ? h("div", { className: "dim" }, `boot start: ${p.bootStart ? "stays armed" : "off"}`) : null,
-    h("div", {}, sure(kind === "try" ? "Try this in RAM" : "Install this", kind === "try" ? "play" : "install", `Confirm ${String(p.confirm).slice(0, 10)}`, () => op(kind, { confirm: p.confirm }), { cls: "pri" }), h("span", { className: "mn dim" }, `  plan ${String(p.confirm).slice(0, 16)}`)));
+  return h("div", { className: "plan" }, h("b", {}, `Install on ${p.goggles}`), (p.changes || []).map((c) => h("div", { className: "mn" }, line(c))), (p.changes || []).length ? null : h("div", { className: "dim" }, "no changes"),
+    (p.warnings || []).map((w) => h("div", { className: "warn" }, w)), p.bootStart !== undefined ? h("div", { className: "dim" }, `boot start: ${p.bootStart ? "stays on" : "off"}`) : null,
+    h("div", {}, sure("Install this", "install", "Install it now?", () => op("install", { confirm: p.confirm }), { cls: "pri" })));
 }
 function renderGoggles() {
   const g = S.goggles, name = (x) => x.id || `t:${x.transportId}`;
@@ -349,10 +349,10 @@ function renderGoggles() {
   fill("goggles",
     h("div", { className: "ph" }, h("h2", {}, "Goggles"), btn("Find", "find", () => op("goggles"), { title: "tg goggles: reads names over ADB" }), g ? (g.length ? sel : h("span", { className: "warn" }, "none found over ADB (tg adb enables it)")) : h("span", { className: "dim" }, "not looked for yet"),
       h("span", { className: "grow" }), btn("Build", "build", () => op("build"), { title: "tg dev build --experimental" })),
-    h("div", { className: "row" }, h("span", { className: "name dim" }, "A try runs from RAM until the goggles restart. An install stays."),
-      h("span", { className: "acts" }, btn("Preview a try", "play", () => op("try-preview", { goggles: S.pair }), { disabled: off }), btn("Plan an install", "install", () => op("install-plan", { goggles: S.pair }), { disabled: off }),
-        sure("End the try", "stop", "End the try now?", () => op("end-try", { goggles: S.pair }), { disabled: off }), sure("Roll back", "undo", "Swap back to the previous install?", () => op("rollback", { goggles: S.pair }), { disabled: off, cls: "danger" }))),
-    plan("Try in RAM", S.pending.try, "try"), plan("Install", S.pending.install, "install"));
+    h("div", { className: "row" }, h("span", { className: "name dim" }, "An install stays on the goggles. Start at power-on stays as it is."),
+      h("span", { className: "acts" }, btn("Review an install", "install", () => op("install-review", { goggles: S.pair }), { disabled: off }),
+        sure("Roll back", "undo", "Swap back to the previous install?", () => op("rollback", { goggles: S.pair }), { disabled: off, cls: "danger" }))),
+    review(S.pending));
 }
 function renderOutput() {
   const o = S.op, held = o && o.result && o.result.ok === false, pre = $("log"), stick = !pre || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;

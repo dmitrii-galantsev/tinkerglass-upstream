@@ -29,7 +29,7 @@ import { installOrigins, siteOrigin } from "./provenance.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { installedFrom, readInstalledLocalMod, readInstalledMods, readInstalledModsFrom, readInstalledPanel, stableJson, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
 import {
-  localBuildReleases, localPlatformBundle, planMarketplace,
+  localBuildRelease, localBuildReleases, localPlatformBundle, planMarketplace,
   type MarketplaceModSelection, type MarketplacePlan,
 } from "#core/mod/plan.ts";
 import { readLocalModRelease, type LocalModRelease } from "#core/mod/compose.ts";

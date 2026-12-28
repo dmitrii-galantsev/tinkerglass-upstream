@@ -75,9 +75,8 @@ init relabels everything under `/data/vendor` to `vendor_data_file` early in the
 one 01.00.1600 unit at every boot: the directories' change time is about a second after
 power-on; on another 01.00.1600 unit the labels survived, cause unknown). There `tgd boot` could
 not open its own tree and every boot start ended in the stock UI. Such a tree exists only while
-the version on `/vendor` is one up to 0.3.0, so it is that version's data: a commit moves it over
-(config, data, state, log, replacing what `/data/tinkerglass` has) and removes it. A RAM try
-copies it instead and leaves it, since that version reads it again after a restart. Libraries keep the default `/vendor` label (`vendor_file`),
+the version on `/vendor` is one up to 0.3.0: a commit moves it over (config, data, state and log, where
+`/data/tinkerglass` has none yet) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
 policy or `file_contexts` file is edited.
 
