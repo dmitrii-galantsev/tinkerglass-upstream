@@ -2,7 +2,7 @@
  * tg_popup.h — the popup frame file shared by tg_ui (the app writes) and core.display (the UI
  * shows it): run/display/popup (normally a link to a file in RAM), a tg_popup_hdr and then w x h
  * premultiplied BGRA pixels. The
- * overlay card (run/display/overlay: always on, never takes a key) uses the same format.
+ * overlay cards (run/display/overlay[N]: always on, never take a key; contract "overlay") use the same format.
  *
  * One writer, one reader, no lock between them: the sequence number is a seqlock. The writer
  * makes it odd while it changes pixels and even again when the frame is complete; a reader
