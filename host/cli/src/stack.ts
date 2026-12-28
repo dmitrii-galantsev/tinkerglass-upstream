@@ -26,7 +26,7 @@ const HELP = `tg dev stack: this branch's upstream base and where each mod comes
                                        release, a pull request, a branch (upstream's or the fork's),
                                        a checkout of yours (a symlink, never written), the tracked copy
   tg dev stack use <id> <checkout> | --stock      short for pick local, and back
-  tg dev stack off <id> [--undo]       leave a mod out of pack, and of a try or install from the page
+  tg dev stack off <id> [--undo]       leave a mod out of pack, and of an install from the page
   tg dev stack sources <id>            every source of a mod and its distance from upstream (fetches; gh for pull requests)
   tg dev stack platform                the worktrees' branches against upstream, the fork, upstream's pull requests
   tg dev stack diff <id|platform> <ours> <theirs>   commits on each side, what ours changes, files both changed
@@ -40,7 +40,7 @@ const HELP = `tg dev stack: this branch's upstream base and where each mod comes
                                        fast-forwards and pushes the other branches of stack.publish.json platform.branches;
                                        --as names a new fork branch; the commits' messages and added lines pass the privacy scan
   tg dev stack undo <n> [--confirm=<commit>]      take bump n back (tg dev stack bumps lists them)
-  tg dev stack pack [id...]            a core-only bundle and one archive per mod, for mod plan and mod apply
+  tg dev stack pack [id...]            a core-only bundle and one archive per mod, for tg install
   tg dev stack gui [--port=8177] [--open]         all of the above as a page on 127.0.0.1
 
 Publishing (host details in stack.publish.json, untracked; nothing pushes or publishes without --confirm):
@@ -433,7 +433,7 @@ export async function status(root: string) {
     mods, merge: local.merge, bumps: journal(root).filter((b) => !b.undone).slice(-12) };
 }
 
-/** A core-only bundle and one archive per mod under out/stack/install: what mod plan and mod apply take. */
+/** A core-only bundle and one archive per mod under out/stack/install: what tg install takes. */
 export async function pack(root: string, ids: string[], log: (s: string) => void = () => {}) {
   const { build, packMod, selectBuildMods } = await import("./build.ts");
   const { buildPanel } = await import("./panel-build.ts");

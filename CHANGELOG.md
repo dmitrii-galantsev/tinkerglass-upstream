@@ -254,9 +254,8 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
   on connect does it each time the link comes up. `tg clock ntp` starts it and prints its answer.
 - `tg config --unset=key[,key]` deletes keys so they read as their defaults, through tgd's new
   `tgd config unset` (the writer's lock and atomic rewrite); against an older tgd it says so.
-- `tg mod apply` takes `--undo-ram`: a RAM try in the way of a persistent install is ended first instead
-  of refused. `tg mod plan --undo-ram` changes nothing: with a RAM try running it says what apply will do.
-  A plan that reinstalls the installed build warns that it can remove the versions `tg rollback` goes back to.
+- The review of an install that repeats the installed build warns that it can remove the versions `tg rollback`
+  goes back to.
 - `tg dev test --mod <checkout>` runs a mod checkout's tests in this tree.
 - `tg dev key --gap=<ms>`: the time between a release and the next press.
 - Screen Cast 0.8.1: the viewer's tile overlay follows Analog 0.6.0+tg.14's three-tile mosaic (one big tile,
@@ -323,14 +322,13 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
   goggle control API; the preview site can install the mods in its own bundle.
 - `tg ui` and `tg mcp`: drive apps that draw their own screens through their reported `ui.state`
   screens and live fields; `tg mcp` serves the same commands plus `snap`, `status`, `logs` and config
-  on stdio; `tg goggles` lists pairs by Network name and ADB transport (`--goggles`, `TG_GOGGLES`);
-  `tg dev push --quick` returns when the mods run and `--remove=` drops mods from a local try.
+  on stdio; `tg goggles` lists pairs by Network name and ADB transport (`--goggles`, `TG_GOGGLES`).
 - `tg dev gui` bundles the self-contained goggle GUI page from `web/gui/` into `assets/gui.html`.
 
 - Web app Marketplace: "Add a mod from GitHub" accepts a repository, release, pull request, commit
   or branch URL, and discovers open PRs and topic repositories. Releases keep the verified flow;
   PR/branch builds are untrusted GitHub Actions artifacts (Developer setting) and platform builds
-  are try-until-restart only with selectable in-tree mods.
+  come with selectable in-tree mods.
 - Mod proxy: build routes (`POST .../-/builds`, `GET .../builds/<commit>/archive`) for cached,
   validated Actions artifacts, `/discover`, and `/health` feature flags; `mod-build.yaml` uploads
   PR builds as artifact `mod`; platform CI keeps `bundle-full` alongside the core-only `bundle`.

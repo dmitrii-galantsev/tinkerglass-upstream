@@ -103,6 +103,5 @@ test("tg network refuses unknown and incomplete options without repeating a pass
 
 test("a session restart says the Network link is off, only when the mod is installed", () => {
   assert.equal(networkLinkHint(["analog", "network"]), "the Network link is off: tg dev open network");
-  assert.equal(networkLinkHint(["network"], true), "the Network link is off: tg start, then tg dev open network");
   assert.equal(networkLinkHint(["analog", "background"]), null);
 });
