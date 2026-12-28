@@ -33,6 +33,12 @@
       "ref": "v0.4.1",
       "rev": "53f95a4ed865730c4f79a9fa3abf1706f0e0ded5"
     },
+    "qol": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-qol",
+      "track": "users/dgalants/rfkill-gfsk",
+      "ref": "users/dgalants/rfkill-gfsk",
+      "rev": "35a50bdf0e0b7b4013fd883ca77d68c8ecfb7932"
+    },
     "sounds": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
       "track": "release",
