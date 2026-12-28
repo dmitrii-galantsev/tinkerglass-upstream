@@ -60,8 +60,7 @@ pnpm tg install --bundle=tinkerglass.zip
 # goggles that already have mods
 curl -fsSO ${site}files/core-bundle.zip
 for m in ${mods.map((m) => m.id).join(" ")}; do curl -fsSO ${site}files/mods/$m.zip; done
-pnpm tg mod installed     # ids not listed above go in --remove
-pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")} --remove=ID,ID`);
+pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join(" ")}   # other installed mods stay`);
 
   let sums = $state<{ file: string; sha: string }[]>([]);
   onMount(() => {
@@ -85,7 +84,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
     ["goggles", `DJI Goggles 3 with firmware ${firmware.latest} (do not update to 01.00.1700 yet)`],
     ["monitor", "Chrome or Edge on a computer, Chrome on Android, or the command line"],
     ["usb", "USB-C cable that carries data, not charge-only"],
-    ["shield", "On Windows: WinUSB for the goggles' BULK Interface (Interface 4), once (Zadig)"],
+    ["shield", "On Windows: WinUSB for the goggles' BULK Interface (Interface 4), once (Zadig). A browser cannot use DJI's own driver"],
   ];
   // host/desktop/build.mjs names the files; a development build's are artifacts of its CI run
   const release = `${REPO_URL}/releases/latest`;
@@ -190,7 +189,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
             {#each mods as m (m.id)}
               {@const o = origin(m)}
               <tr><td class="nm"><b>{m.name}</b><span>{IS_STACK ? tagline(m) : m.id}</span>
-                {#if m.last && m.source && !upstream(m)}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
+                {#if m.last && m.source && !upstream(m) && rest(m.last.subject) !== m.version}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
                 <td class="mn hide-m"><a href={o.href}>{o.label}</a></td>
                 <td class="mn">{stamp(m.updated).slice(0, 5)}<span class="dim ago">{ago(m.updated)}</span></td><td class="n hide-m">{kb(m.size)}</td></tr>
             {/each}
@@ -212,7 +211,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
       <section class="c6 panel" aria-labelledby="h-up">
         <div class="ph"><h2 id="h-up">From an earlier build</h2></div>
         <div class="pb"><ul class="needs">
-          <li><span class="ico"><Icon name="trash" size={18} /></span><span>Mods not in this build are listed and removed in the same plan</span></li>
+          <li><span class="ico"><Icon name="trash" size={18} /></span><span>Installed mods that are not in this build stay. Only ones from before the marketplace are removed, and the plan lists them</span></li>
           <li><span class="ico"><Icon name="refresh" size={18} /></span><span>Before: select your DJI aircraft, not analog, restart once</span></li>
           <li><span class="ico"><Icon name="shield" size={18} /></span><span>Settings are kept</span></li>
           <li><span class="ico"><Icon name="wifi" size={18} /></span><span>Network welcome page: off on a fresh install; on with a PIN in its settings</span></li>

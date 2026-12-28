@@ -176,7 +176,7 @@
             become the USB host and not show up in the list. A USB-A to USB-C data cable (not a charge-only one) avoids that.
             {#if mobile}Connect its USB-A plug to the phone through a USB-C (OTG) adapter with a USB-A socket.
             {:else}Only USB-C ports on this computer? Plug the USB-A end into a USB-C adapter with a USB-A socket. Only have a USB-C to
-              USB-C cable? Turn on <b>OTG Wired Connection</b> in the goggles under Settings → About, and turn it off again before you
+              USB-C cable? Turn on <b>OTG Wired Connection</b> in the goggles under Settings, About, and turn it off again before you
               fly.{/if}
             The Goggles 3 port is USB 2.0, so a faster cable makes no difference.</p>
           {#if !mobile}
