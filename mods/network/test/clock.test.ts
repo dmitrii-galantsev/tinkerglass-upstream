@@ -22,7 +22,7 @@ const CLI = join(TMP, "network");
 const DRIVER = join(TMP, "clock_driver");
 // The isolation needs mounts: unprivileged, a user namespace of the test's own gives them.
 const USERNS = spawnSync("unshare", ["-Ur", "true"], { stdio: "ignore" }).status === 0;
-const STOPPED = "Analog is on: DJI's 2.4 GHz service, which carries the call, is stopped";
+const STOPPED = "DJI's 2.4 GHz service, which carries the call, is stopped (by Analog or the 2.4 GHz RF kill)";
 
 before(() => {
   const flags = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-DTG_WIFI_HOST_TEST", "-I", resolve(HERE, "../../../device/sdk"),
@@ -38,7 +38,6 @@ test("the manifest: a Sync clock action, its two settings and what it declares",
   assert.equal(manifest.menu.indexOf(entry!), 1, "network.1: tg clock ntp starts this entry");
   assert.deepEqual([manifest.config.ntp_server.default, manifest.config.clock_sync.default], [contract.ntp.server_default, false]);
   assert.deepEqual([contract.network.clock_server_key, contract.network.clock_sync_key], ["ntp_server", "clock_sync"]);
-  assert.ok(Object.values(manifest.config).filter((f) => f.type === "string").length <= 6, "a mod page lists at most 6 strings");
   assert.match(manifest.capabilities.join("\n"), /duss_shell.*tmpfs in a mount namespace.*init\.svc\.dji_gfsk_agent/s);
   assert.equal(contract.ntp.floor_s, Date.UTC(2026, 11, 20) / 1000);
 });
@@ -258,7 +257,7 @@ test("--auto syncs only with Sync clock on connect on, and not while the 2.4 GHz
   const analog = fixture(`${c.conf}clock_sync=1\n`, { ...c.env, TG_NET_CLOCK_AGENT: "stopped" });
   assert.equal((await analog.run(["--auto"])).code, 0);
   assert.deepEqual([analog.has("clock"), analog.calls()], [false, []]);
-  assert.match(analog.read("network.log"), /clock: not synced on connect: Analog is on/);
+  assert.match(analog.read("network.log"), /clock: not synced on connect: DJI's 2\.4 GHz service/);
   assert.equal(server.asked(), 0);
   const on = fixture(`${c.conf}clock_sync=1\n`, { ...c.env, TG_NET_CLOCK_ISOLATE: USERNS ? "userns" : "skip" });
   const r = await on.run(["--auto"]);

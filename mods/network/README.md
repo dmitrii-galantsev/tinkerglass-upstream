@@ -7,7 +7,7 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 (settings, the CLI, the state file and `network up hotspot|join` use the lower-case values).
 
 - **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
-  `tinkerglass`) on 2.4 GHz (the clearest channel) by default, or 5 GHz channel 36 when **5 GHz hotspot** is on;
+  `tinkerglass`) on 2.4 GHz (the least disturbed channel) by default, or 5 GHz channel 36 when **5 GHz hotspot** is on;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
   dnsmasq. With the welcome page off no gateway is handed out, so a PC keeps its own internet route.
   With the welcome page on (off by default) the lease names the goggles as router and DNS: iOS runs its
@@ -41,7 +41,7 @@ the default.
 | `ap_ssid` | `tinkerglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
 | `ap_psk` | `tinkerglass` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
 | `hotspot_5g` | off | `hotspot` only: turn on to use 5 GHz. A stored `channel_5g` alone does not turn it on |
-| `channel` | `0` | 2.4 GHz hotspot channel, 1 to 13. `0`: each start of the hotspot scans and takes the one of 1, 6 and 11 with the least Wi-Fi on and beside it (6 when the scan fails). The scan sees Wi-Fi only, not a drone's link |
+| `channel` | `0` | 2.4 GHz hotspot channel, 1 to 13. `0`: automatic, below |
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
 | `band` | `24` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
@@ -49,6 +49,7 @@ the default.
 | `control_pin` | `0000` | `portal` only: 4-digit PIN for the goggle GUI (`limits.settings_pin_digits`). Type `pin`: shown as `****` on the goggles, edited there with a keypad (OK on the row), hidden by `tg config` unless `--show-secrets`. Default is public: change it on a shared network |
 | `clock_sync` | off | Sync clock on connect: one clock sync each time the link comes up ([Clock](#clock)) |
 | `ntp_server` | `pool.ntp.org` | the NTP server Sync clock asks: a host name or IPv4 address, 1 to 127 characters |
+| `hostname` | `auto` | the mDNS name, `<hostname>.local` ([mDNS](#mdns)): `auto` (also a missing or malformed value) is `tinkerglass-<id>`, a saved id or else the last four hex digits of the Wi-Fi MAC; otherwise 1 to 63 letters, digits or hyphens, none at either end; empty announces nothing. Applies live, to the mDNS switch only. `tg network` does not take `--hostname`: set it with `tg config network hostname=<name>` or in the web panel |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
 mode uses, takes the link down and runs `up` again; a link that is down
@@ -69,6 +70,23 @@ tg network --mode=join --ssid=home --psk='example-passphrase'   # --psk= for an 
 tg network --portal=on --control_pin=4821         # welcome page and PIN-guarded GUI on port 80
 tg dev open network                               # the switch: starts the link, or stops it when it is up
 ```
+
+### Automatic channel
+
+With `channel` at `0` each start of the hotspot scans once (0.6 s, measured) and takes the channel from 1 to 11 with the
+lowest cost; 12 and 13 are not allowed everywhere, so only a set channel uses them. The log line names the channel, every
+cost and whether the scan worked. A running hotspot is never moved.
+
+- **On the same channel** as another network the two take turns: that costs little.
+- **1 to 3 channels beside it** neither hears the other's frames and both lose them: that costs 3 to 1 times as much, the
+  nearest most. A stronger network costs more; one weaker than -85 dBm costs nothing.
+- **The second half** of a 40 MHz network is used only now and then and counts a quarter.
+- **DJI's 2.4 GHz module** for its remotes shows in no scan. It hops at 2460 to 2472 MHz, with or without a remote, and
+  beside it most first joins on 11 failed. While its service runs it counts as a strong network on 12; Analog and Quality of
+  Life (`rfkill_2g4_gfsk`) put it to sleep, and then 11 is as good as any.
+
+The rule was measured in one room with one strong network, on 1 to 11. It sees Wi-Fi only: not a drone's link, Bluetooth
+or a microwave oven.
 
 ### One switch
 
@@ -244,6 +262,8 @@ each have their own name (`http://tinkerglass-ab12.local/gui`), while `tinkergla
 as the shared legacy name. The goggle GUI shows the name under Status. The mDNS socket binds every
 address and joins the multicast group on the link's address; if that fails the portal still serves
 HTTP and logs the reason. `network_portal.conf` `mdns=0` turns it off (tests do).
+The [mDNS](#mdns) switch is a separate responder, off by default: with both on, both give the same
+address for `tinkerglass-<id>.local`.
 
 Limits and rules (section 5 of the plan): 8 connections, one request head of at most 2048 bytes and
 2 s in total (a client that drips bytes is closed too, with no answer); header names are read
@@ -418,7 +438,7 @@ complete.
 ### Home
 
 The mod's row and card on the goggles' Home, its line in the LIVE footer and its two pills come from
-`status` in the run directory ([docs/mods.md](../../docs/mods.md), Home), written whenever the state
+`status` in the run directory ([docs/mods.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/mods.md), Home), written whenever the state
 file changes and by the holder each poll, only when its text changes. It names the state's `pid` and
 `start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
@@ -467,9 +487,9 @@ run directory); a second press says so and does nothing.
   file, by name, only when it was not there before and nobody holds its lock; a leftover is harmless (the lock
   dies with its holder, `/tmp` is cleared at boot).
 - **Analog**: the call goes through DJI's 2.4 GHz agent (`dji_gfsk_agent`, route host `0x0e03`), which Analog
-  FPV stops while it is on. A sync then fails at once, before any query, with "Analog is on: DJI's 2.4 GHz
-  service, which carries the call, is stopped" when the agent is in fact stopped; on connect it is skipped and
-  logged. Leaving analog brings the agent back within a second.
+  FPV stops while it is on, and Quality of Life while its `rfkill_2g4_gfsk` is on. A sync then fails at once, before
+  any query, with "DJI's 2.4 GHz service, which carries the call, is stopped (by Analog or the 2.4 GHz RF kill)"; on
+  connect it is skipped and logged. The agent is back within a second after either.
 - **What it says**: `clock` in the run directory (`id`, `ok`, `epoch`, `offset_minutes`, `server`, `auto`,
   `error`; the latest sync), with `--id=<id>` also `clock-<id>`, which no later sync overwrites (the caller
   removes it; the oldest go beyond `network.clock_keyed`, 8), a line in `network.log`, and the status: while the link is down the reading is Off with the last
@@ -544,8 +564,61 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
   Retries every `wifi.dhcp_retry_ms` cannot extend the old lease; a missing, malformed or expired
   record takes the link down.
 
+## mDNS
+
+A second switch, **mDNS** (More → tinkerglass → Mods → Network, below the Network switch), makes the goggles
+answer to `<hostname>.local` (setting `hostname`, default `auto`: `tinkerglass-<id>`) with their IPv4 address, so a PC
+reaches them by name instead of an address, and list themselves for DNS-SD, so a PC can find them without knowing
+the name. It does not depend on the Network link: it answers on every interface that is
+up, running, multicast-capable and has an IPv4 address, whether that is the hotspot or joined Wi-Fi (`wlan0`) or
+the USB network (`rndis0`, 192.168.60.2). It is off after a boot, like the Network switch.
+
+- **IPv4 only.** It answers A (and ANY) questions with the address of the interface the question arrived on, never
+  another interface's. A question for AAAA is answered with an NSEC saying the name has no other type, so a resolver
+  does not wait for an IPv6 address; no IPv6 is announced or answered.
+- **A name of their own.** `auto` makes the name `tinkerglass-<id>`; the id is the last four hex digits of the Wi-Fi
+  MAC, the same on every interface. It is read from DJI's copy, `/data/misc/wifi/softmac.bin`, which is there before
+  the Wi-Fi driver loads. (The goggles have no `ro.serialno`, and all of them report the same USB serial.) Without
+  that file the id is random, kept as `device_id` in the mod's data folder; an id kept there wins over the MAC. A name
+  you set replaces it.
+- **DNS-SD (RFC 6763).** Each goggles lists one instance, named like the host, of the service type
+  `_tinkerglass._tcp`: `dns-sd -B _tinkerglass._tcp` (macOS), `avahi-browse -rt _tinkerglass._tcp` (Linux) or
+  `dns-sd -L <name> _tinkerglass._tcp local` give every goggles' name and address, whatever they are called. The
+  SRV record has port 0 (a discovery-only entry, as Apple's `_device-info._tcp`: there is no service behind it, the
+  other mods bring their own ports); the TXT record has `txtvers=1` and `id=<id>`, the same four digits as the
+  default name. A browse is answered with the instance's SRV, TXT and the address along, the type enumeration
+  (`_services._dns-sd._udp.local`) with the type, and the announcements carry PTR, SRV, TXT and A. A web page
+  cannot send mDNS, so the app cannot browse; the goggles show the name on the mDNS row (More → tinkerglass → Mods →
+  Network: `Announcing`, then the name).
+- **Changes are followed.** The interfaces are rescanned every second and at once when the kernel reports a link or
+  address change (netlink): a new interface or address is announced twice, one second apart; an address that goes
+  is withdrawn (a goodbye with TTL 0) while the interface is still there. Stopping withdraws every address.
+  `hostname` is read each second: a rename withdraws the old name and announces the new one, without restarting
+  anything.
+- **A process of its own**, `mods/network/bin/network_mdns`: `toggle` (the switch), `up`, `down`, `status` and `run`
+  (foreground). Its state file `$TG_RUN_ROOT/network/mdns.state` starts with `pid` and `start` like the Network
+  state file, then `tone`, `value` (`Announcing` or `Idle` for an empty name), `hostname` and one
+  `interface=<name>\t<address>` line per interface it answers on. The log is `mdns.log` in the same folder.
+  Up and down, and the stop on SIGTERM, take the process down without leaving the state behind; a state file
+  naming a process that is not a `network_mdns` (a reused pid) is not trusted.
+- **What it does not do.** No probing or conflict resolution: a second device with the same name is not noticed. No
+  known-answer suppression (a reply a peer already has is only redundant), no queries of its own, no DNS-SD subtypes.
+  No random delay of 20 to 120 ms before a browse reply (RFC 6762 6), so the replies of several goggles on one network
+  can collide. Only a sender on the interface's own subnet is answered, a multicast reply leaves out the records that
+  went out on that interface less than a second ago, and unicast ones are limited to 20 a second. A resolver that does
+  not use port 5353 (`dig -p 5353 @224.0.0.251`) gets a unicast reply with a TTL of 10 s.
+- **On the goggles** (Goggles 3, SELinux permissive) it was checked over `rndis0`: resolving, browsing, the goodbye
+  and `up`/`down`. The PC needs an address in 192.168.60.0/24, which the goggles do not hand out. Not checked: Wi-Fi
+  clients and SELinux enforcing. Without netlink the scan alone finds changes, up to a second late (the log says so).
+
+The values are in `contract.json` (`mdns`).
+
 ## Tests
 
+`test/mdns.test.ts`: the packet code on hand-built packets (`test/mdns_driver.c`: questions, NSEC, QU, legacy,
+compressed and malformed input, DNS-SD, announcements), then the program built for the host (`-DTG_MDNS_HOST_TEST`: another
+port, the loopback interface counts) on Linux: answers over UDP, DNS-SD browses, the default name and its stored id, the live rename, `up`/`down`/`toggle`/`status`,
+a stale state file, a taken port.
 `test/network.test.ts` (Linux and a C compiler): the program built for the host with
 `-DTG_WIFI_HOST_TEST`, a fake root (`TG_WIFI_ROOT`) and a command log (`TG_WIFI_DRY_RUN`): configs,
 command order, refusals, board ini, stale daemons, down, the command runner (exit status, timeout,

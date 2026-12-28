@@ -27,6 +27,8 @@ export interface Network {
   control_pin: string;
   clock_sync: boolean;
   ntp_server: string;
+  /** The mDNS name without ".local"; empty: announce nothing. */
+  hostname: string;
 }
 
 const c = manifest.config;
@@ -35,7 +37,7 @@ export const DEFAULTS: Network = {
   hotspot_5g: c.hotspot_5g.default,
   mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default,
   channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default, portal: c.portal.default,
-  control_pin: c.control_pin.default, clock_sync: c.clock_sync.default, ntp_server: c.ntp_server.default,
+  control_pin: c.control_pin.default, clock_sync: c.clock_sync.default, ntp_server: c.ntp_server.default, hostname: c.hostname.default,
 };
 /** The goggles' address on their own hotspot. */
 export const AP_ADDRESS = contract.wifi.ap_address;
@@ -45,6 +47,7 @@ export const LIMITS = {
   ssidMax: contract.wifi.ssid_max, pskMin: contract.wifi.psk_min, pskMax: contract.wifi.psk_max,
   channelMin: contract.wifi.channel_min, channelMax: contract.wifi.channel_max,
   pinDigits: String(c.control_pin.default).length,
+  hostnameMax: contract.mdns.hostname_max,
 };
 
 /** The channels band allows, as the program's band_freqs (null: any). */
@@ -107,6 +110,9 @@ export function invalid(field: Field, value: string): string | null {
     case "ntp_server":
       // src/net_clock.c reads up to 127 bytes and refuses an empty one
       return /^[\x21-\x7e]{1,127}$/.test(value) ? null : "must be a host name or IPv4 address, 1 to 127 characters without spaces";
+    case "hostname":
+      return value === "" || (value.length <= LIMITS.hostnameMax && /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/.test(value)) ? null
+        : `must be 1 to ${LIMITS.hostnameMax} letters, digits or hyphens, not starting or ending with a hyphen, or empty`;
   }
 }
 
@@ -128,6 +134,8 @@ export function fromConfig(cfg: Record<string, string>): Network {
     control_pin: invalid("control_pin", cfg.control_pin ?? DEFAULTS.control_pin) ? DEFAULTS.control_pin : (cfg.control_pin ?? DEFAULTS.control_pin),
     clock_sync: ["1", "true", "on"].includes(cfg.clock_sync ?? ""),
     ntp_server: cfg.ntp_server ?? DEFAULTS.ntp_server,
+    // as the program reads it: absent or malformed is the default, empty is none
+    hostname: cfg.hostname === undefined || invalid("hostname", cfg.hostname) ? DEFAULTS.hostname : cfg.hostname,
   };
 }
 

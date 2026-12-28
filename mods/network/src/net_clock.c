@@ -31,7 +31,7 @@
 #include "tg_status.h"
 
 #define ERR_MAX 200
-#define AGENT_STOPPED "Analog is on: DJI's 2.4 GHz service, which carries the call, is stopped"
+#define AGENT_STOPPED "DJI's 2.4 GHz service, which carries the call, is stopped (by Analog or the 2.4 GHz RF kill)"
 
 static volatile sig_atomic_t g_stop;
 

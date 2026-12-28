@@ -67,7 +67,7 @@
     finally { busy = false; }
   }
   /** A text field: saved when it is left with text that passes the check, else kept with the reason. */
-  function typing(f: "ssid" | "psk" | "ap_ssid" | "ap_psk" | "country" | "control_pin" | "ntp_server", v: string, left: boolean) {
+  function typing(f: "ssid" | "psk" | "ap_ssid" | "ap_psk" | "country" | "control_pin" | "ntp_server" | "hostname", v: string, left: boolean) {
     typed[f] = v;
     if (!left) return;
     if (invalid(f, v)) refused[f] = true;
@@ -195,6 +195,15 @@
     {#if n.mode === "hotspot"}The goggles' address on their hotspot is <span class="mono">{AP_ADDRESS}</span>.{:else}The goggles' address is given by your network (your router lists it).{/if}
     Watch Screen Cast with <code>tg screencast --discover</code>; its stream has no password, so anyone on this network can watch it.
   </p>
+
+  <h4 id="network-mdns">mDNS</h4>
+  <label class="small field mode">Name
+    <input id="network-hostname" type="text" maxlength={LIMITS.hostnameMax} value={shown("hostname")} disabled={locked} autocomplete="off" spellcheck="false"
+      aria-invalid={!!errorOf("hostname")} oninput={(e) => typing("hostname", e.currentTarget.value, false)} onchange={(e) => typing("hostname", e.currentTarget.value, true)} />
+    {#if errorOf("hostname")}<span class="err">Not saved: {errorOf("hostname")}.</span>{/if}
+    {#if refusals.hostname}<span class="err">The saved name {refusals.hostname}.</span>{/if}
+    <span class="muted">With the mDNS switch on (More → tinkerglass → Mods → Network) the goggles answer to <span class="mono">{n.hostname === "auto" ? "tinkerglass-<id>" : n.hostname || "…"}.local</span> with the IPv4 address of each network that is up: the Wi-Fi link and USB alike, also without the Network switch, and list themselves as <span class="mono">_tinkerglass._tcp</span> for DNS-SD browsing. <span class="mono">auto</span>: tinkerglass- and the last four digits of the Wi-Fi MAC, so every goggles differs; the goggles show the full name under the mDNS switch. Empty: announce nothing. IPv4 only; the name is not checked against other devices.</span>
+  </label>
   {#if error}<p class="small err" role="alert">{error}</p>{/if}
 </section>
 

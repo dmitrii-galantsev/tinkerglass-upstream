@@ -72,6 +72,30 @@
 #define TG_DUSS_YEAR_MAX 2099
 #define TG_DUSS_OFFSET_LIMIT_MINUTES 840
 
+#define TG_MDNS_STATE_FILE "mdns.state"
+#define TG_MDNS_LOCK_FILE "mdns.lock"
+#define TG_MDNS_LOG_FILE "mdns.log"
+#define TG_MDNS_LOG_MAX_BYTES 16384
+#define TG_MDNS_GROUP "224.0.0.251"
+#define TG_MDNS_PORT 5353
+#define TG_MDNS_DOMAIN "local"
+#define TG_MDNS_HOSTNAME_AUTO "auto"
+#define TG_MDNS_HOSTNAME_PREFIX "tinkerglass"
+#define TG_MDNS_MAC_FILE "/data/misc/wifi/softmac.bin"
+#define TG_MDNS_ID_FILE "device_id"
+#define TG_MDNS_SERVICE "_tinkerglass._tcp"
+#define TG_MDNS_SERVICE_PORT 0
+#define TG_MDNS_HOSTNAME_MAX 63
+#define TG_MDNS_TTL 120
+#define TG_MDNS_LEGACY_TTL 10
+#define TG_MDNS_ANNOUNCE_COUNT 2
+#define TG_MDNS_ANNOUNCE_MS 1000
+#define TG_MDNS_TICK_MS 1000
+#define TG_MDNS_REPLY_MS 1000
+#define TG_MDNS_UNICAST_PER_S 20
+#define TG_MDNS_START_WAIT_MS 3000
+#define TG_MDNS_STOP_WAIT_MS 3000
+
 #define TG_WIFI_INTERFACE_PREFIX "wlan"
 #define TG_WIFI_MODULE_NAME "sprdwl_ng"
 #define TG_WIFI_MODULE "/system/lib/modules/sprdwl_ng.ko"
@@ -80,6 +104,8 @@
 #define TG_WIFI_INSMOD "/system/bin/insmod"
 #define TG_WIFI_IP "/system/bin/ip"
 #define TG_WIFI_IW "/system/bin/iw"
+#define TG_WIFI_GETPROP "/system/bin/getprop"
+#define TG_WIFI_GFSK_SERVICE "init.svc.dji_gfsk_agent"
 #define TG_WIFI_HOSTAPD "/system/bin/hostapd"
 #define TG_WIFI_HOSTAPD_CLI "/system/bin/hostapd_cli"
 #define TG_WIFI_WPA_SUPPLICANT "/system/bin/wpa_supplicant"

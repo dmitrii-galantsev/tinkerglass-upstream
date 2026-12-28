@@ -152,24 +152,39 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
   assert.match(file(e, "network_portal.conf"), new RegExp(`^address=192\\.168\\.4\\.1\\nmode=ap\\nport=80\\ndns=53\\nrun=${e.root}/data/tinkerglass/run\\nconfig=${e.conf}\\n$`));
 });
 
-test("AP: an automatic channel is the one of 1, 6 and 11 with the least Wi-Fi on and beside it", () => {
-  const start = (scan: string | null, conf = "") => {
+test("AP: an automatic channel is the least disturbed one", () => {
+  const start = (scan: string | null, conf = "", module = "stopped") => {
     const e = fakeRoot({ conf: `mode=hotspot\n${conf}` });
     if (scan !== null) setDry(e, "iw", scan);
+    setDry(e, "getprop", `${module}\n`);
     assert.deepEqual(drive(e, "up"), ["rc=0 wlan0", "ip=192.168.4.1"]);
-    return { channel: /^channel=(\d+)$/m.exec(file(e, "hostapd.conf"))?.[1], commands: commands(e) };
+    return { channel: Number(/^channel=(\d+)$/m.exec(file(e, "hostapd.conf"))?.[1]), commands: commands(e) };
   };
-  const bss = (freq: number, dbm: number) => `BSS 02:11:22:33:44:55(on wlan0)\n\tfreq: ${freq}\n\tbeacon interval: 100 TUs\n\tsignal: ${dbm.toFixed(2)} dBm\n\tSSID: x\n`;
-  assert.equal(start(bss(2422, -25)).channel, "11", "a strong network on 3 reaches 1 and 6");
-  assert.equal(start(bss(2437, -40) + bss(2462, -40)).channel, "1");
-  assert.equal(start(bss(2412, -50) + bss(2437, -80) + bss(2462, -50)).channel, "6", "all taken: the weakest");
-  assert.equal(start(bss(2437, -40) + bss(2412, -90) + bss(5180, -20)).channel, "11", "5 GHz does not count");
-  assert.equal(start(null).channel, "6");
-  const { channel, commands: ran } = start(bss(2422, -25), "channel=0\n");
-  assert.equal(channel, "11");
-  assert.deepEqual(ran.slice(0, 3).map((c) => c.split(" ").slice(0, 6).join(" ")),
-    ["/system/bin/ip link set wlan0 up", "/system/bin/iw dev wlan0 scan freq 2412", "/system/bin/ip addr flush dev wlan0"], "before hostapd");
-  assert.ok(!start(bss(2422, -25), "channel=3\n").commands.some((c) => c.includes("/iw ")), "a chosen channel is not scanned for");
+  const bss = (ch: number, dbm: number, second = "no secondary") => `BSS 02:11:22:33:44:55(on wlan0)\n\tfreq: ${2407 + 5 * ch}\n\tbeacon interval: 100 TUs\n` +
+    `\tsignal: ${dbm.toFixed(2)} dBm\n\tSSID: x\n\tHT operation:\n\t\t * primary channel: ${ch}\n\t\t * secondary channel offset: ${second}\n`;
+  const pick = (scan: string | null, module?: string) => start(scan, "", module).channel;
+  assert.equal(pick(""), 1, "nothing heard");
+  assert.equal(pick(bss(3, -28)), 11, "clear of a network on 3");
+  assert.equal(pick(bss(1, -40) + bss(11, -40)), 6, "between two");
+  assert.equal(pick(bss(1, -40) + bss(6, -40) + bss(11, -60)), 11, "all taken: it takes turns with the weakest, not between them");
+  assert.equal(pick(bss(1, -90)), 1, "too faint to count");
+  assert.equal(pick(bss(1, -40) + bss(11, -60)), 6);
+  assert.equal(pick(bss(1, -40, "above") + bss(11, -60)), 5, "a second half on 5: in step with it, not beside it");
+  assert.equal(pick(bss(11, -40, "below") + bss(1, -60)), 7);
+  assert.equal(pick(bss(3, -28, "above") + bss(6, -74), "running"), 7, "the room it was measured in: 7 with the module on");
+  assert.equal(pick(bss(3, -28, "above") + bss(6, -74)), 11, "and 11 with it silent");
+  assert.equal(pick(bss(6, -40) + bss(6, -41) + bss(6, -42) + bss(1, -50) + bss(11, -39)), 1, "the names of one access point count once");
+  assert.equal(pick(bss(759, -20)), 1, "5 GHz does not count");
+  assert.equal(pick(null), 1, "no scan");
+  assert.equal(pick(bss(1, -50), "running"), 6, "DJI's 2.4 GHz module sits at 11 and above");
+  assert.equal(pick(bss(1, -50)), 6);
+  assert.equal(pick(bss(1, -50) + bss(6, -50), "running"), 1, "not on 11 beside the module");
+  assert.equal(pick(bss(1, -50) + bss(6, -50)), 11, "11 once the module is silent");
+  const { channel, commands: ran } = start(bss(3, -28), "channel=0\n");
+  assert.equal(channel, 11);
+  assert.deepEqual(ran.slice(0, 4).map((c) => c.split(" ").slice(0, 6).join(" ")),
+    ["/system/bin/ip link set wlan0 up", "/system/bin/iw dev wlan0 scan freq 2412", "/system/bin/getprop init.svc.dji_gfsk_agent", "/system/bin/ip addr flush dev wlan0"], "before hostapd");
+  assert.ok(!start(bss(3, -28), "channel=3\n").commands.some((c) => c.includes("/iw ")), "a chosen channel is not scanned for");
 });
 
 test("AP: the portal config carries the interface's short device id", () => {
@@ -839,6 +854,7 @@ const statusText = (e: Env) => (existsSync(statusFile(e)) ? readFileSync(statusF
 test("Home status: the hotspot with its devices, a join with its signal, nothing once down", async () => {
   const e = fakeRoot({ conf: "mode=hotspot\nap_ssid=Goggles 5\n" });
   const up = fields(cli(e, "up").out);
+  assert.match(file(e, "network.log"), /wifi hotspot: channel 1, the least disturbed \(.*DJI's 2\.4 GHz module on; 1:0 6:0 11:/);
   const holder = `pid=${up.pid}\nstart=${up.start}\n`;
   assert.equal(statusText(e), `${holder}tone=green\nvalue=Goggles 5\ndetail=192.168.4.1  ·  0 devices\nshort=Hotspot\ntag=public pw\n` +
     "glyph=router\npill=router green -\npill=person grey 0\n");
@@ -912,7 +928,7 @@ test("up sets a 5 GHz choice saved before 2.4 GHz was the default back, once; a 
   cli(e, "up");
   assert.equal(sets(e).length, 2, "the next up tries again");
   assert.ok(mark(e));
-  assert.match(file(e, "hostapd.conf"), /\nhw_mode=g\nchannel=6\n/, "this up is on 2.4 GHz already");
+  assert.match(file(e, "hostapd.conf"), /\nhw_mode=g\nchannel=1\n/, "this up is on 2.4 GHz already");
   assert.match(file(e, "network.log"), /was set back to 2\.4 GHz/);
   cli(e, "down");
   writeFileSync(e.conf, "mode=hotspot\nhotspot_5g=1\n");

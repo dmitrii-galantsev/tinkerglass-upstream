@@ -74,7 +74,7 @@ test("stored values read as the program reads them", () => {
   assert.deepEqual(fromConfig({}), DEFAULTS);
   assert.deepEqual(fromConfig({ mode: "join", ssid: "home", psk: "", channel: "20", channel_5g: "44", band: "5low", country: "JP" }),
     { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: false, channel: 13, channel_5g: "44", band: "5low", country: "JP", portal: false, control_pin: DEFAULTS.control_pin,
-      clock_sync: false, ntp_server: DEFAULTS.ntp_server });
+      clock_sync: false, ntp_server: DEFAULTS.ntp_server, hostname: DEFAULTS.hostname });
   assert.equal(fromConfig({ mode: "mesh" }).mode, "hotspot");
   assert.equal(fromConfig({ mode: "ap" }).mode, "hotspot", "ap was the stored name of the hotspot");
   assert.equal(fromConfig({ mode: "off" }).mode, "hotspot", "off was a mode until 0.3.0");
@@ -110,6 +110,16 @@ test("Sync clock on connect is off by default; the NTP server is a name or addre
   for (const ok of ["pool.ntp.org", "192.168.60.1", "time-a.example"]) assert.equal(invalid("ntp_server", ok), null, ok);
   for (const bad of ["", "a b", "x".repeat(128), "tab\there"]) assert.match(invalid("ntp_server", bad)!, /1 to 127 characters without spaces/, JSON.stringify(bad));
   assert.deepEqual(toConfig({ clock_sync: true, ntp_server: "192.168.60.1" }), { clock_sync: "1", ntp_server: "192.168.60.1" });
+});
+
+test("the mDNS name is a DNS label, empty announces nothing, and a stored bad one reads as the default", () => {
+  assert.equal(DEFAULTS.hostname, "auto");
+  for (const ok of ["auto", "tinkerglass", "Goggles-3", "a", "3d", "a".repeat(63), ""]) assert.equal(invalid("hostname", ok), null, ok);
+  for (const bad of ["-a", "a-", "a b", "a.b", "a_b", "é", "a\n", "a".repeat(64)]) assert.match(invalid("hostname", bad)!, /letters, digits or hyphens/, JSON.stringify(bad));
+  assert.equal(fromConfig({ hostname: "goggles" }).hostname, "goggles");
+  assert.equal(fromConfig({ hostname: "" }).hostname, "", "present and empty: none, as the program reads it");
+  assert.equal(fromConfig({ hostname: "not a name" }).hostname, DEFAULTS.hostname);
+  assert.deepEqual(problems({ ...DEFAULTS, hostname: "-x" }), { hostname: invalid("hostname", "-x") });
 });
 
 test("the password state", () => {

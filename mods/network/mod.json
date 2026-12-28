@@ -3,9 +3,9 @@
   "sdk": "^1.2.0",
   "id": "network",
   "name": "Network",
-  "version": "0.5.13+tg.1",
-  "summary": "The goggles on a network: their own Wi-Fi hotspot, or a Wi-Fi network they join.",
-  "description": "Brings a network link up and takes it down again, for other mods: Screen Cast streams over it. Today the link is Wi-Fi: a hotspot (the goggles host their own network, 192.168.4.1) on 2.4 or 5 GHz, or a network they join, optionally kept to one band. It loads the Unisoc driver when it is not loaded, runs hostapd and dnsmasq (hotspot) or wpa_supplicant and DHCP (join), and refuses, touching nothing, while DJI's own Wi-Fi is on. The switch at the top of its page (More → tinkerglass → Mods → Network) starts and stops it (nothing else turns it on or off), and the page says why when a link does not come up; once up it stays up until you stop it, the session ends, its daemon dies, or a joined network moves out of the band. A captive portal (network_portal) answers port 80, and in hotspot mode the OS connectivity probes, so a phone that joins opens what the goggles serve; it is off until you turn it on. On the portal, a PIN-guarded web GUI (/gui, also at /control; default PIN 0000, set on the goggles or in the Network panel) works on iOS and PC browsers: live Screen Cast view, installed mod settings, battery/link status, buttons, app launches, Screen Cast start/stop, UI reload and power. Programs ask it through mods/network/bin/network (up, down, status, signal) and read its state file; the format is in the mod's README. The hotspot has a default password: change it. Sync clock on its page sets the goggles' clock from an NTP server through DJI's own date service, so the time survives a reboot; Sync clock on connect does it each time the link comes up. Neither works while Analog FPV is on.",
+  "version": "0.5.15",
+  "summary": "The goggles on a network: their own Wi-Fi hotspot, or a Wi-Fi network they join. Answers to a name (mDNS) on every network.",
+  "description": "Brings a network link up and takes it down again, for other mods: Screen Cast streams over it. Today the link is Wi-Fi: a hotspot (the goggles host their own network, 192.168.4.1) on 2.4 or 5 GHz, or a network they join, optionally kept to one band. It loads the Unisoc driver when it is not loaded, runs hostapd and dnsmasq (hotspot) or wpa_supplicant and DHCP (join), and refuses, touching nothing, while DJI's own Wi-Fi is on. The switch at the top of its page (More → tinkerglass → Mods → Network) starts and stops it (nothing else turns it on or off), and the page says why when a link does not come up; once up it stays up until you stop it, the session ends, its daemon dies, or a joined network moves out of the band. A captive portal (network_portal) answers port 80, and in hotspot mode the OS connectivity probes, so a phone that joins opens what the goggles serve; it is off until you turn it on. On the portal, a PIN-guarded web GUI (/gui, also at /control; default PIN 0000, set on the goggles or in the Network panel) works on iOS and PC browsers: live Screen Cast view, installed mod settings, battery/link status, buttons, app launches, Screen Cast start/stop, UI reload and power. Programs ask it through mods/network/bin/network (up, down, status, signal) and read its state file; the format is in the mod's README. The hotspot has a default password: change it. Sync clock on its page sets the goggles' clock from an NTP server through DJI's own date service, so the time survives a reboot; Sync clock on connect does it each time the link comes up. Neither works while Analog FPV is on. A second switch, mDNS, makes the goggles answer to <hostname>.local (default tinkerglass-<id>.local) with the IPv4 address of each network interface that is up, the Wi-Fi link and USB (RNDIS) alike, whether or not the Network switch is on. The default name is tinkerglass-<the last four digits of the Wi-Fi MAC>, so several goggles on one network differ; they also list themselves as _tinkerglass._tcp (DNS-SD), so a PC can browse for them.",
   "images": [
     "docs/screenshots/settings1.png"
   ],
@@ -39,7 +39,8 @@
     "port 80 on the link's address and, in hotspot mode, DNS for the OS connectivity probes (the captive portal)",
     "a PIN-guarded goggle web GUI at /gui on the portal (a browser that asks to be remembered is kept as a hash in this mod's data folder): live Screen Cast view, installed mod settings through the shared config schema, battery/link status, keys, app launches, Screen Cast start/stop, UI reload and power",
     "a process of its own that stays while the link is up, and a state file in this mod's run folder",
-    "Sync clock: one NTP query over UDP to the ntp_server setting, then the goggles' clock set through DJI's date service (/system/bin/duss_shell msg_send to dji_sys via DJI's 2.4 GHz agent), with duss_shell's config on a tmpfs in a mount namespace of its own, and the lock file it adds in /tmp removed when nobody holds it; reads whether that agent runs (init.svc.dji_gfsk_agent)"
+    "Sync clock: one NTP query over UDP to the ntp_server setting, then the goggles' clock set through DJI's date service (/system/bin/duss_shell msg_send to dji_sys via DJI's 2.4 GHz agent), with duss_shell's config on a tmpfs in a mount namespace of its own, and the lock file it adds in /tmp removed when nobody holds it; reads whether that agent runs (init.svc.dji_gfsk_agent)",
+    "mDNS: a process of its own that stays while the mDNS switch is on, listens on UDP port 5353 and joins the multicast group 224.0.0.251 on every interface that is up (IPv4 only); reads the Wi-Fi MAC from DJI's /data/misc/wifi/softmac.bin for the default name, or keeps a random id in its data folder without it"
   ],
   "build": {
     "bins": {
@@ -51,6 +52,11 @@
       "network_portal": {
         "src": [
           "portal/*.c"
+        ]
+      },
+      "network_mdns": {
+        "src": [
+          "src/mdns/*.c"
         ]
       }
     }
@@ -76,6 +82,17 @@
       ],
       "priority": 261,
       "kind": "action"
+    },
+    {
+      "label": "mDNS",
+      "subtitle": "Answer to <name>.local on every network",
+      "run": "network_mdns",
+      "args": [
+        "toggle"
+      ],
+      "priority": 270,
+      "kind": "toggle",
+      "state": "network/mdns.state"
     }
   ],
   "config": {
@@ -153,7 +170,7 @@
         "mode": "hotspot",
         "hotspot_5g": false
       },
-      "help": "0: automatic, each start takes the clearest of 1, 6 and 11."
+      "help": "0: automatic, each start takes the least disturbed channel."
     },
     "channel_5g": {
       "type": "enum",
@@ -227,6 +244,13 @@
       "default": "pool.ntp.org",
       "live": true,
       "help": "Hostname or IPv4 address for Sync clock. Plain NTP: anyone on the network path can fake the time."
+    },
+    "hostname": {
+      "type": "string",
+      "label": "mDNS name",
+      "default": "auto",
+      "live": true,
+      "help": "The name the mDNS switch announces: <name>.local. auto: tinkerglass- and the last four digits of the Wi-Fi MAC, so every goggles differs. Otherwise 1 to 63 letters, digits or hyphens, not starting or ending with a hyphen. Empty: announce nothing. Applies at once while mDNS is on."
     }
   },
   "home": {
@@ -244,6 +268,10 @@
       {
         "label": "Network",
         "file": "network.log"
+      },
+      {
+        "label": "mDNS",
+        "file": "mdns.log"
       }
     ]
   },
