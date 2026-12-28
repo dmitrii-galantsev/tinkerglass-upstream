@@ -82,7 +82,7 @@ cost and whether the scan worked. A running hotspot is never moved.
   nearest most. A stronger network costs more; one weaker than -85 dBm costs nothing.
 - **The second half** of a 40 MHz network is used only now and then and counts a quarter.
 - **DJI's 2.4 GHz module** for its remotes shows in no scan. It hops at 2460 to 2472 MHz, with or without a remote, and
-  beside it most first joins on 11 failed. While its service runs it counts as a strong network on 12; Analog and Quality of
+  beside it 4 of 16 first joins on 11 failed. While its service runs it counts as a strong network on 12; Analog and Quality of
   Life (`rfkill_2g4_gfsk`) put it to sleep, and then 11 is as good as any.
 
 The rule was measured in one room with one strong network, on 1 to 11. It sees Wi-Fi only: not a drone's link, Bluetooth

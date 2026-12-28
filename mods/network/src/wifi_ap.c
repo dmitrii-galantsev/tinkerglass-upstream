@@ -62,7 +62,7 @@ static int channel_cost(const wifi_heard_t on, int ch) {
 }
 
 /* DJI's 2.4 GHz module for its remotes, which no scan shows: it hops at 2460 to 2472 MHz (its log, measured), with or
- * without a remote, and on 11 most first joins failed. While its service runs it counts as a strong network on 12. */
+ * without a remote, and on 11 4 of 16 first joins failed. While its service runs it counts as a strong network on 12. */
 #define MODULE_CHANNEL 12
 #define MODULE_DBM (-30)
 static int dji_module_on(void) {
