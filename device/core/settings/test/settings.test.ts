@@ -915,8 +915,9 @@ test("the network page shows the hotspot password and the join name, never the j
   const network = validateManifest(JSON.parse(readFileSync(join(REPO, "mods/network/mod.json"), "utf8")));
   const r = root(undefined, bundle(network));
   const all = () => of(last(r, `${RAIL},OK`), K.ROW).map((i) => [i.label, i.value]);
-  assert.deepEqual(all().at(-1), ["NTP server", "pool.ntp.org"], "in every mode");
-  const strings = () => all().filter(([label]) => label !== "NTP server");
+  const always = [["NTP server", "pool.ntp.org"], ["mDNS name", "auto"]];
+  assert.deepEqual(all().slice(-2), always, "in every mode");
+  const strings = () => all().filter(([label]) => !always.some(([name]) => name === label));
   assert.deepEqual(strings(), [["Hotspot name", "tinkerglass"], ["Hotspot password", "tinkerglass"], ["Hotspot country", "US"]]);
   writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "ap_psk=a long passphrase\n");
   assert.deepEqual(strings()[1], ["Hotspot password", "a long passphrase"]);
