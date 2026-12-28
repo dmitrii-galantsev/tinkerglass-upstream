@@ -54,7 +54,7 @@
             <th class:r={right} aria-sort={sort.key === k ? (sort.dir > 0 ? "ascending" : "descending") : undefined}
               class:hide-m={k === "maturity" || k === "size"}><button onclick={() => toggle(k)}>{label}</button></th>
           {/each}
-          <th class="hide-m">last commit</th>
+          <th class="hide-m lc">last commit</th>
         </tr></thead>
         <tbody>
           {#each rows as m (m.id)}
@@ -65,7 +65,7 @@
               <td class="mn">{stamp(m.updated)}<span class="dim ago">{ago(m.updated)}</span><span class="ub hide-m" class:new={recency(m) > 85} style:--v="{recency(m)}%"></span></td>
               <td class="n">{m.commits ?? "--"} <span class="cb" class:fork={!m.core} aria-hidden="true">{#each Array(12) as _, i (i)}<i class:on={(m.commits ?? 0) / maxCommits > i / 12}></i>{/each}</span></td>
               <td class="n hide-m">{kb(m.size)}</td>
-              <td class="hide-m small"><CommitRef c={m.last} parts={["author", "sha"]} /></td>
+              <td class="hide-m lc small"><CommitRef c={m.last} parts={["author", "sha"]} /></td>
             </tr>
           {:else}
             <tr><td colspan="7" class="muted">Nothing matches.</td></tr>
@@ -110,5 +110,7 @@
   .sum { color: var(--tx2); font-size: var(--f-s); }
   .ago { margin-left: 6px; }
   tbody tr:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  /* the inspector beside the table says it */
+  @media (min-width: 1001px) { .lc { display: none; } }
   @media (max-width: 1000px) { .split { grid-template-columns: 1fr; } .split > .tw { border-right: 0; border-bottom: 1px solid var(--line); } }
 </style>
