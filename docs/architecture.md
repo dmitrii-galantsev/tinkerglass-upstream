@@ -251,13 +251,19 @@ Result:
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
   above it. It is hidden while an app holds the GUI lease or the UI is busy.
-  The overlay card is one mod's always-on picture in the same way, analog's reception HUD: the
+  An overlay card is a mod's always-on picture in the same way, such as analog's reception HUD: the
   mod holds `LOCK_EX` on `run/display/overlay.lock` and publishes `tg_popup.h` frames in
   `run/display/overlay` (`tg_popup_write_card` takes pixels already premultiplied). The worker
   posts each new frame to the UI thread, which keeps a disabled group in the root and copies only
   the changed part. It goes while the GUI is hidden (a lease at alpha 0), the UI is busy or a
   popup shows, and with the lock; a lease that shows the GUI, as analog's, keeps it. A new
   placement is a new file renamed over the old one.
+  There are three slots (contract `overlay`, `overlay_1`, `overlay_2`), each with its own file, lock
+  and view, so three mods' cards show at once. Where they overlap the lower slot is on top, whichever
+  showed first: after a card joins the root, those of lower slots are restacked above it, once, not
+  per frame. An unused slot costs the worker a failed `open` every round and the UI thread nothing.
+  core.display holds `LOCK_EX` on `run/display/overlay.cards` while the UI runs, so that a writer
+  knows the other slots are shown: an older core leaves no lock, and `run/` outlives a downgrade.
   Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
   tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
   10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls

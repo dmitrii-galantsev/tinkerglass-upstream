@@ -71,6 +71,12 @@ Newest first.
   needs updating, or the page hides its mods as untrusted). It revalidates metadata by ETag and
   serves card screenshots scaled down (kept on disk, with the optional `sharp` package).
 
+### SDK 1.12.0
+
+- `core.display` 1.4.0 shows three overlay cards at once instead of one. The slots `files.overlay_1` and
+  `overlay_2` are new, each with its lock; a mod uses them while `core.display` holds `files.overlay_cards`
+  (docs/mods.md, "Overlay cards"). Slot 0, `files.overlay`, is as before.
+
 ### Console
 
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
