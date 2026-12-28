@@ -109,8 +109,9 @@
   let status = $state<ModMaturity[]>([]);
   let trust = $state<TrustRole[]>([]);
   let platformFilter = $state<string[]>([]);
+  // the stack site's own mods have no stars: by stars they would all come last
   let sort = $state<"name" | "stars" | "downloads" | "attestations" | "author">(
-    "stars",
+    untrack(() => stackInstall) ? "name" : "stars",
   );
   let loadRevision = 0;
   /** the mod whose details show in a dialog over the catalogue */
