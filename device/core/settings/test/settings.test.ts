@@ -708,6 +708,7 @@ test("home lines come from mod.json home: cards, footer, pills, logs", () => {
   const bad = (home: object) => () => validateManifest({ ...radar, home });
   assert.throws(bad({ glyph: "rocket" }), /glyph "rocket" is not one of/);
   assert.throws(bad({ pills: ["cast", "cast", "cast"] }), /1 to 2 pills/);
+  assert.doesNotThrow(bad({ pills: ["-", "chip"] }));
   assert.throws(bad({ status: "../x" }), /\/home\/status/);
   assert.throws(bad({ idle: "a\tb" }), /\/home\/idle/);
 });

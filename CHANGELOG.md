@@ -71,6 +71,12 @@ Newest first.
   needs updating, or the page hides its mods as untrusted). It revalidates metadata by ETag and
   serves card screenshots scaled down (kept on disk, with the optional `sharp` package).
 
+### SDK 1.13.0
+
+- `core.display` 1.5.0 draws a pill declared as `"-"` as a reading (`pill=radio green 7.9V`, `pill=chip amber 47%`):
+  in the look of DJI's battery readouts, in a fixed place left of the pills, also over Analog's picture. New
+  glyphs: `radio`, `chip` (docs/mods.md, "Home").
+
 ### SDK 1.12.0
 
 - `core.display` 1.4.0 shows three overlay cards at once instead of one. The slots `files.overlay_1` and

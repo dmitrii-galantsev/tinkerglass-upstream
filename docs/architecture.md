@@ -245,11 +245,15 @@ Result:
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
   (`home.pills` in mod.json, [mods.md](mods.md#home)) in Home order. Each pill is a `pill=` line
   of the mod's status file while its writer lives, else the declared glyph in grey. A grey pill is
-  a muted outline, a coloured one a solid fill with dark ink. core.display's own `status_icons`
-  setting picks all of them (default), only the coloured ones, or none. The worker reads the
+  a muted outline, a coloured one a solid fill with dark ink. A pill declared as `"-"`
+  is a reading: drawn as DJI's battery readouts are, icon and value without a fill, grey as dimmed. It has a
+  slot of its own left of the pills' part of the card, empty while there is nothing to show: no value, no pill
+  and no other reading moves it, and it moves none of them. The card shows over a lease that keeps the GUI, as analog's.
+  core.display's own `status_icons`
+  setting picks all of them (default), only the coloured ones and readings, or none. The worker reads the
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
-  above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  above it. It is hidden while an app's lease hides the GUI (alpha 0) or the UI is busy.
   An overlay card is a mod's always-on picture in the same way, such as analog's reception HUD: the
   mod holds `LOCK_EX` on `run/display/overlay.lock` and publishes `tg_popup.h` frames in
   `run/display/overlay` (`tg_popup_write_card` takes pixels already premultiplied). The worker

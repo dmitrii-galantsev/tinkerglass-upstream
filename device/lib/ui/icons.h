@@ -11,7 +11,7 @@ enum tg_ui_icon {
     TG_ICON_UNINSTALL, TG_ICON_INFO, TG_ICON_CLOCK, TG_ICON_STORAGE, TG_ICON_TAG, TG_ICON_CPU,
     TG_ICON_MEMORY, TG_ICON_THERMOMETER, TG_ICON_BATTERY, TG_ICON_FAN,
     TG_ICON_SATURATION, TG_ICON_CONTRAST, TG_ICON_BRIGHTNESS, TG_ICON_GAMMA, TG_ICON_CALM,
-    TG_ICON_HUD, TG_ICON_FILTER,
+    TG_ICON_HUD, TG_ICON_FILTER, TG_ICON_RADIO,
 };
 
 static inline int tg_ui_icon_named(const char *name) {
@@ -22,6 +22,7 @@ static inline int tg_ui_icon_named(const char *name) {
         { "settings", TG_ICON_SETTINGS }, { "film", TG_ICON_FILM },
         { "saturation", TG_ICON_SATURATION }, { "contrast", TG_ICON_CONTRAST }, { "brightness", TG_ICON_BRIGHTNESS },
         { "gamma", TG_ICON_GAMMA }, { "calm", TG_ICON_CALM }, { "hud", TG_ICON_HUD }, { "filter", TG_ICON_FILTER },
+        { "radio", TG_ICON_RADIO }, { "chip", TG_ICON_CPU },
     };
     for (size_t i = 0; i < sizeof glyphs / sizeof glyphs[0]; i++)
         if (name && !strcmp(name, glyphs[i].name)) return glyphs[i].icon;
@@ -184,6 +185,10 @@ static inline unsigned icon_sample(int icon, int level, float x, float y) {
     case TG_ICON_FILTER:
         on = LINE(3, 4, 21, 4) || LINE(3, 4, 10, 13) || LINE(21, 4, 14, 13) ||
              LINE(10, 13, 10, 21) || LINE(14, 13, 14, 21) || LINE(10, 21, 14, 21);
+        break;
+    case TG_ICON_RADIO:
+        on = LINE(12, 2, 12, 9) || ((BOX(1, 9, 23, 20) || DISC(4, 19, 3) || DISC(20, 19, 3)) &&
+             !(DISC(7, 14, 3.6f) && !DISC(7, 14, 1.6f)) && !(DISC(17, 14, 3.6f) && !DISC(17, 14, 1.6f)));
         break;
     default: break;
     }
