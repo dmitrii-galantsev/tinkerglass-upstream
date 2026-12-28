@@ -231,7 +231,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const fields = Object.values(x.config ?? {});
   if (fields.length > device.limits.settings_fields)
     fail(`config: ${fields.length} settings; a mod's page on the goggles holds ${device.limits.settings_fields}`);
-  const strings = fields.filter((f) => f.type === "string").length;
+  const strings = stringsAtOnce(x.config ?? {});
   if (strings > device.limits.settings_strings)
     fail(`config: ${strings} string settings; a mod's page on the goggles shows ${device.limits.settings_strings}`);
   const sections = Object.entries(x.sections ?? {});
@@ -411,6 +411,17 @@ export function checkSettingValue(f: SettingRule, raw: string, pinDigits: number
   if (bounded && (n < min || n > max)) return { ok: false, reason: `is out of range (${range})`, allowed };
   if (!onStep(n, min ?? 0, step)) return { ok: false, reason: `is not on the step (${range})`, allowed };
   return { ok: true, value: String(n) };
+}
+
+/** The most string settings that can show at once: `when` hides the others. */
+function stringsAtOnce(config: Record<string, ConfigField>): number {
+  const strings = Object.values(config).filter((f) => f.type === "string");
+  let cases: Record<string, ConfigValue>[] = [{}];
+  for (const ref of new Set(strings.flatMap((f) => Object.keys(f.when ?? {})))) {
+    const values = new Set(strings.flatMap((f) => f.when?.[ref] ?? []));
+    cases = cases.flatMap((c) => [...values].map((v) => ({ ...c, [ref]: v })));
+  }
+  return Math.max(...cases.map((c) => strings.filter((f) => settingShown(config, f, c)).length));
 }
 
 /** Whether a setting applies: every setting its `when` names holds one of the listed values

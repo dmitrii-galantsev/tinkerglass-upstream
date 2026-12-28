@@ -234,6 +234,13 @@ test("a mod has no more settings than its page on the goggles holds: 32, of whic
   assert.equal(Object.keys(many(26, 6).config!).length, 32, "at both limits");
   assert.throws(() => many(27, 6), /config: 33 settings; a mod's page on the goggles holds 32/);
   assert.throws(() => many(0, 7), /config: 7 string settings; a mod's page on the goggles shows 6/);
+  const modes = (join: number, host: number, always: number) => validateManifest({ ...base, config: {
+    mode: { type: "enum", label: "Mode", default: "host", options: ["host", "join"] },
+    ...Object.fromEntries([[join, { when: { mode: "join" } }], [host, { when: { mode: "host" } }], [always, {}]].flatMap(([n, when], g) =>
+      Array.from({ length: n as number }, (_, i) => [`s${g}x${i}`, { type: "string", label: `S ${g} ${i}`, default: "", ...(when as object) }]))),
+  } });
+  assert.ok(modes(3, 4, 2), "9 strings, never more than 6 at once");
+  assert.throws(() => modes(5, 1, 2), /config: 7 string settings/);
 });
 
 test("secret settings: only on a string, true or false", () => {
