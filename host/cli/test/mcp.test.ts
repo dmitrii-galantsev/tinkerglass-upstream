@@ -34,7 +34,7 @@ test("key_press needs --allow-keys; every press goes in one command, with no sen
   const commands: string[] = [];
   const dev = { label: "stub", sh: async (c: string) => { commands.push(c); return { out: "", code: 0 }; } };
   const call = (s: ReturnType<typeof mcpServer>, args: object) => s.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "key_press", arguments: args } });
-  const link = { device: () => dev, link: { close: async () => {} } };
+  const link = { g: { device: () => dev, link: { close: async () => {} } } };
   const closed = mcpServer(async () => link as never, { allow: [], allowConfig: false });
   const refused = await call(closed, { keys: ["BACK"] }) as { result: { isError?: boolean; content: { text: string }[] } };
   assert.ok(refused.result.isError); assert.match(refused.result.content[0].text, /--allow-keys/);
@@ -46,6 +46,26 @@ test("key_press needs --allow-keys; every press goes in one command, with no sen
   assert.doesNotMatch(commands[1], /sendevent/); assert.match(commands[1], /k_OK_1 && zz 0\.100 && k_OK_0/);
   const bad = await call(open, { keys: ["NOPE"] }) as { result: { isError?: boolean } };
   assert.ok(bad.result.isError);
+});
+
+test("config_set uses the connected session's reload only for non-live settings", async () => {
+  const { mcpServer } = await import("../src/mcp.ts");
+  let reloads = 0;
+  const g = {
+    device: () => ({}), readFile: async () => null,
+    setConfig: async (_mod: string, config: Record<string, string>) => ({ config, reload: "restart" in config }),
+  };
+  const server = mcpServer(async () => ({ g: g as never, reload: async () => {
+    reloads++;
+    return { ok: true, status: null };
+  } }), { allow: [], allowConfig: true });
+  for (const key of ["live", "restart"]) {
+    const reply = await server.handle({ id: 1, method: "tools/call", params: {
+      name: "config_set", arguments: { mod: "example", values: { [key]: "1" } },
+    } });
+    assert.ok(reply && !(reply.result as { isError?: boolean }).isError);
+    assert.equal(reloads, key === "restart" ? 1 : 0);
+  }
 });
 
 test("--goggles without its name is refused, and a name in the command's place says where it goes", () => {
