@@ -398,7 +398,7 @@
   @media (pointer: coarse) {
     .pair { min-height: 44px; }
     .col ul { gap: 0; }
-    .col a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+    .col a { display: inline-flex; flex-wrap: wrap; column-gap: 0.3em; align-items: center; align-content: center; min-height: 44px; min-width: 44px; }
     nav a, .brand { min-height: 44px; display: inline-flex; align-items: center; }
     .fine a.plain { display: inline-block; padding-block: 12px; margin-block: -12px; }
   }
