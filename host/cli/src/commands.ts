@@ -126,7 +126,7 @@ const buildFirmware = (build: string): FirmwareInfo => {
 };
 
 /** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
-const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+const serviceChannel = (r: Pick<DevRun, "opts" | "json" | "out">, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
   if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
@@ -169,8 +169,14 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
 }
 
 /** The goggles linked for a long-lived caller (tg mcp), which closes the link itself. */
-export async function openGoggles(o: DeviceOpts & BundleOpts): Promise<LinkGoggles> {
-  return (await linked(o)).g;
+export async function openGoggles(o: DeviceOpts & BundleOpts) {
+  const { g, firmware } = await linked(o);
+  const reload = async () => {
+    const fw = firmware(await g.status());
+    const quiet = () => {};
+    return backendOf(fw).reload(g, { log: quiet, service: serviceChannel({ opts: o, json: true, out: quiet }, fw) });
+  };
+  return { g, reload };
 }
 
 /** Run with the goggles linked; the link closes afterwards (also the one a reconnect made). */

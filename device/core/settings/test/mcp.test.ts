@@ -26,7 +26,7 @@ async function withServer(fn: (rig: Rig, s: ReturnType<typeof mcpServer>) => Pro
   const rig = new Rig(TMP, BIN);
   let connects = 0;
   // the control link as tg mcp gets it: the rig's device behind it
-  const s = mcpServer(async () => { connects++; return { device: () => rig.dev, link: { close: async () => {} } } as never; }, opts);
+  const s = mcpServer(async () => { connects++; return { g: { device: () => rig.dev, link: { close: async () => {} } } } as never; }, opts);
   try {
     await new UiDriver(rig.transport).open("core.settings");
     await fn(rig, s);
@@ -79,7 +79,7 @@ test("the session survives the goggles dropping off USB: the cached device recon
 
 test("closing the server withdraws the state request", async () => {
   const rig = new Rig(TMP, BIN);
-  const s = mcpServer(async () => ({ device: () => rig.dev, link: { close: async () => {} } }) as never, { allow: [], allowConfig: false });
+  const s = mcpServer(async () => ({ g: { device: () => rig.dev, link: { close: async () => {} } } }) as never, { allow: [], allowConfig: false });
   try {
     await rig.transport.launch("core.settings");
     await call(s, "ui_state");
