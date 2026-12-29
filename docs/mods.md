@@ -748,8 +748,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `overlay_2`, each while its writer holds `LOCK_EX` on the slot's `_lock` file; the lower slot is on
   top where two overlap. Slot 0 works with every core, and its lock is one mod's at a time. Take another
   slot only while `flock(LOCK_SH | LOCK_NB)` on `files.overlay_cards` fails (core.display holds it), else
-  use slot 0. Slots are not handed out: the known writers are analog (0), Radio Screen (1) and Home HUD
-  (2). Keep cards from covering each other, and each one small: its bitmap stays in the UI's memory.
+  use slot 0. Slots are not handed out: the known writers are analog (0) and Radio Screen (1).
+  Keep cards from covering each other, and each one small: its bitmap stays in the UI's memory.
 - [tg_popup.h](../device/sdk/tg_popup.h) publishes a popup or overlay card; `tg_popup_write_px` and
   `tg_popup_write_area` write only a changed rectangle and `tg_popup_write_card`/`tg_popup_write`
   the whole card.
