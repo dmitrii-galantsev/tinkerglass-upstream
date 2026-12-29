@@ -154,7 +154,6 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
 | `tg boot on\|off` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started; a running one goes on, `tg stop` ends it) |
 | `tg dev usb [on\|off\|switch]` | the tinkerglass USB mode: `on`/`off` is the setting for boot start; `switch` enters the mode now without a boot start (until the goggles restart; ADB drops for a few seconds and comes back; a session started from the shell is started again). `tg install`, `tg start` and `tg boot on` do it too (`tg dev usb off` turns the mode off) |
-| `tg clock [status]` / `tg clock set [--now \| --epoch=S \| --utc=T \| --local=T] [--offset=±HH:MM]` | the goggles' time and timezone against this computer's; `set` sets it (this computer's time by default; the goggles' timezone stays unless `--offset`) and writes the RTC (below). `tg clock ntp` starts the Network mod's Sync clock (Network 0.5.12 or later) as a tap does and prints its answer |
 | `tg rollback` | swap back to the previous version and remove the version rolled back from; running mods are not stopped; `tg start` runs the restored version |
 | `tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `tg diagnostics [--out=file.zip] [--full-blackbox]` | read-only scan over plain ADB, for goggles where the rest fails: other mods and leftover shims (what an install refuses), and a ZIP with system state, directory listings, tinkerglass' files, crash dumps and `/blackbox` logs (`--full-blackbox`: all of it, several GB; what does not fit into a 4 GB ZIP is listed as skipped). Unlike `tg logs --report` it has serial numbers and Wi-Fi passwords: share it privately. The app has the same at `/app/diagnostics`; browsers that can't save straight to a file (Brave, Android) are limited to 256 MiB |
@@ -165,26 +164,6 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg ui <command>` | drive the console, or an app's own screens (`open <app>`), by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect screen=<screen> field:<key>=<value>`, `run script.txt` (below, "Driving the UI") |
 | `tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also the temp folder `/data/tinkerglass/tmp` and `/data/local/tmp/tinkerglass-*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
-
-### The goggles' clock
-
-The goggles keep the time in the GFSK RTC (no `/dev/rtc`). A bare `date` changes system time but
-not the RTC, so the next boot goes back to the old time (one pair had drifted 90 days that way).
-`tg clock set` sends DJI's own `sys_event_set_date` (DUSS) through `duss_shell`, which writes
-the RTC and the timezone, and checks logcat for `TIME_SYNC: sync time to GFSK success`; no `date`
-step and no reboot. The temporary `duss_shell.conf` routes through the GFSK
-agent host: a config targeting dji_sys itself fails with -1007. duss_shell has that path compiled in, so both of
-its steps run in one shell call in a mount namespace of their own with a tmpfs over `/data/dji` (the goggles'
-busybox `unshare`): DJI's directory is never written, and a call killed at any point leaves nothing to restore.
-Without the namespace the clock is not set. duss_shell's lock file for its role goes afterwards only when it was
-not there before and nobody holds it; other lock files are left alone. While Analog is on, its 2.4 GHz sleep stops the agent about a minute after the start and the call fails with "host no response": set the clock in that first minute, or after leaving Analog. The ids, paths and payload layout are
-`contract/clock.json`; tests in `host/core/test/clock.test.ts`.
-
-`tg clock ntp` does not run anything of its own on the goggles: it starts the Network mod's Sync clock entry
-(`network.1`) with `--id=<id>`, waits up to 30 s for that id's answer (`run/network/clock-<id>`, removed once
-read) and prints it. The NTP query, its checks and the set are the mod's (its README, Clock); it fails when the
-Network mod is missing or older than 0.5.12. Setting the clock from a computer in the web app is not in this
-branch (upstream PR #273 adds it).
 
 ### Local mod checkouts
 

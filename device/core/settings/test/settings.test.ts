@@ -521,9 +521,8 @@ test("a setting shows only while its when holds, as edited on the page; the focu
   assert.match(text, /^int\tnetwork\tchannel\t.*\nlive\tnetwork\tchannel\nwhen\tnetwork\tchannel\tmode\thotspot\nwhen\tnetwork\tchannel\thotspot_5g\t0\n/m);
   assert.match(text, /^when\tnetwork\tssid\tmode\tjoin$/m);
   // the rows that take keys: the status card and the strings set in the web app are around them
-  // Sync clock on connect (Network 0.5.12) is on the page in every mode: not what this test is about
   const rows = (keys: string) => last(root(undefined, bundle(network)), keys).items
-    .filter((i) => i.kind !== K.HERO && i.kind !== K.HEADER && i.kind !== K.ROW && i.label !== "Sync clock on connect").map((i) => (i.sel ? "*" : "") + i.label);
+    .filter((i) => i.kind !== K.HERO && i.kind !== K.HEADER && i.kind !== K.ROW).map((i) => (i.sel ? "*" : "") + i.label);
   assert.match(of(last(root(undefined, bundle(network)), RAIL), K.SUBMENU)[0].detail, /^Mode hotspot  ·  5 GHz hotspot off$/);
   // a stored value that is no longer an option (the hotspot was stored as ap) reads as the default
   const old = root(undefined, bundle(network));

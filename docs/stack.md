@@ -10,12 +10,12 @@ pins forward, and keeps what it had whenever a step fails.
 | Commits, by subject | What |
 |---|---|
 | `network: add captive portal, goggle GUI and cast viewer`, `network: fix mDNS discovery for Avahi` | Network 0.5.5 (captive portal, PIN-guarded goggle GUI, mDNS name per pair), multi-viewer Screen Cast 0.5.1 with the browser page, `tg goggles` / `--goggles`, `tg mcp`, `tg dev push --quick`, Home temperatures. Both mods stay in `mods/`: their host code imports them |
-| `network: …`, `mods: sync Network …` | Network 0.5.6 (2.4 GHz default) to 0.5.16: welcome page off by default, hosted settings and Screen Cast control, remembered browsers, the version from the platform's index, Sync clock over NTP, upstream's 0.4.0 and mDNS responder merged, the least disturbed 2.4 GHz channel by default |
+| `network: …`, `mods: sync Network …` | Network 0.5.6 (2.4 GHz default) to 0.5.17: welcome page off by default, hosted settings and Screen Cast control, remembered browsers, the version from the platform's index, Set clock from the internet, upstream's 0.4.0 and mDNS responder merged, the least disturbed 2.4 GHz channel by default |
 | `screencast: …`, `mods: sync Screen Cast …` | Screen Cast 0.9.2: upstream's 0.6.1 merged, short stalls of the link ridden out, link streams, shared H.264, the clean analog picture, 60 fps and Audience tiles |
 | `web: …` | mods and platform PRs from GitHub builds, pick the goggles pair, the dashboard, the site in upstream's visual language, the connect and screen pages, dense settings forms |
 | `settings: …` | console section pages, live refresh, toasts, hints and overlay helpers (SDK 1.11.0) |
 | `ui: expose theme layout and control looks` | humanist fonts and `tg_style_ext` (SDK 1.10.0) |
-| `cli: …`, `config: …`, `ui: …`, `adb: …`, `screen: …`, `clock: …`, `tgd: …` | `tg clock`, `tg config` against the installed schema with `--unset` through `tgd config unset`, `tg dev test --mod`, keys by shell builtins, `tg ui go` waiting for an app's pane, the ADB transport cache |
+| `cli: …`, `config: …`, `ui: …`, `adb: …`, `screen: …`, `tgd: …` | `tg config` against the installed schema with `--unset` through `tgd config unset`, `tg dev test --mod`, keys by shell builtins, `tg ui go` waiting for an app's pane, the ADB transport cache |
 | `docs: …`, `tests: …`, `build: …`, `host: …` | safety.md rows and changelog entries for the above, test fixes, the code-size budget |
 | `stack: …`, `mods: update stock …` | this file, `stack.json`, `tg dev stack` and its page, the pins moving forward |
 

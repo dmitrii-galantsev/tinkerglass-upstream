@@ -126,9 +126,6 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
   zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
   (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
-
-### SDK 1.10.0
-
 - `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_style_ext` and the file
   `<run>/ui/style_ext` (`files.ui_style_ext`): a theme can change the console's layout and controls,
   not only its colors and shapes: a ring around the focused row and tab, pill switches, rail tabs with
@@ -262,9 +259,8 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
   Background 4.7.0.
 - Screen Cast 0.9.0: over USB the PC watches through a link stream (control protocol 2) instead of the
   removed USB video interface; a bridge that serves the network offers it to a PC as one more viewer.
-- Network 0.5.12: Sync clock on its page sets the goggles' clock from an NTP server (checked as RFC 4330 asks)
-  through DJI's date service, with `duss_shell`'s config on a tmpfs in a mount namespace of its own; Sync clock
-  on connect does it each time the link comes up. `tg clock ntp` starts it and prints its answer.
+- Network 0.5.17: Set clock on its page sets the goggles' clock from the internet over a joined network, through
+  the platform's own clock program. The NTP server setting and Sync clock on connect are gone.
 - `tg config --unset=key[,key]` deletes keys so they read as their defaults, through tgd's new
   `tgd config unset` (the writer's lock and atomic rewrite); against an older tgd it says so.
 - The review of an install that repeats the installed build warns that it can remove the versions `tg rollback`
@@ -278,7 +274,6 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
   with the Audience.
 - Network 0.5.10: the goggle GUI's Version is read from the running platform's index on the goggles, so the
   Network archive stays the same across platform builds.
-- `tg clock`: show and set the goggles' time.
 - Screen Cast 0.7.0: the analog picture at up to 60 fps while a viewer asks for it, and the viewer page
   picks the codec and frame rate itself; its labels clear a phone's notch and grow with the screen.
   Needs Analog FPV 0.6.0+tg.11 for 60 fps.
@@ -413,9 +408,6 @@ What this stack adds on top of core.settings 1.10.0 (earlier stack builds number
   row is selected on the Goggles N3 main sidebar.
 - `tg ui go` (and MCP `ui_go`) presses OK only on rows that open a page: going to a switch, a choice
   or an action selects it instead of changing it.
-- `tg clock set` no longer writes DJI's `/data/dji/duss_shell.conf` or removes other roles'
-  `dji_mb_ctrl_*.flock` files: `duss_shell` runs in a mount namespace of its own with a tmpfs over
-  `/data/dji`, as Network's Sync clock does, and only its own lock file goes, when it is free.
 - Analog FPV 0.7.0+tg.21: the rest of a long DJI log line goes to the file its start went to, and the
   2.4 GHz module counts as quiet only after ten quiet transfers.
 - Screen Cast 0.8.3 and Analog FPV 0.7.0+tg.20: the analog picture ring is fenced on both sides (a
