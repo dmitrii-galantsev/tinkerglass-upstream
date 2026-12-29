@@ -1,5 +1,6 @@
 // Made-up state for looking at every screen without goggles (screenshots, design work).
 // Loaded only by the dev server (`tg web`, `?demo=<name>` on /app/); builds strip it.
+import { formatWall, hostWall } from "#core/clock.ts";
 import { firmwareInfo } from "#core/contract.ts";
 import { SessionMode, type ControlLink } from "#core/link.ts";
 import { formatOtherModsError, type ModFinding } from "#core/other-mods.ts";
@@ -25,6 +26,12 @@ Filesystem              1K-blocks    Used Available Use% Mounted on
 /dev/block/vold/sdcard0  15564032 4121600  11442432  27% /mnt/media_rw/sdcard0
 `;
 
+// a clock 33 days behind, in another time zone than most
+const clockLine = () => {
+  const wall = hostWall() - 33 * 86_400_000;
+  return `${Math.floor(wall / 1000) - 7200} ${formatWall(wall)}\n`;
+};
+
 const fakeDev = {
   label: "USB demo",
   sh: async () => ({ out: "", code: 0 }),
@@ -44,7 +51,10 @@ const fakeLink = {
     return { device, path, totalKb: Number(total), usedKb: Number(used), availKb: Number(avail) };
   }),
   getConfig: async () => ({ mods: [] }),
-  shellExec: async (command: string) => ({ out: command.startsWith("du ") ? "18544\t/vendor/tinkerglass\n300\t/data/tinkerglass\n" : "", code: 0 }),
+  shellExec: async (command: string) => ({
+    out: command.startsWith("date ") ? clockLine() : command.startsWith("du ") ? "18544\t/vendor/tinkerglass\n300\t/data/tinkerglass\n" : "",
+    code: 0,
+  }),
   close: async () => {},
 } as unknown as ControlLink;
 
@@ -53,14 +63,14 @@ function status(p: Partial<TgdStatus> = {}, running = true, healthy = true): Tgd
     .map((m) => ({ id: m.manifest.id, version: m.manifest.version, kind: m.manifest.id.startsWith("core.") ? "core" as const : "mod" as const }));
   return {
     ok: true, tgd: "0.1.0", installed: true, version: app.bundle?.meta.version ?? "0.1.0", dir: "v0.1.0", mods, other_versions: [],
-    boot_start_installed: true, boot_trigger: false, armed: false, disabled: false, attempts: 0, attempts_max: 2,
+    boot_start_installed: true, boot_trigger: false, armed: false, attempts: 0, attempts_max: 2,
     build: { current: "10.00.67.17", installed: "10.00.67.17" }, last_boot: null, last_crash: null,
     session: running ? {
       running: true, info: { mode: SessionMode.START, tgdPid: 100, uiPid: 200, startedMs: Date.now() - 40000, healthy, dir: "v0.1.0", tgdVersion: "0.1.0" },
       health: { pid: 200, loaded: 4, expected: 4, frames: 310, seconds: 30 },
     }
       : { running: false, info: null, health: null },
-    stock_ui: running ? "stopped" : "running", vendor_ro: true, ram: false, tree: null,
+    stock_ui: running ? "stopped" : "running", vendor_ro: true, tree: null,
     battery: { soc: 82, charging: true, temp_c10: 275 }, usb: { enabled: true, active: true, restart: false }, ...p,
   };
 }
@@ -139,7 +149,6 @@ export async function demo(name: string) {
     }
     case "overview": connect(); app.status = status(); app.screen = "overview"; break;
     case "lost": connect(); app.status = status(); app.screen = "overview"; app.lost = true; break;
-    case "try": connect(); app.status = status({ ram: true }); app.screen = "overview"; break;
     case "boot-on": connect(); app.status = status({ armed: true, boot_trigger: true, last_boot: "2026-11-23T08:12:40.000Z ok" }); app.screen = "overview"; break;
     case "boot-paused": connect(); app.status = status({ armed: true, attempts: 2, last_boot: "2026-11-23T08:12:40.000Z failed: boot start paused until `tg arm`" }, false); app.screen = "overview"; break;
     case "crash": connect(); app.status = status({ last_crash: "2026-11-23T08:12:40Z SIGSEGV in dji_glasses; suspect=pcdisplay; breadcrumb init" }, false); app.screen = "overview"; break;
@@ -148,7 +157,7 @@ export async function demo(name: string) {
     case "blocked-install": connect(); app.status = null; app.screen = "install"; app.error = formatOtherModsError(DEMO_BLOCKING); break;
     case "link-busy": connect(); app.status = status(); app.screen = "overview"; app.linkBusy = "Both link interfaces of the goggles are in use"; break;
     case "busy": app.error = "The goggles' ADB is in use by another program; close it, then Connect again:\n" +
-      "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; break;
+      "- An adb server: run `adb kill-server` (Android Studio and scrcpy start one)\n- Another tab or window with tinkerglass"; app.held = { adb: true, programs: ["adb"] }; break;
     case "disconnected": app.disconnected = true; break;
     case "mod-update": {
       // the same tinkerglass version, an older mod on the goggles
@@ -236,7 +245,6 @@ export function diagnosticsDemo(mode: string) {
       currentTarget: null,
       version: null,
       armed: false,
-      disabled: false,
       attempts: null,
       lastBoot: null,
       lastCrash: null,

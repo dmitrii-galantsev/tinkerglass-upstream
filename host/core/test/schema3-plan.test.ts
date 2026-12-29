@@ -27,6 +27,14 @@ test("schema 3 requires an SDK SemVer range", () => {
   assert.equal(mod("valid", { sdk: ">=1.0.0 <2.0.0" }).manifest.schema, 3);
 });
 
+test("the index names the bundle's SDK, not the planning host's", async () => {
+  // An older bundle stays installable from a newer host: the tgd it carries commits it and refuses an
+  // index built for another SDK, so the host's own SDK in the index would block the install.
+  const b = bundle([mod("example")], "0.3.0", "1.2.0");
+  const plan = await makePlan(b, { mods: ["example"], bootStart: false }, null);
+  assert.match(plan.index, /^sdk 1\.2\.0$/m);
+});
+
 test("schema 3 requires platforms mapping platform IDs to SemVer ranges", () => {
   for (const platforms of [
     undefined, null, {}, [], "zv902", [null], { zv902: 1 }, { zv902: "" }, { zv902: "not a range" },
@@ -110,11 +118,11 @@ test("install preflights SDK and firmware before any device operation", async ()
   const dev = { label: "unused", sh: unexpected, push: unexpected, pull: unexpected };
   const b = bundle([mod("example")]);
   await assert.rejects(install(dev, bundle([mod("example")], "0.3.0", "2.0.0"), { mods: ["example"], bootStart: false }, {
-    firmware: firmwareInfo("01.00.1600"), target: "ram", log: () => {},
+    firmware: firmwareInfo("01.00.1600"), log: () => {},
   }), /requires mod SDK/);
   for (const version of [null, "01.00.1700"]) {
     await assert.rejects(install(dev, b, { mods: ["example"], bootStart: false }, {
-      firmware: firmwareInfo(version), target: "ram", log: () => {},
+      firmware: firmwareInfo(version), log: () => {},
     }), version === null ? /known firmware version/ : /not compatible/);
   }
   assert.equal(operations, 0);
