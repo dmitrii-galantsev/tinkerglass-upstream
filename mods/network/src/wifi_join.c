@@ -181,6 +181,16 @@ static int lease_read(lease_t *l) {
     return 0;
 }
 
+int join_router(const char *ifname, char *out, size_t n) {
+    char p[NET_PATH_MAX], b[128], name[IFNAMSIZ], router[INET_ADDRSTRLEN];
+    struct in_addr a;
+    sys_run_path(p, sizeof p, DHCP_LEASE_FILE);
+    if (sys_read(p, b, sizeof b) <= 0 || sscanf(b, "%15s %*s %*s %*s %15s", name, router) != 2) return -1;
+    if (strcmp(name, ifname) || inet_pton(AF_INET, router, &a) != 1) return -1;
+    snprintf(out, n, "%s", router);
+    return 0;
+}
+
 /* udhcpc ignores its script's exit status: the lease counts once the script recorded it, for this interface. A
  * record a dead holder left is dropped first: only this run's counts. ip: the leased address. */
 static int lease(const net_cfg_t *c, const char *ifname, char *ip, size_t ipn, char *err, size_t n) {

@@ -28,7 +28,7 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 
 ## Settings (`tg network`, the app's Network panel, the goggles' Network page)
 
-On the goggles, More → tinkerglass → Mods → Network starts with the switch and Sync clock, then the link's status, then the
+On the goggles, More → tinkerglass → Mods → Network starts with the switches and Set clock, then the link's status, then the
 settings. Names, passwords and the country are set in the web app or with `tg network` (the goggles have no
 keyboard): the page lists the ones the mode uses under "Set in the web app", a password only as set, not set or
 the default.
@@ -47,8 +47,6 @@ the default.
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |
 | `portal` | off | the welcome page: port 80 on the link's address answers (`/`, `/api/services`, `/release`, `/gui` and `/control`), and in hotspot mode DNS for the OS connectivity probes. Off: exactly the link without it, no DNS option, nothing on 53 or 80 |
 | `control_pin` | `0000` | `portal` only: 4-digit PIN for the goggle GUI (`limits.settings_pin_digits`). Type `pin`: shown as `****` on the goggles, edited there with a keypad (OK on the row), hidden by `tg config` unless `--show-secrets`. Default is public: change it on a shared network |
-| `clock_sync` | off | Sync clock on connect: one clock sync each time the link comes up ([Clock](#clock)) |
-| `ntp_server` | `pool.ntp.org` | the NTP server Sync clock asks: a host name or IPv4 address, 1 to 127 characters |
 | `hostname` | `auto` | the mDNS name, `<hostname>.local` ([mDNS](#mdns)): `auto` (also a missing or malformed value) is `tinkerglass-<id>`, a saved id or else the last four hex digits of the Wi-Fi MAC; otherwise 1 to 63 letters, digits or hyphens, none at either end; empty announces nothing. Applies live, to the mDNS switch only. `tg network` does not take `--hostname`: set it with `tg config network hostname=<name>` or in the web panel |
 
 They apply at once: while a link is up, its holder sees a change of the mode or of the settings that
@@ -157,7 +155,7 @@ network down --holder=PID:START   take it down only if that holder (as `up` prin
 network status [--json]
 network signal [--json] [--peer IP]   the link's signal strength, as JSON
 network toggle                    the menu entry: down when up, else up
-network clock [--auto] [--id=ID]  Sync clock: set the goggles' clock from ntp_server (below, Clock)
+network ntp                       set the goggles' clock from the internet (below, Set clock)
 ```
 
 Run it with the environment of a mod's program (`TG_RUN_DIR` = `$TG_RUN_ROOT/network`,
@@ -444,9 +442,8 @@ file changes and by the holder each poll, only when its text changes. It names t
 `start`: hotspot (green, the name, address and how many devices, one `device` line each: complete
 rows of the ARP table on its interface, named from dnsmasq's leases), join (the network, address
 and `signal`'s dBm as bars; amber below `network.weak_dbm`; the tag reads `public pw` while the
-default hotspot password is in use), starting or stopping (amber); an up link's line ends with the last clock
-sync. While the link is down there is no file and Home shows Off, or after a clock sync a grey file without `pid`:
-Off, with that sync under it. A press that brings nothing up leaves a red file without `pid`
+default hotspot password is in use), starting or stopping (amber). While the link is down there is no file and
+Home shows Off. A press that brings nothing up leaves a red file without `pid`
 that says why and what to do, until the next state change replaces it; the Network page shows it under the switch:
 
 | Cause | Reading | Line under it |
@@ -459,53 +456,6 @@ that says why and what to do, until the next state change replaces it; the Netwo
 
 The link's `up` tells them apart by its return value (`NET_FAIL_*` in `src/net_internal.h`); the log keeps the
 full reason. The switch is on while the state file's holder lives.
-
-### Clock
-
-**Sync clock** on the Network page (`network clock`; `tg clock ntp` from a computer starts the same entry) sets
-the goggles' clock from the NTP server in `ntp_server` (default `pool.ntp.org`, set in the web panel or with
-`tg config network ntp_server=<host>`). With **Sync clock on connect** (`clock_sync`, off by default) the holder
-starts one sync each time the link comes up, in a process of its own (`network clock --auto`) that the link never
-waits for. It takes any route the goggles have, the link's or USB's. One sync runs at a time (`clock.lock` in the
-run directory); a second press says so and does nothing.
-
-- **The query**: one SNTP request (RFC 4330) whose transmit field carries 8 random bytes. The reply counts only
-  from the address and port asked, with mode 4, version 3 or 4, leap indicator not 3, stratum 1 to 15 (a stratum
-  0 kiss-o'-death is refused with its code), non-zero receive and transmit times, and our random bytes as its
-  origin. The time is the four-timestamp offset added to the goggles' clock at the reply, and must lie between
-  2026-12-20 (`ntp.floor_s`) and 20 years after it; NTP's 2036 wrap is handled inside that span. Plain SNTP is
-  not authenticated: anyone on the network path can answer with a false time that passes these checks.
-- **The set**: DJI's date service (`dji_sys`'s `sys_event_set_date`, DUSS ids in `contract.json` `duss`,
-  measured on firmware 01.00.1600 only) through `/system/bin/duss_shell`, as `tg clock set` does: it writes the
-  time and the whole-hour UTC offset the goggles keep, and the clock survives a reboot. The payload is the time
-  when `msg_send` starts, sent `duss.send_lead_ms` early. Then the system clock must agree within 2 s.
-- **DJI's files**: `duss_shell` keeps its route in `/data/dji/duss_shell.conf`, a path compiled into it. The
-  sync runs it in a mount namespace of its own with a tmpfs over `/data/dji` (`/data` made private first), so
-  DJI's directory is never opened for writing, and when the sync ends in any way, a kill or a power cut
-  included, the mount is gone with it: there is nothing to restore. If the namespace cannot be made, the sync
-  stops before `duss_shell` runs. `duss_shell` also takes `/tmp/dji_mb_ctrl_0x9001e07.flock` (the lock of its
-  route role `test/diag`, which DJI's `upgrade_test` uses too) and never removes it: the sync removes that one
-  file, by name, only when it was not there before and nobody holds its lock; a leftover is harmless (the lock
-  dies with its holder, `/tmp` is cleared at boot).
-- **Analog**: the call goes through DJI's 2.4 GHz agent (`dji_gfsk_agent`, route host `0x0e03`), which Analog
-  FPV stops while it is on, and Quality of Life while its `rfkill_2g4_gfsk` is on. A sync then fails at once, before
-  any query, with "DJI's 2.4 GHz service, which carries the call, is stopped (by Analog or the 2.4 GHz RF kill)"; on
-  connect it is skipped and logged. The agent is back within a second after either.
-- **What it says**: `clock` in the run directory (`id`, `ok`, `epoch`, `offset_minutes`, `server`, `auto`,
-  `error`; the latest sync), with `--id=<id>` also `clock-<id>`, which no later sync overwrites (the caller
-  removes it; the oldest go beyond `network.clock_keyed`, 8), a line in `network.log`, and the status: while the link is down the reading is Off with the last
-  sync under it ("Clock synced 2026-12-20 10:57 GMT-6", or "Clock not set: " and why); while it is up the line
-  ends with "clock 12-20 10:57" or "clock not set". `network clock` exits 0 when synced, 1 when not, 2 on bad
-  usage, and prints the `clock` file.
-- **Checked on hardware** (one Goggles 3, firmware 01.00.1600, 2026-12-20, an SNTP responder on a computer
-  over the USB network): with the clock an hour behind, Sync clock from `tg clock ntp` and from the console
-  left it 3 to 13 ms off the computer's; Sync clock on connect synced once, 4 s after the hotspot came up,
-  and with Analog on it logged the skip and did nothing; with Analog on a press refused at once, and after
-  leaving analog it worked again. A wrong origin, stratum 0, a time in 2099 and no answer were each refused
-  as above. SIGKILL of the sync, of its `duss_shell` or of both, during `config` and during `msg_send`: DJI's
-  `/data/dji` unchanged (listing, times), no mount left in any process; a sync killed while its `duss_shell`
-  ran on left that `duss_shell`'s lock file in `/tmp`. **Not checked**: an NTP server on the internet (the
-  goggles had no route), the web panel's two fields, power loss during a sync, other firmwares.
 
 ### Asking for a link from another mod
 
@@ -564,6 +514,25 @@ daemons, because `wifi_down()` stops every daemon recorded in the run directory 
   A renewal counts only when the script refreshes the record, not on udhcpc's exit status alone.
   Retries every `wifi.dhcp_retry_ms` cannot extend the old lease; a missing, malformed or expired
   record takes the link down.
+
+## Set clock
+
+**Set clock** (More → tinkerglass → Mods → Network, or `network ntp`) takes the time from a public NTP server and
+sets the goggles' clock with the platform's `tg_clock_set_at` (SDK 1.10.0), which also keeps it while the goggles are
+off. NTP has no time zone, so the goggles keep theirs: set it once with `tg clock sync` or "Sync clock" in the app.
+The result is in `network.log`.
+
+- It needs a joined network with internet access. The hotspot has none.
+- A join adds no default route, and the goggles have no resolver. So the servers are fixed addresses
+  (`ntp.servers` in `contract.json`, time.cloudflare.com's), and each gets a route of its own through the network's
+  router while it is asked. Everything else on the goggles stays offline.
+- One request a server, checked as RFC 4330 asks: only the server's own address, the echo of 8 random bytes, a
+  server that has the time, and a date from 2026-12-28 to 20 years later.
+- It runs only when pressed, never on connecting: the time jumps, so not while recording or flying.
+- The Goggles 3 save the time through DJI's 2.4 GHz service. Set while that is stopped, as with Analog on, it is lost
+  at the next restart unless the service runs again before.
+- **On the goggles** (one Goggles 3, fw 01.00.1600, 2026-12-28) it ran once, from a shell: over a home Wi-Fi network it
+  corrected a clock 10 minutes ahead and left no route behind. Not checked: the button on the mod's page.
 
 ## mDNS
 
@@ -627,10 +596,8 @@ stop), udhcpc's script and the lease renewal, band (scan lists, the out-of-band 
 hotspot toggle and country, roaming out), `signal`, and the CLI contract (state file, holder,
 `changed`, exit codes, toggle, `status --json`), the portal's start order, `portal=` and the off
 case byte for byte, a portal that dies or a joined address that changes under the holder, the
-default password's single source. `test/clock.test.ts`: Sync clock against a local SNTP server and a fake
-`duss_shell` (the isolation needs unprivileged user namespaces, `unshare -Ur`; those tests are skipped without
-them): DJI's directory and older lock files untouched, each refused reply, the 2036 wrap, the Analog refusal,
-`--auto`, one sync at a time and a stop mid-call. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
+default password's single source. `test/ntp.test.ts`: Set clock against a local NTP server and a
+stand-in for the platform's clock program. `test/settings.test.ts`: the checks the app and `tg network` share. `test/portal.test.ts`:
 the portal program built for the host (under the address and undefined-behaviour sanitizers when the
 compiler has them), its policy table row by row, DNS on loopback sockets and a seeded in-process fuzz
 of 900,000 packets, the head limits, `Host` and CORS, the registration reader, `/release` and its

@@ -34,43 +34,13 @@
 #define TG_NETWORK_LOG_MAX_BYTES 65536
 #define TG_NETWORK_WEAK_DBM -70
 #define TG_NETWORK_BAND_RESET_MARK "band-24"
-#define TG_NETWORK_CLOCK_FILE "clock"
-#define TG_NETWORK_CLOCK_KEYED 8
-#define TG_NETWORK_CLOCK_LOCK "clock.lock"
-#define TG_NETWORK_CLOCK_SERVER_KEY "ntp_server"
-#define TG_NETWORK_CLOCK_SYNC_KEY "clock_sync"
 
-#define TG_NTP_SERVER_DEFAULT "pool.ntp.org"
+#define TG_NTP_SERVERS_COUNT 2
+#define TG_NTP_SERVERS { "162.159.200.123", "162.159.200.1" }
 #define TG_NTP_PORT 123
-#define TG_NTP_TIMEOUT_MS 4000
-#define TG_NTP_UNIX_OFFSET 2208988800
-#define TG_NTP_STRATUM_MAX 15
-#define TG_NTP_FLOOR_S 1797724800
+#define TG_NTP_TIMEOUT_MS 3000
+#define TG_NTP_FLOOR_S 1798416000
 #define TG_NTP_SPAN_S 631152000
-
-#define TG_DUSS_SHELL "/system/bin/duss_shell"
-#define TG_DUSS_CONFIG_DIR "/data/dji"
-#define TG_DUSS_PRIVATE_MOUNT "/data"
-#define TG_DUSS_TMPFS_OPTIONS "size=64k,mode=0700"
-#define TG_DUSS_FLOCK "/tmp/dji_mb_ctrl_0x9001e07.flock"
-#define TG_DUSS_CONFIG_ID "0"
-#define TG_DUSS_CONFIG_MID "0"
-#define TG_DUSS_ROUTE_HOST "0x0e03"
-#define TG_DUSS_SELF_SERVICE "test"
-#define TG_DUSS_SELF_ROLE "diag"
-#define TG_DUSS_MSG_CONFIG_ID "0x0"
-#define TG_DUSS_TARGET_HOST "0x1c01"
-#define TG_DUSS_CMD_SET "0x0"
-#define TG_DUSS_SET_DATE_ID "0x4a"
-#define TG_DUSS_AGENT_PROP "init.svc.dji_gfsk_agent"
-#define TG_DUSS_AGENT_STOPPED "stopped"
-#define TG_DUSS_TIMEOUT_MS 8000
-#define TG_DUSS_SEND_LEAD_MS 200
-#define TG_DUSS_TOLERANCE_S 2
-#define TG_DUSS_READBACK_TRIES 5
-#define TG_DUSS_READBACK_POLL_MS 500
-#define TG_DUSS_YEAR_MAX 2099
-#define TG_DUSS_OFFSET_LIMIT_MINUTES 840
 
 #define TG_MDNS_STATE_FILE "mdns.state"
 #define TG_MDNS_LOCK_FILE "mdns.lock"

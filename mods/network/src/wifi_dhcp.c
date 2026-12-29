@@ -31,7 +31,12 @@ static int lease_record(const char *ifname, const char *ip) {
     long s = secs ? atol(secs) : 0;
     if (s <= 0) return -1;
     sys_run_path(p, sizeof p, DHCP_LEASE_FILE);
-    int k = snprintf(b, sizeof b, "%s %s %ld %lld\n", ifname, ip, s, sys_ms());
+    /* udhcpc lists several routers in one string, the preferred one first */
+    char router[INET_ADDRSTRLEN] = "-";
+    struct in_addr a;
+    const char *routers = getenv("router");
+    if (!routers || sscanf(routers, "%15s", router) != 1 || inet_pton(AF_INET, router, &a) != 1) strcpy(router, "-");
+    int k = snprintf(b, sizeof b, "%s %s %ld %lld %s\n", ifname, ip, s, sys_ms(), router);
     return k > 0 && (size_t)k < sizeof b ? sys_publish(p, 0644, b, (size_t)k, 0) : -1;
 }
 

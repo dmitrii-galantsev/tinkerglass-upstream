@@ -81,16 +81,8 @@ int net_cli(int argc, char **argv);
 void net_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void net_status_refresh(void);
 
-/* net_clock.c: `network clock` (0 synced, 1 failed, 2 usage); net_clock_line: the last sync for the status, 0 when
- * there was none; the rest is exposed for the host test */
-int net_clock(int argc, char **argv);
-int net_clock_line(char *out, size_t n, int brief);
-/* the clock_sync setting: a link that comes up starts one sync */
-int net_clock_auto_on(void);
-int ntp_reply(const unsigned char tx[8], const unsigned char *r, size_t n, long long t1, long long t4, long long *now_ms,
-              char *err, size_t en);
-int clock_payload(long long epoch, long long offset, unsigned char out[9], char *err, size_t en);
-int clock_duss_result(const char *text, char *err, size_t en);
+/* net_ntp.c: sets the goggles' clock over the network joined on ifname; -1 with the reason */
+int net_ntp(const char *ifname, char *err, size_t n);
 
 /* net_config.c: $TG_CONFIG_FILE (config/network.conf); a missing or malformed value keeps the default.
  * net_config_mode: the settings as they would be in that mode. */
@@ -176,6 +168,8 @@ int join_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);
 int join_keep(void);
 /* wpa_supplicant reports wpa_state=COMPLETED */
 int join_associated(const char *ifname);
+/* the router DHCP named for the joined network; -1 when it named none */
+int join_router(const char *ifname, char *out, size_t n);
 /* the frequency (MHz) wpa_supplicant reports the join on, 0 when it reports none; lo and hi: the channel it
  * occupies (its width around its centre, signal_poll), else 20 MHz around it */
 int join_freq(const char *ifname, int *lo, int *hi);
@@ -218,7 +212,7 @@ void wifi_signal(const char *mode, const char *ifname, const char *peer, wifi_si
 int poll_span(const char *text, int *mhz, int *lo, int *hi);
 
 /* wifi_dhcp.c: udhcpc runs this program as its script: the exit status for the event in argv[1], or -1
- * when it is none. The lease it got, in the run dir: "<interface> <address> <seconds> <sys_ms() then>". */
+ * when it is none. The lease it got, in the run dir: "<interface> <address> <seconds> <sys_ms() then> <router>", the router "-" without one. */
 #define DHCP_LEASE_FILE "dhcp.lease"
 int wifi_dhcp_event(int argc, char **argv);
 

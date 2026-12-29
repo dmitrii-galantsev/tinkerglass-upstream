@@ -74,7 +74,7 @@ test("stored values read as the program reads them", () => {
   assert.deepEqual(fromConfig({}), DEFAULTS);
   assert.deepEqual(fromConfig({ mode: "join", ssid: "home", psk: "", channel: "20", channel_5g: "44", band: "5low", country: "JP" }),
     { mode: "join", ssid: "home", psk: "", ap_ssid: DEFAULTS.ap_ssid, ap_psk: DEFAULTS.ap_psk, hotspot_5g: false, channel: 13, channel_5g: "44", band: "5low", country: "JP", portal: false, control_pin: DEFAULTS.control_pin,
-      clock_sync: false, ntp_server: DEFAULTS.ntp_server, hostname: DEFAULTS.hostname });
+      hostname: DEFAULTS.hostname });
   assert.equal(fromConfig({ mode: "mesh" }).mode, "hotspot");
   assert.equal(fromConfig({ mode: "ap" }).mode, "hotspot", "ap was the stored name of the hotspot");
   assert.equal(fromConfig({ mode: "off" }).mode, "hotspot", "off was a mode until 0.3.0");
@@ -100,16 +100,6 @@ test("the welcome page setting is on or off and reads as the program reads it", 
   for (const v of ["0", "false", "off"]) assert.equal(fromConfig({ portal: v }).portal, false, v);
   for (const v of ["1", "true", "on"]) assert.equal(fromConfig({ portal: v }).portal, true, v);
   assert.deepEqual(toConfig({ portal: false }), { portal: "0" });
-});
-
-test("Sync clock on connect is off by default; the NTP server is a name or address, never empty or with spaces", () => {
-  assert.deepEqual([DEFAULTS.clock_sync, DEFAULTS.ntp_server], [false, "pool.ntp.org"]);
-  for (const v of ["1", "true", "on"]) assert.equal(fromConfig({ clock_sync: v }).clock_sync, true, v);
-  for (const v of ["0", "off", "yes", ""]) assert.equal(fromConfig({ clock_sync: v }).clock_sync, false, v);
-  assert.match(invalid("clock_sync", "maybe")!, /must be on or off/);
-  for (const ok of ["pool.ntp.org", "192.168.60.1", "time-a.example"]) assert.equal(invalid("ntp_server", ok), null, ok);
-  for (const bad of ["", "a b", "x".repeat(128), "tab\there"]) assert.match(invalid("ntp_server", bad)!, /1 to 127 characters without spaces/, JSON.stringify(bad));
-  assert.deepEqual(toConfig({ clock_sync: true, ntp_server: "192.168.60.1" }), { clock_sync: "1", ntp_server: "192.168.60.1" });
 });
 
 test("the mDNS name is a DNS label, empty announces nothing, and a stored bad one reads as the default", () => {

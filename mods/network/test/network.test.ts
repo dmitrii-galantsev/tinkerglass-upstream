@@ -539,6 +539,9 @@ test("the lease: the script records it, the holder renews the same address at ha
   driveEnv(e, { interface: "wlan0", ip: "192.168.1.50", lease: "3600" }, "dhcp", "bound");
   const [ifname, ip, secs] = file(e, "dhcp.lease").trim().split(" ");
   assert.deepEqual([ifname, ip, secs], ["wlan0", "192.168.1.50", "3600"]);
+  assert.match(file(e, "dhcp.lease"), / -\n$/, "no router");
+  driveEnv(e, { interface: "wlan0", ip: "192.168.1.50", lease: "3600", router: "192.168.1.1 192.168.1.2" }, "dhcp", "bound");
+  assert.match(file(e, "dhcp.lease"), / 192\.168\.1\.1\n$/, "the first router, for network ntp");
   // not yet half way: nothing runs
   assert.deepEqual(drive(e, "keep"), ["rc=1"]);
   assert.equal(commands(e).filter((l) => l.includes("udhcpc")).length, 0);
@@ -702,21 +705,6 @@ test("CLI: up hotspot prints the state, leaves a holder process and the state fi
       state: "down", link: null, mode: null, pid: null, interface: null, address: null, ssid: null, since: null,
       band_setting: "24", allowed_mhz: Array.from({ length: 13 }, (_, i) => 2412 + 5 * i), band: null, channel: null, freq_mhz: null, band_warning: null, configured: "hotspot", country: null, portal: null,
     });
-});
-
-test("CLI: a link that comes up starts one clock sync of its own, only with Sync clock on connect; its status carries the last one", async () => {
-  for (const [conf, want] of [["clock_sync=1\n", 1], ["clock_sync=0\n", 0], ["", 0]] as const) {
-    const e = fakeRoot({ conf });
-    writeFileSync(join(e.run, "clock"), "id=\nok=1\nepoch=1797785236\noffset_minutes=-360\nserver=x\nauto=0\nerror=\n");
-    const up = cli(e, "up");
-    assert.equal(up.code, 0, up.err);
-    const syncs = () => commands(e).filter((l) => / clock --auto$/.test(l)).length;
-    if (want) await until("the holder starts the sync", () => syncs() === 1);
-    else await sleep(300);
-    assert.equal(syncs(), want, conf);
-    assert.match(file(e, "status"), /\ndetail=192\.168\.4\.1  ·  0 devices  ·  clock 12-20 10:47\n/);
-    cli(e, "down");
-  }
 });
 
 test("CLI: up join takes the configured network; an explicit mode overrides the configured one", () => {
@@ -1929,7 +1917,7 @@ test("CLI: a down resets the interface of a holder that died during its wait, be
 });
 
 test("tg: a switch with a value is refused before anything reaches the goggles", () => {
-  const tg = join(HERE, "../../../host/cli/src/main.ts");
+  const tg = join(HERE, "../../../bin/tg.js");
   // every adb call is recorded and fails: none may happen
   const calls = join(TMP, "adb.calls"), adb = join(TMP, "fake-adb");
   writeFileSync(adb, `#!/bin/sh\necho "$@" >> "${calls}"\nexit 1\n`, { mode: 0o755 });
