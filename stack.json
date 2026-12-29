@@ -19,7 +19,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
       "track": "users/dgalants/analog-best",
       "ref": "users/dgalants/analog-best",
-      "rev": "b4f7228ed2015ea8416544594bd6e035e72292b7"
+      "rev": "a5fcc6cacf22671fee751eacf4b8d162896a550d"
     },
     "background": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
@@ -37,7 +37,7 @@
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-qol",
       "track": "users/dgalants/rfkill-gfsk",
       "ref": "users/dgalants/rfkill-gfsk",
-      "rev": "3c32e188956fee16a117576d6444c988c5305193"
+      "rev": "1d35c8a4da4e7d653548841eeb88174841b4ed0e"
     },
     "sounds": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
