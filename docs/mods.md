@@ -640,8 +640,10 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `unit` such as `"%"`).
 - A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
-- The whole `mod.json` is at most 12 KiB as compact JSON (`limits.mod_manifest_max`): the install
+- The whole `mod.json` is at most 16 KiB as compact JSON (`limits.mod_manifest_max`): the install
   keeps it on the goggles and clients get it whole in one control-link answer (`get_manifest`).
+  Older platforms allow 12 KiB: their `tg` and app refuse a larger `mod.json`, so such a mod needs
+  this platform.
 - `string` settings are text fields in the app; the goggles have no keyboard, so the mod's page lists them
   read-only under "Set in the web app", at the foot of the page (a `secret` one only as set, not set or the default); with
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the

@@ -595,9 +595,9 @@ static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
 /* Calls fn for each field of mod, with its live mark; stops when fn returns nonzero and returns that. -1: no schema.
  * mod NULL: of every mod, but not a mod's fields once more under an id it stands in for, which follow its `mod` line. */
 static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
-    char *buf = malloc(65536);
+    char *buf = malloc(TG_LIMIT_SETTINGS_FILE_MAX + 1);
     if (!buf) return -1;
-    if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
+    if (cfg_schema(buf, TG_LIMIT_SETTINGS_FILE_MAX + 1) < 0) { free(buf); return -1; }
     int r = 0;
     const char *page = NULL;
     char *line = buf;
