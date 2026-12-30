@@ -16,7 +16,8 @@
  *   tag=<text>       a chip on the card
  *   glyph=<name>     instead of the declared glyph (contract home.glyphs)
  *   level=<0..4>     the signal glyph's bars
- *   pill=<glyph> <tone> <count|-> [<level>]   one per declared pill, in order
+ *   pill=<glyph> <tone> <count|-> [<level>]   one per declared pill, in order; glyph "-": not shown.
+ *                    One declared "-" is a reading, drawn as DJI's own readouts are: 47% or 7.9V as its count
  *   device=<address>\t<name>   a device on a network the mod runs
  *   viewer=<address>\t<what>   someone watching (what: e.g. "50 fps")
  *
@@ -46,6 +47,7 @@ enum { TG_TONE_GREY, TG_TONE_GREEN, TG_TONE_AMBER, TG_TONE_RED, TG_TONE_BLUE };
 typedef struct {
     char glyph[16];
     int tone, count, level;     /* count -1: none */
+    char reading[8];            /* the count as written: "47%" */
 } tg_status_pill;
 
 typedef struct {
@@ -89,6 +91,7 @@ static inline void tg_status_pill_parse(const char *v, size_t n, tg_status_pill 
     if (count && *count != '-') {
         long k = strtol(count, &end, 10);
         if (!*end && k >= 0) p->count = k > 999 ? 999 : (int)k;
+        tg_status_copy(p->reading, sizeof p->reading, count, strlen(count));
     }
     if (level) {
         long k = strtol(level, &end, 10);
