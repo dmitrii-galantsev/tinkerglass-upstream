@@ -344,6 +344,7 @@
 #define TG_CAST_NET_DISCOVERY_BATCH 32
 #define TG_CAST_NET_LOG_LINES_PER_MIN 60
 #define TG_NETWORK_MOD "network"
+#define TG_NETWORK_ID_FILE "device_id"
 #define TG_NETWORK_BIN "mods/network/bin/network"
 #define TG_NETWORK_HOLD_POLL_MS 1000
 #define TG_NETWORK_STOP_WAIT_MS 6000
