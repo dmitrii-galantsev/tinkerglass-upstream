@@ -58,6 +58,7 @@
   .panel { position: absolute; top: 100%; left: 0; z-index: 20; display: grid; gap: 1px; min-width: 100%; margin-top: 4px; padding: 4px;
     border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
   .option { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+  @media (max-width: 700px) { .panel { position: static; } .option { white-space: normal; overflow-wrap: anywhere; } }
   .option:hover { background: var(--accent-soft); }
   .option input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
 </style>
