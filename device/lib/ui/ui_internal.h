@@ -25,7 +25,7 @@ typedef struct ui_font {
 #define UI_FONT_SETS 2               /* 0: the toolkit's own, 1: tg_style_ext.font 1 */
 
 #define UI_FRAMES 3
-#define UI_HITS 64
+#define UI_HITS 128
 /* pointer travel after a button before hovering takes the selection again */
 #define UI_HOVER_SLACK 40
 

@@ -104,6 +104,8 @@ Newest first.
 
 ### SDK 1.10.0
 
+- `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
+  reaches what an app draws itself, reported as `TG_UI_CUSTOM`.
 - `tg_clock_set` in [tg_clock.h](device/sdk/tg_clock.h): any mod can set the goggles' clock and time
   zone, or the clock alone from a source without a zone such as NTP. It runs `core.hub`'s program once
   (`tinkerglass_hub --set-clock`, core.hub 1.1.0), which reads the clock back; no hub has to run.
@@ -139,11 +141,20 @@ Newest first.
 
 ### Tooling
 
+- `tg screencast` is now the Screen Cast mod's own program: `tg run screencast`, with the same options. It needs the mod's
+  next version. The old copy of the mod in this repository is gone.
+- `tg run <mod>` works without the goggles for the mods of tinkerglass-org: it takes the version that ran last or the latest
+  release, so watching Screen Cast over the network needs no USB.
 - `tg dev check`: static N3 (and G3) compatibility checker for mods — manifest platform/SDK
   ranges, N3 source rules (hard-coded paths, SELinux/kernel-memory access, `/vendor` writes,
   data-tree exec, USB mode, G3 symbols) and built ELF artifacts (architecture, dependencies,
   preload exports, embedded SDK), with `--json`, `--strict`, `--list-rules` and a reusable
   `COMPAT_RULES` API ([docs/mods.md](docs/mods.md)).
+- `requires` in a mod's source may name platforms (`"network": { "zv902": "^0.3.0" }`): the others do not
+  need that mod. The build resolves it; bundles and archives keep plain ranges ([docs/mods.md](docs/mods.md)).
+- A platform in `contract/firmware.json` may give its own `liveview` and `liveview_clean` values: the
+  Goggles N3 register the encoded channel with another buffer size (from their log; a receiver using it gets the stream),
+  and have only one of the two channels with the drone's own picture, so that one is tried first.
 - `tg dev push <mod...>` builds only the mods it names and what they require, so its size warning is
   about what it installs.
 - `tg dev snap` saves the display's own output in the 1080p mode, so it shows exactly what the panel
@@ -151,7 +162,16 @@ Newest first.
 
 ### Goggles N3
 
-- Goggles N3 (`zv300`, supported firmware `01.00.0900`) core support on the enforcing flat backend: executables
+- Goggles N3 firmware `01.00.1500` is supported and works like the Goggles 3: versioned directories,
+  rollback, start at power-on, the tinkerglass USB mode, and SELinux permissive while tinkerglass runs.
+  `tg adb` and the app enable root ADB there through DJI's DCS file import, as this firmware rejects
+  the `dji_blackbox` command. Mods can require this firmware alone.
+- SELinux on `01.00.1500` is switched by a patched copy of the unit's own policy, in RAM only: before the
+  host's server runs over ADB, and at power-on after every boot gate, from the `sepolicy` file of each
+  install. A start skipped by BACK, a firmware change or failed starts stays enforcing, and any
+  restart restores the stock policy. `tg dev permissive on|off|status` does the same by hand.
+- `01.00.0900` stays supported as it was: the flat layout below, enforcing, without the USB mode.
+- Goggles N3 `01.00.0900` (`zv300`) core support on the flat backend: executables
   and boot files are pushed flat to `/vendor/tg_*` (`su` remounts, `dji_services` writes), data lives
   in `/data/tinkerglass/current`, and boot start uses the stock saved-command trigger in
   `/cache/upgrade_test` to load `/vendor/tg_boot.rc`; init starts `/system/bin/dji_glasses` with
@@ -164,7 +184,8 @@ Newest first.
 - The app and `tg` read the installed mods, their panels and settings from the flat layout, so an
   update keeps them and the plan shows what it removes.
 - Status, settings, files and logs of the Goggles N3 go through the same control protocol as the Goggles 3's:
-  `tg` and the app run their own server there over ADB, with SELinux left enforcing.
+  `tg` and the app run their own server there over ADB (with SELinux left enforcing on `01.00.0900`, and
+  permissive on `01.00.1500`). A versioned install on `01.00.1500` removes what an older flat install left.
 - `tg adb --serial=usb:<bus>-<port>` names one of two goggles with the same serial; a drone or a
   controller on USB no longer gets in the way.
 - Start at power-on on the Goggles N3 is a switch, off after an install, with the limit of failed starts
@@ -206,6 +227,8 @@ Newest first.
 
 ### Added
 
+- CLI: the adb server is restarted halfway through `tg adb`'s wait for the post-switch device,
+  which the server would otherwise keep reporting offline.
 - Mod proxy: `discordWebhookUrl` (or `TG_PROXY_DISCORD_WEBHOOK_URL`) posts new mods, new versions and mods that became trusted to a Discord channel ([docs/mod-proxy.md](docs/mod-proxy.md)).
 - CLI: `tg mod review` checks a mod release against the marketplace's rules (topic, release, archives, size, contents, build provenance) for mod reviews.
 - Trust: an `owner/repo` entry in `trusted_maintainers` lets that repository's `mod-attest.yml` workflow on `main` vouch for mods (`tg mod attest` in GitHub Actions); `tinkerglass-org/tinkerglass-mods` is listed for its `/attest` comment.
@@ -256,6 +279,7 @@ Newest first.
   row is selected on the Goggles N3 main sidebar.
 - `tg_ui_open`, `tg_ui_open_popup` and `tg_ui_open_popup_at` load the shared palette when they open,
   so the OSD of the analog and Doom mods follows the theme, not only the console.
+- An outage of the mod proxy is reported as such (`mod proxy: HTTP 502`), no longer as `response exceeds size limit`.
 
 ### SDK 1.8.0
 
@@ -273,6 +297,10 @@ Newest first.
 
 ### SDK 1.7.0
 
+- `host` in the manifest: a mod's program for the PC, an archive and the command that starts it, which `tg run <mod>` runs
+  ([docs/mods.md](docs/mods.md#programs-for-the-pc)).
+- [panel.ts](device/sdk/panel.ts): `launchHost(args)` in the panel client starts that program from the mod's panel in the desktop
+  app and gives the panel its stdin, stdout, stderr and exit code.
 - `TG_ITEM_METER` in [tg_ui.h](device/lib/ui/tg_ui.h): a read-only reading tile (icon, label, value,
   detail) with an optional usage bar (`pos` within `min..max`, filled in `dot`); two in a row stand side by side. Icons
   `TG_ICON_INFO`, `TG_ICON_CLOCK`, `TG_ICON_STORAGE`, `TG_ICON_TAG`, `TG_ICON_CPU` and
