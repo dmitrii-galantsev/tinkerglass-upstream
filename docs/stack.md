@@ -14,6 +14,7 @@ folded into its commit at the next rebase, not stacked on top: `git commit --fix
 | Commit, by subject | What, and where it stands |
 |---|---|
 | `loader: record a crash that used up the stack` | a stack overflow in a hook is recorded with its suspect |
+| `usbd: run from RAM so an update can delete the old version` | #378; goes when it is merged |
 | `install: survive an update to another SDK` | the new `tgd` takes the session over; upstream's open #317 fixes the same: drop ours when it lands |
 | `cli: run a mod checkout's tests in this tree` | `tg dev test --mod`; open as #278 |
 | `install: leave a mod's screenshots out of local installs` | a version on `/vendor` is about half the size |
