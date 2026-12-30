@@ -424,7 +424,8 @@ or the same selection flags to `mod fetch`. Use `mod list --all` to find cached 
 An update fails if a repository's latest release changes its mod ID; select that repository explicitly instead.
 The web app also accepts ZIP files alongside repository URLs. ZIP mods are validated, and their
 unpacked device files, metadata and panel assets are installed on the goggles. Later installs and
-panels read those files from the goggles; declared screenshots are also retained for later installs.
+panels read those files from the goggles. Screenshots are not installed: a local build or ZIP goes on the
+goggles without its `images`.
 No automatic update source is inferred. ZIPs may contain
 prereleases. Check the ZIP's origin: its contents are not publisher-authenticated.
 If a release
