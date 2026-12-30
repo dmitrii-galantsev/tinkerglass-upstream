@@ -249,6 +249,42 @@ instances (such as GitHub's own for private repositories) show as not verified. 
 for. The cards' badge counter and trust filter go by the attestations the listing condenses, unverified; the "Trusted"
 or "Untrusted" chip on a mod's page is the verification result, the same one installs use.
 
+## Pull requests, branches and commits
+
+The web app's Marketplace page has an "Add a mod from GitHub" card that accepts a `github.com` URL:
+a repository or release (latest or `/releases/tag/<tag>`), a pull request (`/pull/<n>`, with or without
+further path segments), a commit (`/commit/<sha>`) or a branch/tag (`/tree/<ref>`). Repositories and
+releases use the normal verified release flow. Pull requests, commits and branches use the mod proxy's
+build routes: the proxy finds the newest successful GitHub Actions run for that commit, downloads its
+`mod` artifact (a mod repository) or `bundle-full`, else `bundle`, artifact (a platform repository or a
+fork whose `source.full_name` is `tinkerglass-org/tinkerglass`; `platform_repository` in
+[`contract/mod-proxy.json`](../contract/mod-proxy.json)), validates the inner archive, caches it and
+serves it; the app checks the descriptor, digest and archive again before planning.
+
+- **Builds are untrusted** and need the Developer setting "Show and install untrusted mods"
+  (`allowUntrusted`) in the web app. There is no attestation for a PR build; review its source.
+- **Mod builds** (a standalone mod archive) are added to the plan as local releases, like a ZIP or a
+  local checkout, and may be installed persistently with the untrusted setting.
+- **Platform builds** replace the platform on the goggles until another install or `tg rollback`. A `bundle-full` carries the PR's in-tree mods and the
+  card lets you pick them; a core-only `bundle` has none. The platform build must use the same SDK as
+  the web app (`platform.sdk`); a build from another SDK is refused with a message (use
+  `tg web --pr=<n>` or the PR's preview site for web-app changes). The plan's platform card shows the
+  build label, Actions run and digest.
+- A repo URL whose release fails (no release or missing topic) offers "Use the
+  default branch" as a separate, untrusted action instead of silently switching source.
+- **Discovery**: the card's "Discover pull requests and mod repositories" section loads `/discover`
+  on demand: open PRs in the trusted organization and repositories with the `tinkerglass-mod` topic;
+  each row's Add button pastes its URL.
+- **Mod repository PR builds** need `mod-build.yaml` with the artifact upload step, pinned in the mod
+  repository's `ci.yml` at a platform commit that includes it. The reusable workflow uploads
+  `platform/out/tinkerglass-mod.zip` as artifact `mod` on non-tag runs. Re-running an older CI run uses
+  that commit's original workflow files and does not produce the artifact; the proxy's error says so.
+- An old proxy without builds advertises no features on `/health`; the card then offers repositories
+  and releases only and hides discovery. The proxy needs a GitHub token to download Actions artifacts
+  (`TG_PROXY_TOKEN_GITHUB_COM` or `GITHUB_TOKEN`); platform CI uploads `bundle-full` for platform PR
+  builds. See [mod-proxy.md](mod-proxy.md) and [dev.md](dev.md). Forks of mod repositories are accepted
+  when their upstream repository has the topic.
+
 ## Web panels
 
 Schema 3 mods can declare `web: { "panel": "web/Panel.svelte" }`. `Panel.svelte` is a Svelte
@@ -273,7 +309,8 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
-`restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
+`writeRunFile(name, bytes)`, `restart()`, `requestRestart()`, `launch(menuIndex, args, options?)`
+(answers the app's `pid`, and `alreadyRunning` when `{ replace: false }` found one), `switchUsb()`,
 `stream.open({ pid })/send/recv/close`, `capture.start({ fps, width, height })` and, in the desktop app,
 [`launchHost(args)`](#programs-for-the-pc). All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
@@ -283,6 +320,12 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 data slots and menu entries are limited to the mod's manifest;
 data and stream payloads have size limits; a panel has one stream at a time, to its own mod. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+`launch(menuIndex, args, { replace })` returns `{ alreadyRunning }`: with `replace` false
+(the default is true) it starts nothing when the entry already runs and says so, and a running
+program can be asked for work through a request file written with `writeRunFile(name, bytes)`
+into the mod's own run directory (`run/<id>/<name>`, small files only).
+`status()` also carries the goggles' USB mode mark when the app knows it
+(`usb: { enabled, active } | null`), and `switchUsb()` enters the tinkerglass USB mode now.
 Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform's archive
 limit (`limits.archive_bytes`, 32 MiB). This exposes device files to panel code without confirmation; install panels you trust.
 `panelPaths.stockBackground` names the stock JPEG path.
@@ -606,8 +649,11 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
                                            // page_label: the row's label on the mod's page (default: label)
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
-              "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
+              "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1,
+                         "section": "tuning", "glyph": "settings" },
               "style": { "type": "enum", "label": "Style", "default": "Calm", "options": ["Calm", "Lively"] } },
+  "sections": { "tuning": { "label": "Tuning", "glyph": "settings", "summary": "Speed and response",
+                            "hint": "On to adjust speed", "count": true } },
   "data": { "image": { "label": "Picture", "accept": "image/*", "file": "pic.jpg", "max_kb": 2048 } },
   "home": { "glyph": "settings", "idle": "Off", "card": true, "footer": "Mine" },  // see Home below
   "web": { "panel": "web/Panel.svelte" }
@@ -640,12 +686,30 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
-- A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
+- `sections` declares extra pages for the mod's page in the goggles' console: each entry has a
+  `label`, an optional `glyph`, a one-line `summary`, an optional `hint` and an optional `count`.
+  A setting with `"section": "<id>"` lives on that section's page instead of the mod's main page; the
+  main page shows one row per section (glyph, label, summary and the value of the section's first
+  shown `bool` or `enum` setting, or how many settings are active: bools on and enums not `Off`, when
+  `count` is true) that opens the section's page, and Back returns to the same row. A section's
+  `hint` is a muted, non-selectable note on its page while some of its settings are hidden by `when`.
+  A setting may also give its own `"glyph"` (one of the names in Home below); on a section page each
+  row shows it left of the label. There are at most 8 sections (`contract/device.json`
+  `limits.settings_sections`). Platforms without `sections` ignore these properties and show the
+  settings flat. Section-aware platforms ignore unknown properties such as `hint` and `count`, but
+  validate glyph names against their own contract, so a new glyph name needs a platform that includes it.
+- A mod has at most 32 settings, of which at most 6 `string` ones that `when` can show together (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - The whole `mod.json` is at most 16 KiB as compact JSON (`limits.mod_manifest_max`): the install
   keeps it on the goggles and clients get it whole in one control-link answer (`get_manifest`).
   Older platforms allow 12 KiB: their `tg` and app refuse a larger `mod.json`, so such a mod needs
   this platform.
+- `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
+  leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
+  opens an on-screen keypad to edit it; in the app it is a numeric password field, the settings
+  schema marks it secret, and `tg config` hides the value unless `--show-secrets`. It cannot be
+  referenced by `when`. That only masks it: the config file holds it in plain text, mode 0644,
+  readable by any process on the goggles (and over ADB).
 - `string` settings are text fields in the app; the goggles have no keyboard, so the mod's page lists them
   read-only under "Set in the web app", at the foot of the page (a `secret` one only as set, not set or the default); with
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the
@@ -665,7 +729,8 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `cfg_get`'s rules, except that a value it would replace by the default or bring into range is
   refused instead, and that `cfg_get` does not enforce `step`. When the installed settings file
   cannot be read, only the goggles' own checks apply: they refuse an unknown key and store the
-  rest as `cfg_get` would.
+  rest as `cfg_get` would. A `pin` takes exactly its digits. `--unset=key` removes a stored key,
+  also one the schema no longer has.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()` (or `host->cfg_get_many()`
   to read several keys from one config revision atomically): it returns the stored value
@@ -673,13 +738,18 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
   each time: call it when you use the value. Settings belong on the goggles (see architecture.md):
   the console renders this schema there; the web app shows it as a form too. On the goggles,
-  `"live": true` saves the field immediately; other fields wait for Back or Apply. Only a changed
+  `"live": true` saves the field immediately; other fields wait for Back or Apply. Back or Apply on a
+  section saves that section only; Back on the mod's main page saves every section. Only a changed
   non-live setting needs a UI reload. Export `void tg_mod_changed(int what)` to hear of changes: the
   loader calls it (on its watcher thread, a few hundred ms after the change) with
   `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
   added, replaced or removed (the Sounds and Background mods do). Stamps are taken before
   `tg_mod_init` so changes made during startup are not missed; a mod that writes its own config or
   data folder during `tg_mod_init` therefore receives one `tg_mod_changed` call right after start.
+- While a mod's page (or one of its section pages) is open, a setting changed from outside the console
+  (the web app, `tg config`, the control link) shows there at once: the page follows the config file,
+  keeps the cursor on the same row and shows a short toast (`Analog FPV: Contrast 110%` or `3 settings
+  changed`); a burst of writes to one setting keeps one toast with its latest value.
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. The RC Motion 3
   works without code: Back, joystick and wheel are the same keys, and the wheel click and trigger
@@ -742,12 +812,36 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `tg_stream_listen("<id>")` (on `run/<id>/stream.sock`) and takes each stream with
   `tg_stream_accept()`; a client opens it with `StreamOpen` on its connection (a panel with
   `stream.open({ pid })`, the pid `launch()` answered, so only that instance answers). Read what arrives without delay: a mod that stops reading loses the stream.
+- `tg_ui_present` converts and copies the whole canvas. An app that redraws only part of it
+  calls `tg_ui_present_rects(ui, boxes, n)` with the boxes that changed since its last present
+  (clipped, grown to even coordinates); only those rows are converted and copied. Host builds run
+  with `TG_UI_CHECK_RECTS=1` abort, naming the first pixel, when the canvas differs from what the
+  declared boxes say.
+- An app that draws its own screens (not `tg_ui_pane`) can say what they show, so `tg ui` and
+  `tg mcp` drive it without a screenshot: `tg_ui_report_screen(ui, &r)` with `r.screen` (its name
+  for the host, e.g. `"hunt"`), `title`, `note`, `sel` and `rows` (label, value, a
+  `tg_ui_item_kind`, a choice's `options`, a slider's `min`/`max`, `danger`), and
+  `tg_ui_report_fields(ui, fields, n)` for live `key=value` readings (level, bearing). Labels and
+  values are what the screen shows, so the host's `set <row> <value>` and `<row>=<value>`
+  predicates work on them. Report both once a frame, the fields right after the screen (another
+  screen drops them); a change is written at the next present or key wait, the live fields alone
+  at most four times a second. While no host asks (`tg_ui_report_wanted(ui)`, check it before
+  building your strings) nothing is formatted or written, so a 60 fps app pays nothing. The
+  format is `docs/dev.md` "Driving the UI".
+- `tg_ui_open_overlay(app)` opens the app's screen as an opaque full-screen overlay over the video
+  plane while another program holds it (falling back to `tg_ui_open`). `tg_ui_present_stats` reports
+  where the last present spent its time, `tg_ui_frames_shown` reads core.display's frame clock,
+  `tg_ui_key_repeat` says the last UP/DOWN key was an auto-repeat, and `tg_ui_item.dim` draws a row
+  dimmed.
 - Overlay cards (SDK 1.14.0): `core.display` shows one card per slot, `files.overlay`, `overlay_1` and
   `overlay_2`, each while its writer holds `LOCK_EX` on the slot's `_lock` file; the lower slot is on
   top where two overlap. Slot 0 works with every core, and its lock is one mod's at a time. Take another
   slot only while `flock(LOCK_SH | LOCK_NB)` on `files.overlay_cards` fails (core.display holds it), else
   use slot 0. Slots are not handed out: the known writers are analog (0) and Radio Screen (1).
   Keep cards from covering each other, and each one small: its bitmap stays in the UI's memory.
+- [tg_popup.h](../device/sdk/tg_popup.h) publishes a popup or overlay card; `tg_popup_write_px` and
+  `tg_popup_write_area` write only a changed rectangle and `tg_popup_write_card`/`tg_popup_write`
+  the whole card.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu (on the Goggles N3, which has none, the main menu) shows only the core entries (tinkerglass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's
@@ -810,7 +904,9 @@ gets each part by declaring it in `home` and writing a status file. The limits (
 ```json
 "home": {
   "order": 10,                 // place on Home, the footer and among the pills; lower first (default 500)
-  "glyph": "display",          // signal router wifi cast display picture person devices fault settings
+  "glyph": "display",          // signal router wifi cast display picture person devices fault settings film
+                               // saturation contrast brightness gamma calm hud filter
+                               // radio chip (also section and setting icons)
   "status": "status",          // the file in run/<id>/ the mod writes (default "status")
   "idle": "Off",               // the reading while there is no live status
   "hint": "Switch it on",      // the line under it
@@ -849,7 +945,7 @@ flash. core.settings and core.display only read it:
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
 | `tag`, `glyph`, `level` | the card's chip, a glyph instead of the declared one, the signal glyph's bars (0 to 4) |
-| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order |
+| `pill` | `<glyph> <tone> <count or -> [<level>]`, one line per declared pill, in order; the glyph `-` leaves that pill out (it takes no place by DJI's readouts). A pill declared as `"-"` is a reading (SDK 1.14.0), drawn like DJI's own readouts, without a pill: its glyph and, as the count, a value of `0-9 . % V` no wider than `100%` (`47%`, `7.9V`), or `-` for the glyph alone. White when `green` or `blue`, `amber`, `red`, and dimmed when `grey`, for a last value that is no longer fresh. It has a fixed place left of the pills, so its icon never moves, and the place stays empty while its glyph is `-` or the mod is idle. There are two such places in all |
 | `device`, `viewer` | `<address>\t<name>`: a device on a network the mod runs, someone watching (`<name>` then says how, e.g. `50 fps`); rows of the same address merge |
 
 The log files are plain lines (`<number> <text>` drops the number) or tinkerglass.log's format;
