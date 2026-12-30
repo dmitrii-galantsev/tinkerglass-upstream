@@ -1,7 +1,25 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
+#include <string.h>
+#include <sys/statvfs.h>
+
+/* Home's "Data N% used" reads the filesystem the test runs on, which other processes fill and empty: a fixed
+ * reading keeps a refresh from drawing for a reason the test does not control. */
+static int fixed_statvfs(const char *path, struct statvfs *v) {
+    (void)path;
+    memset(v, 0, sizeof *v);
+    v->f_frsize = 4096;
+    v->f_blocks = 100;
+    v->f_bfree = 90;
+    return 0;
+}
+#define statvfs(path, v) fixed_statvfs(path, v)
+
 #define main settings_main
 #include "../settings.c"
 #undef main
+
+#include "frame_hash.h"
+#include "ui_internal.h"
 
 /* The console's loop one step per line, so a host test can change files between refreshes:
  * "poll" refreshes with the last CPU sample old enough for a share, "early" with one that is not, "down" is a key on the rail (and redraws, like main); each step renders. */

@@ -47,8 +47,9 @@ enum tg_ui_zone {
 };
 enum tg_ui_part {
     TG_UI_WHOLE,      /* the tab or item, outside its controls */
-    TG_UI_PREV,       /* a choice's left arrow */
+    TG_UI_PREV,       /* a choice's left arrow; with TG_STYLEX_STEPPER a choice's or slider's down arrow */
     TG_UI_TRACK,      /* a slider's bar; see at */
+    TG_UI_NEXT,       /* with TG_STYLEX_STEPPER: the up arrow of a choice, or of a slider, which then has no bar */
 };
 typedef struct {
     int zone;
@@ -94,8 +95,10 @@ void tg_ui_hide(tg_ui *ui);
 void tg_ui_set_palette(tg_ui *ui, const tg_palette *palette);
 /* Style must outlive ui; NULL restores the toolkit's own shapes. */
 void tg_ui_set_style(tg_ui *ui, const tg_style *style);
+/* Layout and control looks (device/sdk/tg_palette.h tg_style_ext); must outlive ui; NULL restores the toolkit's own. */
+void tg_ui_set_style_ext(tg_ui *ui, const tg_style_ext *ext);
 /* Sync ui's palette, and style if the file has one, from the shared palette file
- * (<run>/ui/palette). A file without a style, or no file, restores the toolkit's shapes only
+ * (<run>/ui/palette, and with it the layout and control looks of <run>/ui/style_ext). A file without a style, or no file, restores the toolkit's shapes only
  * where they came from a file: a style from tg_ui_set_style stays. Invalid files keep the
  * last good ones. Returns 1 if the active palette or style changed, 0 otherwise. */
 int tg_ui_load_palette(tg_ui *ui);
@@ -173,6 +176,7 @@ typedef struct {
     int danger;
     const char *tag;      /* a small chip beside the label ("live", "1 watching") or NULL */
     const char *keys;     /* hero, tile and live: the key hint ("OK  switch"); on hero and live it makes the item selectable, NULL: read-only */
+    int dim;              /* drawn dimmed: a weak row among strong ones (still selectable) */
 } tg_ui_item;
 
 #define TG_UI_DOT_GREY  0xff6b7b7eu
