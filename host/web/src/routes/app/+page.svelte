@@ -15,6 +15,8 @@
   import ErrorNote from "#web/components/ErrorNote.svelte";
   import { WRITE_UNKNOWN } from "#web/app.svelte.ts";
   import { desktopBridge } from "#web/desktop.ts";
+  import { IS_STACK } from "#web/stack.ts";
+  import { presetOf } from "#web/stack-install.ts";
 
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   const webusb = typeof navigator !== "undefined" && "usb" in navigator && window.isSecureContext;
@@ -41,10 +43,11 @@
   });
 
   afterNavigate((nav) => {
-    if (!demo && nav.to?.route.id === "/app" && app.status?.installed &&
-        (app.screen === "install" || app.screen === "marketplace")) {
-      app.screen = "overview";
-    }
+    if (nav.to?.route.id !== "/app") return;
+    app.preset = IS_STACK ? presetOf(nav.to.url) : null;
+    if (demo || !app.status?.installed) return;
+    if (app.preset && app.screen === "overview") app.screen = "install";
+    else if (!app.preset && (app.screen === "install" || app.screen === "marketplace")) app.screen = "overview";
   });
 </script>
 
@@ -100,15 +103,15 @@ tg install    # shows what it installs, then asks; mods by repository URL</pre>
         manage and set up mods. Details: <a href="https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/dev.md">docs/dev.md</a>.</p>
     </div>
   {:else if app.screen === "start" || app.screen === "connecting"}
-    <div class="pagehead"><div class="t"><h1>Goggles</h1>
-      <p class="sub"><span class="st idle">no pair connected</span><span class="m">connect one over USB or find it on the network</span></p></div></div>
+    <div class="pagehead"><div class="t"><h1>{app.preset?.name ?? "Goggles"}</h1>
+      <p class="sub"><span class="st idle">no pair connected</span><span class="m">{app.preset ? "connect one over USB, then install" : "connect one over USB or find it on the network"}</span></p></div></div>
     <Connect />
   {:else if app.screen === "working"}
     <Working />
   {:else if app.outdated}
     <UpdateRequired />
   {:else if app.screen === "install"}
-    <Install />
+    {#key app.preset}<Install />{/key}
   {:else if app.screen === "marketplace"}
     <MarketplaceInstall />
   {:else}
