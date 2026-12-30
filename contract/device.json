@@ -84,6 +84,7 @@
     "ui_busy": "display/ui_busy",
     "screencap_req": "display/screencap.req",
     "screencap": "display/screencap.bgra",
+    "screencast_req": "req-",
     "$launch": "Requests are files named <prefix><writer>-<pid>-<n>, one per request: written as .<name> and renamed into place; the reader takes one by renaming exactly that file away. launch: core.menu starts the entry (line: <entry or mod id> [args]). launch_after: tgd's, one id per line, started once the UI a reload brings up runs.",
     "launch": "menu/launch-",
     "launch_after": "launch.after-",
@@ -353,12 +354,11 @@
     "frame_max": 8388608
   },
   "screencast_net": {
-    "$comment": "Screen Cast's network listeners: defaults (also shown in mod.json), deadlines and resource limits. One client casts; other slots return a busy response. listen_backlog: connections waiting to be accepted, so a burst is not dropped while the bridge is busy. Only a casting PC or a matching discovery request resets idle_s. log_lines_per_min: the bridge log lines (all its processes together) that reach /data in a minute, so a connection rate is not a flash write rate (I7).",
+    "$comment": "Screen Cast's network listeners: defaults (also shown in mod.json), deadlines and shared listener limits. Screen Cast's own caps and HTTP/viewer values are in its repository's contract.json. listen_backlog: connections waiting to be accepted, so a burst is not dropped while the bridge is busy. Only a casting PC or a matching discovery request resets idle_s. log_lines_per_min: the bridge log lines (all its processes together) that reach /data in a minute, so a connection rate is not a flash write rate (I7).",
     "port": 47800,
     "discovery_port": 47801,
     "hello_s": 5,
     "idle_s": 1800,
-    "client_slots": 4,
     "listen_backlog": 16,
     "stop_ms": 2000,
     "sendbuf_bytes": 262144,

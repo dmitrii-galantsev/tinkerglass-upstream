@@ -31,7 +31,7 @@
         </p>
       {/if}
       {#if q.when === "connect"}
-        <p class="small muted">Continuing only turns on the goggles' developer access over USB; nothing else changes until you install.</p>
+        <p class="small muted">Continuing can enable root access over USB and make SELinux permissive for this boot. It does not install mods.</p>
       {:else}
         <p class="small muted">If the mods misbehave, switching the goggles off and on again brings back their normal menu.</p>
       {/if}

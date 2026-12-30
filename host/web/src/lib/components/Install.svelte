@@ -11,6 +11,7 @@
   import Icon from "./Icon.svelte";
   import { modIcon } from "#web/mod-icons.ts";
   import InstallSpace from "./InstallSpace.svelte";
+  import { IS_STACK, tagline } from "#web/stack.ts";
   import MarketplaceInstall from "./MarketplaceInstall.svelte";
   import ExperimentalWarning from "./ExperimentalWarning.svelte";
 
@@ -52,6 +53,7 @@
 
 <!-- a dev server's local checkouts are chosen in the catalogue -->
 {#if import.meta.env.DEV || app.status?.mods?.some((mod) => mod.kind !== "core") ||
+    IS_STACK ||
     (app.bundle && !app.bundle.meta.mods.some((mod) => !isCore(mod.manifest.id)))}
   <MarketplaceInstall />
 {:else}
@@ -98,7 +100,7 @@
               <span class="name"><strong>{x.name}</strong>
                 {#if x.default}<span class="pill accent">Recommended</span>{/if}
                 {#if modMaturity(x) !== "stable"}<span class="pill warn">{modMaturity(x).toUpperCase()}</span>{/if}</span>
-              <span class="muted small">{x.summary}</span>
+              <span class="muted small">{IS_STACK ? tagline(x) : x.summary}</span>
               {#if needed}<span class="small">Required by {needed}: installed with it.</span>{/if}
               {#if x.schema === 3 && (!app.fw?.version || !supportsFirmware(x, platform, app.fw.version))}
                 <span class="small warn">Requires platform / firmware: {Object.entries(x.platforms).map(([p, range]) => `${p} ${range}`).join(", ")}.</span>

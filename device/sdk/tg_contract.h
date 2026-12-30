@@ -91,6 +91,7 @@
 #define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
+#define TG_FILE_SCREENCAST_REQ "req-"
 #define TG_FILE_LAUNCH "menu/launch-"
 #define TG_FILE_LAUNCH_AFTER "launch.after-"
 #define TG_FILE_SETTINGS_REMEMBER "settings.remember"
@@ -334,7 +335,6 @@
 #define TG_CAST_NET_DISCOVERY_PORT 47801
 #define TG_CAST_NET_HELLO_S 5
 #define TG_CAST_NET_IDLE_S 1800
-#define TG_CAST_NET_CLIENT_SLOTS 4
 #define TG_CAST_NET_LISTEN_BACKLOG 16
 #define TG_CAST_NET_STOP_MS 2000
 #define TG_CAST_NET_SENDBUF_BYTES 262144
