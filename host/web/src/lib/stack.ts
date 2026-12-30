@@ -17,10 +17,22 @@ const TAGLINE: Record<string, string> = {
   network: "Wi-Fi hotspot or client",
   osd_fonts: "OSD typefaces",
   pcdisplay: "Goggles as a PC monitor",
+  qol: "Fewer popups, a cleaner OSD",
   screencast: "Watch the video on a PC",
   sounds: "Soft clicks and chimes",
   template: "Starter for new mods",
+  themes: "Colours and looks for the menus",
 };
+
+const FORK_NOTES: Record<string, string> = {
+  analog: "adds the Skyzone look, picture sliders and picture calm",
+  network: "adds the welcome page, phone remote, clearest channel, clock",
+  screencast: "adds several viewers, 60 fps, a clean analog picture",
+  themes: "adds the look of DJI's menus",
+  qol: "adds the 2.4 GHz switch",
+};
+/** what this site's build of a mod has over the original */
+export const forkNote = (id: string): string => FORK_NOTES[id] ?? "";
 
 /** at most a few words: ours, else the manifest's summary up to its first colon or full stop */
 export const tagline = (m: Pick<Manifest, "id" | "summary">): string => TAGLINE[m.id] ?? m.summary.split(/[:.]/)[0];

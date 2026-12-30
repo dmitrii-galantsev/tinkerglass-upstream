@@ -49,6 +49,7 @@ import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { IS_STACK } from "./stack.ts";
+import { platformVerb } from "./stack-plan.ts";
 import { stackChoices, stackMod, type Preset } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { rememberPair, pairHistory } from "./goggles-picker.ts";
@@ -231,14 +232,25 @@ class App {
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     if (!this.status?.installed || !this.bundle) return null;
+    if (IS_STACK) return this.stackVerb === "Downgrade" ? null : this.stackChange;
     return this.status.mods?.some((mod) => mod.kind !== "core")
       ? platformUpdateFor(this.status, this.bundle)
-      : updateFor(this.status, this.bundle, { anyBuild: IS_STACK });
+      : updateFor(this.status, this.bundle);
+  }
+  /** The stack site's build against the installed one. Their versions end in commits, which the version order cannot compare. */
+  get stackVerb(): ReturnType<typeof platformVerb> | null {
+    if (!this.status?.installed || !this.status.version || !this.bundle) return null;
+    return platformVerb(this.bundle, { version: this.status.version, mods: [] }, this.status.mods);
+  }
+  private get stackChange(): Update | null {
+    const mods = this.status?.mods?.filter((mod) => mod.kind === "core");
+    return this.stackVerb === "Keep" || !this.bundle ? null : updateFor({ ...this.status, mods }, this.bundle, { anyBuild: true });
   }
   /** What this site's bundle would change when it is older than what the goggles run (developer
    *  mode only: the normal install never goes back) */
   get downgrade(): Update | null {
     if (!this.devMode || !this.status?.installed || !this.bundle) return null;
+    if (IS_STACK) return this.stackVerb === "Downgrade" ? this.stackChange : null;
     return this.status.mods?.some((mod) => mod.kind !== "core")
       ? platformDowngradeFor(this.status, this.bundle)
       : downgradeFor(this.status, this.bundle);
@@ -831,10 +843,10 @@ class App {
     this.riskQuestion?.answer(ok);
   }
 
-  /** Where a connect lands: the stack site offers its own build to goggles that run another one. */
+  /** Where a connect lands: the stack site offers its own build to goggles that run another one, unless theirs is newer. */
   private landing(): Screen {
     if (!this.status?.installed || this.preset) return "install";
-    return IS_STACK && this.bundle && this.status.version !== this.bundle.meta.version ? "install" : "overview";
+    return IS_STACK && this.stackVerb !== "Keep" && this.stackVerb !== "Downgrade" ? "install" : "overview";
   }
 
   confirmRisks = (): Promise<boolean> => this.acceptRisks();
@@ -1123,7 +1135,8 @@ class App {
   private previewDowngrade(snapshot: InstalledMods | null, bundle: Bundle): Update | null {
     if (snapshot && this.status?.version !== snapshot.version)
       throw new Error("installed version changed; refresh the status and preview again");
-    const downgrade = snapshot ? platformDowngradeFor({ version: snapshot.version, mods: this.status?.mods }, bundle) : null;
+    const downgrade = IS_STACK && snapshot ? this.stackVerb === "Downgrade" ? this.stackChange : null
+      : snapshot ? platformDowngradeFor({ version: snapshot.version, mods: this.status?.mods }, bundle) : null;
     if (downgrade && !this.devMode) throw new Error("platform downgrades require Developer mode");
     return downgrade;
   }
