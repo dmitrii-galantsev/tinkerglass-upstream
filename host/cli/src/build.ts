@@ -12,7 +12,7 @@ import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateMa
 import { modReleaseAsset, platformManifests, readModRelease, writeModRelease, type ModReleaseMeta, type PanelFile } from "../../core/src/mod/release.ts";
 import { ALLOWED_NEEDED } from "../../core/src/mod/elf.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { INSTALLED, packageVersion, requireCheckout } from "./registry.ts";
+import { INSTALLED, packageVersion, requireCheckout, TEST_COPY_MARK } from "./registry.ts";
 import { pinHost } from "./host-build.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
@@ -186,7 +186,7 @@ function modDirsAt(paths: string[], allowEmpty = false): string[] {
 export function localBuildModDirs(root: string): string[] {
   const dir = join(root, "mods-external");
   if (!existsSync(dir)) return [];
-  return modDirsAt([dir], true);
+  return modDirsAt([dir], true).filter((mod) => !existsSync(join(mod, TEST_COPY_MARK)));
 }
 
 export function trackedBuildModDirs(root: string): string[] {
