@@ -58,8 +58,10 @@ struct tg_ui {
     tg_palette pal_buf;
     const tg_style *style;
     tg_style style_buf;
-    int pal_loaded, style_loaded, pal_warned;   /* loaded: that part came from the palette file */
-    long long pal_stamp;
+    const tg_style_ext *ext;
+    tg_style_ext ext_buf;
+    int pal_loaded, style_loaded, ext_loaded, pal_warned;   /* loaded: that part came from a palette or style_ext file */
+    uint64_t pal_stamp;
     ui_font font[TG_FONT_COUNT];
     /* buttons */
     int key_fd[2];

@@ -76,8 +76,18 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### SDK 1.11.0
+
+- `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_style_ext` and the file
+  `<run>/ui/style_ext` (`files.ui_style_ext`): a theme can change the console's layout, not only its
+  colors and shapes: row, rail, tab and header sizes. `tg_ui_load_palette` reads it with the palette
+  file, only beside the palette file it names (`tg_style_pair_hash`), so a loader never shows half of
+  two themes. A console without it reads the palette file as before, and a theme without it draws as
+  before.
+
 ### core.settings 1.10.0
 
+- Follows `<run>/ui/style_ext` with the palette file.
 - An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The host checks
   that each option fits in 95 UTF-8 bytes and the list, including separators, in 1,535 bytes. Install
   plans reject a combined settings file over 65,535 bytes rather than silently losing later settings.

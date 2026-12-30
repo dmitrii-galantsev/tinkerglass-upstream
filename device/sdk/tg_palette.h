@@ -2,6 +2,7 @@
 #ifndef TG_PALETTE_H
 #define TG_PALETTE_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "tg_contract.h"
 
@@ -60,5 +61,40 @@ typedef struct {
     tg_palette_file head;                        /* version TG_PALETTE_VERSION_STYLED */
     tg_style style;
 } tg_style_file;
+
+/* A theme's layout, in a file of its own (TG_STYLE_EXT_FILE, written beside the palette file, before it) so that a
+ * reader without it keeps reading the palette file as before; a missing or invalid file is all zeros. A size of 0 keeps
+ * the toolkit's own; sizes are limited to what the layout holds.
+ *
+ * The two files are each installed whole (written aside, renamed over), but not as a pair. So the file names the
+ * palette file it goes with: palette_hash is tg_style_pair_hash of the exact bytes of that palette file, and a reader
+ * uses the file only beside the palette file it names. Beside the palette file a reader shows, one that names another
+ * changes nothing (the next pair is half installed); beside a new palette file it is ignored. A writer installs this
+ * file first, then the palette file. For a palette file that has none, it installs the palette file, then removes this
+ * file; its removal takes the looks away even when the palette file's bytes are the same. */
+/* FNV-1a, 64 bit, of the bytes of a palette file. Never 0 (0 names no palette file). */
+static inline uint64_t tg_style_pair_hash(const void *bytes, size_t n) {
+    const unsigned char *p = bytes;
+    uint64_t h = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * UINT64_C(1099511628211);
+    return h ? h : 1;
+}
+#define TG_STYLE_EXT_MAGIC   0x58534754u   /* "TGSX" */
+#define TG_STYLE_EXT_VERSION 1u
+#define TG_STYLE_EXT_FILE    TG_FILE_UI_STYLE_EXT /* under TG_PATH_RUN */
+
+typedef struct {
+    uint32_t reserved0[2];                       /* reserved: 0, not read yet */
+    uint32_t row_h, row_gap;                     /* a pane row's height; 0: 96 and a 10 px gap. Else the gap below it too (0 is none) */
+    uint32_t rail_w, tab_h, tab_gap;             /* rail width; a rail tab's height; 0: 300, and 100 with a 10 px gap. Else the gap too */
+    uint32_t reserved1[4];
+    uint32_t head_h;                             /* the page title's rule, px below the card's top; 0: 141 */
+    uint32_t palette_hash_lo, palette_hash_hi;   /* tg_style_pair_hash of the palette file this goes with: low word, high word */
+} tg_style_ext;
+
+typedef struct {
+    uint32_t magic, version;
+    tg_style_ext ext;
+} tg_style_ext_file;
 
 #endif
