@@ -27,3 +27,5 @@ __pycache__/
 *.pyc
 /result
 rootfs/
+stack.local.json
+stack.publish.json
