@@ -39,14 +39,14 @@ import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
-import { installedNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
-import { toConfig } from "../../../mods/network/web/settings.ts";
+import { installedNetwork, networkChanges, networkJson, networkLinkHint, networkOptions, networkText, type NetworkFlags } from "./network.ts";
+import { toConfig } from "./network-settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
 import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
 import { makeUsb0 } from "../../core/src/usb0.ts";
 import { modReader, modSelection, updateReader, modSourceOptions, modVariantOptions, type ModSourceOpts, type ModVariantOpts } from "./mod-reader.ts";
-import { changeConfig, ConfigRefused, networkProblems } from "./config-cmd.ts";
+import { changeConfig, ConfigRefused, networkProblems, refusedData } from "./config-cmd.ts";
 import { connectCliUsb, openCliGoggles } from "./usblink.ts";
 import { pickGoggles, usbSerialFor } from "./usbpick.ts";
 import { statusText, terminalStyle } from "./status.ts";
@@ -125,7 +125,7 @@ const buildFirmware = (build: string): FirmwareInfo => {
 };
 
 /** Opens the goggles' dji_services channel over USB, for the backend that works through it. */
-const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
+const serviceChannel = (r: Pick<DevRun, "opts" | "json" | "out">, fw: FirmwareInfo) => async (): Promise<ServiceChannel> => {
   if (!fw.blackbox) throw new Error(`${fw.platform} has no dji_services channel`);
   const { openBlackboxLink } = await import("../../core/src/usb.ts");
   const { makeBlackboxServiceRunner } = await import("../../core/src/blackbox.ts");
@@ -141,8 +141,9 @@ const serviceChannel = (r: DevRun, fw: FirmwareInfo) => async (): Promise<Servic
 let adbGoggles_: AdbDevice | null = null;
 
 /** Every device command: a USB link interface first (the lowest free one), falling back to ADB
- *  with the host's own server (same rule as the web app). `--adb`, `--serial=S` or
- *  $ANDROID_SERIAL forces ADB (USB picks the first goggles it finds, not the named ones). */
+ *  with the host's own server (same rule as the web app). `--adb`, `--serial=S`, `--goggles t:N` or
+ *  $ANDROID_SERIAL forces ADB (a serial or transport says nothing about which goggles a USB link is);
+ *  `--goggles NAME` takes only the link of the goggles with that saved name, so a hung adbd does not stop it. */
 async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean }): Promise<{
   g: LinkGoggles;
   reconnect: Reconnect;
@@ -176,6 +177,17 @@ interface GogglesRun {
   dev: Device;
   firmware: (s: TgdStatus | null) => FirmwareInfo;
   o: (out: Out) => SessionOpts & { log: (s: string) => void };
+}
+
+/** The goggles linked for a long-lived caller (tg mcp), which closes the link itself. */
+export async function openGoggles(o: DeviceOpts & BundleOpts) {
+  const { g, firmware } = await linked(o);
+  const reload = async () => {
+    const fw = firmware(await g.status());
+    const quiet = () => {};
+    return backendOf(fw).reload(g, { log: quiet, service: serviceChannel({ opts: o, json: true, out: quiet }, fw) });
+  };
+  return { g, reload };
 }
 
 /** Run with the goggles linked; the link closes afterwards (also the one a reconnect made). */
@@ -426,6 +438,12 @@ async function usbIfWanted(g: LinkGoggles, o: SessionOpts): Promise<LinkGoggles>
   return maybeEnterUsbMode(g, o);
 }
 
+/** The Network link is off after any session restart; say so once, as text (the JSON answer is already printed). */
+function linkHint(ids: string[], r: { json: boolean; out: Out }) {
+  const hint = networkLinkHint(ids);
+  if (hint && !r.json) r.out(hint);
+}
+
 interface ReviewOpts extends DeviceOpts, BundleOpts, ModSourceOpts { dryRun?: boolean; yes?: boolean; bootStart?: boolean }
 
 /** The options `tg install` and `tg dev push` share besides the bundle's. */
@@ -473,6 +491,9 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
   }
   // an install keeps a boot start that is on, unless --no-boot-start
   const status = await g.status(), armed = !!status?.armed;
+  // tgd keeps no rollback target for an identical reinstall of a settled build (install.c, commit)
+  if (snapshot?.dir === prepared.plan.dir && status?.other_versions.length)
+    prepared.plan.warnings.push(`${prepared.plan.dir} is the installed build: installing it again can remove ${status.other_versions.join(", ")}, which tg rollback goes back to`);
   const { bootStart, turnOff } = installBootStart(status, opts.bootStart === false);
   let turnedOff = false;
   const lines = reviewLines(prepared, i.version, turnOff ? "on, turned off before the install (tg boot on)"
@@ -524,6 +545,7 @@ async function reviewAndInstall(r: Run<ReviewOpts>, i: {
   { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect,
     warnings: [...new Set([...prepared.plan.warnings, ...res.plan.warnings])], bootStart: res.status?.armed ?? bootStart });
   if (res.ok && !r.json) await framesNote(live, out);
+  if (res.ok) linkHint(res.plan.mods.map((m) => m.manifest.id), r);
   return res.ok ? 0 : 1;
 }
 
@@ -833,10 +855,12 @@ deviceOptions(program.command("clock").description("the goggles' clock next to t
 
 /** Show a mod's settings, or change some through the goggles' one writer once they pass the
  *  installed schema; a change that is not live reloads the session, or starts one. */
-async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>) {
+async function config(c: Run<DeviceOpts & BundleOpts>, mod: string, values: Record<string, string>, unset: string[]) {
   return withGoggles(c, async ({ g, firmware, o }) => {
-    const r = await changeConfig(g, mod, values);
+    const r = await changeConfig(g, mod, values, unset, (cmd) => g.link.shellExec(cmd, 30_000));
     if (r.reload) {
+      const notLive = [...Object.keys(values), ...r.removed].filter((k) => !r.schema?.[k]?.live);
+      progress(c)(`${notLive.join(", ")} ${notLive.length === 1 ? "is" : "are"} not live: restarting ${mod} (the mods reload)`);
       const fw = firmware(await g.status()), s = await backendOf(fw).reload(g, { ...o(c.out), service: serviceChannel(c, fw) });
       if (!s.ok) throw new Error("the mods did not come back after the reload (tg logs)");
     }
@@ -850,19 +874,23 @@ function localManifest(mod: string): Manifest | undefined {
   catch { return undefined; }   // a broken mod.json elsewhere must not fail a change already made
 }
 
-readingOptions(program.command("config").description("show or change a mod's settings (every value is checked against the installed version's schema first: an unknown key or a value it does not allow refuses the whole change; a change that is not live reloads the UI with the mods); passwords, and settings neither the installed version nor this checkout's mod.json declares, show only with --show-secrets"))
+readingOptions(program.command("config").description("show or change a mod's settings (every value is checked against the installed version's schema first: an unknown key or a value it does not allow refuses the whole change; a change that is not live reloads the UI with the mods and says which keys); passwords, and settings neither the installed version nor this checkout's mod.json declares, show only with --show-secrets"))
   .argument("<mod>", "the mod's ID")
   .argument("[settings...]", "key=value pairs to set")
+  .option("--unset <keys>", "delete these keys from the mod's conf file, so they read as their default (comma-separated)", csv)
   .option("--show-secrets", "show passwords and undeclared settings")
-  .action(act<DeviceOpts & BundleOpts & { showSecrets?: boolean }>(reading(async (c) => {
+  .action(act<DeviceOpts & BundleOpts & { showSecrets?: boolean; unset?: string[] }>(reading(async (c) => {
     const { out } = c;
     const [mod, ...sets] = c.args;
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
-      if (i < 1) throw new Error(`expected key=value, got ${s}`);
+      if (i < 1) throw new Error(`expected key=value (to delete a key: --unset=key), got ${s}`);
       values[s.slice(0, i)] = s.slice(i + 1);
     }
+    const unset = c.opts.unset ?? [];
+    const both = unset.filter((k) => Object.hasOwn(values, k));
+    if (both.length) throw new Error(`${both.join(", ")}: set and unset in one command`);
     const showAll = !!c.opts.showSecrets;
     let r;
     try {
@@ -873,10 +901,10 @@ readingOptions(program.command("config").description("show or change a mod's set
         if (values.channel_5g === "off") delete values.channel_5g;
         Object.assign(values, toConfig(networkChanges(Object.fromEntries(enums))));
       }
-      r = await config(c, mod, values);
+      r = await config(c, mod, values, unset);
     } catch (e) {
       if (!(e instanceof ConfigRefused)) throw e;
-      out(`error: ${e.message}`, { ok: false, error: e.message, mod, refused: e.problems });
+      out(`error: ${e.message}`, refusedData(e));
       return 1;
     }
     // the installed version describes its values; this checkout's mod.json only when the goggles cannot
@@ -888,7 +916,9 @@ readingOptions(program.command("config").description("show or change a mod's set
       const unknown = !(declared && Object.hasOwn(declared, k));
       return `${k}=(hidden: ${unknown ? "not declared by the installed version or this checkout; " : ""}--show-secrets shows it)`;
     });
-    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload });
+    for (const k of r.removed) text.push(`(${k} deleted: it reads as its default)`);
+    for (const k of unset.filter((k) => !r.removed.includes(k))) text.push(`(${k} was not set)`);
+    out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload, removed: r.removed });
     return 0;
   })));
 
@@ -977,7 +1007,7 @@ snapOptions(deviceOptions(dev.command("snap").description("screenshot of what th
 snapOptions(deviceOptions(dev.command("key").description(`press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK`)))
   .argument("<key...>", "the buttons, in order")
   .option("--hold <ms>", "how long each is held", int(0), device.key_hold_ms)
-  .option("--gap <ms>", "pause between them", int(0), 250)
+  .option("--gap <ms>", "from one release to the next press (--gap=100 makes a double press)", int(0), 250)
   .option("--snap <file>", "screenshot afterwards")
   .option("--settle <ms>", "wait before the screenshot", int(0), 400)
   .action(act<DeviceOpts & SnapOpts & { hold: number; gap: number; snap?: string; settle: number }>((r) => {
@@ -985,7 +1015,7 @@ snapOptions(deviceOptions(dev.command("key").description(`press goggle buttons (
     const bad = keys.filter((k) => !isKey(k));
     if (bad.length) throw new Error(`unknown key: ${bad.join(", ")} (keys: ${KEYS.join(", ")})`);
     return withGoggles(r, async ({ dev }) => {
-      await pressKeys(dev, keys as KeyName[], { holdMs: r.opts.hold, gapMs: r.opts.gap });
+      await pressKeys(dev, keys as KeyName[], { holdMs: r.opts.hold, gapMs: r.opts.gap, oneProcess: true });
       const { snap } = r.opts;
       if (!snap) { r.out(`pressed ${keys.join(" ")}`, { ok: true, keys }); return 0; }
       await sleep(r.opts.settle);
@@ -1141,7 +1171,7 @@ networkOptions(readingOptions(program.command("network").description("show or ch
   .option("--show-psk", "show the passwords")
   .action(act<DeviceOpts & BundleOpts & NetworkFlags & { showPsk?: boolean }>(reading(async (c) => {
     const show = !!c.opts.showPsk;
-    const r = await config(c, "network", toConfig(networkChanges(c.opts)));
+    const r = await config(c, "network", toConfig(networkChanges(c.opts)), []);
     const n = installedNetwork(r.config);
     c.out(networkText(n, show), { ok: true, network: networkJson(n, show), reload: r.reload });
     return 0;

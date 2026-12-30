@@ -14,8 +14,9 @@ async function snapTo(dev: Device, file: string, scale = 2) {
 }
 
 const ui = program.command("ui").description("drive the goggles' console by meaning, each step checked against the state the goggles report (no screenshots). " +
-  "Commands: state, open, close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
-  "wait <predicate>, expect <predicate>, run <script|->. docs/dev.md \"Driving the UI\"")
+  "Commands: state, open [app], close, back, home, tab <tab>, go <Tab/Row/...>, select <row>, ok, set <row> <value>, press <KEY>..., " +
+  "wait <predicate>, expect <predicate>, run <script|->. open <app> starts a menu entry's program; " +
+  "its screens are predicates like screen=hunt field:channel=5695 field:level_db<-40. docs/dev.md \"Driving the UI\"")
   .argument("<command>", `one of: ${UI_COMMANDS} run`)
   .argument("[args...]", "the command's arguments")
   .option("--allow <labels>", "labels of dangerous rows or dialogs that OK may confirm (comma-separated)", csv)
@@ -44,7 +45,7 @@ deviceOptions(ui)
           return ok ? 0 : 1;
         }
         const args = sub === "expect" || sub === "wait" ? predicateArgs(rest) : rest;
-        const human = await runUiCommand(d, [sub, ...args, ...(opts.timeout !== undefined ? [`--timeout=${opts.timeout}`] : [])], { snap });
+        const human = await runUiCommand(d, [sub, ...args, ...(opts.timeout !== undefined ? [`--timeout=${opts.timeout}`] : [])], { snap, last: true });
         if (file) await snap(file);
         out(`${human}${opts.verbose ? `\n(${Date.now() - t0} ms)` : ""}${file ? `\n${file}` : ""}`, { ok: true, state: d.state, ms: Date.now() - t0, snap: file });
         return 0;

@@ -246,6 +246,7 @@
 #define TG_MOTION_CLICK_CODE 333
 #define TG_MOTION_CCW_CODE 335
 #define TG_MOTION_CW_CODE 336
+#define TG_KEY_HOLD_MS 100
 
 
 /* usb: DJI's ids and modes, and the tinkerglass USB mode */

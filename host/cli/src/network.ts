@@ -1,8 +1,9 @@
 // `tg network`: the network mod's settings from the command line, checked as the goggles' program checks them
-// (mods/network/web/settings.ts); the password is shown only when asked for.
+// (network-settings.ts); the password is shown only when asked for.
 import { Option, type Command } from "commander";
+import { device } from "../../core/src/contract.ts";
 import { allowEmpty } from "./registry.ts";
-import { AP_ADDRESS, apChannel, bandOf, BANDS, CHANNELS_5G, FALLBACK_COUNTRY, FIELDS, fromConfig, invalid, LIMITS, MODES, problems, pskState, type Band, type Field, type Mode, type Network } from "../../../mods/network/web/settings.ts";
+import { AP_ADDRESS, apChannel, bandOf, BANDS, CHANNELS_5G, DEFAULTS, FALLBACK_COUNTRY, FIELDS, fromConfig, invalid, LIMITS, MODES, problems, pskState, type Band, type Field, type Mode, type Network } from "./network-settings.ts";
 
 /** The settings the command line gives, by field. */
 export type NetworkFlags = Partial<Record<Field, string>>;
@@ -14,10 +15,12 @@ const FIELD_HELP: Record<Field, string> = {
   ap_ssid: "name of the goggles' hotspot",
   ap_psk: "password of the hotspot (empty: an open network)",
   hotspot_5g: "on or off",
-  channel: `hotspot channel on 2.4 GHz, ${LIMITS.channelMin}..${LIMITS.channelMax}`,
+  channel: `hotspot channel on 2.4 GHz, 1..${LIMITS.channelMax}, or 0: the clearest at each start`,
   channel_5g: `hotspot channel on 5 GHz, ${CHANNELS_5G.join(", ")}, or off`,
   band: BANDS.join(", "),
   country: "two-letter country code of the 5 GHz hotspot",
+  portal: "on or off: the goggles' web portal on the link",
+  control_pin: "four-digit PIN the portal asks before it changes anything",
 };
 
 /** One option for each setting; their values are checked by `networkChanges`. */
@@ -47,6 +50,7 @@ export function networkChanges(flags: NetworkFlags): Partial<Network> {
       case "band": out.band = bandOf(v)!; break;
       case "channel": out.channel = Number(v); break;
       case "hotspot_5g": out.hotspot_5g = ["1", "on", "true"].includes(v); break;
+      case "portal": out.portal = ["1", "on", "true"].includes(v); break;
       case "channel_5g": out.channel_5g = v; out.hotspot_5g ??= true; break;
       default: out[field] = v;
     }
@@ -66,7 +70,7 @@ const MODE: Record<Mode, string> = {
 };
 const BAND: Record<Band, string> = {
   both: "both: 2.4 and 5 GHz, any channel",
-  "5low": "5low: 5 GHz channels 36 to 48 only (for flying a DJI O3)",
+  "5low": "5low: 5 GHz channels 36 to 48",
   "5": "5: 5 GHz below 5.725 GHz",
   "24": "24: 2.4 GHz only",
 };
@@ -80,11 +84,15 @@ export function networkText(n: Network, showPsk: boolean): string {
     `join pass: ${showPsk ? (n.psk || "(none)") : n.psk ? "set" : "none"}`,
     `hotspot:   ${n.ap_ssid}`,
     `hot. pass: ${showPsk ? (n.ap_psk || "(none: an open network)") : PSK[pskState(n.ap_psk)]}`,
-    `channel:   ${apChannel(n)} (${n.hotspot_5g ? "5 GHz, --channel_5g" : "2.4 GHz, --channel"}, hotspot only)`,
+    `channel:   ${apChannel(n) || "automatic"} (${n.hotspot_5g ? "5 GHz, --channel_5g" : "2.4 GHz, --channel"}, hotspot only)`,
     `band:      ${BAND[n.band]}`,
     `country:   ${n.country || FALLBACK_COUNTRY} (5 GHz hotspot; --country=CC overrides)`,
+    `welcome:   ${n.portal ? "on: phones that join get a sign-in page on port 80 (and DNS in hotspot mode)" : "off: nothing on port 80 or 53"}`,
+    `control:   ${n.control_pin === DEFAULTS.control_pin ? "the public default 0000: change it (tg config network control_pin=NNNN, or on the goggles)" : "set (hidden: tg config network --show-secrets)"}`,
   ];
   lines.push(`address:   ${n.mode === "hotspot" ? AP_ADDRESS : "given by the network's DHCP"}`);
+  if (n.hotspot_5g || n.band !== "24")
+    lines.push("warning: 5 GHz Wi-Fi in the goggles can disturb DJI drones and the analog picture; use 2.4 GHz unless you need 5 GHz");
   for (const [f, why] of Object.entries(problems(n))) lines.push(`warning: the network program refuses the stored --${f}: it ${why}`);
   lines.push(
     "The More → tinkerglass → Mods → Network switch starts or stops the link (the mode only picks which); More → tinkerglass → Mods → Screen Cast uses it while it is up, else USB. A change of mode or settings in use applies at once.",
@@ -93,8 +101,16 @@ export function networkText(n: Network, showPsk: boolean): string {
   return lines.join("\n");
 }
 
-/** For --json: the password's state, its value only with `showPsk`. */
+/** For --json: the password's state, its value only with `showPsk`; the control PIN only as a state. */
 export function networkJson(n: Network, showPsk: boolean) {
-  const { psk, ap_psk, ...rest } = n;
-  return { ...rest, pskState: pskState(ap_psk), ...(showPsk ? { psk, ap_psk } : {}), address: n.mode === "hotspot" ? AP_ADDRESS : null, problems: problems(n) };
+  const { psk, ap_psk, control_pin, ...rest } = n;
+  return { ...rest, pskState: pskState(ap_psk), controlPinState: control_pin === DEFAULTS.control_pin ? "default" : "set",
+    ...(showPsk ? { psk, ap_psk } : {}), address: n.mode === "hotspot" ? AP_ADDRESS : null, problems: problems(n) };
+}
+
+/** A session restart (install, push) stops the Network mod's holder, and nothing stored says the link was up, so
+ *  it stays off until the switch is pressed. A line to print when the mod is in the install. */
+export function networkLinkHint(modIds: readonly string[]): string | null {
+  if (!modIds.includes(device.network.mod)) return null;
+  return "the Network link is off: tg dev open network";
 }
