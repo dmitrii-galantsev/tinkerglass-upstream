@@ -101,6 +101,11 @@
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
 #define TG_FILE_OVERLAY "display/overlay"
 #define TG_FILE_OVERLAY_LOCK "display/overlay.lock"
+#define TG_FILE_OVERLAY_1 "display/overlay1"
+#define TG_FILE_OVERLAY_1_LOCK "display/overlay1.lock"
+#define TG_FILE_OVERLAY_2 "display/overlay2"
+#define TG_FILE_OVERLAY_2_LOCK "display/overlay2.lock"
+#define TG_FILE_OVERLAY_CARDS "display/overlay.cards"
 #define TG_FILE_UI_SOUND_SOCKET "display/ui-sound.sock"
 #define TG_FILE_UI_STATE "ui.state"
 #define TG_FILE_UI_STATE_REQ "ui.state.req"
@@ -270,8 +275,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 10
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_GLYPHS_COUNT 20
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film", "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter", "radio", "chip" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500
@@ -284,11 +289,13 @@
 #define TG_HOME_SOURCES 5
 #define TG_HOME_PILLS 2
 #define TG_HOME_PEERS 8
-#define TG_STATUS_BADGE_X 990
+#define TG_STATUS_BADGE_X 718
 #define TG_STATUS_BADGE_Y 974
-#define TG_STATUS_BADGE_W 260
+#define TG_STATUS_BADGE_W 532
+#define TG_STATUS_BADGE_PILLS_W 260
 #define TG_STATUS_BADGE_H 40
 #define TG_STATUS_BADGE_MAX 4
+#define TG_STATUS_BADGE_READINGS 2
 #define TG_STATUS_BADGE_POLL_MS 1000
 
 #define TG_LIVEVIEW_CHANNEL "zv900_app_liveview_chn"

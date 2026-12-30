@@ -742,6 +742,12 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `tg_stream_listen("<id>")` (on `run/<id>/stream.sock`) and takes each stream with
   `tg_stream_accept()`; a client opens it with `StreamOpen` on its connection (a panel with
   `stream.open({ pid })`, the pid `launch()` answered, so only that instance answers). Read what arrives without delay: a mod that stops reading loses the stream.
+- Overlay cards (SDK 1.14.0): `core.display` shows one card per slot, `files.overlay`, `overlay_1` and
+  `overlay_2`, each while its writer holds `LOCK_EX` on the slot's `_lock` file; the lower slot is on
+  top where two overlap. Slot 0 works with every core, and its lock is one mod's at a time. Take another
+  slot only while `flock(LOCK_SH | LOCK_NB)` on `files.overlay_cards` fails (core.display holds it), else
+  use slot 0. Slots are not handed out: the known writers are analog (0) and Radio Screen (1).
+  Keep cards from covering each other, and each one small: its bitmap stays in the UI's memory.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu (on the Goggles N3, which has none, the main menu) shows only the core entries (tinkerglass, and entries a preload adds with the
   menu service). The console's Mods list has one row per mod with a page, in name order; a row only opens the page (a mod's
@@ -810,7 +816,7 @@ gets each part by declaring it in `home` and writing a status file. The limits (
   "hint": "Switch it on",      // the line under it
   "card": true,                // a card at the top of Home
   "footer": "Mine",            // a line in the rail's LIVE footer, with this label
-  "pills": ["display", "person"],            // pills by DJI's readouts; these glyphs in grey while idle
+  "pills": ["display", "person"],            // pills by DJI's readouts; these glyphs in grey while idle ("-": a reading)
   "logs": [{ "label": "Mine", "file": "my_tool.log" }]   // files in run/<id>/ for the Logs screen
 }
 ```

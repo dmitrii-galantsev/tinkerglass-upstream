@@ -333,7 +333,7 @@ function validateHome(h: HomeDecl, fail: (msg: string) => never) {
   if (h.glyph !== undefined) glyph(h.glyph, "glyph");
   if (h.pills !== undefined) {
     if (h.pills.length > device.home.pills) fail(`home: 1 to ${device.home.pills} pills`);
-    for (const g of h.pills) glyph(g, "pill");
+    for (const g of h.pills) if (g !== "-") glyph(g, "pill");
   }
   if (h.logs !== undefined && h.logs.length > device.home.logs) fail(`home: at most ${device.home.logs} logs`);
 }

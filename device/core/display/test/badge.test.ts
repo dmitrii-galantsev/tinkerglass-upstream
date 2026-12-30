@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { hostC } from "../../../../host/testing.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { fileURLToPath } from "node:url";
+import device from "../../../../contract/device.json" with { type: "json" };
 
 const { after, before, test } = hostC;
 
@@ -36,7 +37,7 @@ const cast = (status = "-") => `mod cast ${status}`;
 const JOINED = "pid=0|tone=green|pill=signal green - 4|pill=person grey -";
 
 function slots(lines: string[]) {
-  const f = run([...lines, "slots"]).at(-1)!.split(" ").slice(1).map((s) => s.split(":"));
+  const f = run([...lines, "slots"]).at(-1)!.split(" ").slice(1).filter((s) => !s.startsWith("reading")).map((s) => s.split(":"));
   return { x: f.map((p) => +p[0]), glyph: f.map((p) => p[1]), tone: f.map((p) => +p[2]), count: f.map((p) => +p[3]) };
 }
 const px = (lines: string[], probes: [number, number][]) =>
@@ -113,6 +114,11 @@ test("shown when there is a pill to show, no app lease and the UI not busy", () 
   assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=0", "shown=1", "shown=0", "shown=0", "shown=0", "shown=1"]);
 });
 
+test("a lease that keeps the GUI visible keeps the pills; one that hides it, a busy UI or a popup does not", () => {
+  const r = run([net(JOINED), "shown 1 0 255", "shown 1 0 128", "shown 1 0 0", "shown 1 1 255", "shown 0 0 0 1"]);
+  assert.deepEqual(r.filter((l) => l.startsWith("shown")), ["shown=1", "shown=1", "shown=0", "shown=0", "shown=0"]);
+});
+
 test("a status counts while its writer lives: pid and start time, not a zombie or a reused pid", () => {
   const alive = (status: string, st: string) => run([`alive ${status}\t${st}`]).at(-1);
   assert.equal(alive("tone=green", "absent"), "alive=1", "no pid: always");
@@ -170,4 +176,106 @@ test("a FIFO where the status file goes is not read: no reader blocks on it", ()
   const path = join(TMP, "fifo");
   execFileSync("mkfifo", [path]);
   assert.deepEqual(run([`load ${path}`]), ["load=-1:"]);
+});
+
+test("a film pill, and a pill its mod leaves out takes no place", () => {
+  const rec = (status = "-") => `mod picture|film ${status}`;
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).glyph, ["picture", "film"]);
+  assert.deepEqual(slots([rec("pill=picture green -|pill=film blue 42")]).count, [-1, 42]);
+  const s = slots([rec("pill=picture green -|pill=- grey -"), cast()]);
+  assert.deepEqual(s.glyph, ["picture", CAST]);
+  assert.deepEqual(s.x, slots([net("pill=signal green -|pill=- grey -"), cast()]).x, "the same places as any two pills");
+  assert.deepEqual(slots([rec()]).glyph, ["picture", "film"], "without a status: both declared pills, idle");
+});
+
+const readings = (first: string, second = "- grey -") => `mod -|- pill=${first}|pill=${second}`;
+const CARD = device.status_badge;
+const FULL = `width ${CARD.w}`;
+
+test("a pill declared as - is a reading: its text as the value, and none of the four pills", () => {
+  const line = run([FULL, net("pill=router green -|pill=person green 1"), net(), cast(), readings("radio green 7.9V", "chip amber 47%"), "slots"]).at(-1)!;
+  assert.equal(line.match(/router|person|signal/g)!.length, 4, "four pills beside them");
+  assert.deepEqual(line.match(/reading:\S+/g)!.slice(-2), ["reading:7.9V", "reading:47%"]);
+  assert.deepEqual(slots([FULL, cast("pill=cast green 7.9V")]), { x: [CARD.w - 56], glyph: [CAST], tone: [GREEN], count: [-1] }, "elsewhere text is no count");
+});
+
+test("a reading with nothing to say is not there, nor one whose mod is idle", () => {
+  assert.deepEqual(slots([FULL, "mod -|- -", cast()]).glyph, [CAST]);
+  assert.deepEqual(slots([FULL, readings("- grey -", "chip green 47%")]).glyph, ["chip"]);
+  assert.equal(run([FULL, readings("- grey -"), "shown 0 0"]).at(-1), "shown=0");
+});
+
+test("a dimmed reading holds a value: active keeps it, off does not", () => {
+  const old = readings("radio grey 7.9V", "chip grey 47%");
+  assert.deepEqual(slots([FULL, "show active", net(), old]).glyph, ["radio", "chip"], "without the idle pills");
+  assert.equal(slots([FULL, "show off", old]).glyph.length, 0);
+});
+
+/** The card's pixels as premultiplied [alpha, r, g, b], by column and row. */
+function rendered(lines: string[]) {
+  const path = join(TMP, "card.raw");
+  run([FULL, ...lines, "render", `dump ${path}`]);
+  const b = readFileSync(path);
+  return (x: number, y: number) => {
+    const v = b.readUInt32LE((y * CARD.w + x) * 4);
+    return [v >>> 24, v >> 16 & 255, v >> 8 & 255, v & 255];
+  };
+}
+const area = (at: ReturnType<typeof rendered>, x0: number, x1: number, is: (p: number[]) => boolean) => {
+  let mask = "";
+  for (let y = 0; y < CARD.h; y++) for (let x = x0; x < x1; x++) mask += is(at(x, y)) ? "#" : ".";
+  return mask;
+};
+const inked = (p: number[]) => Math.max(p[1], p[2], p[3]) > 60;
+const ink = (at: ReturnType<typeof rendered>, color: string) => area(at, 0, CARD.w, (p) => String(p) === color).split("#").length - 1;
+
+test("a reading is drawn like DJI's: white, amber or red ink on a dark outline, dimmed when grey", () => {
+  const look = (tone: string) => rendered([readings(`radio ${tone} 7.9V`)]);
+  assert.ok(ink(look("green"), "255,255,255,255") > 300);
+  assert.ok(ink(look("green"), "153,0,0,0") > 50, "the outline");
+  assert.ok(ink(look("amber"), "255,255,176,32") > 300);
+  assert.ok(ink(look("red"), "255,255,90,82") > 300);
+  assert.equal(area(look("grey"), 0, CARD.w, (p) => p[0] > 200).includes("#"), false, "nothing in a dimmed one is solid");
+  const chip = rendered([readings("chip green 100%")]);
+  for (const y of [0, CARD.h - 1]) for (let x = 0; x < CARD.w; x++) assert.equal(chip(x, y)[0], 0, "the outline is not cut");
+});
+
+const FIRST = () => slots([FULL, readings("radio green 7.9V")]).x[0];
+const SECOND = () => slots([FULL, readings("- grey -", "chip green 47%")]).x[0];
+const ICON = 42;
+
+test("no icon moves: the same pixels for every value and colour, whatever is beside it", () => {
+  /* half covered or more, whatever the ink: that is colour times coverage */
+  const icon = (at: ReturnType<typeof rendered>, x: number) => {
+    let top = 1;
+    area(at, x, x + ICON, (p) => { top = Math.max(top, p[1]); return false; });
+    return area(at, x, x + ICON, (p) => p[1] * 2 > top + 8);
+  };
+  const want = [icon(rendered([readings("radio green 7.9V")]), FIRST()), icon(rendered([readings("- grey -", "chip green 47%")]), SECOND())];
+  assert.ok(want.every((m) => m.split("#").length > 150));
+  const empty = ".".repeat(ICON * CARD.h);
+  const pills = [[], [net("pill=router green -|pill=person green 1")], [net("pill=router green -|pill=person green 12"), cast("pill=cast green 100")]];
+  for (const [radio, chip] of [["green 0.0V", "red 0%"], ["amber 6.8V", "red 9%"], ["red 6.3V", "red 10%"], ["green 8.4V", "green 99%"],
+    ["green 1.1V", "green 100%"], ["amber 10V", "green 47%"], ["grey 7.9V", "grey 47%"], ["", "amber -"], ["green 7.9V", ""], ["", ""]]) {
+    for (const beside of pills) {
+      const at = rendered([...beside, readings(radio ? `radio ${radio}` : "- grey -", chip ? `chip ${chip}` : "- grey -")]);
+      assert.deepEqual([icon(at, FIRST()), icon(at, SECOND())], [radio ? want[0] : empty, chip ? want[1] : empty], `${radio}, ${chip}`);
+      const right = (a: typeof at) => area(a, CARD.w - CARD.pills_w, CARD.w, (p) => p[0] > 0);
+      assert.equal(right(at), right(rendered(beside)), "the pills are as without readings");
+    }
+  }
+});
+
+test("the widest value fits its place, digits are equally wide, each sign is another", () => {
+  const value = (v: string) => area(rendered([readings(`radio green ${v}`)]), FIRST() + ICON, FIRST() + 130, inked);
+  const end = (v: string) => Math.max(...value(v).match(/.{88}/g)!.map((r) => r.lastIndexOf("#")));
+  assert.ok(end("100%") > 70 && end("100%") < 84);
+  assert.equal(end("11%"), end("88%"));
+  assert.equal(new Set([..."0123456789.%V"].map((c) => value(`8${c}`))).size, 13);
+  assert.equal(value("8?"), value("8"), "an unknown sign is left out");
+  assert.equal(value("-").includes("#"), false, "the icon alone");
+});
+
+test("the pills keep their place by DJI's row", () => {
+  assert.deepEqual([CARD.x + CARD.w, CARD.pills_w], [1250, 260]);
 });
