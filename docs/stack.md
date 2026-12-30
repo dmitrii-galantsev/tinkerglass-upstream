@@ -35,7 +35,7 @@ What it adds for mods and users is the first section of [CHANGELOG.md](../CHANGE
 | Network, `users/dgalants/network-portal` | the captive portal with the PIN-guarded goggle GUI, Set clock, 2.4 GHz by default on the clearest channel |
 | Screen Cast, `users/dgalants/screencast-multi` | several viewers, the browser page, the clean analog picture, 60 fps |
 | Themes, `users/dgalants/themes-stack` | the DJI theme, whose version moves apart from the open pull request |
-| Quality of Life, upstream's `users/dgalants/rfkill-gfsk` (tinkerglass-mod-qol#10, open) | `rfkill_2g4_gfsk` keeps DJI's 2.4 GHz remote module asleep |
+| Quality of Life, our fork's `users/dgalants/qol-rfkill`: upstream with tinkerglass-mod-qol#10 (open), a version of its own so that an install does not pass for the original | `rfkill_2g4_gfsk` keeps DJI's 2.4 GHz remote module asleep |
 
 Aircraft List, Background, OSD Fonts, PC Display and Sounds are upstream's releases.
 
