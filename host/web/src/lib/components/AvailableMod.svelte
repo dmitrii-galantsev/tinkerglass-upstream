@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { plain, tagline } from "#web/stack.ts";
-  import { siteOrigin } from "#web/provenance.ts";
+  import { forkNote, plain, tagline } from "#web/stack.ts";
+  import { siteSource, SOURCE_LABELS } from "#web/stack-plan.ts";
+  import { REPO_URL, SOURCE_URL } from "#web/site.ts";
+  import facts from "virtual:tg-facts";
   import OriginLinks from "./OriginLinks.svelte";
   import { isCore, requiredIds, type Manifest } from "#core/mod/manifest.ts";
   import AuthorLinks from "./AuthorLinks.svelte";
@@ -56,8 +58,9 @@
   } = $props();
 
   const icon = $derived(modIcon(id));
-  const action = $derived(included ? "Required" : selected ? previous && !site && !undo ? "Remove" : "Undo" : migration === "remove" ? "Keep" : "Add");
+  const action = $derived(included ? "Required" : selected ? previous && !site && !undo ? "Uninstall" : "Skip" : migration === "remove" ? "Keep" : "Install");
   const name = $derived(manifest?.name ?? id);
+  const built = $derived(siteSource(facts.mods.find((mod) => mod.id === id), facts.repo ?? SOURCE_URL ?? REPO_URL, facts.head));
 </script>
 
 <article class="available" class:selected class:update={!!update && update.local !== "older"} class:compact>
@@ -83,13 +86,13 @@
     <p class="summary">{plain(site ? tagline(manifest) : manifest.summary)}</p>
     {#if compatible !== undefined}
       <div class="small muted">
-        <strong>{site ? "This site" : local ? "Local" : trust?.org ? "tinkerglass-org" : trust?.maintainer ? "Trusted maintainer" : "Not reviewed"}</strong>
-        {#if site || local}, not reviewed{/if}
+        <strong>{site ? SOURCE_LABELS[built.kind] : local ? "Local" : trust?.org ? "tinkerglass-org" : trust?.maintainer ? "Trusted maintainer" : "Not reviewed"}</strong>
+        {#if site}{#if built.kind !== "original" && forkNote(id)}, {forkNote(id)}{/if}{:else if local}, not reviewed{/if}
         {#if app.fw?.version}, {compatible ? "Compatible" : "Incompatible firmware or SDK"}{/if}
         {#if previous}, installed v{previous}{/if}
       </div>
       {#if site && app.bundle}
-        <OriginLinks origin={siteOrigin(app.bundle)} />
+        <a class="small" href={built.href} target="_blank" rel="noopener">{built.repository}</a>
         {#if app.bundle.meta.built}<span class="small muted">Built {app.bundle.meta.built.slice(0,10)}</span>{/if}
         <details class="small"><summary>Details</summary>
           <p>{plain(manifest.summary)}</p>

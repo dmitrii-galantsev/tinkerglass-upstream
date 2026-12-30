@@ -173,12 +173,12 @@
       <Icon name="sparkle" />
       <div class="upd-top">
         <div class="stack tight">
-          <strong>{IS_STACK ? "Different stack build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} to ${upd.to}` : ""}</strong>
-          {#if IS_STACK}<span>This build can be older than the installed platform or mods.</span>{/if}
-          {#if installedMods.length}<span>Review the update before it is installed.</span>{/if}
+          <strong>{IS_STACK && app.stackVerb === "Switch" ? "This site has another build" : "Update available"}{upd.from !== upd.to ? `: ${upd.from} to ${upd.to}` : ""}</strong>
+          {#if IS_STACK}<span>Choose what to upgrade, keep or uninstall.</span>
+          {:else if installedMods.length}<span>Review the update before it is installed.</span>{/if}
         </div>
         {#if installedMods.length}
-          <button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> Review update</button>
+          <button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> {IS_STACK ? "Choose mods" : "Review update"}</button>
         {/if}
       </div>
       {#if upd.changed.length || upd.core}
@@ -198,7 +198,7 @@
   {#if down}
     <div class="note warn down">
       <Icon name="alert" />
-      <strong>This site has an older version: {down.from} to {down.to}</strong>
+      <strong>{IS_STACK ? "Your goggles run a newer build than this site" : "This site has an older version"}: {down.from} to {down.to}</strong>
       {#if down.changed.length || down.core}
         <ul class="small">
           {#each down.changed as c (c.id)}<li>{c.name} {c.from} to {c.to}</li>{/each}
@@ -206,10 +206,11 @@
         </ul>
       {/if}
       {#if down.gone.length}<span>Not in this version: <strong>{down.gone.join(", ")}</strong>. It is left out; its settings stay on the goggles.</span>{/if}
-      <span>Developer mode only. Installed like an update (a new version directory, checked and switched as a whole). A downgrade that fails its health check is rolled back to the installed version. Newer settings that the older version does not know are ignored.</span>
+      {#if IS_STACK}<span>Nothing to do. You can still go back to this site's older versions.</span>
+      {:else}<span>Developer mode only. Installed like an update (a new version directory, checked and switched as a whole). A downgrade that fails its health check is rolled back to the installed version. Newer settings that the older version does not know are ignored.</span>{/if}
       <div class="row">
         {#if installedMods.length}
-          <button class="danger" onclick={downgrade} disabled={!!app.busy}><Icon name="download" size={18} /> Review downgrade</button>
+          <button class="danger" onclick={downgrade} disabled={!!app.busy}><Icon name="download" size={18} /> {IS_STACK ? "Choose mods" : "Review downgrade"}</button>
         {:else}
           <button class="danger" onclick={downgrade} disabled={!!app.busy}><Icon name="download" size={18} /> Downgrade permanently</button>
         {/if}

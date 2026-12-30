@@ -54,7 +54,7 @@
   import type { ModDetailsTarget } from "#web/mod-details.ts";
 
   let {
-    query = "", channel = "All", requiredLocal = [], replaced = [],
+    query = "", channel = "All", requiredLocal = [], replaced = [], exclude = [],
     onselect,
     onversion,
     onkeep,
@@ -73,6 +73,8 @@
     stackInstall = false,
   }: {
     query?: string; channel?: Channel; requiredLocal?: string[]; replaced?: string[];
+    /** mods listed elsewhere on the page */
+    exclude?: string[];
     onselect?: (mod: KnownMod, selected: boolean) => void;
     onversion?: (mod: KnownMod) => void;
     onkeep?: (id: string) => void;
@@ -121,7 +123,7 @@
   );
   const choices = $derived(
     catalogChoices(
-      mods,
+      mods.filter((mod) => !exclude.includes(mod.id)),
       installed,
       app.allowUntrusted,
       platform,

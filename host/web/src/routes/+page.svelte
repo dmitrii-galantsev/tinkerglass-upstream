@@ -10,7 +10,8 @@
   import { connection } from "#web/connection.svelte.ts";
   import { ago, kb, shortName, stamp } from "#web/osd.ts";
   import { BUNDLE_PATH, BUNDLE_SHA256, REPO_URL, SITE_URL, SOURCE_URL, VERSION } from "#web/site.ts";
-  import { IS_STACK, tagline } from "#web/stack.ts";
+  import { forkNote, IS_STACK, tagline } from "#web/stack.ts";
+  import { siteSource, SOURCE_LABELS } from "#web/stack-plan.ts";
   import { PRESETS } from "#web/stack-install.ts";
   import facts from "virtual:tg-facts";
   import matrix from "../../../../contract/firmware.json";
@@ -28,12 +29,7 @@
   const coreSize = core.reduce((n, m) => n + m.size, 0);
   const newest = mods.reduce<string | null>((a, m) => (m.updated && (!a || m.updated > a) ? m.updated : a), null);
   const short = (url: string) => url.replace("https://github.com/", "");
-  const upstream = (m: (typeof mods)[number]) => !!m.source?.url.startsWith("https://github.com/tinkerglass-org/");
-  // a fork mod's last commit says what it adds; an in-tree mod's is any platform change that touched it
-  /** where a mod comes from, in a few characters */
-  const origin = (m: (typeof mods)[number]) => !m.source ? { label: "this build", href: m.path ? `${repo}/tree/${facts.head ?? "HEAD"}/${m.path}` : repo }
-    : m.source.url.startsWith("https://github.com/tinkerglass-org/") ? { label: `upstream ${m.source.ref ?? m.source.rev.slice(0, 7)}`, href: `${m.source.url}/tree/${m.source.rev}` }
-    : { label: `fork ${m.source.ref?.split("/").pop() ?? ""} ${m.source.rev.slice(0, 7)}`, href: `${m.source.url}/tree/${m.source.rev}` };
+  const origin = (m: (typeof mods)[number]) => siteSource(m, repo, facts.head);
 
   // module sizes as one bar: what the bundle carries
   const bySize = [...mods].sort((a, b) => b.size - a.size);
@@ -166,16 +162,16 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
     <h2>Install</h2>
     <div class="g12">
       <section class="c12 panel" aria-labelledby="h-install">
-        <div class="ph"><h2 id="h-install">Install</h2><span class="m">connect, check the plan, one button</span></div>
+        <div class="ph"><h2 id="h-install">Install</h2><span class="m">connect, choose mods, install</span></div>
         <ol class="steps" aria-label="Steps">
           <li class="on"><b>1</b><span>Connect</span><i>USB or Wi-Fi</i></li>
-          <li><b>2</b><span>Plan</span><i>platform and {mods.length} mods</i></li>
+          <li><b>2</b><span>Choose</span><i>any of {mods.length} mods</i></li>
           <li><b>3</b><span>Install</span><i>about a minute</i></li>
           <li><b>4</b><span>Done</span><i>menu restarts once</i></li>
         </ol>
         <div class="conn"><Connect /></div>
         <div class="tw"><table class="t tight">
-          <thead><tr><th>installs</th><th>version</th><th class="hide-m">source</th><th>updated</th><th class="r hide-m">size</th></tr></thead>
+          <thead><tr><th>mod</th><th>version</th><th class="hide-m">source</th><th>updated</th><th class="r hide-m">size</th></tr></thead>
           <tbody>
             <tr><td class="nm"><b>Platform</b><span>tgd and {core.length} core modules</span></td><td class="mn hi">{version}</td>
               <td class="mn hide-m">{#if SOURCE_URL && facts.head}<a href="{SOURCE_URL}/tree/{facts.head}">{short(SOURCE_URL)} {facts.head.slice(0, 7)}</a>{:else}{rev || "--"}{/if}</td>
@@ -183,13 +179,14 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
             {#each mods as m (m.id)}
               {@const o = origin(m)}
               <tr><td class="nm"><b>{m.name}</b><span>{IS_STACK ? tagline(m) : m.id}</span>
-                {#if m.last && m.source && !upstream(m) && rest(m.last.subject) !== m.version}<span class="chg">{rest(m.last.subject)}</span>{/if}</td><td class="mn hi">{m.version}</td>
-                <td class="mn hide-m"><a href={o.href}>{o.label}</a></td>
+</td><td class="mn hi">{m.version}</td>
+                <td class="hide-m src"><a href={o.href} title={o.repository}>{SOURCE_LABELS[o.kind]}</a>{#if IS_STACK && o.kind !== "original" && forkNote(m.id)}{" "}<span class="dim">{forkNote(m.id)}</span>{/if}</td>
                 <td class="mn">{stamp(m.updated).slice(0, 5)}<span class="dim ago">{ago(m.updated)}</span></td><td class="n hide-m">{kb(m.size)}</td></tr>
             {/each}
           </tbody>
         </table></div>
-        <p class="pf">Undo: <code>pnpm tg rollback</code> swaps back to the version installed before. Remove: Goggles, More, Uninstall, or <code>pnpm tg uninstall</code>.</p>
+        <p class="pf">Original: as tinkerglass-org released it. Fork: the same mod with changes made for this site.</p>
+        <p class="pf">A version that does not start well is swapped back by the goggles themselves. Remove: Goggles, More, Uninstall, or <code>pnpm tg uninstall</code>.</p>
       </section>
 
       <section class="c6 panel" aria-labelledby="h-need">
@@ -314,6 +311,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
   .copy { display: grid; gap: 18px; }
   .lede { font-size: 18px; color: var(--muted); line-height: 1.55; }
   .cta { gap: 12px; }
+  .src { max-width: 270px; font-size: 13px; }
   .art svg { display: block; max-width: 400px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); animation: float 6s ease-in-out infinite; }
   .art :global(.lens) { filter: drop-shadow(0 0 10px var(--hero-glow)); }
   .art :global(.ring) { transform-box: fill-box; transform-origin: center; animation: pulse 3s ease-in-out infinite; }
@@ -335,7 +333,6 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
   .conn { padding: 14px 20px 4px; }
   .cmd { margin: 0; padding: 13px 20px; background: var(--surface-2); font: 400 12.5px/1.6 var(--f-mono); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
   .ago { margin-left: 6px; }
-  .t .nm .chg { color: var(--tx2); font: 400 12.5px/1.35 var(--f-ui); margin-top: 2px; max-width: 46ch; }
   .sha { color: var(--muted); }
   .needs { list-style: none; margin: 0; padding: 0; display: grid; gap: 11px; font-size: 14px; color: var(--muted); }
   .needs li { display: flex; gap: 11px; align-items: flex-start; }

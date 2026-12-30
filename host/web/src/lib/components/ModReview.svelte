@@ -2,11 +2,12 @@
   import type { LocalPlan, MarketplaceChange, MarketplacePlan } from "#core/mod/plan.ts";
   import { changeAction, platformAction, reviewWarnings } from "#web/mod-review.ts";
   import { IS_STACK } from "#web/stack.ts";
+  import type { Verb } from "#web/stack-plan.ts";
   import OriginLinks from "./OriginLinks.svelte";
   import type { Origins } from "#core/mod/origins.ts";
   import Icon from "./Icon.svelte";
 
-  let { prepared, origins, currentOrigins, localIds = [], trustedIds = [], buildLabels = {}, platformBuild, currentVersion = null, downgrade = false }: {
+  let { prepared, origins, currentOrigins, localIds = [], trustedIds = [], buildLabels = {}, platformBuild, currentVersion = null, downgrade = false, stackPlatform }: {
     origins?: Origins; currentOrigins?: Origins;
     prepared: LocalPlan | MarketplacePlan; localIds?: string[]; trustedIds?: string[];
     buildLabels?: Record<string, string>;
@@ -14,15 +15,17 @@
     /** tinkerglass' version on the goggles, null when it is not installed */
     currentVersion?: string | null;
     downgrade?: boolean;
+    /** what the stack site knows of the two platform builds */
+    stackPlatform?: Verb | "Keep";
   } = $props();
   const platform = $derived(platformAction(currentVersion, prepared.plan.version, downgrade));
-  const platformLabels = { install: "Install", keep: "Keep", update: "Update", downgrade: "Downgrade" };
+  const platformLabels = $derived({ install: "Install", keep: "Keep", update: stackPlatform ?? "Upgrade", downgrade: "Downgrade" });
   const warnings = $derived(reviewWarnings(prepared, trustedIds, buildLabels));
   const buildNames = $derived([...(platformBuild ? ["tinkerglass platform"] : []), ...warnings.builds]);
   const names = $derived(new Map(prepared.plan.mods.map(({ manifest }) => [manifest.id, manifest.name])));
   const labels: Record<LocalPlan["changes"][number]["action"] | MarketplaceChange["action"] | "downgrade", string> = {
-    keep: "Keep", add: "Add", update: "Update", "replace-source": "Change source", migrate: "Migrate",
-    remove: "Remove", downgrade: "Downgrade", "add-local": "Add local", "replace-with-local": "Use local",
+    keep: "Keep", add: "Install", update: "Upgrade", "replace-source": "Switch", migrate: "Upgrade",
+    remove: "Uninstall", downgrade: "Downgrade", "add-local": "Install", "replace-with-local": "Switch",
   };
   const changed = $derived(prepared.changes.filter((change) => changeAction(change) !== "keep"));
   const kept = $derived(prepared.changes.filter((change) => changeAction(change) === "keep"));
