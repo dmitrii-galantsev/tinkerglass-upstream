@@ -78,6 +78,8 @@ struct tg_ui {
     ui_hit hits[UI_HITS];            /* the targets on screen, later ones on top */
     int nhits, scroll_first;
     ui_hit ctl;                      /* the control of the row just drawn (w 0: none) */
+    int held, held_dev, held_code;   /* UP or DOWN while it is down */
+    int64_t held_ms, held_next_ms;
     /* GUI-hide lease */
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
@@ -98,6 +100,7 @@ struct tg_ui {
     int row_box[4];                  /* the selected row of the last tg_ui_pane */
     int row_box_ok;
     int pane_more;                   /* tg_ui_pane_more */
+    int pane_footer;                 /* the last pane's content bottom, above its Apply bar, pinned rows and hints */
     /* what is on screen as text, for host tools (contract files.ui_state, docs/dev.md "Driving the UI") */
     char *st_view, *st_modal, *st_last, *st_out;
     size_t st_view_n, st_modal_n, st_last_n;
@@ -125,5 +128,7 @@ void ui_state_poll(tg_ui *ui);
 void ui_damage(tg_ui *ui, ui_box b);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
+/* A small console-style notice above the last pane's footer, at its bottom-right (one line). */
+void tg_ui_toast(tg_ui *ui, const char *text);
 
 #endif

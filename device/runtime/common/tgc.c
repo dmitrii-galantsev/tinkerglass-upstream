@@ -579,6 +579,8 @@ int tgc_valid_relpath(const char *p) {
 
 /* ---- mod settings ------------------------------------------------------------------------- */
 
+enum { CFG_MAX_K = 32 };
+
 static int cfg_schema(char *buf, size_t n) {
     char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
     snprintf(abs, sizeof abs, "%s/%s", tgc_current_dir(), TG_FILE_SETTINGS);
@@ -614,7 +616,7 @@ static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char
             s = tab ? tab + 1 : NULL;
         }
         int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
-                                !strcmp(t[0], "string"));
+                                !strcmp(t[0], "string") || !strcmp(t[0], "pin"));
         if (nf >= 2 && !strcmp(t[0], "mod")) page = t[1];
         if (field && (mod ? !strcmp(t[1], mod) : !page || !strcmp(t[1], page))) {
             tgc_cfg_field f;
@@ -717,6 +719,10 @@ int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n
     } else if (!strcmp(f->type, "enum")) {
         for (int i = 0; cfg_opt(f->opts, i, tmp, sizeof tmp); i++)
             if (!strcmp(tmp, v)) { snprintf(out, n, "%s", v); return 0; }
+    } else if (!strcmp(f->type, "pin")) {
+        int ok = (int)strlen(v) == TG_LIMIT_SETTINGS_PIN_DIGITS;
+        for (const char *s = v; ok && *s; s++) ok = *s >= '0' && *s <= '9';
+        if (ok) { snprintf(out, n, "%s", v); return 0; }
     } else {
         size_t k = 0;
         for (const char *s = v; *s && k + 1 < n; s++) out[k++] = *s == '\n' || *s == '\r' ? ' ' : *s;
@@ -751,27 +757,47 @@ static int cfg_stored(const char *text, const char *key, char *out, size_t n) {
     return 0;
 }
 
+struct cfg_get_many {
+    const char *mod, *text, *const *keys;
+    char *const *out;
+    size_t n;
+    int read, count, remaining;
+    unsigned char done[CFG_MAX_K];
+};
+
+static int cfg_get_many_field(const tgc_cfg_field *f, const char *mod, void *ctx) {
+    (void)mod;
+    struct cfg_get_many *q = ctx;
+    for (int i = 0; i < q->count; i++) {
+        if (q->done[i] || strcmp(q->keys[i], f->key)) continue;
+        char v[TGC_CFG_VALUE];
+        int have = q->read && cfg_stored(q->text, q->keys[i], v, sizeof v);
+        if (q->read && !have && cfg_is_network(q->mod) && !strcmp(q->keys[i], "hotspot_5g") &&
+            cfg_stored(q->text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
+            strcpy(v, "0");
+            have = 1;
+        }
+        tgc_cfg_normalize(f, have ? v : f->def, q->out[i], q->n);
+        q->done[i] = 1;
+        q->remaining--;
+    }
+    return q->remaining ? 0 : 1;
+}
+
 int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *const *out, size_t n) {
-    enum { MAXK = 32 };
-    if (count < 0 || count > MAXK || (count && (!keys || !out)) || !n) { errno = EINVAL; return -1; }
+    if (count < 0 || count > CFG_MAX_K || (count && (!keys || !out)) || !n) { errno = EINVAL; return -1; }
     char p[TGC_PATH_MAX], text[8192], v[TGC_CFG_VALUE];
     tgc_cfg_path(mod, p, sizeof p);
     int read = tgc_read(p, text, sizeof text) >= 0;
+    for (int i = 0; i < count; i++) if (!keys[i] || !out[i]) { errno = EINVAL; return -1; }
+    /* One schema pass and one config read; the fallback keeps stored unknown keys readable without a schema. */
+    struct cfg_get_many q = { .mod = mod, .text = text, .keys = keys, .out = out, .n = n, .read = read,
+                              .count = count, .remaining = count };
+    if (q.remaining) cfg_each(mod, cfg_get_many_field, &q);
     for (int i = 0; i < count; i++) {
-        if (!keys[i] || !out[i]) { errno = EINVAL; return -1; }
-        int have = read && cfg_stored(text, keys[i], v, sizeof v);
-        tgc_cfg_field f;
-        if (tgc_cfg_field_get(mod, keys[i], &f)) {
-            if (read && !have && cfg_is_network(mod) && !strcmp(keys[i], "hotspot_5g") &&
-                cfg_stored(text, "channel_5g", v, sizeof v) && !strcmp(v, "off")) {
-                strcpy(v, "0");
-                have = 1;
-            }
-            tgc_cfg_normalize(&f, have ? v : f.def, out[i], n);
-        } else {
-            if (!have) { errno = ENOENT; return -1; }
-            snprintf(out[i], n, "%s", v);
-        }
+        if (q.done[i]) continue;
+        if (!read || !cfg_stored(text, keys[i], v, sizeof v)) { errno = ENOENT; return -1; }
+        snprintf(out[i], n, "%s", v);
     }
     return 0;
 }
@@ -783,14 +809,24 @@ int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
     return (int)strlen(out);
 }
 
+/* Every writer of config/ holds this lock across its read and atomic rewrite; -1 without one. */
+static int cfg_lock(void) {
+    char dir[TGC_PATH_MAX], lock[TGC_PATH_MAX];
+    tgc_path(dir, sizeof dir, TG_PATH_CONFIG);
+    tgc_mkdirs(dir, 0755);
+    tgc_join(lock, sizeof lock, TG_PATH_CONFIG, ".lock");
+    int lfd = open(lock, O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (lfd >= 0) flock(lfd, LOCK_EX);
+    return lfd;
+}
+
 int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
                 int *reload, char *bad, size_t badn) {
-    enum { MAXK = 32 };
     if (reload) *reload = 0;
     if (bad && badn) bad[0] = 0;
-    if (count < 0 || count > MAXK || !tgc_valid_token(mod, 63)) { errno = EINVAL; return -1; }
-    tgc_cfg_field f[MAXK];
-    char val[MAXK][TGC_CFG_VALUE];
+    if (count < 0 || count > CFG_MAX_K || !tgc_valid_token(mod, 63)) { errno = EINVAL; return -1; }
+    tgc_cfg_field f[CFG_MAX_K];
+    char val[CFG_MAX_K][TGC_CFG_VALUE];
     for (int i = 0; i < count; i++) {
         if (!tgc_cfg_field_get(mod, keys[i], &f[i])) {
             if (bad) snprintf(bad, badn, "%s", keys[i]);
@@ -800,12 +836,8 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
         if (!values[i]) { errno = EINVAL; return -1; }
         tgc_cfg_normalize(&f[i], values[i], val[i], sizeof val[i]);
     }
-    char dir[TGC_PATH_MAX], lock[TGC_PATH_MAX], p[TGC_PATH_MAX];
-    tgc_path(dir, sizeof dir, TG_PATH_CONFIG);
-    tgc_mkdirs(dir, 0755);
-    tgc_join(lock, sizeof lock, TG_PATH_CONFIG, ".lock");
-    int lfd = open(lock, O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
-    if (lfd >= 0) flock(lfd, LOCK_EX);
+    char p[TGC_PATH_MAX];
+    int lfd = cfg_lock();
     tgc_cfg_path(mod, p, sizeof p);
     char old[8192] = "", out[8192], cur[TGC_CFG_VALUE];
     tgc_read(p, old, sizeof old);
@@ -826,7 +858,7 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
         if (channel && !toggle && tgc_cfg_field_get(mod, "hotspot_5g", &field))
             len = (size_t)snprintf(out, sizeof out, "hotspot_5g=0\n");
     }
-    int done[MAXK] = { 0 }, rc;
+    int done[CFG_MAX_K] = { 0 }, rc;
     char *line = old;
     while (line && *line && len < sizeof out) {
         char *nl = strchr(line, '\n');
@@ -847,4 +879,3 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     if (lfd >= 0) close(lfd);
     return rc;
 }
-

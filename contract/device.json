@@ -11,6 +11,7 @@
     "boot_rc": "/vendor/tinkerglass/boot.rc",
     "cache_dir": "/cache/upgrade_test",
     "bootmode": "/sys/devices/platform/soc/soc:bootmode/bootmode",
+    "boot_id": "/proc/sys/kernel/random/boot_id",
     "aging_state": "/data/dji/amt/state",
     "blackbox_log": "/blackbox/system/system.log",
     "soc_monitor": "/sys/devices/platform/soc/f8100000.apb/f8046000.omc",
@@ -145,6 +146,21 @@
       "ro.build.display.id"
     ]
   },
+  "temperature_log": {
+    "$comment": "core.settings: the temperatures on Home, read from the end of DJI's blackbox log (paths.blackbox_log; log_tail is about 25 s of it). Each line is found by its marker, and its value follows the next key within value_window bytes. The groups and the pack are in tenths of a degree, the screens in degrees. Outside 0 to max_c a value is not shown.",
+    "log_tail": 262144,
+    "value_window": 200,
+    "max_c": 150,
+    "cpu": "e3t_temperature_group,",
+    "radio": "s2_temperature_group,",
+    "rf": "rf_temperature_group,",
+    "group_key": "<->",
+    "panel": "panel_temperature: left:",
+    "panel_left": "left:",
+    "panel_right": "right:",
+    "pack": "real_soc:",
+    "pack_key": "temperature:"
+  },
   "limits": {
     "log_bytes": 262144,
     "log_line": 512,
@@ -198,6 +214,7 @@
     "link_stream_open_ms": 2000,
     "menu_entries": 32,
     "settings_fields": 32,
+    "settings_sections": 8,
     "settings_strings": 6,
     "settings_pin_digits": 4,
     "settings_options_bytes": 1535,
@@ -257,8 +274,8 @@
     "h": 1080
   },
   "home": {
-    "$comment": "What a mod's mod.json `home` declares and the status file it writes (docs/mods.md, Home): core.settings' Home, its rail's LIVE footer and Logs, and core.display's pills. glyphs: the names a mod may use (device/lib/ui and core.display draw them); status: the default status file name in the mod's run dir; status_max: the bytes of it a reader takes; order: the Home order of a mod that declares none. cards: cards at the top of Home; mods: mod rows before `N more mods in Settings`; devices: DEVICES & VIEWERS rows; errors: RECENT ERRORS rows; footer: lines in the LIVE footer; logs: log sources one mod declares; sources: the Logs screen's sources in all, tinkerglass.log first; pills: pills one mod declares; peers: device and viewer lines a reader takes from one status file.",
-    "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings"],
+    "$comment": "What a mod's mod.json `home` declares and the status file it writes (docs/mods.md, Home): core.settings' Home, its rail's LIVE footer and Logs, and core.display's pills. glyphs: the names a mod may use (device/lib/ui draws them, also as icons of settings and their pages; core.display the first ten); status: the default status file name in the mod's run dir; status_max: the bytes of it a reader takes; order: the Home order of a mod that declares none. cards: cards at the top of Home; mods: mod rows before `N more mods in Settings`; devices: DEVICES & VIEWERS rows; errors: RECENT ERRORS rows; footer: lines in the LIVE footer; logs: log sources one mod declares; sources: the Logs screen's sources in all, tinkerglass.log first; pills: pills one mod declares; peers: device and viewer lines a reader takes from one status file.",
+    "glyphs": ["signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "film", "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter"],
     "status": "status",
     "status_max": 2048,
     "order": 500,

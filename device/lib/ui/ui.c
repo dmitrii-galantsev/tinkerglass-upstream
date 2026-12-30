@@ -882,6 +882,20 @@ static int motion_read(tg_ui *ui, int dev) {
     return moved ? pointer_event(ui, ui->touch.x, ui->touch.y, 0) : TG_UI_NONE;
 }
 
+/* The joystick's driver has no auto-repeat, so a held UP or DOWN is repeated here, faster after a
+ * while. Asks the driver whether it is still held: a lost release must not scroll on. */
+#define REPEAT_AFTER 400
+static int held_key(tg_ui *ui, int64_t now) {
+    if (!ui->held || now < ui->held_next_ms) return TG_UI_NONE;
+    unsigned char down[KEY_MAX / 8 + 1] = { 0 };
+    if (ioctl(ui->key_fd[ui->held_dev], EVIOCGKEY(sizeof down), down) < 0 || !(down[ui->held_code / 8] >> ui->held_code % 8 & 1)) {
+        ui->held = 0;
+        return TG_UI_NONE;
+    }
+    ui->held_next_ms = now + (now - ui->held_ms > 1500 ? 35 : 90);
+    return ui->held;
+}
+
 static int key_next(tg_ui *ui, int timeout_ms) {
     int64_t end = timeout_ms < 0 ? -1 : tgc_mono_ms() + timeout_ms;
     const char *devs[2] = { TG_KEY_BACK_DEV, TG_KEY_UP_DEV };
@@ -902,8 +916,14 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                                                  { ui->motion_watch, POLLIN, 0 } };
         for (int i = 0; i < UI_MOTION_DEVS; i++) pf[3 + i] = (struct pollfd){ ui->motion_fd[i], POLLIN, 0 };
         int wait = end >= 0 && end - now < 100 ? (int)(end - now) : 100;
+        if (ui->held && ui->held_next_ms - now < wait) wait = ui->held_next_ms > now ? (int)(ui->held_next_ms - now) : 0;
         int r = poll(pf, 3 + UI_MOTION_DEVS, wait);
         if (r < 0 && errno != EINTR) return TG_UI_EXIT;
+        /* not while its events wait: asking the driver for its state drops them (evdev) */
+        if (r >= 0 && !pf[0].revents && !pf[1].revents) {
+            const int k = held_key(ui, tgc_mono_ms());
+            if (k) return k;
+        }
         if (r <= 0) continue;
         for (int i = 0; i < 2; i++) {
             if (pf[i].revents & (POLLERR | POLLHUP | POLLNVAL)) return TG_UI_EXIT;
@@ -915,8 +935,16 @@ static int key_next(tg_ui *ui, int timeout_ms) {
                     if (strcmp(KEYMAP[k].dev, devs[i]) || KEYMAP[k].code != ev.code) continue;
                     if (KEYMAP[k].key == TG_UI_BACK) {
                         if (back_key(ui, 0, ev.value)) return TG_UI_BACK;
-                    } else if (ev.value == 1 || (ev.value == 2 && KEYMAP[k].key != TG_UI_OK)) {
-                        return KEYMAP[k].key;
+                    } else if (ev.value == 1) {
+                        const int key = KEYMAP[k].key;
+                        ui->held = key == TG_UI_UP || key == TG_UI_DOWN ? key : 0;
+                        ui->held_dev = i;
+                        ui->held_code = ev.code;
+                        ui->held_ms = tgc_mono_ms();
+                        ui->held_next_ms = ui->held_ms + REPEAT_AFTER;
+                        return key;
+                    } else if (ev.value == 0 && ev.code == ui->held_code) {
+                        ui->held = 0;
                     }
                 }
             }

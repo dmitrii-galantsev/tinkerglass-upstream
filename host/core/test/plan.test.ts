@@ -244,6 +244,22 @@ test("secret settings: only on a string, true or false", () => {
   assert.throws(() => validateManifest({ ...base, config: { on: { type: "bool", label: "On", default: true, secret: true } } }), /secret must be true or false, on a string/);
 });
 
+test("pin settings: a fixed number of digits, secret, hidden from tg config and not usable in when", () => {
+  const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
+  const m = validateManifest({ ...base, config: { control_pin: { type: "pin", label: "Control PIN", default: "0042", live: true } } });
+  assert.equal(settingsText([{ manifest: m, files: [] }]), "tinkerglass-settings\t1\nmod\txy\tx\npin\txy\tcontrol_pin\t0042\tControl PIN\nlive\txy\tcontrol_pin\n");
+  assert.deepEqual(hiddenSettings(m, { control_pin: "0042", other: "x" }), ["control_pin", "other"]);
+  for (const bad of ["123", "12345", "12a4", ""])
+    assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: bad } } }), /a pin default must be 4 digits/);
+  for (const bad of [42, true])
+    assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: bad } } }), /default must be string/);
+  assert.throws(() => validateManifest({ ...base, config: { p: { type: "pin", label: "P", default: "0000", secret: true } } }), /secret must be true or false, on a string/);
+  assert.throws(() => validateManifest({ ...base, config: {
+    p: { type: "pin", label: "P", default: "0000" },
+    on: { type: "bool", label: "On", default: true, when: { p: "0000" } },
+  } }), /when needs another bool, enum or int setting of this mod, not p/);
+});
+
 test("tg config hides secrets, and fails closed on what the local manifest cannot vouch for", () => {
   const base = { schema: 2, id: "xy", name: "x", version: "1", summary: "s", build: { preload: { src: ["a.c"] } } };
   const m = validateManifest({ ...base, config: { pw: { type: "string", label: "P", default: "", secret: true }, name: { type: "string", label: "N", default: "" } } });

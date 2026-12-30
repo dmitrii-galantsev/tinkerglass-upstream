@@ -20,6 +20,7 @@
 #define TG_PATH_BOOT_RC "/vendor/tinkerglass/boot.rc"
 #define TG_PATH_CACHE_DIR "/cache/upgrade_test"
 #define TG_PATH_BOOTMODE "/sys/devices/platform/soc/soc:bootmode/bootmode"
+#define TG_PATH_BOOT_ID "/proc/sys/kernel/random/boot_id"
 #define TG_PATH_AGING_STATE "/data/dji/amt/state"
 #define TG_PATH_BLACKBOX_LOG "/blackbox/system/system.log"
 #define TG_PATH_SOC_MONITOR "/sys/devices/platform/soc/f8100000.apb/f8046000.omc"
@@ -198,6 +199,7 @@
 #define TG_LIMIT_LINK_STREAM_OPEN_MS 2000
 #define TG_LIMIT_MENU_ENTRIES 32
 #define TG_LIMIT_SETTINGS_FIELDS 32
+#define TG_LIMIT_SETTINGS_SECTIONS 8
 #define TG_LIMIT_SETTINGS_STRINGS 6
 #define TG_LIMIT_SETTINGS_PIN_DIGITS 4
 #define TG_LIMIT_SETTINGS_OPTIONS_BYTES 1535
@@ -259,8 +261,8 @@
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
 
-#define TG_HOME_GLYPHS_COUNT 10
-#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_GLYPHS_COUNT 17
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings", "saturation", "contrast", "brightness", "gamma", "calm", "hud", "filter" }
 #define TG_HOME_STATUS "status"
 #define TG_HOME_STATUS_MAX 2048
 #define TG_HOME_ORDER 500
@@ -338,6 +340,18 @@
 #define TG_NETWORK_MDNS_DIR "mdns.d"
 #define TG_NETWORK_MDNS_ENTRY "core.network.1"
 #define TG_NETWORK_MDNS_STATE "mdns.state"
+#define TG_TEMPERATURE_LOG_LOG_TAIL 262144
+#define TG_TEMPERATURE_LOG_VALUE_WINDOW 200
+#define TG_TEMPERATURE_LOG_MAX_C 150
+#define TG_TEMPERATURE_LOG_CPU "e3t_temperature_group,"
+#define TG_TEMPERATURE_LOG_RADIO "s2_temperature_group,"
+#define TG_TEMPERATURE_LOG_RF "rf_temperature_group,"
+#define TG_TEMPERATURE_LOG_GROUP_KEY "<->"
+#define TG_TEMPERATURE_LOG_PANEL "panel_temperature: left:"
+#define TG_TEMPERATURE_LOG_PANEL_LEFT "left:"
+#define TG_TEMPERATURE_LOG_PANEL_RIGHT "right:"
+#define TG_TEMPERATURE_LOG_PACK "real_soc:"
+#define TG_TEMPERATURE_LOG_PACK_KEY "temperature:"
 #define TG_CLOCK_TOOL "/system/bin/dji_mb_ctrl"
 #define TG_CLOCK_ZONE_MAX_MIN 840
 #define TG_CLOCK_TARGET 60

@@ -23,7 +23,7 @@ export function parseSettingsSchema(text: string, mod: string): Record<string, S
       if (Object.hasOwn(fields, key)) fields[key][kind] = true;
       continue;
     }
-    if (!["bool", "int", "enum", "string"].includes(kind) || Object.hasOwn(fields, key)) continue;
+    if (!["bool", "int", "enum", "string", "pin"].includes(kind) || Object.hasOwn(fields, key)) continue;
     const field: SchemaField = { type: kind, live: false, secret: false };
     if (kind === "enum") field.options = opts ? opts.split("|") : [];
     if (kind === "int" && opts) [field.min, field.max, field.step] = opts.split("|").slice(0, 3).map(Number);
