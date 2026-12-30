@@ -5,10 +5,8 @@
   import { INTERACTIVE_SHELL } from "#core/contract.ts";
   import type { ShellSession } from "#core/link.ts";
   import Icon from "./Icon.svelte";
-  import Remote from "./Remote.svelte";
 
   let termEl: HTMLDivElement | undefined = $state();
-  let remoteOpen = $state(false);
   let term = $state<{ dispose(): void } | null>(null);
   let shell: ShellSession | null = null;
   /** the shell in `term` ended; its last output stays until a new one opens */
@@ -133,11 +131,6 @@
       {/if}
     </div>
   {/if}
-
-  <details bind:open={remoteOpen}>
-    <summary>Remote (screen + buttons)</summary>
-    {#if remoteOpen}<Remote />{/if}
-  </details>
 
   <details>
     <summary>Root terminal</summary>

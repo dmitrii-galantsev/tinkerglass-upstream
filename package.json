@@ -17,7 +17,7 @@
     "#tg/panel": "./device/sdk/panel.ts",
     "#tg/core/*": "./host/core/src/*",
     "#tg/cli/*": "./host/cli/src/*",
-    "#mods/*": "./mods/*",
+    "#screencast/*": "./mods-external/screencast/web/*",
     "#web/*": "./host/web/src/lib/*"
   },
   "packageManager": "pnpm@12.23.0",
