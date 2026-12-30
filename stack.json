@@ -19,7 +19,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
       "track": "users/dgalants/analog-best",
       "ref": "users/dgalants/analog-best",
-      "rev": "304ff018c93c9aaf6b836a50a16caaed910443ed"
+      "rev": "b47267a6f924a45da685d83b2e91666977447750"
     },
     "background": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
@@ -31,7 +31,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-network",
       "track": "users/dgalants/network-portal",
       "ref": "users/dgalants/network-portal",
-      "rev": "c766f4cefd825f51d0cdbfff4f33f4ca9369af34"
+      "rev": "6a21679d7e7d7e399a9fe51782c78394e4419ace"
     },
     "osd_fonts": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-osd-fonts",
@@ -55,7 +55,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-screencast",
       "track": "users/dgalants/screencast-multi",
       "ref": "users/dgalants/screencast-multi",
-      "rev": "1ee9404e502dcb65f1b1b80972161b1c80607eca"
+      "rev": "5d069e9551784bd354b1977c4c4425e3a6137434"
     },
     "sounds": {
       "url": "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
@@ -67,7 +67,7 @@
       "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
       "track": "users/dgalants/themes-stack",
       "ref": "users/dgalants/themes-stack",
-      "rev": "09e1af2455c4ab28dbf470cbad015f491dec3134"
+      "rev": "aa04591485c4715464aa294015f6d8f5f3f19756"
     }
   }
 }
