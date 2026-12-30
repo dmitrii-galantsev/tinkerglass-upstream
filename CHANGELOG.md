@@ -85,7 +85,7 @@ Newest first.
   two panels, row, rail, tab and header sizes, and a font set. `tg_ui_load_palette` reads it with the palette
   file, only beside the palette file it names (`tg_style_pair_hash`), so a loader never shows half of
   two themes. A console without it reads the palette file as before, and a theme without it draws as
-  before, pixel for pixel (`device/core/settings/test/style.test.ts`). Its `font` 1 is the humanist
+  before. Its `font` 1 is the humanist
   set installed beside the toolkit's own (`humanist-*.tgf`, 73 KB, derived from Adobe's Source Sans 3,
   SIL OFL 1.1): only the glyphs the UI draws and no title size (large text is its strong face);
   another character comes from the toolkit's own face.

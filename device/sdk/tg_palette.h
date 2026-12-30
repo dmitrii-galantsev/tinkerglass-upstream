@@ -94,7 +94,7 @@ static inline uint64_t tg_style_pair_hash(const void *bytes, size_t n) {
 typedef struct {
     uint32_t flags;                              /* TG_STYLEX_* */
     uint32_t ring;                               /* ring width in px (RING); 0: 4 */
-    uint32_t row_h, row_gap;                     /* a pane row's height; 0: 96 and a 6 px gap. Else the gap below it too (0 is none) */
+    uint32_t row_h, row_gap;                     /* a pane row's height; 0: 96 and a 10 px gap. Else the gap below it too (0 is none) */
     uint32_t rail_w, tab_h, tab_gap;             /* rail width; a rail tab's height; 0: 300, and 100 with a 10 px gap. Else the gap too */
     uint32_t switch_off, switch_on, switch_knob; /* SWITCH */
     uint32_t font;                               /* font set: 0 the toolkit's own, 1 the humanist set when installed */
