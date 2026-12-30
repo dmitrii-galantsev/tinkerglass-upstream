@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Bundle, BundleMod } from "../src/bundle.ts";
 import { authorNames, isAlpha, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, makePlan, resolveSelection } from "../src/plan.ts";
-import { firmwareInfo } from "../src/contract.ts";
+import { device, firmwareInfo } from "../src/contract.ts";
 import { install } from "../src/install.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
@@ -68,6 +68,52 @@ test("an enum config field takes 2 to 16 options", () => {
   assert.ok(enumMod(16));
   assert.throws(() => enumMod(17), /options/);
   assert.throws(() => enumMod(1), /options/);
+});
+
+test("an enum's options fit the goggles' reader in UTF-8 bytes, not only in characters", () => {
+  const enumMod = (options: string[]) =>
+    mod("choices", { config: { pick: { type: "enum", label: "Pick", default: options[0], options } } });
+  // 24 options of 35 characters: 68 bytes each in UTF-8, 1655 with the separators
+  const wide = Array.from({ length: 24 }, (_, i) => `${"é".repeat(33)}${String(i + 1).padStart(2, "0")}`);
+  assert.throws(() => enumMod(wide), /bytes/);
+  // the most the reader holds: 24 options of 63 bytes and 23 separators
+  const most = Array.from({ length: 24 }, (_, i) => `${"é".repeat(30)}x${String(i + 1).padStart(2, "0")}`);
+  assert.equal(new TextEncoder().encode(most.join("|")).length, 1535);
+  assert.ok(enumMod(most));
+  most[0] += "x";
+  assert.throws(() => enumMod(most), /bytes/, "one byte more");
+  assert.ok(enumMod(Array.from({ length: 24 }, (_, i) => `look ${String(i + 1).padStart(2, "0")} `.padEnd(60, "x"))), "24 of 60 ASCII characters");
+});
+
+test("an enum option fits the goggles' value of 95 UTF-8 bytes", () => {
+  const enumMod = (options: string[]) =>
+    mod("choices", { config: { pick: { type: "enum", label: "Pick", default: options[0], options } } });
+  assert.ok(enumMod(["a", `${"é".repeat(47)}x`]), "95 bytes");
+  assert.throws(() => enumMod(["a", "é".repeat(48)]), /bytes/, "96 bytes in 48 characters");
+});
+
+test("a plan whose settings file the goggles would cut is refused, on each platform", async () => {
+  // mods that each pass every per-mod rule (7 enums of 60-character ASCII options stay under the 16 KiB manifest)
+  const wide = (id: string, n: number) => mod(id, {
+    platforms: { zv902: "1.0.1600", zv300: "1.0.900 || 1.0.1500" },
+    config: Object.fromEntries(Array.from({ length: 7 }, (_, f) => {
+      const options = Array.from({ length: n }, (_, i) => `${id} look ${String(f).padStart(2, "0")}.${String(i).padStart(2, "0")} `.padEnd(60, "x"));
+      return [`look${f}`, { type: "enum", label: `Look ${f}`, default: options[0], options }];
+    })),
+  });
+  // every supported firmware, so the N3's two layouts both
+  for (const [platform, fw] of ["zv902", "zv300"].flatMap((p) => firmwareInfo(null, p).supported.map((v) => [p, v]))) {
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
+    const plan = (n: number) => {
+      const b = bundle(ids.map((id) => wide(id, n)));
+      b.meta.flat = { files: [] };
+      return makePlan(b, { mods: ids, bootStart: false }, fw, platform);
+    };
+    const fits = await plan(16);   // seven such mods were a valid plan with 16 options
+    const size = fits.files.find((f) => f.path === device.files.settings)!.data.length;
+    assert.ok(size <= device.limits.settings_file_max, `${platform} ${fw}: ${size}`);
+    await assert.rejects(plan(24), /settings.*bytes/, `${platform} ${fw}: 24 options each`);
+  }
 });
 
 test("install preflights SDK and firmware before any device operation", async () => {

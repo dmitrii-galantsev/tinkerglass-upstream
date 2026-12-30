@@ -254,7 +254,7 @@ export function validateManifest(m: unknown, where = "mod.json", platform?: stri
   const fields = Object.values(x.config ?? {});
   if (fields.length > device.limits.settings_fields)
     fail(`config: ${fields.length} settings; a mod's page on the goggles holds ${device.limits.settings_fields}`);
-  const strings = fields.filter((f) => f.type === "string").length;
+  const strings = stringsAtOnce(x.config ?? {});
   if (strings > device.limits.settings_strings)
     fail(`config: ${strings} string settings; a mod's page on the goggles shows ${device.limits.settings_strings}`);
   for (const [k, f] of Object.entries(x.config ?? {})) {
@@ -263,9 +263,16 @@ export function validateManifest(m: unknown, where = "mod.json", platform?: stri
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
     if (f.type === "enum") {
-      for (const option of f.options!)
+      const encoder = new TextEncoder();
+      for (const option of f.options!) {
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
+        if (encoder.encode(option).length > device.limits.settings_value_bytes)
+          fail(`config ${k}: option ${JSON.stringify(option)} exceeds ${device.limits.settings_value_bytes} UTF-8 bytes`);
+      }
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
+      const bytes = encoder.encode(f.options!.join("|")).length;
+      if (bytes > device.limits.settings_options_bytes)
+        fail(`config ${k}: options take ${bytes} UTF-8 bytes; the goggles hold ${device.limits.settings_options_bytes}`);
     }
     if (f.type === "int") {
       const min = f.min ?? 0, max = f.max ?? 100;
@@ -407,6 +414,17 @@ export function checkSettingValue(f: SettingRule, raw: string): SettingCheck {
   if (bounded && (n < min || n > max)) return { ok: false, reason: `is out of range (${range})`, allowed };
   if (!onStep(n, min ?? 0, step)) return { ok: false, reason: `is not on the step (${range})`, allowed };
   return { ok: true, value: String(n) };
+}
+
+/** The most string settings that can show at once: `when` hides the others. */
+function stringsAtOnce(config: Record<string, ConfigField>): number {
+  const strings = Object.values(config).filter((f) => f.type === "string");
+  let cases: Record<string, ConfigValue>[] = [{}];
+  for (const ref of new Set(strings.flatMap((f) => Object.keys(f.when ?? {})))) {
+    const values = new Set(strings.flatMap((f) => f.when?.[ref] ?? []));
+    cases = cases.flatMap((c) => [...values].map((v) => ({ ...c, [ref]: v })));
+  }
+  return Math.max(...cases.map((c) => strings.filter((f) => settingShown(config, f, c)).length));
 }
 
 /** Whether a setting applies: every setting its `when` names holds one of the listed values
