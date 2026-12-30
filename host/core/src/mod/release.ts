@@ -175,7 +175,7 @@ function zipEntries(zip: Uint8Array): Map<string, ZipEntry> {
   return entries;
 }
 
-function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, Uint8Array>; names: Set<string> } {
+export function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, Uint8Array>; names: Set<string> } {
   const raw: Record<string, Uint8Array> = Object.create(null);
   const names = new Set<string>();
   const expected = zipEntries(zip);
