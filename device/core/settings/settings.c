@@ -20,7 +20,7 @@
 
 #define MAX_MODS 32
 #define MAX_FIELDS TG_LIMIT_SETTINGS_FIELDS   /* the manifest check keeps a mod within it */
-#define MAX_OPTS 16
+#define MAX_OPTS 24
 #define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
 #define TXT 64
 #define LOG_LINES 64
@@ -556,7 +556,7 @@ static modset_t *mod_slot(modset_t *m) {
 static int load_schema(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, tgc_current_dir(), TG_FILE_SETTINGS);
-    static char buf[65536];
+    static char buf[TG_LIMIT_SETTINGS_FILE_MAX + 1];
     if (tgc_read(p, buf, sizeof buf) < 0) return -1;
     char *save = NULL;
     modset_t *m = NULL;

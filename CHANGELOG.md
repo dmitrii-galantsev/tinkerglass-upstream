@@ -76,6 +76,12 @@ Newest first.
 - Home's cards and rows can be selected: OK flips the mod's first switch or, without one,
   starts its first visible menu entry. Mods declare nothing new; one without an entry stays read-only.
 
+### core.settings 1.10.0
+
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The host checks
+  that each option fits in 95 UTF-8 bytes and the list, including separators, in 1,535 bytes. Install
+  plans reject a combined settings file over 65,535 bytes rather than silently losing later settings.
+
 ### SDK 1.10.0
 
 - `tg_ui_target_add` and `tg_ui_targets_clear` in [tg_ui.h](device/lib/ui/tg_ui.h): the pointer
