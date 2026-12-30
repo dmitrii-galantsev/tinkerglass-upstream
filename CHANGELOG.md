@@ -4,6 +4,70 @@ What each tinkerglass release changes, and what it adds to the mod SDK and the c
 mod can require them in its manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)).
 Newest first.
 
+## This stack, on top of upstream
+
+What this branch adds to upstream's `main` ([docs/stack.md](docs/stack.md)), in one place, so that upstream's entries below
+change without a conflict here. The mods it pins keep their history in their own repositories.
+
+### SDK 1.15.0
+
+Upstream's SDK 1.10.0 (its clock and its pointer targets) with everything below, which earlier stack builds numbered 1.10.0 to
+1.14.0. Upstream's own 1.11.0 and later will mean other things: a mod that needs an entry of this list asks for
+`^1.11.0` or higher, which upstream's 1.10.0 does not satisfy.
+
+- [tg_ui.h](device/lib/ui/tg_ui.h): `tg_ui_open_overlay`, `tg_ui_present_rects` (changed rectangles only),
+  `tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_item.dim`, and `tg_ui_report_screen`,
+  `tg_ui_report_fields` and `tg_ui_report_wanted` for apps that draw their own screens, so that `tg ui` and `tg mcp` can
+  drive them.
+- `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels, the rail with
+  icons over its labels and the page under a low, centered title, with a wide ring as the focus, pill switches and
+  up/down arrows beside values. It replaces `tg_style_ext`, its file `<run>/ui/style_ext`, `TG_UI_NEXT` and the humanist
+  font of the stack's SDK 1.14.0.
+- `core.display` 1.6.0: the overlay slots 1 and 2 and the pill readings of 1.4.0 and 1.5.0 are gone again, as the mods that used
+  them are. One overlay card, as upstream has it.
+- [tg_popup.h](device/sdk/tg_popup.h): `tg_popup_write_px` and `tg_popup_write_area` publish only a changed rectangle.
+- `core.settings` 1.12.0 draws `TG_STYLE_PANELS`; an `enum` can have 24 options, checked in UTF-8 bytes, and an install
+  refuses settings over 65,535 bytes in all instead of losing the last ones.
+- `core.settings` 1.11.0: pages for a mod's `sections` (with `glyph`, `hint` and `count`), changes from outside shown at once
+  with a toast, `pin` settings with a keypad, temperatures on Home, seven rows without scrolling, and the glyphs `saturation`,
+  `contrast`, `brightness`, `gamma`, `calm`, `hud`, `filter`.
+- [panel.ts](device/sdk/panel.ts): `writeRunFile`, `launch(..., { replace })` (answers the pid and `alreadyRunning`),
+  `switchUsb()` and the `usb` mark in `status()`.
+- Contract: `files.screencast_req`, `network.id_file`, `adb_identity`, `temperature_log`, `limits.settings_pin_digits`.
+- A `mod.json` may be up to 16 KiB (`limits.mod_manifest_max`, was 12), a control frame 20 KiB (was 16). An older `tg` or app
+  refuses a larger mod.
+- At most 6 text settings that `when` can show together count towards the limit, not all of a mod's.
+
+### Tooling
+
+- `tg goggles` lists the pairs; `--goggles NAME` (or `TG_GOGGLES`) picks one, over its USB link first, so that it answers while
+  adbd hangs. A mod's program started with `tg run --goggles NAME` gets the same pair.
+- `tg mcp` serves `tg ui`, `snap`, `status`, `logs` and `config` to an agent. `tg ui open <app>` and the predicates `screen=` and
+  `field:` drive apps with screens of their own; `tg ui go` presses OK only on rows that open a page and waits for an app's
+  first pane.
+- `tg config --unset=key[,key]` deletes keys, through `tgd config unset`; a change that is not live says it restarts the mods.
+- `tg dev test --mod <checkout>` runs a mod checkout's tests in this tree.
+- `tg dev key`, `tg mcp` and `tg ui` press keys by shell builtins in one shell; `--gap` sets the pause between two presses.
+  `tg dev snap` takes one round trip, and an ADB transport identified before is not probed again.
+- `tg dev viewer` and `tg dev gui` bundle a mod's web page into one committed file.
+- The review of an install that repeats the installed build warns about the versions `tg rollback` could lose.
+- `tg dev stack` keeps this branch and its pins ([docs/stack.md](docs/stack.md)). PC Display comes from its release now.
+
+### Web app and proxy
+
+- The pages Connect and Screen: goggles found on the local network, a remembered control PIN, buttons, settings and the live
+  picture over the Network mod's portal, or the picture over USB.
+- "Add a mod from GitHub" takes a repository, release, pull request, commit or branch. Builds are untrusted Actions artifacts:
+  the proxy resolves, checks and caches them (`/-/builds`, `/discover`), `mod-build.yaml` uploads a mod's as `mod`, and the
+  platform's CI keeps `bundle-full` beside the core-only `bundle`.
+- The front page installs the mods in the site's own bundle.
+
+### Fixed
+
+- An update to a version built for another SDK no longer rolls back: the new `tgd` takes the session over.
+- A crash that used up the stack is recorded, with its suspect.
+- Local installs leave a mod's screenshots out: a version on `/vendor` is about half the size.
+
 ## Unreleased
 
 ### Desktop app

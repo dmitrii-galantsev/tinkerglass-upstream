@@ -110,7 +110,8 @@ program.hook("preAction", (_, action) => {
 export function act<O = object>(fn: (r: Run<O>) => Promise<number | void> | number | void) {
   return async function (this: Command) {
     const opts = this.optsWithGlobals() as Run<O>["opts"];
-    const json = opts.json === true;
+    // a command that passes its words through (`dev stack <verb> --json`) leaves the flag among them
+    const json = opts.json === true || jsonOutput;
     const code = await fn({ opts, args: this.args, out: output(json), json, command: this });
     if (code) throw new Exit(code);
   };

@@ -67,6 +67,42 @@ interface (`ff/42/01`) to its own `winusb.inf` by class: no second driver step. 
 program at a time open an interface: the browser cannot use ADB while an `adb` server holds it
 (`adb kill-server`), and the other way round.
 
+## Choosing goggles
+
+Two pairs can report the same ADB serial. `tg goggles` (or `tg goggles --json`) lists
+online goggles, their Network names, current ADB transport IDs, installed versions and firmware.
+It uses one read-only shell per online transport, without opening a TinkerGlass session.
+
+```sh
+tg status --goggles tinkerglass-3c4d
+tg logs --goggles=1a2b
+TG_GOGGLES=tinkerglass-1a2b tg ui state
+tg status --goggles t:21
+```
+
+Use the Network name, not the hotspot name: if `tinkerglass-1a2b` advertises the `myhotspot`
+hotspot, select it with `1a2b`, not `myhotspot`.
+
+Explicit `--goggles` or `--serial=S` wins over the environment. Otherwise `TG_GOGGLES` takes
+precedence over `ANDROID_SERIAL`. A serial must be unique. If a name matches twice or is
+unavailable, use the `t:` value shown by `tg goggles`. It identifies only the current ADB
+connection: list again after unplugging, switching USB mode or restarting the ADB server.
+
+Network saves the last four hex digits of the Wi-Fi MAC in `data/network/device_id`
+when it first brings up a link with a readable address, even with the portal off. `tg` and
+Network use that file first, so the name survives Wi-Fi shutdown and reinstalls that keep
+mod data. After upgrading, bring up Network once to save the name. `tg` never writes it.
+A name selects the pair over its USB link interface when that pair is in the USB mode and has
+the name saved, so commands still reach it when adbd hangs; otherwise over ADB.
+
+Without a saved id, both use the lowest-numbered wireless `wlan` interface's MAC, then the
+install receipt. The receipt name is temporary: it can change when Wi-Fi starts or after
+installation. With none of these available, use the transport or a unique serial.
+
+Names and transport IDs require ADB already enabled. For the first `tg adb`, plug in one
+pair at a time. `tg run --goggles NAME <mod>` hands the name to the mod's program (`TG_GOGGLES`), which then
+takes that pair's link.
+
 ## Commands
 
 `tg --help` shows the top-level commands and the `dev` and `mod` groups (`tg dev --help`,
@@ -93,8 +129,9 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | Command | Does |
 |---|---|
 | `tg dev build [--only=a,b] [--experimental] [--no-cache] [--platform=<id>]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). Tracked alpha mods require `--experimental` or `--only`; local checkouts are included regardless of maturity. `--no-cache` compiles everything without it (release and attested builds). `--platform=<id>` builds for another DJI platform (`TG_PLATFORM`): generated contracts carry `TG_PLATFORM` and that platform's SELinux addresses, and per-platform mod contract values take that platform's |
+| `tg dev stack [refresh \| pick \| sources \| platform \| diff \| hint \| bump \| push \| undo \| pack \| gui]` | this branch only ([stack.md](stack.md)): the upstream base and mod pins |
 | `tg dev build --core-only` | build a platform-only bundle for marketplace composition, excluding local mods |
-| `tg web [--bundle=zip[,zip]\|--platform=<id,...>] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; the dev server's app also lists and installs local checkouts |
+| `tg web [--bundle=zip[,zip]\|--platform=<id,...>] [--build] [--base=/x] [--experimental] [--full-bundle]` | start the app with the working tree's bundle (or build the static site); alpha mods require Developer mode in the app to see them; the dev server's app also lists and installs local checkouts. A static site takes a core-only bundle unless `--full-bundle` is passed (the stack preview site) |
 | `tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it; without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
 | `tg dev check [mod ...] [--dir=<checkout>] [--release=<zip>] [--target=n3\|g3] [--strict] [--list-rules]` | static compatibility check for mods (default N3): manifest platform/SDK ranges, N3 source hazards and built ELF architecture/dependencies/exports/SDK; no goggles, adb or NDK needed; exit 1 on errors (`--strict` also on warnings), `--json` for CI |
 | `tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
@@ -125,7 +162,8 @@ test) are grouped under `tg dev` (`tg dev build`, `tg dev push`, …).
 | `tg clock [sync \| set "YYYY-MM-DD HH:MM[:SS]"]` | the goggles' clock next to the computer's; `sync` sets it to the computer's local time and time zone (the goggles keep whole hours), `set` to a given local time. Both stay set while the goggles are off; on the Goggles 3 the time does only once DJI's 2.4 GHz service has run after the set (Analog stops it). It needs tinkerglass installed: `tgd clock` runs its program (`tg_clock.h`, docs/mods.md), on the N3 through `dji_services` (the goggles on USB). Not while recording or flying: the time jumps |
 | `tg dev snap [file.png] [--scale=2] [--ui]` / `tg dev shell [cmd]` | screenshot of what the panel shows (FPV video, front cameras, UI): one finished frame of the display controller's own output, which it writes to memory in the stock 1080p mode (`wrb` in `/proc/display/plane`, read from `/dev/mem`). In the 720p camera mode there is none: the controller's planes (video, both UI layers) are then blended on the PC from its register state (`/proc/display/regcfg`), a moving video may tear, and the output says so and names what the blend cannot draw (dimming, peaking, zebra, …) and planes that are on but not on the panel. Read-only, no session needed, at the panel's mode (1920x1080 or 1280x720). `--ui`: the UI canvas alone through core.display (needs a session; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `tg dev key DOWN DOWN OK [--snap=ui.png] [--ui]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards (the panel; `--ui`: the UI canvas alone) |
-| `tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
+| `tg ui <command>` | drive the console, or an app's own screens (`open <app>`), by meaning, each step checked against the state the goggles report: `state`, `open`, `go Mods/Background`, `set Volume 35`, `expect screen=<screen> field:<key>=<value>`, `run script.txt` (below, "Driving the UI") |
+| `tg mcp [--allow=label,...] [--allow-config]` | `tg ui`, `snap`, `status`, `logs` and `config` as an MCP server on stdio (below) |
 | `tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also the temp folder `/data/tinkerglass/tmp` and `/data/local/tmp/tinkerglass-*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 ### Local mod checkouts
@@ -207,6 +245,11 @@ outside it. Local mod discovery skips marked copies. Do not replace the director
 
 ## Testing a branch or a PR
 
+- To install a pull request, branch or commit from the web app's Mods page (paste its link), enable Developer mode and its "Show and install untrusted mods" setting;
+  with a local proxy, give it a GitHub token to download Actions artifacts:
+  `GITHUB_TOKEN=$(gh auth token) tg web --local-proxy`. The proxy needs the build routes from this
+  tree (an older public proxy reports `features.builds: false` and the card offers releases only).
+  A platform build needs the site's SDK to equal the build's.
 - Your own checkout: `tg dev push` installs it; `tg web` (one command) serves the app with
   it, where Connect and Install install it too. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `writing`, `settle`, `health`, `final`, `overview`,
@@ -219,7 +262,10 @@ outside it. Local mod discovery skips marked copies. Do not replace the director
   the previous state. `tg web --pr=<n>` serves the site CI built
   for it; its Install replaces the version on the goggles, and tinkerglass.org installs the
   release again. Each PR gets its own localhost port, so it never
-  shares the browser's USB permission or stored ADB key with your own dev server.
+  shares the browser's USB permission or stored ADB key with your own dev server. Platform CI uploads
+  `bundle-full` (in-tree mods) for the Mods page's platform PR builds as well as the core-only
+  `bundle`; mod repositories get PR artifacts from `mod-build.yaml` once pinned at a commit with the
+  upload step.
 
 ## CI, releases
 
@@ -382,7 +428,8 @@ With a session running (`tg dev push`):
 
 ```sh
 tg ui open                              # the console, as a menu tap opens it
-tg ui go "Mods/Button sounds"           # the Mods tab, then OK on that row
+tg ui go "Mods/Button sounds"           # the Mods tab, then OK on that row: it opens a page
+tg ui go "Mods/Network/Network"         # a last row that is not a page is selected, not pressed
 tg ui set Volume 30                     # toggles, choices, sliders, lists; checked afterwards
 tg ui expect 'path="Mods/Button sounds" row:Volume=30'
 tg ui back                              # leaves the page (applying staged edits, as Back does)
@@ -400,12 +447,14 @@ tg ui run steps.txt                     # one of these commands per line (# comm
   after it opened) is pressed again.
 - **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
   `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
+  `go` presses OK only on rows that open a page (`submenu`): going to a switch, a choice or an
+  action selects it and changes nothing (`ok` or `set` changes it).
 - **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,
-  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
-  `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
-  `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
-  matches `1`). Terms are separate arguments, or one argument with quoted values inside
-  (`'path="Mods/Button sounds" row:Volume=30'`). A failure prints what is on screen.
+  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value`, `key<number`, `key<=`, `key>` and
+  `key>=` with the keys `path`, `screen` (an app's own screen), `title`, `note`, `focus` (rail or
+  content), `sel` (the selected row's label), `modal` (its kind), `option`, `rail`, `app`, `view`,
+  `row:<label>` (that row's value; `40` matches `40%`, `on` matches `1`) and `field:<key>` (an
+  app's live value; `level_db<-40`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
@@ -415,6 +464,19 @@ tg ui run steps.txt                     # one of these commands per line (# comm
 - **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
   key count back after the reconnect and is never sent again: unless all its keys were counted, the
   command fails (the count may lag, or hold a key someone else pressed).
+- **MCP**: `tg mcp` serves the same commands (`ui_state`, `ui_go`, `ui_set`, `ui_press`,
+  `ui_expect`, `ui_wait`, `ui_run`, …) plus `snap` (an image), `status`, `logs`, `config_get` and
+  `config_set` to an agent over stdio. What the agent may do beyond the console is fixed when the
+  server starts: `--allow=<label>,...` for dangerous rows, `--allow-config` for `config_set`
+  (refused otherwise); no tool argument widens it. It keeps one connection, reconnects after the
+  goggles re-enumerate, and withdraws the state request when its input ends. `ui_open` takes an
+  `app` (a menu entry's program), as `tg ui open <app>` does.
+- **Apps that draw their own screens** report them in the same
+  format through `tg_ui_report_screen`/`tg_ui_report_fields` (docs/mods.md): `tg ui open <app>`
+  starts such a program as a menu tap does, `tg ui state` then shows `view app`, its `screen`,
+  rows and `field` values instead of a rail, and `select`, `set`, `ok`, `back` and the predicates
+  work on them as on a pane. An app has no rail or path: `tab` refuses it, `go <row>` selects
+  that row, and `close` presses back until it leaves.
 
 The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
 request's token: a host trusts only its own), `pid`, `app`,
@@ -424,9 +486,13 @@ pane that scrolls instead of selecting, as Info)
 and `item <i> <kind> <flags> <label> <value> <detail> <tag>` (flags: `s` selectable, `d`
 dangerous); for a message `view message`, `title`, `text`; an open dropdown, dialog or detail
 adds `modal <kind>`, `mtitle`, `mtext`, `msel`, `mcurrent`, `mdanger`, `mlines` and
-`option <i> <label>`. Tabs and line breaks in text become spaces; a field is cut at 240 bytes.
+`option <i> <label>`. An app's own screen is `view app`, `screen <name>`, the same `title`,
+`note`, `sel` and `item` lines, `opt <row> <i> <label>` and `range <row> <min> <max>` for a
+row's choices and a slider's ends, and `field <key> <value>` for its live values. Tabs and line
+breaks in text become spaces; a field is cut at 240 bytes.
 It is not synced to flash: it describes the screen, nothing survives a power cut. Writes happen
-only on a change while requested, at most one per key or frame drawn.
+only on a change while requested, at most one per key or frame drawn; an app's live fields
+alone, at most four times a second.
 
 Raw keys, for DJI's own UI or a screen `tg ui` cannot read:
 
@@ -477,3 +543,13 @@ reported as skipped, with the reason, where it can't run.
   SDK helper: fan-out, reference counts, slow clients, every exit path of the MCU stop,
   protocol refusals, `-Z`, and the real hub under the real host `tgd`;
 - Each extracted mod repository runs its own tests separately.
+
+The connect page against a real browser is `host/web/e2e/connect.mjs` (not part of `pnpm test`: it
+needs Chromium and `playwright-core`). It runs the Network portal as a host build on a private
+address and port 80, a stand-in for Screen Cast's viewer, and the site's dev server behind a
+self-signed `https://tg.popi.tech`, inside `unshare -Urn --map-root-user` so nothing leaves the
+machine: `TG_VERSION_SUFFIX=dev-e2e PLAYWRIGHT_CORE=<node_modules/playwright-core> CHROMIUM=<chromium> unshare -Urn --map-root-user sh host/web/e2e/run.sh <out dir>`
+(the suffix also lets a mirrored tree without `.git` build its version). It checks discovery over
+local network access, the PIN once, the sandboxed embedded viewer, a key reaching
+the input device, a reload and a portal restart with no PIN, a second browser, forgetting, a
+denied permission, and what Firefox does; screenshots and `matrix.json` land in the out dir.
