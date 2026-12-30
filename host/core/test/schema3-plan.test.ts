@@ -95,20 +95,24 @@ test("an enum option fits the goggles' value of 95 UTF-8 bytes", () => {
 test("a plan whose settings file the goggles would cut is refused, on each platform", async () => {
   // mods that each pass every per-mod rule (7 enums of 60-character ASCII options stay under the 12 KiB manifest)
   const wide = (id: string, n: number) => mod(id, {
-    platforms: { zv902: "1.0.1600", zv300: "1.0.900" },
+    platforms: { zv902: "1.0.1600", zv300: "1.0.900 || 1.0.1500" },
     config: Object.fromEntries(Array.from({ length: 7 }, (_, f) => {
       const options = Array.from({ length: n }, (_, i) => `${id} look ${String(f).padStart(2, "0")}.${String(i).padStart(2, "0")} `.padEnd(60, "x"));
       return [`look${f}`, { type: "enum", label: `Look ${f}`, default: options[0], options }];
     })),
   });
-  for (const platform of ["zv902", "zv300"]) {
-    const fw = firmwareInfo(null, platform).latest;
+  // every supported firmware, so the N3's two layouts both
+  for (const [platform, fw] of ["zv902", "zv300"].flatMap((p) => firmwareInfo(null, p).supported.map((v) => [p, v]))) {
     const ids = ["m1", "m2", "m3", "m4", "m5", "m6", "m7"];
-    const plan = (n: number) => makePlan(bundle(ids.map((id) => wide(id, n))), { mods: ids, bootStart: false }, fw, platform);
+    const plan = (n: number) => {
+      const b = bundle(ids.map((id) => wide(id, n)));
+      b.meta.flat = { files: [] };
+      return makePlan(b, { mods: ids, bootStart: false }, fw, platform);
+    };
     const fits = await plan(16);   // seven such mods were a valid plan with 16 options
     const size = fits.files.find((f) => f.path === device.files.settings)!.data.length;
-    assert.ok(size <= device.limits.settings_file_max, `${platform}: ${size}`);
-    await assert.rejects(plan(24), /settings.*bytes/, `${platform}: 24 options each`);
+    assert.ok(size <= device.limits.settings_file_max, `${platform} ${fw}: ${size}`);
+    await assert.rejects(plan(24), /settings.*bytes/, `${platform} ${fw}: 24 options each`);
   }
 });
 
