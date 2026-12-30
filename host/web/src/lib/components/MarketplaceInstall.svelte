@@ -5,7 +5,7 @@
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
   import { device } from "#core/contract.ts";
   import { IS_STACK } from "#web/stack.ts";
-  import { stackChoices, stackDefaults, stackLocalMods, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
+  import { presetOf, stackChoices, stackDefaults, stackLocalMods, toggleBundle, withBundleDependencies } from "#web/stack-install.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
   import type { InstalledMods } from "#core/mod/installed.ts";
   import {
@@ -89,22 +89,29 @@
     busy: value => { adding = value; },
   });
 
-  // the stack site installs its whole bundle: every mod in it, and away with the legacy mods it does not
+  const preset = app.preset;
+  // the stack site installs its whole bundle, or what the link asks for: every mod in it, and away with the legacy mods it does not
   // carry (they would block the install); set once, then the catalogue below can change it
   let seeded = false;
   function seed() {
     if (!IS_STACK || seeded || !app.bundle) return;
     seeded = true;
-    ({ selected: selectedLocal, remove } = stackDefaults(bundled, installed));
+    ({ selected: selectedLocal, remove } = stackDefaults(bundled, installed, preset));
   }
   const updatedOf = (id: string) => facts.mods.find((m) => m.id === id)?.updated ?? null;
   const planRows = $derived(bundled.map(({ manifest }) => {
     const on = installed.find((mod) => mod.id === manifest.id);
     const chosen = requested.includes(manifest.id);
     const state = !chosen ? (on ? "keep" : "skip") : !on ? "new" : on.version === manifest.version ? "same" : "update";
-    return { id: manifest.id, name: manifest.name, from: on?.version ?? "", to: manifest.version, state, updated: updatedOf(manifest.id) };
+    return { id: manifest.id, name: manifest.name, config: manifest.config, from: on?.version ?? "", to: manifest.version, state, updated: updatedOf(manifest.id) };
   }));
   const platformState = $derived(!snapshot ? "new" : snapshot.version === app.bundle?.meta.version ? "same" : "update");
+  const shownRows = $derived(preset ? planRows.filter((r) => r.state !== "skip") : planRows);
+  const presetRows = $derived(planRows.flatMap((r) => Object.entries(preset?.config[r.id] ?? {}).map(([key, value]) =>
+    ({ key: `${r.id}.${key}`, mod: r.name, label: r.config?.[key]?.label ?? key, value }))));
+  /** the link's mods are on the goggles as this build has them: only the settings are left to save */
+  const presetInstalled = $derived(!!preset && platformState === "same" && !remove.length
+    && planRows.every((r) => !requested.includes(r.id) || r.state === "same"));
   async function installAll() {
     await prepare();
     if (preview && !preview.downgrade) install();
@@ -197,9 +204,15 @@
     void app.install(selected, {
       marketplace: preview,
       downgrade: !!preview.downgrade,
-    }).finally(() => {
+    }).then((ok) => { if (ok && !app.error) return applyPreset(); }).finally(() => {
       preview = null;
     });
+  }
+  async function applyPreset() {
+    if (!preset || !await app.applyPreset(preset)) return;
+    app.screen = "overview";
+    // a reload does not ask for the setup again
+    if (presetOf(new URL(location.href))) await goto(resolve("/app"), { replaceState: true });
   }
 </script>
 
@@ -219,7 +232,7 @@
   </header>
   {#if IS_STACK && app.bundle && !snapshotLoading && !snapshotError}
     <section class="panel plan1" aria-labelledby="h-plan1">
-      <div class="ph"><h2 id="h-plan1">This install</h2><span class="m">{app.bundle.meta.version}</span>
+      <div class="ph"><h2 id="h-plan1">{preset?.name ?? "This install"}</h2><span class="m">{app.bundle.meta.version}</span>
         <span class="end m">{planRows.filter((r) => r.state === "new" || r.state === "update").length} to install, {remove.length} to remove</span></div>
       <div class="tw"><table class="t tight">
         <thead><tr><th>module</th><th class="hide-m">on goggles</th><th>this build</th><th class="hide-m">updated</th><th>action</th></tr></thead>
@@ -227,10 +240,14 @@
           <tr><td class="nm"><b>Platform</b><span>tgd, core modules</span>{#if snapshot}<span class="onm">now {snapshot.version}</span>{/if}</td><td class="mn hide-m">{snapshot?.version ?? "--"}</td>
             <td class="mn hi">{app.bundle.meta.version}</td><td class="mn hide-m">{stamp(facts.built)}</td>
             <td><span class="st {platformState === 'same' ? 'idle' : 'live'}">{platformState === "same" ? "same" : platformState}</span></td></tr>
-          {#each planRows as r (r.id)}
+          {#each shownRows as r (r.id)}
             <tr><td class="nm"><b>{r.name}</b><span>{r.id}</span>{#if r.from}<span class="onm">now {r.from}</span>{/if}</td><td class="mn hide-m">{r.from || "--"}</td><td class="mn hi">{r.to}</td>
               <td class="mn hide-m">{stamp(r.updated)}<span class="dim ago">{ago(r.updated)}</span></td>
               <td><span class="st {r.state === 'new' || r.state === 'update' ? 'live' : 'idle'}">{r.state}</span></td></tr>
+          {/each}
+          {#each presetRows as r (r.key)}
+            <tr><td class="nm"><b>{r.label}</b><span>{r.mod} setting</span></td><td class="hide-m"></td><td class="mn hi">{r.value}</td>
+              <td class="hide-m"></td><td><span class="st live">set</span></td></tr>
           {/each}
           {#each remove as id (id)}
             <tr><td class="nm"><b>{id}</b><span>not in this build</span></td><td class="mn hide-m">{installed.find((m) => m.id === id)?.version ?? "--"}</td>
@@ -239,11 +256,18 @@
         </tbody>
       </table></div>
       {#if remove.length}<p class="pf">Removed mods leave their settings on the goggles. Before removing a radio mod, select your DJI aircraft (not analog) and restart the goggles once.</p>{/if}
+      {#if preset}<p class="pf">The picture profile is experimental. Change it any time in Analog FPV's settings, under Picture.
+        <a href={resolve("/app")}>Everything in this build instead</a></p>{/if}
       <div class="pb row go">
-        <button class="primary big" onclick={installAll} disabled={blocked || !!preview}>
-          <Icon name="download" size={16} /> {busy ? "Preparing" : snapshot ? "Install update" : "Install"}</button>
-        <button class="ghost" onclick={prepare} disabled={blocked || !!preview}>Review changes first</button>
-        <span class="m muted">The goggles' menu restarts once. Settings stay. About a minute.</span>
+        {#if presetInstalled}
+          <button class="primary big" onclick={applyPreset} disabled={blocked || !!preview}><Icon name="check" size={16} /> Save the setting</button>
+          <span class="m muted">The mod is installed already.</span>
+        {:else}
+          <button class="primary big" onclick={installAll} disabled={blocked || !!preview}>
+            <Icon name="download" size={16} /> {busy ? "Preparing" : snapshot ? "Install update" : "Install"}</button>
+          <button class="ghost" onclick={prepare} disabled={blocked || !!preview}>Review changes first</button>
+          <span class="m muted">The goggles' menu restarts once. {preset ? "Other settings stay." : "Settings stay."} About a minute.</span>
+        {/if}
       </div>
     </section>
   {/if}

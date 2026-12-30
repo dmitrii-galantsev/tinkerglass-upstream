@@ -34,10 +34,23 @@ export function withBundleDependencies(choices: ReturnType<typeof stackChoices>,
   return [...ids];
 }
 
-/** The stack site's starting selection: every mod in its bundle, and the removal of each installed legacy mod
- *  the bundle does not carry (an install cannot keep those). Releases and local builds stay. */
-export function stackDefaults(choices: ReturnType<typeof stackChoices>, installed: InstalledMod[]) {
+/** A link to one setup, /app/?preset=<id>: installs these mods alone, then saves these settings. */
+export interface Preset { id: string; name: string; mods: string[]; config: Record<string, Record<string, string>> }
+export const PRESETS: Preset[] = [
+  { id: "analog-skyzone", name: "Analog + Skyzone", mods: ["analog"], config: { analog: { film: "Skyzone" } } },
+];
+
+export function presetOf(url: URL): Preset | null {
+  return PRESETS.find((preset) => preset.id === url.searchParams.get("preset")) ?? null;
+}
+
+/** The stack site's starting selection: every mod in its bundle, or a preset's, and the removal of each installed legacy
+ *  mod the bundle does not carry (an install cannot keep those). Releases and local builds stay. */
+export function stackDefaults(choices: ReturnType<typeof stackChoices>, installed: InstalledMod[], preset: Preset | null = null) {
   const ids = new Set(choices.map(({ manifest }) => manifest.id));
-  return { selected: [...ids],
-    remove: installed.filter((mod) => !ids.has(mod.id) && !mod.release && !mod.local && !mod.incompatible).map((mod) => mod.id) };
+  const legacy = (mod: InstalledMod) => !mod.release && !mod.local && !mod.incompatible;
+  // what an install cannot keep as it is comes from the bundle, also when the preset does not name it
+  const replaced = new Set(installed.filter((mod) => legacy(mod) || mod.incompatible).map((mod) => mod.id));
+  return { selected: [...ids].filter((id) => !preset || preset.mods.includes(id) || replaced.has(id)),
+    remove: installed.filter((mod) => !ids.has(mod.id) && legacy(mod)).map((mod) => mod.id) };
 }

@@ -11,6 +11,7 @@
   import { ago, kb, shortName, stamp } from "#web/osd.ts";
   import { BUNDLE_PATH, BUNDLE_SHA256, REPO_URL, SITE_URL, SOURCE_URL, VERSION } from "#web/site.ts";
   import { IS_STACK, tagline } from "#web/stack.ts";
+  import { PRESETS } from "#web/stack-install.ts";
   import facts from "virtual:tg-facts";
   import matrix from "../../../../contract/firmware.json";
   const firmware = matrix.platforms.zv902;
@@ -110,6 +111,7 @@ pnpm tg install --bundle=core-bundle.zip ${mods.map((m) => `${m.id}.zip`).join("
       <div class="row cta">
         <a class="btn primary big" href="#install"><Icon name="usb" /> Install</a>
         <a class="btn big" href={resolve("/mods")}>See the mods</a>
+        {#if IS_STACK}{#each PRESETS as preset (preset.id)}<a class="btn big" href="{resolve("/app")}?preset={preset.id}">{preset.name} only</a>{/each}{/if}
         {#if live}<a class="btn big" href={resolve("/app")}><Icon name="goggles" /> Open {shortName(app.pairName || "goggles")}</a>{/if}
       </div>
       <p class="small muted">Works in Chrome or Edge on a computer, and Chrome on Android, or from the command line. Free and

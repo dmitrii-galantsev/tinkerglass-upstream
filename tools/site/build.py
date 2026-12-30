@@ -33,7 +33,7 @@ sha = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=root, capture_output=True
 with open(D / 'site.log', 'w') as log:
     run('node', 'bin/tg.js', 'web', '--build', f'--bundle={D / "field.zip"}', '--full-bundle', stdout=log, stderr=subprocess.STDOUT,
         env={'VITE_TG_SOURCE': 'preview', 'VITE_TG_STACK': '1', 'VITE_TG_STACK_SHA': sha, 'VITE_TG_REPO': c.get('repoUrl', '')})
-run('node', '--test', '--import=./host/leftovers.ts', 'host/web/test/site.test.ts', env={'TG_SITE_TEST': '1', 'TG_SITE_KIND': 'preview'})
+run('node', '--test', '--import=./host/leftovers.ts', 'host/web/test/site.test.ts', env={'TG_SITE_TEST': '1', 'TG_SITE_KIND': 'preview', 'TG_SITE_STACK': '1'})
 run('cmp', str(D / 'field.zip'), 'host/web/build/bundle/tinkerglass.zip')
 shutil.copytree(root / 'host/web/build', D / 'site')
 print('built', D)

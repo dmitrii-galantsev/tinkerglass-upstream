@@ -5,7 +5,7 @@ import { device } from "#core/contract.ts";
 import { validateManifest } from "#core/mod/manifest.ts";
 import { type InstalledMods } from "#core/mod/installed.ts";
 import { localBuildRelease, localPlatformBundle, planMarketplace } from "#core/mod/plan.ts";
-import { stackChoices, stackDefaults, stackLocalMods, toggleBundle, withBundleDependencies } from "../src/lib/stack-install.ts";
+import { PRESETS, presetOf, stackChoices, stackDefaults, stackLocalMods, toggleBundle, withBundleDependencies } from "../src/lib/stack-install.ts";
 
 async function fixture(): Promise<Bundle> {
   const data = new TextEncoder().encode("fixture");
@@ -112,4 +112,22 @@ test("stack defaults install the whole bundle over an earlier build and remove o
   assert.deepEqual(Object.fromEntries(changed.changes.map((c) => [c.id, c.action])),
     { network: "update", legacy: "remove", screencast: "add", analog: "add" });
   assert.deepEqual(stackDefaults(stackChoices(bundle), []), { selected: ["network", "screencast", "analog"], remove: [] });
+});
+
+test("a preset link installs its mods alone and keeps what is installed", async () => {
+  const bundle = await fixture();
+  const preset = presetOf(new URL("https://tg.example/app/?preset=analog-skyzone"));
+  assert.equal(preset?.id, "analog-skyzone");
+  assert.equal(presetOf(new URL("https://tg.example/app/?preset=other")), null);
+  assert.equal(presetOf(new URL("https://tg.example/app/")), null);
+  const fresh = stackDefaults(stackChoices(bundle), [], preset);
+  assert.deepEqual(fresh, { selected: ["analog"], remove: [] });
+  assert.deepEqual((await plan(bundle, null, fresh.selected)).changes.map((c) => [c.id, c.action]), [["analog", "add"]]);
+
+  const network = await localBuildRelease(bundle, bundle.meta.mods.find((mod) => mod.manifest.id === "network")!);
+  const kept = { id: "network", version: "1.0.0", release: null, local: { sha256: "0".repeat(64), meta: network.mod.meta } };
+  assert.deepEqual(stackDefaults(stackChoices(bundle), [kept], preset), { selected: ["analog"], remove: [] });
+  // neither can stay as it is, so the bundle's own one replaces it
+  assert.deepEqual(stackDefaults(stackChoices(bundle), [{ id: "network", version: "0.1.0", release: null },
+    { ...kept, id: "screencast", local: undefined, incompatible: { reason: "old" } }], preset).selected, ["network", "screencast", "analog"]);
 });
