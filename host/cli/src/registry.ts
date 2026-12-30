@@ -141,14 +141,25 @@ export function oneOf<T extends number>(values: readonly T[]) {
 }
 
 /** Options of a command that talks to the goggles. */
-export interface DeviceOpts { adb?: boolean; serial?: string; verbose?: boolean }
+export interface DeviceOpts { adb?: boolean; serial?: string; goggles?: string; verbose?: boolean }
 
 export const serialOption = () => new Option("--serial <serial>", "ADB device to use (implies --adb)").env("ANDROID_SERIAL");
+
+/** A pair by its Network name (or ADB transport), for pairs that share one serial (tg goggles lists them); TG_GOGGLES is read by adb.ts's target. */
+const GOGGLES_NAME = /^(?:(?:tinkerglass-)?[a-f0-9]{4}|t:[1-9]\d*)$/i;
+export const gogglesOption = () => new Option("--goggles <name>", "the goggles to use: tinkerglass-3c4d or 3c4d (their USB link when it has that saved name, else ADB), or the ADB transport t:21 (also $TG_GOGGLES)")
+  .argParser((v) => {
+    if (!GOGGLES_NAME.test(v)) throw new InvalidArgumentError("needs a name, four hex digits or t:NUMBER");
+    return v;
+  });
+// also before the command (tg --goggles 3c4d status), as the docs and scripts have it
+program.addOption(gogglesOption());
 
 export function deviceOptions(c: Command): Command {
   return c
     .option("--adb", "use ADB instead of a USB link interface")
     .addOption(serialOption())
+    .addOption(gogglesOption())
     .option("--verbose", "show every step");
 }
 
@@ -249,6 +260,8 @@ export async function run(argv: string[], out?: Out): Promise<number> {
     const raw = (e instanceof Error ? e.message : String(e)).replace(/^error: /, "");
     // a mistyped `--psk=SECRET` or `--show-psk SECRET` must not echo the secret
     let msg = (switchWithValue(raw, found.cmd) ?? raw).replace(/(too many arguments.* but got \d+): .*$/s, "$1.");
+    // agents have written the pair where the command goes (`tg 3c4d status`)
+    if (found.unknown && GOGGLES_NAME.test(found.unknown)) msg += `; a goggles name goes with the flag: tg --goggles=${found.unknown} <command>`;
     for (const a of argv) if (a.startsWith("-") && a.includes("=")) msg = msg.split(a).join(a.slice(0, a.indexOf("=")));
     if (e instanceof CommanderError && e.code === "commander.unknownCommand" && found.cmd === program && found.unknown && /^[a-z][a-z0-9_]+$/.test(found.unknown))
       msg += ` (a mod's program runs with tg run ${found.unknown})`;
