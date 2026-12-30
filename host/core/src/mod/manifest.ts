@@ -263,16 +263,9 @@ export function validateManifest(m: unknown, where = "mod.json", platform?: stri
     if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.secret !== undefined && f.type !== "string") fail(`config ${k}: secret must be true or false, on a string`);
     if (f.type === "enum") {
-      const encoder = new TextEncoder();
-      for (const option of f.options!) {
+      for (const option of f.options!)
         if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
-        if (encoder.encode(option).length > device.limits.settings_value_bytes)
-          fail(`config ${k}: option ${JSON.stringify(option)} exceeds ${device.limits.settings_value_bytes} UTF-8 bytes`);
-      }
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
-      const bytes = encoder.encode(f.options!.join("|")).length;
-      if (bytes > device.limits.settings_options_bytes)
-        fail(`config ${k}: options take ${bytes} UTF-8 bytes; the goggles hold ${device.limits.settings_options_bytes}`);
     }
     if (f.type === "int") {
       const min = f.min ?? 0, max = f.max ?? 100;

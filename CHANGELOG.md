@@ -78,29 +78,15 @@ Newest first.
 
 ### SDK 1.11.0
 
-- `tg_style_ext` in [tg_palette.h](device/sdk/tg_palette.h), `tg_ui_set_style_ext` and the file
-  `<run>/ui/style_ext` (`files.ui_style_ext`): a theme can change the console's layout and controls,
-  not only its colors and shapes: a ring around the focused row and tab, pill switches, rail tabs with
-  the icon over the label, values with up/down arrows, a centered page title, the rail and the page as
-  two panels, row, rail, tab and header sizes, and a font set. `tg_ui_load_palette` reads it with the palette
-  file, only beside the palette file it names (`tg_style_pair_hash`), so a loader never shows half of
-  two themes. A console without it reads the palette file as before, and a theme without it draws as
-  before. Its `font` 1 is the humanist
-  set installed beside the toolkit's own (`humanist-*.tgf`, 73 KB, derived from Adobe's Source Sans 3,
-  SIL OFL 1.1): only the glyphs the UI draws and no title size (large text is its strong face);
-  another character comes from the toolkit's own face.
-- A `TG_UI_DUMP` pattern ending in `.pam` keeps the canvas' alpha in host builds.
-- With steppers (`TG_STYLEX_STEPPER`) the RC Motion 3's pointer steps a choice or a slider with its
-  arrows: `tg_ui_hit` answers `TG_UI_NEXT` (new) on the up arrow and `TG_UI_PREV` on the down arrow;
-  such a slider has no `TG_UI_TRACK`.
+- `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels,
+  the rail with icons over its labels and the page under a low, centered title, with a wide ring as the focus,
+  pill switches and values with up/down arrows. A program built with an older SDK ignores the flag and draws the
+  theme's colors and corners.
 
 ### core.settings 1.10.0
 
-- Follows `<run>/ui/style_ext` with the palette file.
-- An `enum` setting can have 24 options (16 before): the Themes mod's list was full. The host checks
-  that each option fits in 95 UTF-8 bytes and the list, including separators, in 1,535 bytes. Install
-  plans reject a combined settings file over 65,535 bytes rather than silently losing later settings.
-- A click on a stepper's arrow changes the choice or the slider by one step.
+- Draws `TG_STYLE_PANELS`.
+- An `enum` setting can have 24 options (16 before): the Themes mod's list was full.
 
 ### SDK 1.10.0
 
