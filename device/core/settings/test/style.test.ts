@@ -1,8 +1,8 @@
-// The console under a theme's layout (tg_style_ext, <run>/ui/style_ext): what each value draws, and that
+// The console under a theme's layout and font (tg_style_ext, <run>/ui/style_ext): what each value draws, and that
 // a console shows a style file only beside the palette file it names.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,13 +46,14 @@ const sounds = mod({
     ch: { type: "enum", label: "Channel", default: "A", options: ["A", "B"], live: true },
   },
 });
-/** a goggles tree with the two mods */
-function root(): string {
+/** a goggles tree with the two mods; relabel changes a text of theirs */
+function root(relabel?: [string, string]): string {
   const r = mkdtempSync(join(TMP, "root-"));
   const ver = join(r, "vendor/tinkerglass/v1");
   mkdirSync(ver, { recursive: true });
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
-  writeFileSync(join(ver, "settings"), settingsText([background, sounds]));
+  const text = settingsText([background, sounds]);
+  writeFileSync(join(ver, "settings"), relabel ? text.replaceAll(relabel[0], relabel[1]) : text);
   for (const d of ["config", "run/display", "run/ui", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
   return r;
 }
@@ -63,6 +64,7 @@ const SCREENS = {
   mods: "DOWN,OK",
   mods_second: "DOWN,OK,DOWN",
   background: "DOWN,OK,OK",
+  sounds: SOUNDS,
   sounds_switch: `${SOUNDS},DOWN,DOWN`,
 };
 
@@ -90,7 +92,7 @@ function file(magic: number, version: number, words: number[]): Buffer {
 const palette = (c: number[], style?: number[]) => file(0x5447504c, style ? 2 : 1, [...c, ...(style ?? [])]);
 
 /** tg_style_ext's fields, in their order; the palette's hash follows them */
-const FIELDS = ["", "", "row_h", "row_gap", "rail_w", "tab_h", "tab_gap", "", "", "", "", "head_h"] as const;
+const FIELDS = ["", "", "row_h", "row_gap", "rail_w", "tab_h", "tab_gap", "", "", "", "font", "head_h"] as const;
 type Looks = Partial<Record<(typeof FIELDS)[number], number>>;
 const styleExt = (looks: Looks, hash = 0n) =>   // "": reserved
   file(0x58534754, 1, [...FIELDS.map((f) => looks[f] ?? 0), Number(hash & 0xffffffffn), Number(hash >> 32n)]);
@@ -102,15 +104,15 @@ function pairedExt(pal: Buffer, looks: Looks): Buffer {
 }
 
 /** ext: the looks of a style_ext file made for this palette file, or the bytes of one as they are */
-interface Run { palette?: Buffer; ext?: Buffer | Looks; keys: string }
+interface Run { palette?: Buffer; ext?: Buffer | Looks; keys: string; fonts?: string; relabel?: [string, string] }
 /** the console run with these keys, in a tree of its own that `read` still sees */
 function run<T>(o: Run, frame: string, read: (r: string) => T): T {
-  const r = root();
+  const r = root(o.relabel);
   if (o.palette) put(r, "palette", o.palette);
   if (o.ext) put(r, "style_ext", Buffer.isBuffer(o.ext) ? o.ext : pairedExt(o.palette!, o.ext));
   try {
     const p = spawnSync(BIN, [], {
-      env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: o.keys, TG_UI_FONTS: FONTS, TG_UI_DUMP: join(r, frame) },
+      env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: o.keys, TG_UI_FONTS: o.fonts ?? FONTS, TG_UI_DUMP: join(r, frame) },
       encoding: "utf8", timeout: 20000,
     });
     assert.equal(p.status, 0, p.stderr);
@@ -299,4 +301,26 @@ test("an open console shows a palette file with its own style file only, in what
     drop("style_ext");
     await shows("none", "neither");
   });
+});
+
+test("a font set the style asks for, and the toolkit's own where it is not installed", () => {
+  const pal = palette(colors()), keys = SCREENS.sounds;
+  const own = render({ palette: pal, keys });
+  assert.ok(!render({ palette: pal, ext: { font: 1 }, keys }).equals(own), "the humanist set draws other glyphs");
+  assert.ok(render({ palette: pal, ext: { font: 9 }, keys }).equals(own), "a set this toolkit does not know");
+  const fonts = mkdtempSync(join(TMP, "fonts-"));
+  for (const f of readdirSync(FONTS).filter((n) => /^(body|strong|small|title|mono)\.tgf$/.test(n))) symlinkSync(join(FONTS, f), join(fonts, f));
+  assert.ok(render({ palette: pal, ext: { font: 1 }, keys, fonts }).equals(own), "set 1 is not there: set 0");
+  writeFileSync(join(fonts, "humanist-body.tgf"), "TGF1 broken");
+  assert.ok(render({ palette: pal, ext: { font: 1 }, keys, fonts }).equals(own), "a broken file too");
+});
+
+test("a character the humanist set lacks is drawn from the toolkit's own face, not as a question mark", () => {
+  const pal = palette(colors()), keys = SCREENS.sounds;
+  for (const label of ["a~b|c", "Q$#"]) {   // left out of every humanist face (gen_font.py UNUSED)
+    const text = (to: string, font: number) => render({ palette: pal, ext: { font }, keys, relabel: ["Melody / Mute", to] });
+    const lack = text(label, 1);
+    assert.ok(!lack.equals(text(label.replace(/[~|$#]/g, "?"), 1)), `${label} is drawn, not replaced by ?`);
+    assert.ok(!lack.equals(text(label, 0)), "in the humanist set");
+  }
 });

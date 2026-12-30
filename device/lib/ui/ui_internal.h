@@ -13,12 +13,16 @@
 
 #include "tg_ui.h"
 
-typedef struct {
+typedef struct ui_font {
     uint8_t *blob;
     size_t size;
     int line_h, count;
     const uint8_t *table, *data;
+    int shared;                      /* the blob belongs to another set */
+    const struct ui_font *fallback;  /* where a glyph this set lacks is looked for next: the toolkit's own face */
 } ui_font;
+
+#define UI_FONT_SETS 2               /* 0: the toolkit's own, 1: tg_style_ext.font 1 */
 
 #define UI_FRAMES 3
 #define UI_HITS 128
@@ -62,7 +66,10 @@ struct tg_ui {
     tg_style_ext ext_buf;
     int pal_loaded, style_loaded, ext_loaded, pal_warned;   /* loaded: that part came from a palette or style_ext file */
     uint64_t pal_stamp;
-    ui_font font[TG_FONT_COUNT];
+    ui_font fonts[UI_FONT_SETS][TG_FONT_COUNT];
+    ui_font *font;                   /* the font set in use: fonts[0], or fonts[1] when the style asks and it is installed */
+    char font_dir[512];
+    int font_set_tried;              /* set 1 was looked for */
     /* buttons */
     int key_fd[2];
     int64_t opened_ms, back_down_ms[2];  /* the goggles' Back, the controller's */
@@ -127,5 +134,6 @@ void ui_state_poll(tg_ui *ui);
 void ui_damage(tg_ui *ui, ui_box b);
 int ui_fonts_load(tg_ui *ui, const char *dir);
 void ui_fonts_free(tg_ui *ui);
+void ui_font_set(tg_ui *ui, unsigned set);
 
 #endif

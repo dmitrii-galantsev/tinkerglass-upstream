@@ -89,7 +89,7 @@ int tg_ui_load_palette(tg_ui *ui) {
         if (!ui->pal_loaded && !ui->style_loaded && !ui->ext_loaded) return 0;
         if (ui->pal_loaded) ui->palette = NULL;
         if (ui->style_loaded) ui->style = NULL;
-        if (ui->ext_loaded) ui->ext = NULL;
+        if (ui->ext_loaded) { ui->ext = NULL; ui_font_set(ui, 0); }
         ui->pal_loaded = ui->style_loaded = ui->ext_loaded = 0;
         ui->pal_stamp = 0;
         return 1;
@@ -172,7 +172,11 @@ int tg_ui_load_palette(tg_ui *ui) {
     if (ext_ok) {
         ui->ext_buf = ext;
         ui->ext = &ui->ext_buf;
-    } else if (ui->ext_loaded) ui->ext = NULL;
+        ui_font_set(ui, ext.font);
+    } else if (ui->ext_loaded) {
+        ui->ext = NULL;
+        ui_font_set(ui, 0);
+    }
     ui->ext_loaded = ext_ok;
     return 1;
 }

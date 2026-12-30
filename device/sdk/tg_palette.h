@@ -62,7 +62,7 @@ typedef struct {
     tg_style style;
 } tg_style_file;
 
-/* A theme's layout, in a file of its own (TG_STYLE_EXT_FILE, written beside the palette file, before it) so that a
+/* A theme's layout and font, in a file of its own (TG_STYLE_EXT_FILE, written beside the palette file, before it) so that a
  * reader without it keeps reading the palette file as before; a missing or invalid file is all zeros. A size of 0 keeps
  * the toolkit's own; sizes are limited to what the layout holds.
  *
@@ -87,7 +87,8 @@ typedef struct {
     uint32_t reserved0[2];                       /* reserved: 0, not read yet */
     uint32_t row_h, row_gap;                     /* a pane row's height; 0: 96 and a 10 px gap. Else the gap below it too (0 is none) */
     uint32_t rail_w, tab_h, tab_gap;             /* rail width; a rail tab's height; 0: 300, and 100 with a 10 px gap. Else the gap too */
-    uint32_t reserved1[4];
+    uint32_t reserved1[3];
+    uint32_t font;                               /* font set: 0 the toolkit's own, 1 the humanist set when installed */
     uint32_t head_h;                             /* the page title's rule, px below the card's top; 0: 141 */
     uint32_t palette_hash_lo, palette_hash_hi;   /* tg_style_pair_hash of the palette file this goes with: low word, high word */
 } tg_style_ext;

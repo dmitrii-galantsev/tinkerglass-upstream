@@ -84,6 +84,9 @@ Newest first.
   file, only beside the palette file it names (`tg_style_pair_hash`), so a loader never shows half of
   two themes. A console without it reads the palette file as before, and a theme without it draws as
   before.
+- `tg_style_ext`'s `font` 1 is the humanist set installed beside the toolkit's own (`humanist-*.tgf`,
+  73 KB, derived from Adobe's Source Sans 3, SIL OFL 1.1): only the glyphs the UI draws and no title
+  size (large text is its strong face); another character comes from the toolkit's own face.
 
 ### core.settings 1.10.0
 

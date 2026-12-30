@@ -30,7 +30,7 @@ static void themed(tg_ui *a, tg_ui *b, tg_palette *pal, tg_style *st, tg_style_e
                       .title_from = rnd(2) ? 0xff000080u : 0, .title_to = 0xff1084d0u, .title_text = 0xffffffffu, .field = 0xffffffffu,
                       .field_edge = 0xff808080u, .check = 0xff000000u, .thumb = 0xffc0c0c0u };
     *ext = (tg_style_ext){ .row_h = rnd(2) * 106, .row_gap = rnd(20), .rail_w = rnd(2) * 244,
-                           .tab_h = rnd(2) * 124, .tab_gap = 8, .head_h = rnd(2) * 78 };
+                           .tab_h = rnd(2) * 124, .tab_gap = 8, .font = rnd(2), .head_h = rnd(2) * 78 };
     const tg_style_ext *looks = rnd(3) ? ext : NULL;
     tg_ui *both[] = { a, b };
     for (int i = 0; i < 2; i++) { tg_ui_set_palette(both[i], pal); tg_ui_set_style(both[i], st); tg_ui_set_style_ext(both[i], looks); }

@@ -59,6 +59,7 @@ void tg_ui_set_style_ext(tg_ui *ui, const tg_style_ext *ext) {
     ui->ext = ext;
     ui->ext_loaded = 0;
     ui->pal_stamp = 0;
+    ui_font_set(ui, ext ? ext->font : 0);
 }
 
 static const tg_style_ext NOEXT;
@@ -92,7 +93,11 @@ static int corner(tg_ui *ui, int r) {
 
 /* ---- fonts ------------------------------------------------------------- */
 
-static const char *const FONT_FILES[TG_FONT_COUNT] = { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf" };
+static const char *const FONT_FILES[UI_FONT_SETS][TG_FONT_COUNT] = {
+    { "body.tgf", "strong.tgf", "small.tgf", "title.tgf", "mono.tgf" },
+    /* no title size, to keep within the code budget: large text is the strong face; mono stays the toolkit's */
+    { "humanist-body.tgf", "humanist-strong.tgf", "humanist-small.tgf", NULL, NULL },
+};
 
 static int load_font(ui_font *f, const char *path) {
     FILE *fp = fopen(path, "rb");
@@ -112,39 +117,88 @@ static int load_font(ui_font *f, const char *path) {
     f->count = count;
     f->table = b + 16;
     f->data = f->table + count * 20;
+    f->shared = 0;
     return 0;
 }
 
 int ui_fonts_load(tg_ui *ui, const char *dir) {
+    snprintf(ui->font_dir, sizeof ui->font_dir, "%s", dir);
     for (int i = 0; i < TG_FONT_COUNT; i++) {
         char p[512];
-        snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[i]);
-        if (load_font(&ui->font[i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
+        snprintf(p, sizeof p, "%s/%s", dir, FONT_FILES[0][i]);
+        if (load_font(&ui->fonts[0][i], p) < 0) { ui_log(ui, 'E', "font %s missing or invalid", p); return -1; }
     }
+    ui->font = ui->fonts[0];
     return 0;
 }
 
-void ui_fonts_free(tg_ui *ui) {
-    for (int i = 0; i < TG_FONT_COUNT; i++) { free(ui->font[i].blob); ui->font[i].blob = NULL; }
+/* The font set a style asks for: set 1 is loaded when first asked for, and where it is not installed or
+ * not valid the toolkit's own set stays (nothing is logged for a set that is not there: a theme may ask
+ * for one a platform does not carry). */
+void ui_font_set(tg_ui *ui, unsigned set) {
+    if (set == 0 || set >= UI_FONT_SETS || !ui->fonts[0][0].blob) { if (ui->fonts[0][0].blob) ui->font = ui->fonts[0]; return; }
+    if (!ui->font_set_tried) {
+        ui->font_set_tried = 1;
+        int ok = 1;
+        for (int i = 0; i < TG_FONT_COUNT && ok; i++) {
+            if (!FONT_FILES[set][i]) {
+                ui->fonts[set][i] = i == TG_FONT_TITLE ? ui->fonts[set][TG_FONT_STRONG] : ui->fonts[0][i];
+                ui->fonts[set][i].shared = 1;
+                continue;
+            }
+            char p[512];
+            snprintf(p, sizeof p, "%s/%s", ui->font_dir, FONT_FILES[set][i]);
+            ok = load_font(&ui->fonts[set][i], p) == 0;
+            if (ok) ui->fonts[set][i].fallback = &ui->fonts[0][i];
+        }
+        if (!ok) {
+            for (int i = 0; i < TG_FONT_COUNT; i++) {
+                if (!ui->fonts[set][i].shared) free(ui->fonts[set][i].blob);
+                ui->fonts[set][i] = (ui_font){ 0 };
+            }
+        }
+    }
+    ui->font = ui->fonts[set][0].blob ? ui->fonts[set] : ui->fonts[0];
 }
 
-typedef struct { uint16_t w, h; int16_t xo, yo; uint16_t adv; uint32_t off; } glyph_t;
+void ui_fonts_free(tg_ui *ui) {
+    for (int s = 0; s < UI_FONT_SETS; s++)
+        for (int i = 0; i < TG_FONT_COUNT; i++) {
+            if (!ui->fonts[s][i].shared) free(ui->fonts[s][i].blob);
+            ui->fonts[s][i].blob = NULL;
+        }
+    ui->font = ui->fonts[0];
+}
 
+typedef struct { uint16_t w, h; int16_t xo, yo; uint16_t adv; uint32_t off; const uint8_t *data; } glyph_t;
+
+/* 0: found, 1: not in this face, -1: its table points outside the file */
+static int glyph_in(const ui_font *f, uint32_t cp, glyph_t *g) {
+    for (int i = 0; i < f->count; i++) {
+        const uint8_t *e = f->table + (size_t)i * 20;
+        uint32_t c = e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24;
+        if (c != cp) continue;
+        g->w = (uint16_t)(e[4] | e[5] << 8);
+        g->h = (uint16_t)(e[6] | e[7] << 8);
+        g->xo = (int16_t)(e[8] | e[9] << 8);
+        g->yo = (int16_t)(e[10] | e[11] << 8);
+        g->adv = (uint16_t)(e[12] | e[13] << 8);
+        g->off = e[16] | e[17] << 8 | e[18] << 16 | (uint32_t)e[19] << 24;
+        g->data = f->data;
+        size_t size = f->size - (size_t)(f->data - f->blob);
+        if (g->off > size || (size_t)g->w * g->h > size - g->off) return -1;
+        return 0;
+    }
+    return 1;
+}
+
+/* A face without the character asks its fallback (a font set that holds only the glyphs it draws well), then
+ * draws '?'. */
 static int glyph(const ui_font *f, uint32_t cp, glyph_t *g) {
     for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < f->count; i++) {
-            const uint8_t *e = f->table + (size_t)i * 20;
-            uint32_t c = e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24;
-            if (c != cp) continue;
-            g->w = (uint16_t)(e[4] | e[5] << 8);
-            g->h = (uint16_t)(e[6] | e[7] << 8);
-            g->xo = (int16_t)(e[8] | e[9] << 8);
-            g->yo = (int16_t)(e[10] | e[11] << 8);
-            g->adv = (uint16_t)(e[12] | e[13] << 8);
-            g->off = e[16] | e[17] << 8 | e[18] << 16 | (uint32_t)e[19] << 24;
-            size_t size = f->size - (size_t)(f->data - f->blob);
-            if (g->off > size || (size_t)g->w * g->h > size - g->off) return -1;
-            return 0;
+        for (const ui_font *face = f; face; face = face->fallback) {
+            int r = glyph_in(face, cp, g);
+            if (r <= 0) return r;
         }
         cp = '?';
     }
@@ -362,7 +416,7 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     int pen = x;
     glyph_t g;
     ui_box ink = { 0 };
-    uint64_t what = mix(mix(3, (uint32_t)font), argb);
+    uint64_t what = mix(mix(3, (uint32_t)font | (uint32_t)(ui->font != ui->fonts[0]) << 8), argb);
     for (const char *p = s; *p; pen += g.adv) {
         uint32_t cp = utf8_next(&p);
         g.adv = 0;
@@ -375,7 +429,7 @@ int tg_ui_text(tg_ui *ui, int font, int x, int y, const char *s, uint32_t argb) 
     pen = x;
     while (*s) {
         if (glyph(f, utf8_next(&s), &g) < 0) continue;
-        const uint8_t *a = f->data + g.off;
+        const uint8_t *a = g.data + g.off;
         for (int gy = 0; gy < g.h; gy++) {
             int py = y + g.yo + gy;
             if (py < c.y0 || py >= c.y1) continue;

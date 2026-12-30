@@ -99,7 +99,7 @@
     "ui_state": "ui.state",
     "ui_state_req": "ui.state.req",
     "ui_palette": "ui/palette",
-    "$ui_style_ext": "Optional layout of a theme, read with ui_palette (device/sdk/tg_palette.h tg_style_ext_file): row, rail, tab and header sizes. A separate file so that readers without it keep reading ui_palette as before.",
+    "$ui_style_ext": "Optional layout of a theme, read with ui_palette (device/sdk/tg_palette.h tg_style_ext_file): row, rail, tab and header sizes, a font set. A separate file so that readers without it keep reading ui_palette as before.",
     "ui_style_ext": "ui/style_ext",
     "$ui_state": "What an open tg_ui app shows, as tab-separated lines (docs/dev.md \"Driving the UI\"), for tg ui. Written only while ui_state_req exists and was touched within limits.ui_state_req_s (the host writes a token into it, refreshes it while it drives and removes it at the end), and then only when the content changes: nothing reaches flash without a host.",
     "hub": "core/bin/tinkerglass_hub",

@@ -699,11 +699,14 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   edges, a band behind headings, check boxes, trackbars, a color for dialogs over a translucent
   card), and a version 2 palette file (`tg_style_file`) carries one after the palette. Colors have
   opacity: a popup shows the goggles' UI through a translucent card, a full-screen app draws it solid.
-  A theme can also change the console's layout with a `tg_style_ext` (`tg_ui_set_style_ext()`, or the
+  A theme can also change the console's layout and font with a `tg_style_ext` (`tg_ui_set_style_ext()`, or the
   file `<run>/ui/style_ext`, a `tg_style_ext_file`). Zeros are the toolkit's own look, field by field:
   - `row_h`, `row_gap`: a row's height and the gap below it; `rail_w`; `tab_h`, `tab_gap`: a rail
     tab's height and the gap below it; `head_h`: the page title's rule, px below the card's top
     (the rows start under it). Sizes are clamped to `limits.ui_style_*`.
+  - `font`: 1 draws with the humanist set (`humanist-*.tgf`, derived from Adobe's Source Sans 3
+    under the SIL OFL, 73 KB, only the glyphs the UI draws: another character comes from the
+    toolkit's own face, and large text is its strong face). It loads on first use; a console without the files keeps its own set.
   - `palette_hash_lo`, `palette_hash_hi`: the palette file it goes with (below).
 
   It is a file of its own, beside the palette file, so that a console without `tg_style_ext` reads
