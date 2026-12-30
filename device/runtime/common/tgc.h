@@ -145,6 +145,11 @@ int tgc_cfg_get_many(const char *mod, int count, const char *const *keys, char *
  * 0, or -1 with errno. */
 int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
                 int *reload, char *bad, size_t badn);
+/* Delete some keys of one mod from its config file, under set's lock and atomically, so they read
+ * as their defaults; a key the schema does not have is deleted too. removed[i] (may be NULL): key i
+ * was stored. *reload: a deleted key is not live and its stored value was not the default.
+ * 0 (also when nothing was stored), or -1 with errno. */
+int tgc_cfg_unset(const char *mod, int count, const char *const *keys, int *removed, int *reload);
 /* The ids of the mods with settings, '\n'-separated; how many. */
 int tgc_cfg_mods(char *out, size_t n);
 

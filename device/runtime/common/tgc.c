@@ -879,3 +879,47 @@ int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char 
     if (lfd >= 0) close(lfd);
     return rc;
 }
+
+int tgc_cfg_unset(const char *mod, int count, const char *const *keys, int *removed, int *reload) {
+    if (reload) *reload = 0;
+    if (count < 0 || count > CFG_MAX_K || !tgc_valid_token(mod, 63)) { errno = EINVAL; return -1; }
+    for (int i = 0; i < count; i++) {
+        if (!keys[i] || !tgc_valid_token(keys[i], TGC_CFG_KEY - 1)) { errno = EINVAL; return -1; }
+        if (removed) removed[i] = 0;
+    }
+    char p[TGC_PATH_MAX];
+    int lfd = cfg_lock();
+    tgc_cfg_path(mod, p, sizeof p);
+    char old[8192] = "", out[8192], cur[TGC_CFG_VALUE], now[TGC_CFG_VALUE];
+    int rc = 0, any = 0;
+    if (tgc_read(p, old, sizeof old) < 0) goto done;
+    for (int i = 0; i < count; i++) {
+        if (!cfg_stored(old, keys[i], cur, sizeof cur)) continue;
+        any = 1;
+        if (removed) removed[i] = 1;
+        if (!reload) continue;
+        /* a key the schema no longer has may still be read by the running mod */
+        tgc_cfg_field f;
+        if (!tgc_cfg_field_get(mod, keys[i], &f)) { *reload = 1; continue; }
+        if (f.live) continue;
+        tgc_cfg_normalize(&f, cur, now, sizeof now);
+        if (strcmp(now, f.def)) *reload = 1;
+    }
+    if (!any) goto done;
+    size_t len = 0;
+    for (char *line = old; line && *line;) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        int mine = 0;
+        for (int i = 0; i < count && !mine; i++) {
+            size_t kl = strlen(keys[i]);
+            mine = !strncmp(line, keys[i], kl) && line[kl] == '=';
+        }
+        if (!mine && *line) len += (size_t)snprintf(out + len, sizeof out - len, "%s\n", line);
+        line = nl ? nl + 1 : NULL;
+    }
+    rc = tgc_write_atomic(p, out, len, 0644);
+done:
+    if (lfd >= 0) close(lfd);
+    return rc;
+}

@@ -8,7 +8,7 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { MEM_B, buildDying, buildHostLink, buildHostTgd, dying, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { device, firmwareInfo } from "../src/contract.ts";
+import { device, devPath, firmwareInfo } from "../src/contract.ts";
 import { connectAdb } from "../src/adblink.ts";
 import { LinkGoggles } from "../src/goggles.ts";
 import { Code, Role, Topic, type LinkEvent } from "../src/link.ts";
@@ -937,6 +937,31 @@ test("tg config reads the schema the goggles hold and refuses a value the goggle
   const r = await changeConfig(f.g, "background", { enabled: "off" });
   assert.equal(r.config.enabled, "0");
   assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+});
+
+test("tg config --unset deletes the line through tgd config unset: the key reads as its default, the change asks for a reload", async () => {
+  const f = await goggles();
+  const res = await install(f.g, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, f.opts());
+  assert.equal(res.ok, true, res.error);
+  const conf = join(f.root, "data/tinkerglass/config/background.conf");
+  await changeConfig(f.g, "background", { enabled: "0" });
+  assert.match(readFileSync(conf, "utf8"), /^enabled=0$/m);
+  // the link's shell, with the goggles' tgd path pointing at this host build
+  const ran: string[] = [];
+  const sh = async (cmd: string) => {
+    ran.push(cmd);
+    const r = spawnSync("sh", ["-c", cmd.replace(`'${devPath("current", device.files.tgd)}'`, TGD)], { env: fakeEnv(f.root), encoding: "utf8" });
+    return { code: r.status ?? 1, out: r.stdout };
+  };
+  const gone = await changeConfig(f.g, "background", {}, ["enabled", "nosuch"], sh);
+  assert.deepEqual(gone.removed, ["enabled"]);
+  assert.equal(gone.reload, true);
+  assert.doesNotMatch(readFileSync(conf, "utf8"), /enabled/);
+  assert.equal(gone.config.enabled, "1", "reads as its default again");
+  assert.deepEqual((await changeConfig(f.g, "background", {}, ["enabled"], sh)).removed, [], "a key that is not there is not an error");
+  assert.ok(ran.every((c) => / config unset 'background' /.test(c)), ran.join("|"));
+  const old = async () => ({ code: 1, out: "usage: tgd config get <mod> | set <mod> key=value ...\n" });
+  await assert.rejects(changeConfig(f.g, "background", {}, ["enabled"], old), /tgd installed on the goggles cannot unset settings/);
 });
 
 test("a downgrade: this version installs over a newer one whose state files have more fields, and keeps them readable", async () => {

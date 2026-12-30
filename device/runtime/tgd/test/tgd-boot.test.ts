@@ -45,6 +45,27 @@ describe("config", () => {
     assert.match(String(res.error), /no setting "ghost"/);
     assert.equal(tgd(r, "config", "set", "demo", "novalue").ok, false);
   });
+
+  test("unset: deletes whole key lines under the writer's lock, stale keys too; says which and whether a reload is needed", () => {
+    const r = makeRoot();
+    withSettings(r);
+    const conf = join(r.dir, "data/tinkerglass/config/demo.conf");
+    writeFileSync(conf, "stale=1\nlevelx=2\nlevel=7\ncolour=amber\n");
+    let res = tgd(r, "config", "unset", "demo", "colour", "on");
+    assert.deepEqual([res.ok, res.removed, res.reload], [true, ["colour"], false], "a live key; on was not stored");
+    assert.equal(readFileSync(conf, "utf8"), "stale=1\nlevelx=2\nlevel=7\n");
+    res = tgd(r, "config", "unset", "demo", "level", "stale");
+    assert.deepEqual([res.ok, res.removed, res.reload], [true, ["level", "stale"], true]);
+    assert.deepEqual(res.config, { colour: "teal", level: "5", on: "1" });
+    assert.equal(readFileSync(conf, "utf8"), "levelx=2\n", "a key that only starts with the name stays");
+    writeFileSync(conf, "level=5\n");
+    res = tgd(r, "config", "unset", "demo", "level");
+    assert.deepEqual([res.removed, res.reload], [["level"], false], "the stored value was the default");
+    res = tgd(r, "config", "unset", "demo", "level");
+    assert.deepEqual([res.ok, res.removed, res.reload], [true, [], false], "nothing stored: nothing to do");
+    assert.equal(tgd(r, "config", "unset", "demo").ok, false);
+    assert.match(String(tgd(r, "config", "unset", "demo", "a=b").error), /not a setting name/);
+  });
 });
 
 describe("boot", () => {

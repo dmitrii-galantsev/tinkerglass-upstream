@@ -3,8 +3,8 @@
 // same input devices as `tg dev key`, and waits after every key until the app says it handled it.
 import { launchApp } from "./apps.ts";
 import { device, devPath } from "./contract.ts";
-import { retrying, shq, sleep, type Device } from "./device.ts";
-import { keyScript, type KeyName } from "./input.ts";
+import { retrying, SHELL_HELPERS, shq, sleep, type Device } from "./device.ts";
+import { keyWriters, tapLine, type KeyName } from "./input.ts";
 
 export interface UiItem {
   index: number;
@@ -15,6 +15,11 @@ export interface UiItem {
   value: string;
   detail: string;
   tag: string;
+  /** a choice's values, in the order it cycles them */
+  options: string[];
+  /** a slider's range (both undefined when it has none) */
+  min?: number;
+  max?: number;
 }
 
 export interface UiModal {
@@ -39,11 +44,13 @@ export interface UiState {
   alive: boolean;
   keys: number;
   dropped: number;
-  view: "pane" | "message" | "none";
+  view: "pane" | "message" | "app" | "none";
   focus: "rail" | "content";
   page: boolean;
   tab: number;
   rail: { label: string; value: string }[];
+  /** an app's own screen name (`view app`) */
+  screen: string;
   title: string;
   /** a message's text */
   text: string;
@@ -53,15 +60,18 @@ export interface UiState {
   hint: string;
   sel: number;
   items: UiItem[];
+  /** an app's live values: state, level_db, az, ... */
+  fields: Record<string, string>;
   modal: UiModal | null;
-  /** the rail's tab, then the page's title when a page is open: "Mods/Background" */
+  /** the rail's tab, then the page's title when a page is open: "Mods/Background"; an app's screen */
   path: string[];
 }
 
 export function parseUiState(text: string, alive = true): UiState | null {
   const s: UiState = {
     req: "", seq: 0, pid: 0, app: "", open: false, alive, keys: 0, dropped: 0, view: "none", focus: "rail", page: false, tab: 0,
-    rail: [], title: "", text: "", note: "", noteFailed: false, status: "", hint: "", sel: -1, items: [], modal: null, path: [],
+    rail: [], screen: "", title: "", text: "", note: "", noteFailed: false, status: "", hint: "", sel: -1, items: [], fields: {},
+    modal: null, path: [],
   };
   let seen = false;
   for (const line of text.split("\n")) {
@@ -76,11 +86,12 @@ export function parseUiState(text: string, alive = true): UiState | null {
       case "open": s.open = f[1] === "1"; break;
       case "keys": s.keys = n(1); break;
       case "dropped": s.dropped = n(1); break;
-      case "view": s.view = f[1] === "pane" || f[1] === "message" ? f[1] : "none"; break;
+      case "view": s.view = f[1] === "pane" || f[1] === "message" || f[1] === "app" ? f[1] : "none"; break;
       case "focus": s.focus = f[1] === "content" ? "content" : "rail"; break;
       case "page": s.page = f[1] === "1"; break;
       case "tab": s.tab = n(1); break;
       case "rail": s.rail[n(1)] = { label: f[2] ?? "", value: f[3] ?? "" }; break;
+      case "screen": s.screen = f[1] ?? ""; break;
       case "title": s.title = f[1] ?? ""; break;
       case "text": s.text = f[1] ?? ""; break;
       case "note": s.note = f[1] ?? ""; s.noteFailed = f[2] === "1"; break;
@@ -89,8 +100,19 @@ export function parseUiState(text: string, alive = true): UiState | null {
       case "sel": s.sel = n(1); break;
       case "item":
         s.items.push({ index: n(1), kind: f[2] ?? "", selectable: (f[3] ?? "").includes("s"), danger: (f[3] ?? "").includes("d"),
-          label: f[4] ?? "", value: f[5] ?? "", detail: f[6] ?? "", tag: f[7] ?? "" });
+          label: f[4] ?? "", value: f[5] ?? "", detail: f[6] ?? "", tag: f[7] ?? "", options: [] });
         break;
+      case "opt": {
+        const it = s.items.find((i) => i.index === n(1));
+        if (it) it.options[n(2)] = f[3] ?? "";
+        break;
+      }
+      case "range": {
+        const it = s.items.find((i) => i.index === n(1));
+        if (it) { it.min = n(2); it.max = n(3); }
+        break;
+      }
+      case "field": if (f[1] !== undefined) s.fields[f[1]] = f[2] ?? ""; break;
       case "modal":
         s.modal = { kind: f[1] === "dialog" || f[1] === "detail" ? f[1] : "dropdown", title: "", text: "", sel: 0, current: -1, danger: false, lines: 0, options: [] };
         break;
@@ -106,6 +128,7 @@ export function parseUiState(text: string, alive = true): UiState | null {
   if (!seen) return null;
   if (s.view === "pane") s.path = [s.rail[s.tab]?.label ?? "", ...(s.page ? [s.title] : [])];
   else if (s.view === "message") s.path = [s.title];
+  else if (s.view === "app") { s.path = [s.screen]; s.focus = "content"; s.page = false; }
   return s;
 }
 
@@ -114,6 +137,20 @@ export function describeUi(s: UiState | null): string {
   if (!s) return "no app has the screen (no UI state: is the session running a build with tg ui support?)";
   if (!s.open || !s.alive) return `${s.app || "the app"} is closed`;
   if (s.view === "message") return `${s.app}: message "${s.title}"${s.text ? `: ${s.text}` : ""}`;
+  if (s.view === "app") {
+    const L = [`${s.app}: screen "${s.screen}"${s.title ? ` (${s.title})` : ""}${s.note ? `, note "${s.note}"${s.noteFailed ? " failed" : ""}` : ""}`];
+    for (const it of s.items) {
+      const mark = it.index === s.sel ? ">" : " ";
+      const val = it.value ? ` = ${it.value}` : "";
+      const flags = `${it.danger ? " !danger" : ""}${it.tag ? ` (${it.tag})` : ""}`;
+      const opts = it.options.length ? `  [${it.kind}: ${it.options.join(", ")}]` : it.selectable ? `  [${it.kind}]` : "";
+      L.push(`${mark} ${it.label}${val}${flags}${opts}`);
+    }
+    const fields = Object.entries(s.fields);
+    if (fields.length) L.push(`fields: ${fields.map(([k, v]) => `${k}=${v}`).join("  ")}`);
+    if (s.modal) L.push(`modal ${s.modal.kind}: ${s.modal.title}`);
+    return L.join("\n");
+  }
   const L = [`${s.app}: ${s.path.join(" / ")}  (focus ${s.focus}${s.note ? `, note "${s.note}"${s.noteFailed ? " failed" : ""}` : ""})`];
   if (s.focus === "rail") L.push(...s.rail.map((r, i) => `${i === s.tab ? ">" : " "} [${r.label}]${r.value ? ` ${r.value}` : ""}`));
   for (const it of s.items) {
@@ -156,8 +193,10 @@ const norm = (s: string) => s.trim().toLowerCase();
 
 function field(s: UiState, key: string): string | undefined {
   if (key.startsWith("row:")) return findRow(s, key.slice(4), false)?.value;
+  if (key.startsWith("field:")) return s.fields[key.slice(6)];
   switch (key) {
     case "path": return s.path.join("/");
+    case "screen": return s.screen;
     case "title": return s.title;
     case "note": return s.note;
     case "focus": return s.focus;
@@ -168,7 +207,7 @@ function field(s: UiState, key: string): string | undefined {
     case "option": return s.modal?.options[s.modal.sel] ?? "";
     case "rail": return s.rail[s.tab]?.label ?? "";
   }
-  throw new Error(`unknown state key "${key}" (path title note focus app view modal sel option rail row:<label>)`);
+  throw new Error(`unknown state key "${key}" (path screen title note focus app view modal sel option rail row:<label> field:<key>)`);
 }
 
 /** Why the predicate does not hold, or null when it does. */
@@ -180,14 +219,22 @@ export function checkUi(s: UiState | null, pred: string | string[]): string | nu
     const open = !!s && s.open && s.alive;
     if (t === "open" || t === "closed") { if ((t === "open") !== open) fails.push(`${t}: the app is ${open ? "open" : "closed"}`); continue; }
     if (t === "modal" || t === "nomodal") { if ((t === "modal") !== !!s?.modal) fails.push(`${t}: ${s?.modal ? `a ${s.modal.kind} is open` : "no modal"}`); continue; }
-    const m = /^(row:.+?|[a-z]+)(!=|=|~)(.*)$/.exec(t);
-    if (!m) throw new Error(`not a predicate term: ${t} (open, closed, modal, nomodal, key=value, key~text, key!=value)`);
+    const m = /^(row:.+?|field:.+?|[a-z]+)(<=|>=|!=|=|<|>|~)(.*)$/.exec(t);
+    if (!m) throw new Error(`not a predicate term: ${t} (open, closed, modal, nomodal, key=value, key~text, key!=value, key<number)`);
     const [, key, op, want] = m;
     if (!s || !open) { fails.push(`${t}: the app is closed`); continue; }
     const got = field(s, key);
+    if (op === "<" || op === ">" || op === "<=" || op === ">=") {
+      const a = got === undefined ? NaN : Number(got), b = Number(want);
+      if (!Number.isFinite(b)) throw new Error(`${t}: "${want}" is not a number`);
+      if (!Number.isFinite(a)) { fails.push(`${key} is ${JSON.stringify(got)}, not a number`); continue; }
+      const ok = op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : a >= b;
+      if (!ok) fails.push(`${key} is ${JSON.stringify(got)}, not ${op} ${want}`);
+      continue;
+    }
     const eq = got !== undefined && (key === "path" ? norm(got) === norm(want) : valueMatches(got, want));
     const ok = op === "=" ? eq : op === "!=" ? !eq : got !== undefined && norm(got).includes(norm(want));
-    if (!ok) fails.push(`${key} is ${got === undefined ? "(no such row)" : JSON.stringify(got)}`);
+    if (!ok) fails.push(`${key} is ${got === undefined ? "(no such row or field)" : JSON.stringify(got)}`);
   }
   return fails.length ? fails.join("; ") : null;
 }
@@ -229,8 +276,9 @@ export function valueMatches(got: string, want: string): boolean {
 // ---- transport -------------------------------------------------------------------------------------
 
 export interface UiTransport {
-  /** The state, once the app answered this host's request; null when no app of ours answers. */
-  read(): Promise<UiState | null>;
+  /** The state, once the app answered this host's request; null when no app of ours answers. `last`:
+   *  the request is withdrawn in the same call (a command that reads once), as `end` would. */
+  read(last?: boolean): Promise<UiState | null>;
   /** Press keys in order. Each waits until the app handled it (its key count moved), the app closed or
    *  `timeoutMs` ran out; a key the app dropped (the 400 ms after it opened) counts as not handled. */
   press(keys: KeyName[], expect: { pid: number; keys: number; dropped: number }, timeoutMs?: number): Promise<PressResult>;
@@ -253,28 +301,40 @@ const STATE = devPath("run", device.files.ui_state);
 const REQ = devPath("run", device.files.ui_state_req);
 const T = "\t";
 
-/** Shell functions over the state file: `st` reads req, keys, open, pid, dropped; the request is
- *  written when it is not this host's and touched, which keeps it fresh (limits.ui_state_req_s). */
-function prelude(token: string, file: string, req: string): string[] {
+/** Shell functions over the state file: `st` reads req, keys, open, pid, dropped. The request is written
+ *  when it is not this host's; `touch` keeps it fresh (limits.ui_state_req_s) and is a program of its own
+ *  (~45 ms on the goggles), so the host asks for it only when its last write or touch is getting old.
+ *  Everything else here is shell builtins (SHELL_HELPERS). */
+function prelude(token: string, file: string, req: string, touch: boolean): string[] {
   return [
+    SHELL_HELPERS,
     `F=${shq(file)}; R=${shq(req)}`,
-    `[ "$(cat "$R" 2>/dev/null)" = ${shq(token)} ] || printf '%s\\n' ${shq(token)} > "$R"; touch "$R"`,
+    `q=; read -r q 2>/dev/null < "$R"; [ "$q" = ${shq(token)} ] || echo ${shq(token)} > "$R"${touch ? `; touch "$R"` : ""}`,
     `st() { q=; k=-1; o=0; p=0; d=0; while IFS='${T}' read -r a b r; do case "$a" in req) q=$b;; keys) k=$b;; open) o=$b;; pid) p=$b;; dropped) d=$b;; esac; done < "$F"; } 2>/dev/null`,
   ];
 }
 
-const TAIL = [`echo "@@state"`, `cat "$F" 2>/dev/null`, `st; [ "$p" != 0 ] && [ -d /proc/$p ] && echo "@@alive"`, "true"];
+/** The state file as it is (a last line without a newline too), by builtins. */
+const TAIL = [`echo "@@state"`,
+  `if [ -n "$KSH_VERSION" ]; then pl() { print -r -- "$1"; }; else pl() { printf '%s\\n' "$1"; }; fi`,
+  `while IFS= read -r l || [ -n "$l" ]; do pl "$l"; l=; done 2>/dev/null < "$F"`,
+  `st; [ "$p" != 0 ] && [ -d /proc/$p ] && echo "@@alive"`, "true"];
 
 /** Wait (20 ms polls) until the app wrote its state for this request; give up after 0.4 s when no
  *  live app of ours is known, else after 1.5 s. */
 const answered = (token: string) =>
   `n=0; while :; do st; [ "$q" = ${shq(token)} ] && break; n=$((n+1)); [ $n -ge 75 ] && break; ` +
-  `if [ $n -ge 20 ]; then { [ "$p" = 0 ] || [ ! -d /proc/$p ]; } && break; fi; sleep 0.02; done`;
+  `if [ $n -ge 20 ]; then { [ "$p" = 0 ] || [ ! -d /proc/$p ]; } && break; fi; zz 0.02; done`;
 
 /** The shell side of `read`. */
-export function readScript(token: string, file = STATE, req = REQ): string {
-  return [...prelude(token, file, req), answered(token), ...TAIL].join("\n");
+export function readScript(token: string, file = STATE, req = REQ, touch = true, last = false): string {
+  const end = last ? [withdraw(token, file, req)] : [];
+  return [...prelude(token, file, req, touch), answered(token), ...TAIL.slice(0, -1), ...end, "true"].join("\n");
 }
+
+/** Remove the request and the state, when the request is still this host's. */
+const withdraw = (token: string, file = STATE, req = REQ) =>
+  `q=; read -r q 2>/dev/null < ${shq(req)}; [ "$q" = ${shq(token)} ] && rm -f ${shq(req)} ${shq(file)}`;
 
 /** The shell side of `press`: after each key, poll the state file (20 ms) until the app's key count
  *  reaches the next value; stop before the next key once the app closed, so keys never reach the UI
@@ -282,18 +342,20 @@ export function readScript(token: string, file = STATE, req = REQ): string {
  *  an earlier press still running): the row the key was meant for may no longer be selected. A state
  *  not yet written for this request (a renewed token) counts as no app answering.
  *  Exit code: 0 all handled, 3 closed, 4 timeout, 5 dropped, 6 moved; "done N" says how far. */
-export function pressScript(keys: KeyName[], e: { pid: number; keys: number; dropped: number }, timeoutMs: number, token: string, file = STATE, req = REQ): string {
+export function pressScript(keys: KeyName[], e: { pid: number; keys: number; dropped: number }, timeoutMs: number, token: string,
+  file = STATE, req = REQ, touch = true, inputDir?: string): string {
   const polls = Math.max(1, Math.ceil(timeoutMs / 20));
   const lines = [
-    ...prelude(token, file, req),
+    ...prelude(token, file, req, touch),
+    ...keyWriters(keys, inputDir),
     `ack() { n=0; while :; do st; if [ "$p" != ${e.pid} ] || [ "$o" != 1 ] || [ ! -d /proc/$p ]; then return 3; fi; ` +
-      `[ "$k" = $1 ] && return 0; [ "$k" -gt $1 ] && return 6; [ "$d" -gt $2 ] && return 5; n=$((n+1)); [ $n -gt ${polls} ] && return 4; sleep 0.02; done; }`,
+      `[ "$k" = $1 ] && return 0; [ "$k" -gt $1 ] && return 6; [ "$d" -gt $2 ] && return 5; n=$((n+1)); [ $n -gt ${polls} ] && return 4; zz 0.02; done; }`,
     answered(token),
     `done=0; rc=0; [ "$q" = ${shq(token)} ] || rc=3`,
   ];
   keys.forEach((key, i) => {
     lines.push(`if [ $rc = 0 ]; then st; if [ "$p" != ${e.pid} ] || [ "$o" != 1 ] || [ ! -d /proc/$p ]; then rc=3; elif [ "$k" != ${e.keys + i} ]; then rc=6; ` +
-      `else ${keyScript(key)}; ack ${e.keys + i + 1} ${e.dropped}; rc=$?; case $rc in 0|3) done=$((done+1));; esac; fi; fi`);
+      `else ${tapLine(key)}; ack ${e.keys + i + 1} ${e.dropped}; rc=$?; case $rc in 0|3) done=$((done+1));; esac; fi; fi`);
   });
   lines.push(`echo "done $done $rc"`, ...TAIL);
   return lines.join("\n");
@@ -321,20 +383,45 @@ export function deviceTransport(dev: Device, token = newToken()): UiTransport {
     if (last && now - last > device.limits.ui_state_req_s * 500) token = newToken();
     last = now;
   };
+  // a new token is written, which makes the request fresh; it is touched once a quarter of its lifetime passed
+  let fresh = 0, freshToken = "";
+  const touch = () => {
+    const now = Date.now();
+    if (freshToken !== token) { freshToken = token; fresh = now; return false; }
+    if (now - fresh <= device.limits.ui_state_req_s * 250) return false;
+    fresh = now;
+    return true;
+  };
   // no exit code: the answer was cut off (a USB drop), both scripts end in `true`
   const sh = async (cmd: string) => {
     const r = await dev.sh(cmd);
     if (r.code !== 0) throw new Error(`connection lost (exit ${r.code})`);
     return r.out;
   };
-  const readOnce = async () => parseRead(await sh(readScript(token)), token);
+  const readOnce = async () => parseRead(await sh(readScript(token, STATE, REQ, touch())), token);
+  // whether a request may be out (end() has something to withdraw)
+  let requested = false;
   return {
-    read: () => { renew(); return retrying(dev, readOnce, 4); },
+    async read(last) {
+      renew();
+      requested = true;
+      if (!last) return retrying(dev, readOnce, 4);
+      let tries = 0;
+      const s = await retrying(dev, async () => {
+        // a try whose answer was lost may have withdrawn the request already: the next is a new one
+        if (tries++) token = newToken();
+        return parseRead(await sh(readScript(token, STATE, REQ, touch(), true)), token);
+      }, 4);
+      token = newToken();
+      requested = false;
+      return s;
+    },
     async press(keys, e, timeoutMs = 3000) {
       renew();
+      requested = true;
       let out: string;
       try {
-        out = await sh(pressScript(keys, e, timeoutMs, token));
+        out = await sh(pressScript(keys, e, timeoutMs, token, STATE, REQ, touch()));
       } catch {
         // the count is ambiguous (the app may not have published yet, a person's key may be in it)
         await dev.reconnect?.().catch(() => {});
@@ -349,7 +436,9 @@ export function deviceTransport(dev: Device, token = newToken()): UiTransport {
     },
     launch: (app) => retrying(dev, () => launchApp(dev, app), 4),
     async end() {
-      await retrying(dev, () => dev.sh(`[ "$(cat ${shq(REQ)} 2>/dev/null)" = ${shq(token)} ] && rm -f ${shq(REQ)} ${shq(STATE)}; true`), 2).catch(() => {});
+      if (!requested) return;
+      await retrying(dev, () => dev.sh(`${withdraw(token)}; true`), 2).catch(() => {});
+      requested = false;
     },
   };
 }
@@ -379,26 +468,43 @@ export class UiDriver {
 
   private fail(msg: string): never { throw new UiError(`${msg}\n${describeUi(this.state)}`, this.state); }
 
-  async read(): Promise<UiState | null> { return (this.state = await this.t.read()); }
+  /** `last`: the request is withdrawn with this read (end() then has nothing left to do). */
+  async read(last = false): Promise<UiState | null> { return (this.state = await this.t.read(last)); }
 
   /** Withdraw the request (the apps stop writing their state); call when done driving. */
   async end(): Promise<void> { await this.t.end(); }
 
   private isOpen(s = this.state): boolean { return !!s && s.open && s.alive; }
 
-  /** The console, opened when it is not. */
-  async open(timeoutMs = 4000): Promise<UiState> {
+  /** The state once an app that was just started has its first real screen. Right after the start no state is
+   *  written yet (`noAppMs`), and an app first shows a message pane ("Starting…"); both are waited out, bounded,
+   *  instead of being taken for "no app" or for a screen without a rail. */
+  async settle(messageMs = 5000, noAppMs = 1500, last = false): Promise<UiState | null> {
+    const t0 = Date.now();
+    let s = await this.read(last);
+    for (;;) {
+      const waited = Date.now() - t0;
+      if (s ? !(this.isOpen(s) && s.view === "message") || waited >= messageMs : waited >= noAppMs) return s;
+      await sleep(60);
+      s = await this.read(last);
+    }
+  }
+
+  /** The console, or `app` (a menu entry's run), opened when it is not. */
+  async open(app?: string, timeoutMs = 4000): Promise<UiState> {
+    const name = app ?? this.opt.app ?? CONSOLE;
     const s = await this.read();
-    if (s && this.isOpen(s)) return s;
+    if (s && this.isOpen(s) && (!app || s.app === app)) return s.view === "message" ? (await this.settle()) ?? s : s;
+    if (app && s && this.isOpen(s)) this.fail(`${s.app} has the screen, not ${app}: close it first (tg ui close)`);
     const before = s ? `${s.pid}:${s.seq}` : "";
-    await this.t.launch(this.opt.app ?? CONSOLE);
+    await this.t.launch(name);
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       await sleep(60);
       const n = await this.read();
-      if (n && this.isOpen(n) && `${n.pid}:${n.seq}` !== before && n.view === "pane") return n;
+      if (n && this.isOpen(n) && `${n.pid}:${n.seq}` !== before && (n.view === "pane" || n.view === "app")) return n;
     }
-    this.fail(`${this.opt.app ?? CONSOLE} did not open within ${timeoutMs} ms`);
+    this.fail(`${name} did not open within ${timeoutMs} ms`);
   }
 
   private guard(keys: KeyName[], s: UiState) {
@@ -454,10 +560,12 @@ export class UiDriver {
     return this.state;
   }
 
-  /** Close whatever modal is open, leave a page (applying its edits, as Back does) and return to the rail. */
+  /** Close whatever modal is open, leave a page (applying its edits, as Back does) and return to the rail.
+   *  An app that draws its own screens has no rail: its current screen is the root. */
   async toRail(): Promise<UiState> {
     for (let i = 0; i < 6; i++) {
       const s = this.need();
+      if (s.view === "app") return s;
       if (s.view === "pane" && s.focus === "rail" && !s.modal && !s.page) return s;
       if (s.view !== "pane") this.fail("the app shows a message, not a pane");
       await this.press(["BACK"], { guard: false });
@@ -467,23 +575,29 @@ export class UiDriver {
 
   async back(): Promise<UiState | null> {
     const s = this.need();
+    if (s.view === "app") return this.press(["BACK"], { guard: false });
     if (s.view === "pane" && s.focus === "rail" && !s.modal && !s.page) this.fail("on the rail Back closes the console: use close");
     return this.press(["BACK"], { guard: false });
   }
 
   async close(): Promise<UiState | null> {
-    const s = await this.read();
-    if (!this.isOpen(s)) return s;
-    await this.toRail();
-    await this.press(["BACK"], { guard: false });
+    const st = await this.read();
+    if (!this.isOpen(st)) return st;
+    if (st!.view === "app") {
+      for (let i = 0; i < 4 && this.isOpen(this.state); i++) await this.press(["BACK"], { guard: false });
+    } else {
+      await this.toRail();
+      await this.press(["BACK"], { guard: false });
+    }
     for (let i = 0; i < 50 && this.isOpen(this.state); i++) { await sleep(60); await this.read(); }
-    if (this.isOpen(this.state)) this.fail("the console did not close");
+    if (this.isOpen(this.state)) this.fail(`${st!.app} did not close`);
     return this.state;
   }
 
   /** Move the rail to `name` (label or #index). */
   async tab(name: string): Promise<UiState> {
     let s = await this.toRail();
+    if (s.view === "app") this.fail(`${s.app} has no rail: it shows its own screen "${s.screen}"`);
     const to = findIndex(s.rail.map((r) => r.label), name);
     if (to < 0) this.fail(`no tab "${name}" (tabs: ${s.rail.map((r) => r.label).join(", ")})`);
     if (to !== s.tab) await this.press(Array(Math.abs(to - s.tab)).fill(to > s.tab ? "DOWN" : "UP"), { guard: false });
@@ -528,17 +642,31 @@ export class UiDriver {
   /** OK, refused on a row or dialog button marked dangerous unless allowed. */
   async ok(): Promise<UiState | null> { return this.press(["OK"]); }
 
-  /** Navigate by labels: "Mods/Background" is the Mods tab, then OK on the row "Background". */
+  /** Navigate by labels: "Mods/Background" is the Mods tab, then OK on the row "Background", which opens its page.
+   *  OK goes only to rows that open a page (`submenu`): a last row of another kind (a switch, a choice, an action)
+   *  is selected, never pressed, so going somewhere changes nothing. An app's own screens have no such path: its
+   *  current screen is its name. */
   async go(path: string): Promise<UiState> {
     const segs = path.split("/").map((p) => p.trim()).filter(Boolean);
     if (!segs.length) this.fail("empty path");
-    let s = this.state && this.isOpen(this.state) ? this.state : await this.open();
+    const first = await this.settle();
+    let s = first && this.isOpen(first) ? first : await this.open();
+    if (s.view === "app") {
+      if (segs.length === 1 && norm(segs[0]) === norm(s.screen)) return s;
+      if (segs.length === 1 && findRow(s, segs[0])) return this.select(segs[0]);
+      this.fail(`${s.app} shows its own screen "${s.screen}"; it has no path to ${JSON.stringify(path)} (a row's name selects it)`);
+    }
     const here = s.view === "pane" && !s.modal ? s.path : [];
     const prefix = here.length <= segs.length && here.every((h, i) => norm(h) === norm(segs[i]));
     if (prefix && here.length === segs.length) return s;
     if (!prefix || !here.length) s = await this.tab(segs[0]);
     for (let i = this.need().path.length; i < segs.length; i++) {
       s = await this.select(segs[i]);
+      const row = s.modal ? undefined : s.items.find((it) => it.index === s.sel);
+      if (row && row.kind !== "submenu") {
+        if (i === segs.length - 1) return s;
+        this.fail(`"${segs[i]}" is a ${row.kind}, not a page`);
+      }
       const before = s.path.join("/");
       const r = await this.ok();
       if (!this.isOpen(r)) {
@@ -621,8 +749,8 @@ export class UiDriver {
     }
   }
 
-  async expect(pred: string | string[]): Promise<UiState | null> {
-    const s = await this.read();
+  async expect(pred: string | string[], last = false): Promise<UiState | null> {
+    const s = await this.read(last);
     const why = checkUi(s, pred);
     if (why) this.fail(`expected ${[pred].flat().join(" ")}: ${why}`);
     return s;
@@ -660,7 +788,8 @@ export function planMove(s: UiState, to: number): KeyName[] {
 export interface StepResult { line: number; cmd: string; ms: number; ok: boolean; error?: string }
 
 /** One command of `tg ui` (also a line of a script). Returns what to print. */
-export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: (file: string) => Promise<void> } = {}): Promise<string> {
+/** `extra.last`: the command is the only one (tg ui <command>): one that reads once withdraws the request with it. */
+export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: (file: string) => Promise<void>; last?: boolean } = {}): Promise<string> {
   const [cmd, ...rest] = argv;
   const arg = rest.join(" ");
   const need = (what: string) => { if (!rest.length) throw new Error(`usage: ${cmd} <${what}>`); };
@@ -670,10 +799,10 @@ export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: 
     const v = Number(rest.splice(m, 1)[0].slice(10));
     return Number.isFinite(v) ? v : def;
   };
-  if (!d.state && cmd !== "state" && cmd !== "open") await d.read();
+  if (!d.state && !["state", "open", "expect", "wait"].includes(cmd)) await d.read();
   switch (cmd) {
-    case "state": return describeUi(await d.read());
-    case "open": return describeUi(await d.open());
+    case "state": return describeUi(await d.settle(3000, 1500, extra.last));
+    case "open": return describeUi(await d.open(rest[0]));
     case "close": await d.close(); return "closed";
     case "back": return describeUi(await d.back());
     case "home": return describeUi(await d.tab("#0"));
@@ -692,7 +821,7 @@ export async function runUiCommand(d: UiDriver, argv: string[], extra: { snap?: 
       return describeUi(await d.press(keys as KeyName[]));
     }
     case "wait": { const t = timeout(5000); need("predicate"); await d.wait(rest, t); return `ok: ${rest.join(" ")}`; }
-    case "expect": need("predicate"); await d.expect(rest); return `ok: ${arg}`;
+    case "expect": need("predicate"); await d.expect(rest, extra.last); return `ok: ${arg}`;
     case "snap":
       if (!extra.snap) throw new Error("snap is not available here");
       need("file.png");

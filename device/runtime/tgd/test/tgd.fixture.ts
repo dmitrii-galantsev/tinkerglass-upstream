@@ -183,6 +183,8 @@ export function tgd(r: Root, ...args: string[]): TgdResult {
       const config: Record<string, string> = {};
       for (const l of out.split("\n")) { const m = /^([A-Za-z0-9_]+)=(.*)$/.exec(l); if (m) config[m[1]] = m[2]; }
       Object.assign(res, { config, reload: /after a UI reload/.test(out) });
+      const removed = /^removed:(.*)$/m.exec(out);
+      if (removed) res.removed = removed[1].trim().split(/\s+/).filter(Boolean);
       break;
     }
     case "log":
