@@ -31,10 +31,10 @@ import { collectDiagnostics, formatDiagnosticsFilename, type DiagnosticsSink } f
 import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { adbAvailable, adbDevices, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
+import { adbAvailable, adbDevices, adbKillServer, connectDevice, describeGoggles, listGoggles, target, targetEnv, type AdbDevice } from "./adb.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing, trackedBuildModDirs } from "./build.ts";
 import { Argument, Command, Option } from "commander";
-import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
+import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, gogglesOption, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
 import { embeddedBundle } from "./packaged.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./ci.ts";
@@ -149,17 +149,19 @@ async function linked(o: DeviceOpts & BundleOpts, opts?: { forceAdb?: boolean })
   firmware: (s: TgdStatus | null) => FirmwareInfo;
   dev: () => AdbDevice | null;
 }> {
-  const forceAdb = !!opts?.forceAdb || !!o.adb || o.serial !== undefined;
+  const pair = target(o);
+  const byTransport = !!pair.goggles?.startsWith("t:");
+  const forceAdb = !!opts?.forceAdb || !!o.adb || !!pair.serial || byTransport;
   let lastDev: AdbDevice | null = null;
   const { g, reconnect } = await openCliGoggles({
     forceAdb,
     tryUsb: async () => {
       // the client name as over ADB, where it is the server's build: this tree's
-      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`);
+      const link = await connectCliUsb(`tg ${buildVersion(ROOT)}`, pair.goggles);
       return link ? new LinkGoggles(link, "usb") : null;
     },
     connectAdb: async () => {
-      const dev = await connectDevice(o.serial);
+      const dev = await connectDevice(pair);
       lastDev = adbGoggles_ = dev;
       return adbGoggles(o, dev);
     },
@@ -279,7 +281,7 @@ deviceOptions(program.command("run").description("run the program an installed m
     let p: ModProgram | undefined;
     if (installed instanceof Error) {
       // goggles that were named are the ones that are meant
-      if (r.opts.adb || r.command.getOptionValueSource("serial") === "cli") throw installed;
+      if (r.opts.adb || r.opts.goggles || r.command.getOptionValueSource("serial") === "cli") throw installed;
       const last = lastProgram(id);
       p = last ?? await releasedProgram(id, modReader({})).catch((e: Error) => {
         throw new Error(`${installed.message}\nWithout the goggles, ${id} was looked for in tinkerglass-org: ${e.message}`);
@@ -291,7 +293,7 @@ deviceOptions(program.command("run").description("run the program an installed m
     }
     const dir = await ensureProgram(p, { log });
     const child = await startProgram(p, dir, args, join(ROOT, INSTALLED ? "dist/tg.js" : "bin/tg.js"),
-      { stdio: "inherit", env: r.opts.serial ? { ANDROID_SERIAL: r.opts.serial } : {} });
+      { stdio: "inherit", env: targetEnv(r.opts) });
     return programEnd(child);
   }));
 
@@ -729,11 +731,12 @@ bundleOptions(dev.command("permissive"))
     "off = back to enforcing (Goggles N3: restores the stock policy), status = what the goggles say",
   )
   .addOption(serialOption())
+  .addOption(gogglesOption())
   .option("--verbose", "show every step")
   .addArgument(new Argument("<mode>").choices(["on", "off", "status"]).argOptional())
-  .action(act<BundleOpts & { serial?: string; verbose?: boolean }>(reading(async (r) => {
+  .action(act<BundleOpts & { serial?: string; goggles?: string; verbose?: boolean }>(reading(async (r) => {
     const mode = r.args[0] ?? "status";
-    const dev = await connectDevice(r.opts.serial);
+    const dev = await connectDevice(target(r.opts));
     const fw = deviceFirmware(dev);
     if (mode === "status") {
       const state = await permissiveState(dev);
@@ -889,7 +892,13 @@ readingOptions(program.command("config").description("show or change a mod's set
     return 0;
   })));
 
-deviceOptions(dev.command("shell").description("run a command in the goggles' root shell, stdout and stderr together (no args: interactive root shell over the control link); options go before the command"))
+program.command("goggles").description("list goggles by Network name, ADB transport, TinkerGlass version and firmware (read only)")
+  .action(act(async ({ out }) => {
+    const goggles = await listGoggles();
+    out(describeGoggles(goggles), { ok: true, goggles });
+  }));
+
+bundleOptions(deviceOptions(dev.command("shell")).description("run a command in the goggles' root shell, stdout and stderr together (no args: interactive root shell over the control link); options go before the command"))
   .argument("[command...]", "the command and its arguments")
   .passThroughOptions()
   .action(act<DeviceOpts>((r) => withGoggles(r, async ({ g }) => {
@@ -1063,10 +1072,11 @@ readingOptions(program.command("doctor").description("read-only check of this ma
 
 program.command("diagnostics").description("read-only scan over plain ADB: collects broad system info, directory listings, tinkerglass logs/state/configs, crash dumps, and /blackbox logs, and checks for other mods or leftover shims")
   .addOption(serialOption())
+  .addOption(gogglesOption())
   .option("--out <file>", "output archive path (default: tinkerglass-diagnostics-<timestamp>.zip)")
   .option("--full-blackbox", "include the entire /blackbox partition (all flight* and flight_record directories; several GB)")
-  .action(act<{ serial?: string; out?: string; fullBlackbox?: boolean }>(async (r) => {
-    const dev = await connectDevice(r.opts.serial);
+  .action(act<{ serial?: string; goggles?: string; out?: string; fullBlackbox?: boolean }>(async (r) => {
+    const dev = await connectDevice(target(r.opts));
     const outPath = r.opts.out ?? formatDiagnosticsFilename();
     const ws = createWriteStream(outPath);
     let streamErr: Error | null = null;
@@ -1139,16 +1149,23 @@ networkOptions(readingOptions(program.command("network").description("show or ch
 
 program.command("adb").description("enable root ADB over USB (DUML)")
   .addOption(serialOption())
+  .addOption(gogglesOption())
   .option("--scan", "also try unknown cmd_ids (risky)")
   .option("--yes", "go on with unsupported firmware")
   .option("--accept-unknown-device", "go on although the device is not recognized as supported goggles")
-  .action(act<{ serial?: string; scan?: boolean; yes?: boolean; acceptUnknownDevice?: boolean }>(async (r) => {
+  .action(act<{ serial?: string; goggles?: string; scan?: boolean; yes?: boolean; acceptUnknownDevice?: boolean }>(async (r) => {
     const { opts, out } = r;
-    const ser = opts.serial;
+    const selection = target(opts);
+    if (selection.goggles) {
+      const dev = await connectDevice(selection);
+      out("ADB already enabled", { ok: true, alreadyEnabled: true, firmware: dev.firmware });
+      return 0;
+    }
+    const ser = selection.serial;
     const { enableAdb, UnknownDeviceError } = await import("../../core/src/usb.ts");
     const { usb, usbMod } = await dumlUsb();
     // a device of libusb0 is the DUML interface alone, which does not show that ADB is on
-    if (!usbMod && await connectDevice(ser).then(() => true, () => false)) { out("ADB already enabled", { ok: true, alreadyEnabled: true }); return 0; }
+    if (!usbMod && await connectDevice(selection).then(() => true, () => false)) { out("ADB already enabled", { ok: true, alreadyEnabled: true }); return 0; }
     const d = pickGoggles(await usb.getDevices(), ser);
     if (!d) throw new Error(usbMod ? unopenedReason(usbMod) : "no DJI device on USB");
     const res = await enableAdb(usb, {
@@ -1184,7 +1201,7 @@ program.command("adb").description("enable root ADB over USB (DUML)")
         continue;
       }
       try {
-        await connectDevice(ser, res.alreadyEnabled ? undefined : res.firmware.platform);
+        await connectDevice(selection, res.alreadyEnabled ? undefined : res.firmware.platform);
         up = true;
       } catch (error) {
         last = error as Error;
@@ -1243,7 +1260,7 @@ async function withPrBundle(r: Run<DeviceOpts & BundleOpts>, run: () => Promise<
   const sha = execFileSync("gh", ["pr", "view", pr, ...repo, "--json", "headRefOid", "-q", ".headRefOid"]).toString().trim();
   r.out(`PR #${pr} (${sha.slice(0, 8)}): downloading its CI bundle…`);
   // goggles on the USB link only: the Goggles 3, which have one
-  const platform = await connectDevice(r.opts.serial).then((d) => d.firmware.platform, () => targetPlatform());
+  const platform = await connectDevice(target(r.opts)).then((d) => d.firmware.platform, () => targetPlatform());
   const zip = ciBundle(sha, repo, platform);
   try {
     r.opts.pr = undefined;
