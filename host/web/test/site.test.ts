@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { bundleFileName, readBundle } from "../../core/src/bundle.ts";
 import { device } from "../../core/src/contract.ts";
 import { isCore } from "../../core/src/mod/manifest.ts";
+import { PRESETS } from "../src/lib/stack-install.ts";
 import { checkManifest, readPng } from "./checks.ts";
 import { fakeWorker } from "./fakeworker.ts";
 
@@ -81,6 +82,19 @@ test("built site: the bundle has its expected modules (official builds carry cor
     assert.ok(bundle.meta.mods.some(({ manifest }) => isCore(manifest.id)), f);
     if (process.env.TG_SITE_KIND !== "preview") assert.ok(bundle.meta.mods.every(({ manifest }) => isCore(manifest.id)), f);
     assert.equal(f, `bundle/${bundleFileName(bundle.meta.platform ?? device.platform)}`, "each bundle is under its own platform's name");
+  }
+});
+
+test("built site: a preset's mods and settings are in the bundle", {
+  skip: skip || (process.env.TG_SITE_STACK !== "1" && "only the stack site has presets"),
+}, async () => {
+  const bundle = await readBundle(read(`bundle/${bundleFileName("zv902")}`), "preview");
+  for (const preset of PRESETS) {
+    for (const id of preset.mods) {
+      const config = bundle.meta.mods.find(({ manifest }) => manifest.id === id)?.manifest.config;
+      for (const [key, value] of Object.entries(preset.config[id] ?? {}))
+        assert.ok(config?.[key]?.options?.includes(value), `${preset.id}: ${id} has no ${key}=${value}`);
+    }
   }
 });
 

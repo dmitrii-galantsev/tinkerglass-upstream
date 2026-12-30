@@ -49,7 +49,7 @@ import { timeline, updateConnectWait, type ConnectWait, type Timeline } from "./
 import { desktopBridge, dumlUsb } from "./desktop.ts";
 import { BUNDLES, PREVIEW_PR, SOURCE } from "./site.ts";
 import { IS_STACK } from "./stack.ts";
-import { stackChoices, stackMod } from "./stack-install.ts";
+import { stackChoices, stackMod, type Preset } from "./stack-install.ts";
 import { BUSY_LOCK } from "./update.svelte.ts";
 import { rememberPair, pairHistory } from "./goggles-picker.ts";
 import { WebAdbDevice, grantedAdbDevice, sameGoggles, sameUsbDevice } from "./webadb.ts";
@@ -96,6 +96,8 @@ const WRITES = new Set(["Installing", "Updating", "Downgrading", "Uninstalling"]
 
 class App {
   screen = $state<Screen>("start");
+  /** the setup the page's link asks for, until it is installed */
+  preset = $state.raw<Preset | null>(null);
   /** the user disconnected this page (the start screen says what that did and didn't do) */
   disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
@@ -831,7 +833,7 @@ class App {
 
   /** Where a connect lands: the stack site offers its own build to goggles that run another one. */
   private landing(): Screen {
-    if (!this.status?.installed) return "install";
+    if (!this.status?.installed || this.preset) return "install";
     return IS_STACK && this.bundle && this.status.version !== this.bundle.meta.version ? "install" : "overview";
   }
 
@@ -1393,6 +1395,15 @@ class App {
     if (!r.reloading) throw new Error("the settings are saved, but the goggles could not start the UI reload: restart the mods");
     await this.watched("save", "Applying the settings", () => this.reloaded(before));
   }).then((ok) => { if (ok) this.flashSaved(mod); return ok; });
+
+  /** Save the settings of a preset's mods that are installed now; true when all are saved. */
+  async applyPreset(preset: Preset): Promise<boolean> {
+    for (const [mod, values] of Object.entries(preset.config)) {
+      if (!this.status?.mods?.some((m) => m.id === mod) || !await this.setConfig(mod, values)) return false;
+    }
+    this.preset = null;
+    return true;
+  }
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
