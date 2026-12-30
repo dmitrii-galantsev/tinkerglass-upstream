@@ -165,7 +165,7 @@ export function genHeader(platform: string = targetPlatform(), flatLayout = fals
     }
   }
   L.push("");
-  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network], ["TG_CLOCK", { ...device.clock, ...own?.clock }]] as const) {
+  for (const [prefix, block] of [["TG_CAST_NET", device.screencast_net], ["TG_NETWORK", device.network], ["TG_TEMPERATURE_LOG", device.temperature_log], ["TG_CLOCK", { ...device.clock, ...own?.clock }]] as const) {
     for (const [k, v] of Object.entries(block)) {
       if (!k.startsWith("$")) L.push(`#define ${prefix}_${up(k)} ${typeof v === "number" ? v : str(v)}`);
     }
