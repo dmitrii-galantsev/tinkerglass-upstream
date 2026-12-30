@@ -4,6 +4,7 @@ import { device, KNOWN_PLATFORMS, platformName } from "./contract.ts";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { valid } from "semver";
 import { validateManifest, type Manifest } from "./mod/manifest.ts";
+import { unzipBounded } from "./mod/release.ts";
 
 export type Label = "exec" | "lib" | "file" | "config";
 
@@ -61,10 +62,21 @@ export function writeBundle(meta: BundleMeta, files: Map<string, Uint8Array>): U
 }
 
 /** Parse and verify a bundle zip: manifests valid, every listed file present
- *  with the right size and sha256, nothing outside the lists. */
-export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundle> {
+ *  with the right size and sha256, nothing outside the lists. With `maxBytes` the archive is
+ *  unpacked through the bounded reader, so an untrusted zip bomb cannot exhaust memory. */
+export async function readBundle(zip: Uint8Array, source: Source, opts: { maxBytes?: number } = {}): Promise<Bundle> {
   let raw: Record<string, Uint8Array>;
-  try { raw = unzipSync(zip); } catch { throw new Error("not a valid zip file"); }
+  if (opts.maxBytes !== undefined) {
+    if (zip.length > opts.maxBytes) throw new Error("bundle archive exceeds size limit");
+    try { raw = unzipBounded(zip, opts.maxBytes).raw; }
+    catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/exceeds/.test(message)) throw error;
+      throw new Error("not a valid zip file", { cause: error });
+    }
+  } else {
+    try { raw = unzipSync(zip); } catch { throw new Error("not a valid zip file"); }
+  }
   const metaBytes = raw["bundle.json"];
   if (!metaBytes) throw new Error("bundle.json missing — not a tinkerglass bundle");
   const meta = JSON.parse(strFromU8(metaBytes)) as BundleMeta;
