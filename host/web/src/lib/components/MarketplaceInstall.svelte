@@ -13,6 +13,7 @@
     addBuildSelection,
     keepInstalled, chooseReleases, toggleRelease, changeVersion, type TrySelection,
     isLegacyMod,
+    needsReplacement,
     localCheckoutSha256,
     modSelectionKey,
     modVariantKey,
@@ -23,6 +24,7 @@
   import DiscoverBuilds from "./DiscoverBuilds.svelte";
   import SelectedBuilds from "./SelectedBuilds.svelte";
   import OriginLinks from "./OriginLinks.svelte";
+  import StackMods from "./StackMods.svelte";
   import type { TryContext } from "#web/try-flow.ts";
   import ModCatalog from "./ModCatalog.svelte";
   import ErrorNote from "./ErrorNote.svelte";
@@ -32,8 +34,7 @@
   import UsbClaimNote from "./UsbClaimNote.svelte";
   import UsbHeld from "./UsbHeld.svelte";
   import Icon from "./Icon.svelte";
-  import { ago, stamp } from "#web/osd.ts";
-  import facts from "virtual:tg-facts";
+  import { platformVerb, summarize, type Verb } from "#web/stack-plan.ts";
 
   let selectedMods = $state<KnownMod[]>([]);
   let selectedLocal = $state<string[]>([]);
@@ -57,6 +58,8 @@
   const requested = $derived(withBundleDependencies(bundled, selectedLocal, [
     ...installed.map((mod) => mod.id), ...selectedMods.map((mod) => mod.id), ...remove, ...buildIds,
   ]));
+  /** the stack site's table lists these: its own mods and the installed ones */
+  const listedIds = $derived([...bundled.map(({ manifest }) => manifest.id), ...installed.map((mod) => mod.id)]);
   const installedIds = $derived(installed.map((mod) => mod.id));
   const buildLabels = $derived(Object.fromEntries(
     (preview?.builds ?? []).filter((build) => build.modId).map((build) => [build.modId!, build.label]),
@@ -90,28 +93,23 @@
   });
 
   const preset = app.preset;
-  // the stack site installs its whole bundle, or what the link asks for: every mod in it, and away with the legacy mods it does not
-  // carry (they would block the install); set once, then the catalogue below can change it
+  // set once, then the list is the user's
   let seeded = false;
   function seed() {
     if (!IS_STACK || seeded || !app.bundle) return;
     seeded = true;
     ({ selected: selectedLocal, remove } = stackDefaults(bundled, installed, preset));
+    // an older site offers no upgrades: only what cannot stay is chosen
+    if (!preset && platformVerb(app.bundle, snapshot, app.status?.mods) === "Downgrade")
+      selectedLocal = selectedLocal.filter((id) => installed.some((mod) => mod.id === id && needsReplacement(mod)));
   }
-  const updatedOf = (id: string) => facts.mods.find((m) => m.id === id)?.updated ?? null;
-  const planRows = $derived(bundled.map(({ manifest }) => {
-    const on = installed.find((mod) => mod.id === manifest.id);
-    const chosen = requested.includes(manifest.id);
-    const state = !chosen ? (on ? "keep" : "skip") : !on ? "new" : on.version === manifest.version ? "same" : "update";
-    return { id: manifest.id, name: manifest.name, config: manifest.config, from: on?.version ?? "", to: manifest.version, state, updated: updatedOf(manifest.id) };
-  }));
-  const platformState = $derived(!snapshot ? "new" : snapshot.version === app.bundle?.meta.version ? "same" : "update");
-  const shownRows = $derived(preset ? planRows.filter((r) => r.state !== "skip") : planRows);
-  const presetRows = $derived(planRows.flatMap((r) => Object.entries(preset?.config[r.id] ?? {}).map(([key, value]) =>
-    ({ key: `${r.id}.${key}`, mod: r.name, label: r.config?.[key]?.label ?? key, value }))));
-  /** the link's mods are on the goggles as this build has them: only the settings are left to save */
-  const presetInstalled = $derived(!!preset && platformState === "same" && !remove.length
-    && planRows.every((r) => !requested.includes(r.id) || r.state === "same"));
+  const platform = $derived(app.bundle && platformVerb(app.bundle, snapshot, app.status?.mods));
+  let verbs = $state<(Verb | "Uninstall")[]>([]);
+  // a newer platform alone is a change too; another one comes only with a mod that was chosen
+  const changing = $derived(verbs.length > 0 || platform === "Upgrade");
+  const summary = $derived(verbs.length ? summarize(verbs) : platform === "Upgrade" ? "Upgrade tinkerglass" : "Nothing selected");
+  /** the link's mods are on the goggles and stay: only its settings are left to save */
+  const presetInstalled = $derived(!!preset && !changing && preset.mods.every((id) => installedIds.includes(id)));
   async function installAll() {
     await prepare();
     if (preview && !preview.downgrade) install();
@@ -164,6 +162,7 @@
     update(chooseReleases(selection(), mods));
     catalogRevision++;
   }
+  function addRelease(mod: KnownMod) { update(chooseReleases(selection(), [mod])); }
   function addBuild(build: SelectedBuild) {
     tray = true;
     update(addBuildSelection(selection(), build));
@@ -204,7 +203,7 @@
     void app.install(selected, {
       marketplace: preview,
       downgrade: !!preview.downgrade,
-    }).then((ok) => { if (ok && !app.error) return applyPreset(); }).finally(() => {
+    }).then((ok) => { if (ok && !app.error && !selectedMods.some((mod) => preset?.mods.includes(mod.id))) return applyPreset(); }).finally(() => {
       preview = null;
     });
   }
@@ -231,49 +230,22 @@
     <p class="small muted">Mods run with device privileges. Check each source before installing. Settings and data are kept.</p>
   </header>
   {#if IS_STACK && app.bundle && !snapshotLoading && !snapshotError}
-    <section class="panel plan1" aria-labelledby="h-plan1">
-      <div class="ph"><h2 id="h-plan1">{preset?.name ?? "This install"}</h2><span class="m">{app.bundle.meta.version}</span>
-        <span class="end m">{planRows.filter((r) => r.state === "new" || r.state === "update").length} to install, {remove.length} to remove</span></div>
-      <div class="tw"><table class="t tight">
-        <thead><tr><th>module</th><th class="hide-m">on goggles</th><th>this build</th><th class="hide-m">updated</th><th>action</th></tr></thead>
-        <tbody>
-          <tr><td class="nm"><b>Platform</b><span>tgd, core modules</span>{#if snapshot}<span class="onm">now {snapshot.version}</span>{/if}</td><td class="mn hide-m">{snapshot?.version ?? "--"}</td>
-            <td class="mn hi">{app.bundle.meta.version}</td><td class="mn hide-m">{stamp(facts.built)}</td>
-            <td><span class="st {platformState === 'same' ? 'idle' : 'live'}">{platformState === "same" ? "same" : platformState}</span></td></tr>
-          {#each shownRows as r (r.id)}
-            <tr><td class="nm"><b>{r.name}</b><span>{r.id}</span>{#if r.from}<span class="onm">now {r.from}</span>{/if}</td><td class="mn hide-m">{r.from || "--"}</td><td class="mn hi">{r.to}</td>
-              <td class="mn hide-m">{stamp(r.updated)}<span class="dim ago">{ago(r.updated)}</span></td>
-              <td><span class="st {r.state === 'new' || r.state === 'update' ? 'live' : 'idle'}">{r.state}</span></td></tr>
-          {/each}
-          {#each presetRows as r (r.key)}
-            <tr><td class="nm"><b>{r.label}</b><span>{r.mod} setting</span></td><td class="hide-m"></td><td class="mn hi">{r.value}</td>
-              <td class="hide-m"></td><td><span class="st live">set</span></td></tr>
-          {/each}
-          {#each remove as id (id)}
-            <tr><td class="nm"><b>{id}</b><span>not in this build</span></td><td class="mn hide-m">{installed.find((m) => m.id === id)?.version ?? "--"}</td>
-              <td class="mn">--</td><td class="hide-m"></td><td><span class="st warn">remove</span></td></tr>
-          {/each}
-        </tbody>
-      </table></div>
-      {#if remove.length}<p class="pf">Removed mods leave their settings on the goggles. Before removing a radio mod, select your DJI aircraft (not analog) and restart the goggles once.</p>{/if}
-      {#if preset}<p class="pf">The picture profile is experimental. Change it any time in Analog FPV's settings, under Picture.
-        <a href={resolve("/app")}>Everything in this build instead</a></p>{/if}
-      <div class="pb row go">
-        {#if presetInstalled}
-          <button class="primary big" onclick={applyPreset} disabled={blocked || !!preview}><Icon name="check" size={16} /> Save the setting</button>
-          <span class="m muted">The mod is installed already.</span>
-        {:else}
-          <button class="primary big" onclick={installAll} disabled={blocked || !!preview}>
-            <Icon name="download" size={16} /> {busy ? "Preparing" : snapshot ? "Install update" : "Install"}</button>
-          <button class="ghost" onclick={prepare} disabled={blocked || !!preview}>Review changes first</button>
-          <span class="m muted">The goggles' menu restarts once. {preset ? "Other settings stay." : "Settings stay."} About a minute.</span>
-        {/if}
-      </div>
+    <section class="panel plan1" aria-labelledby="h-plan1" hidden={!!preview}>
+      <div class="ph"><h2 id="h-plan1">{preset?.name ?? "Choose your mods"}</h2></div>
+      {#if platform === "Downgrade"}
+        <p class="note warn"><strong>Your goggles run a newer build than this site.</strong> Installing anything from here also takes tinkerglass back to {app.bundle.meta.version}.</p>
+      {/if}
+      <StackMods {bundled} {installed} {preset} {requested} {selectedLocal} {selectedMods} {remove} {buildIds} platform={platform || "Switch"}
+        version={app.bundle.meta.version} installedVersion={snapshot?.version ?? null} disabled={blocked || !!preview} bind:verbs
+        onsite={(id) => update({ ...keepInstalled(selection(), id), selectedLocal: [...selectedLocal.filter((item) => item !== id), id] })}
+        onrelease={(mod) => addRelease(mod)} onkeep={keepVersion} onremove={(id) => changeInstalled(id, true)}
+        onselect={(ids) => update({ selectedMods: [], selectedLocal: ids, remove: [], builds })} />
+      {#if preset}<p class="pf">The picture profile is experimental. Change it any time in Analog FPV's settings, under Picture.</p>{/if}
     </section>
   {/if}
   <div hidden={!!preview}>
   <details class="custom" open={!IS_STACK || !!snapshotError}>
-  <summary>{IS_STACK ? "Choose mods, keep or remove what is installed" : "Mods"}</summary>
+  <summary>{IS_STACK ? "More mods, from other people and from GitHub builds" : "Mods"}</summary>
   <section class="section" aria-label="Available mods">
     {#if installed.some((mod) => mod.incompatible)}
       <p class="note warn">
@@ -304,29 +276,7 @@
         onretry={loadInstalled}
       />
     {:else}
-      {#if IS_STACK}
-        {#if installed.length}
-          <details class="installed">
-            <summary><strong>On the goggles</strong> ({installed.length}) · Keep, replace or remove</summary>
-            {#each installed as mod (mod.id)}
-              {@const replacement = buildIds.includes(mod.id) || selectedLocal.includes(mod.id) || selectedMods.some((item) => item.id === mod.id)}
-              {@const removing = remove.includes(mod.id)}
-              <div class="row between">
-                <span class="heading">
-                  <strong>{mod.id} {mod.version}</strong>
-                  <OriginLinks origin={snapshot?.origins?.mods[mod.id]} release={mod.release?.identity} />
-                  <span class="small muted">{removing ? "Remove" : replacement ? "Replacement selected" : isLegacyMod(mod) ? "Legacy: choose a replacement or remove explicitly" : mod.local ? "Keep installed local build" : "Keep installed release"}</span>
-                </span>
-                <button disabled={busy || adding} aria-label={`${removing ? "Undo removal of" : replacement ? "Undo replacement of" : "Remove"} ${mod.id}`}
-                  onclick={() => changeInstalled(mod.id, !removing && !replacement)}>
-                  {removing ? "Undo removal" : replacement ? "Undo replacement" : "Remove"}
-                </button>
-              </div>
-            {/each}
-          </details>
-        {/if}
-      {/if}
-      <DiscoverBuilds {context} disabled={blocked} hasLocal={!!locals.length}>
+      <DiscoverBuilds {context} disabled={blocked} hasLocal={!IS_STACK && !!locals.length}>
         {#snippet zip()}
           {#if app.allowUntrusted || files.length}
             <details><summary>Mod ZIP files</summary>
@@ -347,7 +297,8 @@
             disabled={blocked || !!preview}
             {selected}
             {installed}
-            {locals}
+            locals={IS_STACK ? [] : locals}
+            exclude={IS_STACK ? listedIds : []}
             {selectedLocal}
             onselectLocal={toggleLocal}
             removed={remove}
@@ -363,17 +314,28 @@
   {#if !preview}
     <section class="card options tray" aria-label="Selection">
       <div class="row between">
-        <button class="link" aria-expanded={tray} onclick={() => tray = !tray}>
+        {#if IS_STACK}<strong aria-live="polite">{presetInstalled ? "Installed already" : summary}</strong>
+        {:else}<button class="link" aria-expanded={tray} onclick={() => tray = !tray}>
           <span aria-live="polite">{count ? `${count} selected` : installed.length ? "Keep installed mods" : "Platform only"}</span> {tray ? "Hide" : "Details"}
-        </button>
+        </button>{/if}
         <div class="row">
           {#if app.status?.installed}<button class="ghost" disabled={blocked} onclick={() => {
             app.screen = "overview"; void goto(resolve("/app"));
           }}>Cancel</button>{/if}
-          <button class:primary={!IS_STACK} bind:this={reviewButton} onclick={prepare} disabled={blocked}>{busy ? "Preparing…" : "Review"}</button>
+          <button class:primary={!IS_STACK} bind:this={reviewButton} onclick={prepare} disabled={blocked || (IS_STACK && !changing && !files.length && !builds.length)}>{busy ? "Preparing…" : "Review"}</button>
+          {#if IS_STACK && presetInstalled}
+            <button class="primary" onclick={applyPreset} disabled={blocked}><Icon name="check" size={16} /> Save the setting</button>
+          {:else if IS_STACK}
+            <button class="primary" onclick={installAll} disabled={blocked || (!changing && !files.length && !builds.length)}><Icon name="download" size={16} /> Apply</button>
+          {/if}
         </div>
       </div>
-      {#if tray}
+      {#if IS_STACK}
+        {#if !presetInstalled}<p class="small muted">The goggles' menu restarts once. Settings stay{preset ? ", except the one above" : ""}. About a minute.</p>{/if}
+        {#each files as file}<span class="small">ZIP: {file.name}</span>{/each}
+        {#if files.length}<button class="link" disabled={blocked} onclick={() => { files = []; preview = null; }}>Clear ZIPs</button>{/if}
+        <SelectedBuilds {builds} disabled={blocked} onremovebuild={removeBuild} onbuildmods={buildMods} />
+      {:else if tray}
         <p class="small muted">Installed mods stay unless you replace or remove them. Nothing changes until you confirm.</p>
         {#each requested as id (id)}
           <div class="row between small">{id} ({IS_STACK ? "site bundle" : "local checkout"})
@@ -428,6 +390,7 @@
         {buildLabels}
         platformBuild={platformBuildInfo}
         currentVersion={preview.snapshot?.version ?? null}
+        stackPlatform={IS_STACK && platform ? platform : undefined}
         downgrade={!!preview.downgrade}
       />
       <InstallSpace plan={preview.prepared.plan} />
@@ -471,17 +434,10 @@
 <style>
   .install-page, .section, .heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; overflow-wrap: anywhere; }
   .heading { gap: 6px; }
-  .plan1 .go { gap: 10px; }
-  .plan1 .ago { margin-left: 6px; }
-  .plan1 td { overflow-wrap: normal; }
-  .plan1 .nm b { white-space: nowrap; }
-  .plan1 .onm { display: none !important; }
-  @media (max-width: 760px) { .plan1 .onm { display: block !important; } .plan1 .mn { white-space: normal; overflow-wrap: anywhere; } }
-  .plan1 .st.live { color: var(--tx1); }
+  .plan1 { padding: 0; }
+  .plan1 > .note { margin: 12px 20px; }
   .custom > summary { padding: 6px 0; }
   .custom:not([open]) { border-bottom: 1px solid var(--line); }
-  .installed { border-block: 1px solid var(--line-strong); padding-block: 10px; }
-  .installed .row { padding-top: 10px; }
   summary { cursor: pointer; }
   .tray { position: sticky; bottom: 10px; z-index: 5; max-height: calc(55vh / var(--z)); overflow: auto; padding: 12px 16px; border-color: var(--line-strong); box-shadow: var(--shadow-lg); }
   .section :global(:focus-visible) { scroll-margin-block: 110px 160px; }

@@ -95,23 +95,21 @@ test("stack keeps installed local builds, replaces the chosen ones and undo neve
   assert.deepEqual(toggleBundle("network", [], ["analog", "network"]), { selected: ["network"], removed: ["analog"] });
 });
 
-test("stack defaults install the whole bundle over an earlier build and remove only the legacy mods it does not carry", async () => {
+test("the stack site chooses upgrades of its own mods and what cannot stay, nothing else", async () => {
   const bundle = await fixture();
   const old = await localBuildRelease(bundle, bundle.meta.mods.find((mod) => mod.manifest.id === "analog")!);
-  const gone = { id: "retired", version: "1.0.0", release: null, local: { sha256: "2".repeat(64), meta: { ...old.mod.meta, manifest: { ...old.mod.meta.manifest, id: "retired" } } } };
+  const local = (id: string, version: string) => ({ id, version, release: null, local: { sha256: "0".repeat(64), meta: old.mod.meta } });
   const release = { manifest: old.mod.meta.manifest, files: old.mod.meta.files, identity: {
     schema: 1 as const, source: "https://github.com/owner/example", tag: "v1.0.0", releaseId: 1, assetId: 2, sha256: "1".repeat(64),
   } };
-  const snapshot = { version: "0.4.0", dir: "old", mods: [
-    { id: "network", version: "0.9.0", release: null, local: { sha256: "0".repeat(64), meta: old.mod.meta } },
-    gone, { id: "legacy", version: "0.1.0", release: null }, { id: "market", version: "1.0.0", release } ] };
-  const chosen = stackDefaults(stackChoices(bundle), snapshot.mods);
-  assert.deepEqual(chosen, { selected: ["network", "screencast", "analog"], remove: ["legacy"] });
-  // what stays is read again by the plan (a release from the network, a local build from the goggles)
-  const changed = await plan(bundle, { ...snapshot, mods: snapshot.mods.filter((mod) => mod.id !== "market" && mod.id !== "retired") }, chosen.selected, chosen.remove);
-  assert.deepEqual(Object.fromEntries(changed.changes.map((c) => [c.id, c.action])),
-    { network: "update", legacy: "remove", screencast: "add", analog: "add" });
-  assert.deepEqual(stackDefaults(stackChoices(bundle), []), { selected: ["network", "screencast", "analog"], remove: [] });
+  const defaults = (mods: InstalledMods["mods"]) => stackDefaults(stackChoices(bundle), mods);
+  assert.deepEqual(defaults([]), { selected: [], remove: [] });
+  assert.deepEqual(defaults([local("network", "0.9.0")]).selected, ["network"]);
+  assert.deepEqual(defaults([local("network", "1.0.0")]).selected, [], "the same one stays");
+  assert.deepEqual(defaults([local("network", "1.0.1")]).selected, [], "a newer one stays");
+  assert.deepEqual(defaults([{ id: "network", version: "0.9.0", release }]).selected, [], "its source stays");
+  assert.deepEqual(defaults([{ id: "analog", version: "0.1.0", release: null }, { id: "legacy", version: "0.1.0", release: null },
+    { id: "market", version: "1.0.0", release }, local("retired", "1.0.0")]), { selected: ["analog"], remove: ["legacy"] });
 });
 
 test("a preset link installs its mods alone and keeps what is installed", async () => {

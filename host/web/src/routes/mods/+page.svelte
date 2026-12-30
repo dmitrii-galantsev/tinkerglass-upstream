@@ -56,7 +56,7 @@
   {#if IS_STACK || localModIds.length}{@const failed = localError || app.live.error}{#if failed}<ErrorNote title="Could not load the local mod details" text={failed} onretry={() => loadLocalMods()} />{/if}{/if}
   <DiscoverBuilds hasLocal={!!locals.length}>
     {#snippet children(query, channel)}
-      <ModCatalog {locals} {query} {channel} stackInstall={IS_STACK} browseAllWhenDisconnected />
+      <ModCatalog {locals} {query} {channel} stackInstall={IS_STACK} exclude={IS_STACK ? locals.map((mod) => mod.id) : []} browseAllWhenDisconnected />
     {/snippet}
   </DiscoverBuilds>
 </section>
