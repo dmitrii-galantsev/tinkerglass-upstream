@@ -423,6 +423,17 @@ test("an update whose tgd changed: the supervisor hands over to the new tgd, sam
   assert.equal(stockStarts(), n, "the stock UI did not come back");
 });
 
+test("a session that takes the switch but keeps its version is restarted, not rolled back", async () => {
+  const f = await goggles();
+  await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());
+  f.g.link.switchVersion = () => Promise.resolve();   // what a tgd does with an index it cannot read
+  const lines: string[] = [];
+  const res = await install(f.g, await bundle("0.2.0"), { mods: [], bootStart: false }, f.opts({ log: (s) => lines.push(s) }));
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.status?.version, "0.2.0");
+  assert.ok(lines.includes("the running session kept its version; restarting it"), lines.join("\n"));
+});
+
 test("an update that never gets healthy is rolled back", async () => {
   const f = await goggles();
   const first = await install(f.g, await bundle("0.1.0"), { mods: [], bootStart: false }, f.opts());

@@ -320,7 +320,9 @@ export async function install(g0: LinkGoggles, bundle: Bundle, sel: Selection, o
     log("switching the running session to the new version…");
     try {
       await c.g.link.switchVersion();
-      switched = true;
+      // taken is not done: a tgd up to SDK 1.11 cannot read a version built for another SDK and keeps the old one running
+      switched = await runsDir(c, plan.dir);
+      if (!switched) log("the running session kept its version; restarting it");
     } catch (e) {
       // the switch restarts core.link, so the link may go with a switch the session took, or with
       // a cable that dropped before the request arrived: the session's directory tells
