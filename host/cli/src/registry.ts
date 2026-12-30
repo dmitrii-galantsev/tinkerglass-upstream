@@ -224,7 +224,7 @@ function inspectArgv(argv: string[]): Inspected {
     if (found.cmd.parent === program && found.cmd.name() === "run") break;   // the rest is the program's
     if (found.cmd.parent === dev && found.cmd.name() === "shell") {
       const rest = argv.slice(i + 1), end = rest.indexOf("--");
-      found.stray = (end < 0 ? rest : rest.slice(0, end)).find((t) => /^--(serial|adb|verbose)(=|$)/.test(t));
+      found.stray = (end < 0 ? rest : rest.slice(0, end)).find((t) => /^--(serial|goggles|adb|verbose)(=|$)/.test(t));
       break;
     }
   }
