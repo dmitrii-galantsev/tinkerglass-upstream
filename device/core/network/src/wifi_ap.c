@@ -21,6 +21,10 @@
  * 40 MHz wide whose other half is 4 channels below, above */
 typedef struct { int dbm, half[2]; } wifi_heard_t[TG_WIFI_CHANNEL_MAX + 1];
 
+static void hear_nothing(wifi_heard_t on) {
+    for (int i = 0; i <= TG_WIFI_CHANNEL_MAX; i++) on[i].dbm = on[i].half[0] = on[i].half[1] = FAINT_DBM;
+}
+
 /* second: where the other half is, -4, 4 or 0 */
 static void hear(wifi_heard_t on, int ch, int second, int dbm) {
     if (ch < 1 || ch > TG_WIFI_CHANNEL_MAX) return;
@@ -28,21 +32,25 @@ static void hear(wifi_heard_t on, int ch, int second, int dbm) {
     if (second && dbm > on[ch].half[second > 0]) on[ch].half[second > 0] = dbm;
 }
 
-static void hear_scan(wifi_heard_t on, const char *scan) {
-    int ch = 0, second = 0, freq;
-    double dbm = FAINT_DBM;
-    for (const char *l = scan; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
-        if (!strncmp(l, "BSS ", 4)) {
-            hear(on, ch, second, (int)dbm);
-            ch = second = 0;
-            dbm = FAINT_DBM;
-        }
-        if (sscanf(l, " freq: %d", &freq) == 1) ch = freq_chan(freq);
-        sscanf(l, " signal: %lf", &dbm);
-        if (strstr(l, "secondary channel offset: above") == l + strspn(l, "\t *")) second = 4;
-        if (strstr(l, "secondary channel offset: below") == l + strspn(l, "\t *")) second = -4;
-    }
-    hear(on, ch, second, (int)dbm);
+/* The network whose lines `iw scan` is printing. It prints every information element of each, some kilobytes in all, so
+ * only what the rule needs is kept, as it comes. */
+typedef struct { wifi_heard_t on; int ch, second; double dbm; } wifi_scan_t;
+
+static void scan_next(wifi_scan_t *s) {
+    hear(s->on, s->ch, s->second, (int)s->dbm);
+    s->ch = s->second = 0;
+    s->dbm = FAINT_DBM;
+}
+
+static void scan_line(void *ctx, const char *l) {
+    wifi_scan_t *s = ctx;
+    int freq;
+    if (!strncmp(l, "BSS ", 4)) scan_next(s);
+    if (sscanf(l, " freq: %d", &freq) == 1) s->ch = freq_chan(freq);
+    sscanf(l, " signal: %lf", &s->dbm);
+    l += strspn(l, "\t *");
+    if (!strncmp(l, "secondary channel offset: above", 31)) s->second = 4;
+    if (!strncmp(l, "secondary channel offset: below", 31)) s->second = -4;
 }
 
 /* A sender `apart` channels away: on the same channel the two take turns; on the three beside it they only disturb each
@@ -76,25 +84,25 @@ static int dji_module_on(void) {
 /* Before hostapd: this driver finds nothing while it is an access point. Of equal channels the first here. */
 static int ap_channel(const char *ifname) {
     static const int channels[PICK_MAX] = { 1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10 };
-    static char scan[65536];
-    wifi_heard_t on;
+    wifi_scan_t scan = { .dbm = FAINT_DBM };
     const char *argv[32] = { TG_WIFI_IW, "dev", ifname, "scan", "freq" };
     char freqs[TG_WIFI_CHANNEL_MAX][8], err[160], costs[160] = "";
-    for (int i = 0; i <= TG_WIFI_CHANNEL_MAX; i++) on[i].dbm = on[i].half[0] = on[i].half[1] = FAINT_DBM;
+    hear_nothing(scan.on);
     for (int i = 0; i < TG_WIFI_CHANNEL_MAX; i++) {
         snprintf(freqs[i], sizeof freqs[i], "%d", chan_freq(i + 1));
         argv[5 + i] = freqs[i];
     }
-    const int scanned = !iface_up(ifname, err, sizeof err) && !sys_run_stoppable(argv, SCAN_MS, scan, sizeof scan);
-    if (scanned) hear_scan(on, scan);
+    const int scanned = !iface_up(ifname, err, sizeof err) && !sys_run_lines(argv, SCAN_MS, scan_line, &scan);
+    if (scanned) scan_next(&scan);
+    else hear_nothing(scan.on);
     const int module = dji_module_on();
-    if (module) hear(on, MODULE_CHANNEL, 0, MODULE_DBM);
+    if (module) hear(scan.on, MODULE_CHANNEL, 0, MODULE_DBM);
     int best = channels[0];
     for (int i = 0; i < PICK_MAX; i++) {
-        const int cost = channel_cost(on, channels[i]);
+        const int cost = channel_cost(scan.on, channels[i]);
         const size_t len = strlen(costs);
         snprintf(costs + len, sizeof costs - len, " %d:%d", channels[i], cost);
-        if (cost < channel_cost(on, best)) best = channels[i];
+        if (cost < channel_cost(scan.on, best)) best = channels[i];
     }
     net_log("wifi hotspot: channel %d, the least disturbed (%s, DJI's 2.4 GHz module %s;%s)", best,
             scanned ? "scanned" : "the scan failed", module ? "on" : "silent", costs);

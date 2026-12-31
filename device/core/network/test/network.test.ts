@@ -179,6 +179,12 @@ test("AP: an automatic channel is the least disturbed one", () => {
   assert.equal(pick(bss(6, -40) + bss(6, -41) + bss(6, -42) + bss(1, -50) + bss(11, -39)), 1, "the names of one access point count once");
   assert.equal(pick(bss(7, -40, "above") + bss(7, -60, "below")), 3, "two networks on one channel, their other halves on 11 and 3");
   assert.equal(pick(bss(759, -20)), 1, "5 GHz does not count");
+  // iw prints a dozen lines and more for each network: 200 of them are far beyond any buffer, and the last one decides
+  const elements = Array.from({ length: 40 }, (_, i) => `\tUnknown IE (${i}): ${"dd ".repeat(i === 7 ? 400 : 20)}\n`).join("");
+  const crowd = Array.from({ length: 199 }, () => bss(1, -60) + elements).join("");
+  assert.ok(crowd.length > 500_000);
+  assert.equal(pick(crowd), 6, "1 is taken");
+  assert.equal(pick(crowd + bss(6, -40) + elements), 11, "and the last of 200 counts");
   const dead = fakeRoot({ conf: "mode=hotspot\n" });
   setDry(dead, "iw", bss(1, -40));
   setDry(dead, "iw.exit", "1");
@@ -202,6 +208,13 @@ test("AP: an automatic channel is the least disturbed one", () => {
   for (const stored of ["0", "14", "007", "x", ""]) assert.equal(start(bss(1, -28), `channel=${stored}\n`).channel, 6, `${stored}: no channel of the list is automatic`);
   // as a Network mod with an automatic channel of its own left them
   assert.equal(start(bss(1, -28), "ap_ssid=tg2\nap_psk=correct horse\nhotspot_5g=0\nchannel=0\nchannel_5g=36\nband=24\nhostname=auto\nportal=1\n").channel, 6);
+});
+
+test("a command's lines: each as it comes, none lost however many there are, a long one cut, the last without its end too", () => {
+  const lines = (script: string) => driveEnv(fakeRoot(), { TG_WIFI_DRY_RUN: "" }, "lines", "/bin/sh", "-c", script)[0];
+  assert.equal(lines("seq 1 200000"), "rc=0 lines=200000 longest=6 last=200000");
+  assert.equal(lines("printf '1\\n\\n3'"), "rc=0 lines=3 longest=1 last=3");
+  assert.equal(lines("head -c 100000 /dev/zero | tr '\\0' 5; printf '\\n7\\n'; exit 3"), "rc=3 lines=2 longest=255 last=7");
 });
 
 test("AP: an empty psk is an open network", () => {

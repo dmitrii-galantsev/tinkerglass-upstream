@@ -36,6 +36,14 @@ static void run(char **argv) {
     }
 }
 
+/* lines <argv...>: sys_run_lines over a real pipe: how many lines, the longest, the last one's number */
+static void count_line(void *ctx, const char *text) {
+    long *seen = ctx, n = (long)strlen(text);
+    seen[0]++;
+    if (n > seen[1]) seen[1] = n;
+    seen[2] = atol(text);
+}
+
 int main(int argc, char **argv) {
     net_cfg_t c;
     if (argc < 2) return 2;
@@ -88,6 +96,10 @@ int main(int argc, char **argv) {
         int a = atoi(argv[2]);
         const char *s = argc == 3 ? band_warning(a - 10, a + 10, w, sizeof w) : band_warning(a, atoi(argv[3]), w, sizeof w);
         printf("%s\n", s ? s : "none");
+    } else if (!strcmp(cmd, "lines") && argc > 2) {
+        long seen[3] = { 0 };
+        int rc = sys_run_lines((const char *const *)argv + 2, 5000, count_line, seen);
+        printf("rc=%d lines=%ld longest=%ld last=%ld\n", rc, seen[0], seen[1], seen[2]);
     } else if (!strcmp(cmd, "run") && argc > 6) {
         run(argv);
     } else return 2;

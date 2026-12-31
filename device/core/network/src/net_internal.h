@@ -110,6 +110,10 @@ void sys_test_pause(const char *name);
 enum { RUN_FAILED = -1, RUN_TIMEOUT = -2, RUN_SIGNALED = -3, RUN_STOPPED = -4 };
 int sys_run(const char *const argv[], int ms, char *out, size_t n);
 int sys_run_stoppable(const char *const argv[], int ms, char *out, size_t n);
+/* As sys_run_stoppable, with each line of the output given to line as it comes (without its end, and cut at
+ * LINE_MAX_LEN), so that there is no limit on the whole. What came counts only when it returns 0. */
+#define LINE_MAX_LEN 255
+int sys_run_lines(const char *const argv[], int ms, void (*line)(void *ctx, const char *text), void *ctx);
 int sys_failed(const char *what, int rc, int ms, const char *out, char *err, size_t n);
 int sys_step(const char *what, const char *const argv[], int ms, char *err, size_t n);
 /* udhcpc's script: commands run in its caller's process group (a kill of the DHCP run reaches them) */

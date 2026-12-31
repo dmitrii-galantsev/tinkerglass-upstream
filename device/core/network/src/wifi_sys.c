@@ -222,8 +222,54 @@ static void dry_then(const char *prog) {
     closedir(d);
 }
 
+/* A capture reads the command's output from a pipe while it runs (nothing is written to the run dir, which is
+ * on flash): into out, where what is beyond n - 1 bytes is read and dropped, so the command never blocks on a full
+ * pipe, or line by line. One pass reads at most a pipe's worth: a command that writes without pause must not keep the
+ * runner from its deadline. */
+typedef struct {
+    int fd;
+    char *out;
+    size_t n, len;
+    void (*line)(void *ctx, const char *text);
+    void *ctx;
+    char text[LINE_MAX_LEN + 1];    /* the line so far, len bytes of it */
+} capture_t;
+
+#define DRAIN_MAX 65536
+
+static void capture_line(capture_t *c) {
+    c->text[c->len] = 0;
+    c->len = 0;
+    c->line(c->ctx, c->text);
+}
+
+/* how much it read; 0: nothing there now, or the end */
+static size_t capture_drain(capture_t *c) {
+    size_t got = 0;
+    while (c->fd >= 0 && got < DRAIN_MAX) {
+        char buf[4096];
+        const ssize_t r = read(c->fd, buf, sizeof buf);
+        if (r <= 0) break;
+        got += (size_t)r;
+        for (ssize_t i = 0; i < r; i++) {
+            if (c->line && buf[i] == '\n') capture_line(c);
+            else if (c->len < (c->line ? LINE_MAX_LEN : c->n - 1)) (c->line ? c->text : c->out)[c->len++] = buf[i];
+        }
+    }
+    return got;
+}
+
+static void capture_end(capture_t *c) {
+    if (c->line) {
+        if (c->len) capture_line(c);
+        return;
+    }
+    c->out[c->len] = 0;
+    trim(c->out);
+}
+
 /* dry/<program> is its output, dry/<program>.exit its exit status (0 without one) */
-static int dry_command(const char *const argv[], char *out, size_t n) {
+static int dry_command(const char *const argv[], capture_t *c) {
     char line[768] = "", p[NET_PATH_MAX], code[16];
     for (int i = 0; argv[i]; i++) {
         size_t l = strlen(line);
@@ -232,38 +278,17 @@ static int dry_command(const char *const argv[], char *out, size_t n) {
     dry_log("%s", line);
     const char *prog = strrchr(argv[0], '/');
     prog = prog ? prog + 1 : argv[0];
-    if (out && n) {
+    if (c->out || c->line) {
         sys_path(p, sizeof p, "/dry/%s", prog);
-        if (sys_read(p, out, n) < 0) out[0] = 0;
-        trim(out);
+        c->fd = open(p, O_RDONLY | O_CLOEXEC);
+        while (capture_drain(c)) {}
+        if (c->fd >= 0) close(c->fd);
+        capture_end(c);
     }
     sys_path(p, sizeof p, "/dry/%s.exit", prog);
     int rc = sys_read(p, code, sizeof code) > 0 ? atoi(code) : 0;
     dry_then(prog);
     return rc;
-}
-
-/* A capture reads the command's output from a pipe while it runs (nothing is written to the run dir, which is
- * on flash); beyond n - 1 bytes it is read and dropped, so the command never blocks on a full pipe. One pass
- * reads at most a pipe's worth: a command that writes without pause must not keep the runner from its deadline. */
-typedef struct {
-    int fd;
-    char *out;
-    size_t n, len;
-} capture_t;
-
-#define DRAIN_MAX 65536
-
-static void capture_drain(capture_t *c) {
-    if (c->fd < 0) return;
-    for (size_t got = 0; got < DRAIN_MAX;) {
-        char sink[4096];
-        size_t room = c->n - 1 - c->len;
-        ssize_t r = room ? read(c->fd, c->out + c->len, room) : read(c->fd, sink, sizeof sink);
-        if (r <= 0) return;
-        if (room) c->len += (size_t)r;
-        got += (size_t)r;
-    }
 }
 
 /* Set in udhcpc's script: its commands stay in udhcpc's process group, so the holder's kill of a cancelled
@@ -318,14 +343,15 @@ static int wait_child(pid_t pid, int ms, int stoppable, capture_t *c) {
     }
 }
 
-static int run(const char *const argv[], int ms, int stoppable, char *out, size_t n) {
-    if (out && n) out[0] = 0;
+static int run(const char *const argv[], int ms, int stoppable, capture_t c) {
+    c.fd = -1;
+    if (!c.n) c.out = NULL;
+    if (c.out) c.out[0] = 0;
     if (stoppable && stopped()) return RUN_STOPPED;     /* a fast command would be done before wait_child looks */
-    if (wifi_dry_run()) return dry_command(argv, out, n);
-    capture_t c = { .fd = -1, .out = out, .n = n };
+    if (wifi_dry_run()) return dry_command(argv, &c);
     int pfd[2], outfd;
     /* nonblocking on the read end only (the command's stdout stays blocking); without it, no capture */
-    if (out && n && pipe2(pfd, O_CLOEXEC) == 0) {
+    if ((c.out || c.line) && pipe2(pfd, O_CLOEXEC) == 0) {
         if (fcntl(pfd[0], F_SETFL, O_NONBLOCK) == 0) {
             c.fd = pfd[0];
             outfd = pfd[1];
@@ -349,18 +375,21 @@ static int run(const char *const argv[], int ms, int stoppable, char *out, size_
     if (c.fd >= 0) {
         capture_drain(&c);
         close(c.fd);
-        out[c.len] = 0;
-        trim(out);
+        capture_end(&c);
     }
     return rc;
 }
 
 /* argv (no shell, stdin /dev/null) until it exits or ms passed; with out, its output (stdout and stderr),
  * trimmed. Its exit status, or a RUN_ value. */
-int sys_run(const char *const argv[], int ms, char *out, size_t n) { return run(argv, ms, 0, out, n); }
+int sys_run(const char *const argv[], int ms, char *out, size_t n) { return run(argv, ms, 0, (capture_t){ .out = out, .n = n }); }
 
 /* the same, and a stop kills it */
-int sys_run_stoppable(const char *const argv[], int ms, char *out, size_t n) { return run(argv, ms, 1, out, n); }
+int sys_run_stoppable(const char *const argv[], int ms, char *out, size_t n) { return run(argv, ms, 1, (capture_t){ .out = out, .n = n }); }
+
+int sys_run_lines(const char *const argv[], int ms, void (*line)(void *ctx, const char *text), void *ctx) {
+    return run(argv, ms, 1, (capture_t){ .line = line, .ctx = ctx });
+}
 
 /* "<what> failed (<why>)[: <first line of out>]" */
 int sys_failed(const char *what, int rc, int ms, const char *out, char *err, size_t n) {
@@ -378,7 +407,7 @@ int sys_failed(const char *what, int rc, int ms, const char *out, char *err, siz
  * starter soon after its SIGTERM, and the rollback (run with no stop flag set) must still get its turn. */
 int sys_step(const char *what, const char *const argv[], int ms, char *err, size_t n) {
     char out[256] = "";
-    int rc = run(argv, ms, 1, err ? out : NULL, sizeof out);
+    int rc = sys_run_stoppable(argv, ms, err ? out : NULL, sizeof out);
     return rc == 0 ? 0 : sys_failed(what, rc, ms, out, err, n);
 }
 
