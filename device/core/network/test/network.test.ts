@@ -87,7 +87,7 @@ test("config: defaults (mod.json's) without a file; valid values; bad ones fall 
   assert.deepEqual([d.mode, d.hotspot_5g, d.channel, d.channel_5g, d.band, d.country], ["hotspot", false, "auto", "36", "24", contract.wifi.fallback_country]);
   assert.deepEqual(drive(fakeRoot(), "config"), [defaults]);
   const e = fakeRoot({ conf: "mode=join\nssid=My Home\npsk=\nchannel=20\nssid=other\nband=5low\ncountry=DE\n" });
-  assert.deepEqual(drive(e, "config"), ["mode=join ssid=My Home psk= channel=13 band=5low country=DE"]);
+  assert.deepEqual(drive(e, "config"), ["mode=join ssid=My Home psk= channel=0 band=5low country=DE"]);
   const f = fakeRoot({ conf: "mode=bogus\nchannel=x\nmode=ap\r\nband=5.8\ncountry=de\n" });
   assert.deepEqual(drive(f, "config"), [defaults.replace(/country=US$/, "country=")]);
 });
@@ -199,7 +199,9 @@ test("AP: an automatic channel is the least disturbed one", () => {
   assert.deepEqual(ran.slice(0, 4).map((c) => c.split(" ").slice(0, 6).join(" ")),
     ["/system/bin/ip link set wlan0 up", "/system/bin/iw dev wlan0 scan freq 2412", "/system/bin/getprop init.svc.dji_gfsk_agent", "/system/bin/ip addr flush dev wlan0"], "before hostapd");
   assert.ok(!start(bss(3, -28), "channel=3\n").commands.some((c) => c.includes("/iw ")), "a chosen channel is not scanned for");
-  assert.equal(start(bss(1, -28), "channel=0\n").channel, 1, "a stored 0 stays what it was, the nearest channel");
+  for (const stored of ["0", "14", "007", "x", ""]) assert.equal(start(bss(1, -28), `channel=${stored}\n`).channel, 6, `${stored}: no channel of the list is automatic`);
+  // as a Network mod with an automatic channel of its own left them
+  assert.equal(start(bss(1, -28), "ap_ssid=tg2\nap_psk=correct horse\nhotspot_5g=0\nchannel=0\nchannel_5g=36\nband=24\nhostname=auto\nportal=1\n").channel, 6);
 });
 
 test("AP: an empty psk is an open network", () => {

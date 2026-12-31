@@ -38,7 +38,7 @@ the default.
 | `ap_ssid` | `tinkerglass` | `hotspot` only: the hotspot's name, same rules as `ssid` |
 | `ap_psk` | `tinkerglass` | `hotspot` only: the hotspot's password, same rules as `psk`. Not secret: the goggles' Network page shows it, for typing it on a phone |
 | `hotspot_5g` | off | `hotspot` only: turn on to use 5 GHz. A stored `channel_5g` alone does not turn it on |
-| `channel` | `auto` | 2.4 GHz hotspot channel, 1 to 13; `auto`: the least disturbed, below |
+| `channel` | `auto` | 2.4 GHz hotspot channel, 1 to 13; `auto`, a stored `0` or anything else: the least disturbed, below |
 | `channel_5g` | `36` | 5 GHz hotspot channel: `36`, `40`, `44`, `48` |
 | `band` | `24` | join scanning and association only: `both`, `5low`, `5`, `24` (below) |
 | `country` | `US` | 5 GHz hotspot country; a saved ISO country code wins, empty uses the default |

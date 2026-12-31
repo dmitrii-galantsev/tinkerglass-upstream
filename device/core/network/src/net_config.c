@@ -44,10 +44,11 @@ static long number(const char *s) {
     return isdigit((unsigned char)*s) && !*end ? v : -1;
 }
 
-static int channel_or(const char *s, int def) {
-    long v = number(s);
-    if (v < 0) return def;
-    return v < TG_WIFI_CHANNEL_MIN ? TG_WIFI_CHANNEL_MIN : v > TG_WIFI_CHANNEL_MAX ? TG_WIFI_CHANNEL_MAX : (int)v;
+/* Anything but a channel of mod.json's list is automatic, as core.link and the goggles' page read it: a 0 too, which a
+ * Network mod from before saved for it */
+static int channel_parse(const char *s) {
+    const long v = *s == '0' ? 0 : number(s);
+    return v >= TG_WIFI_CHANNEL_MIN && v <= TG_WIFI_CHANNEL_MAX ? (int)v : 0;
 }
 
 static int is_5g(int ch) {
@@ -101,7 +102,7 @@ static void config_load(net_cfg_t *c, int mode) {
     snprintf(c->psk, sizeof c->psk, "%s", ap ? DEFAULT_PSK : "");
     cfg_value(text, ap ? "ap_ssid" : "ssid", c->ssid, sizeof c->ssid);
     cfg_value(text, ap ? "ap_psk" : "psk", c->psk, sizeof c->psk);
-    if (cfg_value(text, "channel", v, sizeof v)) c->channel = channel_or(v, c->channel);
+    if (cfg_value(text, "channel", v, sizeof v)) c->channel = channel_parse(v);
     int have = cfg_value(text, "channel_5g", v, sizeof v);
     int ch = have && is_5g((int)number(v)) ? (int)number(v) : TG_WIFI_HOTSPOT_5G_CHANNEL;
     int five = 0;

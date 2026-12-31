@@ -44,6 +44,7 @@ export interface Network {
 
 const c = manifest.config;
 export const CHANNELS_5G: readonly string[] = c.channel_5g.options;
+const CHANNELS: readonly string[] = c.channel.options;
 export const DEFAULTS: Network = {
   hotspot_5g: c.hotspot_5g.default,
   mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default as "auto",
@@ -102,8 +103,7 @@ export function invalid(field: Field, value: string): string | null {
       return value.length && (value.length < LIMITS.pskMin || value.length > LIMITS.pskMax)
         ? `must be empty (an open network) or ${LIMITS.pskMin} to ${LIMITS.pskMax} characters (this is ${value.length})` : null;
     case "channel":
-      return value === "auto" || /^\d{1,3}$/.test(value) && Number(value) >= LIMITS.channelMin && Number(value) <= LIMITS.channelMax
-        ? null : `must be auto, or ${LIMITS.channelMin} to ${LIMITS.channelMax}`;
+      return CHANNELS.includes(value) ? null : `must be auto, or ${LIMITS.channelMin} to ${LIMITS.channelMax}`;
     case "channel_5g":
       return CHANNELS_5G.includes(value) ? null : `must be ${CHANNELS_5G.join(", ")}`;
     case "hotspot_5g":
@@ -118,9 +118,9 @@ export function invalid(field: Field, value: string): string | null {
   }
 }
 
-/** The settings as the program uses them: a missing or unusable value is its default, a channel out of range the nearest one. */
+/** The settings as the program uses them: a missing or unusable value is its default. */
 export function fromConfig(cfg: Record<string, string>): Network {
-  const ch = /^\d+$/.test(cfg.channel ?? "") ? Math.min(Math.max(Number(cfg.channel), LIMITS.channelMin), LIMITS.channelMax) : DEFAULTS.channel;
+  const ch = cfg.channel ?? "auto";
   return {
     hotspot_5g: ["1", "true", "on"].includes(cfg.hotspot_5g ?? ""),
     mode: MODES.includes(cfg.mode as Mode) ? (cfg.mode as Mode) : DEFAULTS.mode,
@@ -128,7 +128,7 @@ export function fromConfig(cfg: Record<string, string>): Network {
     psk: cfg.psk ?? DEFAULTS.psk,
     ap_ssid: cfg.ap_ssid ?? DEFAULTS.ap_ssid,
     ap_psk: cfg.ap_psk ?? DEFAULTS.ap_psk,
-    channel: ch,
+    channel: ch === "auto" || invalid("channel", ch) ? "auto" : Number(ch),
     channel_5g: CHANNELS_5G.includes(cfg.channel_5g ?? "") ? cfg.channel_5g! : DEFAULTS.channel_5g,
     band: bandOf(cfg.band ?? "") ?? DEFAULTS.band,
     country: cfg.country || FALLBACK_COUNTRY,
@@ -164,6 +164,7 @@ export function formConfig(cfg: Record<string, string>): Record<string, string> 
     if (out.channel_5g === "off" && out.hotspot_5g === undefined) out.hotspot_5g = "0";
     delete out.channel_5g;
   }
+  if (out.channel !== undefined && !CHANNELS.includes(out.channel)) delete out.channel;   // automatic, as the program reads it
   return out;
 }
 

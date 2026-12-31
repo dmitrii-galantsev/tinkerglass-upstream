@@ -20,6 +20,7 @@ import { randomBytes } from "node:crypto";
 import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 import { fromLink, isHealthy } from "../../../../host/core/src/tgd.ts";
 import { device, firmware } from "../../../../host/core/src/contract.ts";
+import network from "../../network/mod.json" with { type: "json" };
 
 const { after, before, describe, test } = linuxC;
 
@@ -461,6 +462,11 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.deepEqual(readdirSync(dirname(conf)).filter((f) => f.endsWith(".conf")), ["network.conf"]);
     await until(() => seen.length > 0, 3000, "the config event");
     assert.deepEqual([...new Set(seen)], ["core.network"]);
+    writeFileSync(join(r.version, "settings"), [...NET("core.network", "network"), `enum\tcore.network\tchannel\tauto\tChannel\t${network.config.channel.options.join("|")}`].join("\n") + "\n");
+    for (const [stored, read] of [["0", "auto"], ["7", "7"]]) {
+      writeFileSync(conf, `ap_psk=battery staple\nchannel=${stored}\n`);
+      assert.equal(settings((await l.getConfig("core.network")).mods[0].values).channel, read, "the program and the hosts read it so too");
+    }
     writeFileSync(join(r.version, "settings"), NET("network").join("\n") + "\n");
     assert.deepEqual(await psk("network"), [["network", { ap_psk: "battery staple" }]]);
     await assert.rejects(l.getConfig("core.network"), (e: LinkError) => e.code === Code.NOT_FOUND);
