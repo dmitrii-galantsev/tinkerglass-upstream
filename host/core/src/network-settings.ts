@@ -7,6 +7,8 @@ import type { Manifest } from "./mod/manifest.ts";
 
 /** The module id of the network mod: its config file and its manifest on the goggles are named by it. */
 export const NETWORK_ID = manifest.id;
+/** A module as people name it: `network` is the short name from before the mod became core.network. */
+export const moduleOf = (name: string): string => (name === device.network.mod ? NETWORK_ID : name);
 /** The id the installed version has it under: `network` until 1.0.0, when it was a mod of its own. */
 export const installedNetworkId = (mods: readonly { id: string }[] | undefined): string =>
   !mods?.some((m) => m.id === NETWORK_ID) && mods?.some((m) => m.id === device.network.mod) ? device.network.mod : NETWORK_ID;

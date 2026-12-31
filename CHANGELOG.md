@@ -77,6 +77,8 @@ Newest first.
 - An update no longer leaves the goggles without mods when a phone or another ADB device is on the same PC. `tg` takes the goggles
   among the ADB devices, and after the old session ended the same pair as before; it goes on looking for them, then starts the new
   version, goes back to the previous one, or says what to type. Two pairs of goggles without `--serial` are an error at the start.
+- `tg dev open network` starts the network switch again (it is core.network's since the move), and `tg dev open` with an app that is
+  not installed is an error instead of "started".
 - When an installed mod was built with a newer SDK than the tinkerglass being installed, the error names the mod, and `tg install`
   the option that leaves it out.
 - The banners at the top of the page can be closed; the browser remembers which ones.

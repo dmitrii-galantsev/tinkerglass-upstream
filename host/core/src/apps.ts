@@ -3,6 +3,19 @@
 // environment (an app started from the ADB shell runs as `su`, with the shell's).
 import { device, devPath } from "./contract.ts";
 import { shq, sleep, type Device } from "./device.ts";
+import { moduleOf } from "./network-settings.ts";
+
+/** The name to launch `name` by, a menu entry's id or its mod's. `menu`: the installed version's menu file, null when it could
+ *  not be read. core.menu takes a request for an app it does not have, and only its log says so: hence the error here. */
+export function installedApp(name: string, menu: string | null): string {
+  const names = [name, moduleOf(name)];
+  if (menu === null) return names[1];
+  // id, priority, label, subtitle, icon, run ...: a request starts only an entry that runs a program (core.menu)
+  const apps = menu.split("\n").map((l) => l.split("\t")).filter((f) => f[0] && f[5]).map((f) => f[0]);
+  const found = names.find((n) => apps.some((id) => id === n || id.replace(/\.[^.]*$/, "") === n));
+  if (found === undefined) throw new Error(`no app "${name}" in the installed tinkerglass version (is its mod installed?)`);
+  return found;
+}
 
 /** Start the app of menu entry or mod `name` with `args` after the entry's own. Resolves once
  *  core.menu has taken the request; throws when no session picks it up. */

@@ -13,7 +13,7 @@ import { TimelineWindow, type TimelineRow } from "./timeline.ts";
 import { LinkGoggles, LogJoin } from "../../core/src/goggles.ts";
 import { Code, Role, Topic, UsbAction } from "../../core/src/link.ts";
 import { bootStartText, installBootStart } from "../../core/src/bootstart.ts";
-import { launchApp } from "../../core/src/apps.ts";
+import { installedApp, launchApp } from "../../core/src/apps.ts";
 import { backendOf, requirePart } from "../../core/src/backend.ts";
 import { makePermissive, permissiveState, readUnitPolicy, restoreEnforcing, type PermissiveState } from "../../core/src/permissive.ts";
 import { BOOT_MODES, enterUsbMode, maybeEnterUsbMode, type BootMode, type Reconnect, type SessionOpts } from "../../core/src/install.ts";
@@ -40,7 +40,7 @@ import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts"
 import { ciBundle } from "./ci.ts";
 import { treeServer } from "./treeserver.ts";
 import { installedNetwork, missingNetwork, networkChanges, networkJson, networkOptions, networkText, type NetworkFlags } from "./network.ts";
-import { installedNetworkId, NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
+import { installedNetworkId, moduleOf, NETWORK_ID, toConfig } from "../../core/src/network-settings.ts";
 import { DRIVER_HELP, explainUnopenable, isUsb0, windowsDrivers } from "./winusb.ts";
 import { ensureProgram, lastProgram, programEnd, releasedProgram, startProgram } from "./mod-program.ts";
 import { windowsUsb0 } from "./libusb0.ts";
@@ -872,7 +872,7 @@ readingOptions(program.command("config").description("show or change a mod's set
   .action(act<DeviceOpts & BundleOpts & { showSecrets?: boolean; unset?: string[] }>(reading(async (c) => {
     const { out } = c;
     const [name, ...sets] = c.args;
-    const mod = name === "network" ? NETWORK_ID : name;   // the short name from before the mod became core.network
+    const mod = moduleOf(name);
     const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
@@ -966,8 +966,8 @@ snapOptions(deviceOptions(dev.command("open").description("start a mod's app as 
   .option("--settle <ms>", "wait before the screenshot", int(0), 1500)
   .action(act<DeviceOpts & SnapOpts & { args?: string; snap?: string; settle: number }>((r) => {
     const [name] = r.args;
-    return withGoggles(r, async ({ dev }) => {
-      await launchApp(dev, name, (r.opts.args ?? "").split(/\s+/).filter(Boolean));
+    return withGoggles(r, async ({ dev, g }) => {
+      await launchApp(dev, installedApp(name, await g.readFile(devPath("current", device.files.menu)).then((b) => b && new TextDecoder().decode(b), () => null)), (r.opts.args ?? "").split(/\s+/).filter(Boolean));
       const { snap } = r.opts;
       if (snap) {
         await sleep(r.opts.settle);
