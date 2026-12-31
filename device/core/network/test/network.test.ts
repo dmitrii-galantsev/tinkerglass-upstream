@@ -155,6 +155,40 @@ test("AP: hostapd and dnsmasq configs, and the commands in order", () => {
   ]);
 });
 
+test("AP: leases name the goggles as gateway and DNS only while a mod that lives holds a welcome page", () => {
+  const start = readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+  const held = `pid=${process.pid}\nstart=${start}\n`, gone = `pid=${process.pid}\nstart=1\n`;
+  const options = (e: Env) => file(e, "dnsmasq.conf").match(/^dhcp-option=.*$/gm);
+  const own = ["dhcp-option=3", "dhcp-option=6"], page = ["dhcp-option=3,192.168.4.1", "dhcp-option=6,192.168.4.1"];
+  const starts = (e: Env) => commands(e).filter((l) => l.startsWith("/system/bin/dnsmasq")).length;
+  for (const [before, after, want, n] of [["", "", own, 1], [held, held, page, 1], ["", held, page, 2], [held, "", own, 2], [held, gone, own, 2]] as const) {
+    const e = fakeRoot({ conf: "mode=hotspot\nchannel=6\n" });
+    if (before) writeFileSync(join(e.run, "captive"), before);
+    assert.match(drive(e, "captive", after).join(), /^rc=0 wlan0,ip=192.168.4.1,alive=1$/);
+    assert.deepEqual([options(e), starts(e)], [want, n]);
+    assert.match(file(e, "dnsmasq.conf"), want === page ? /^dhcp-range=.*,10m$/m : /^dhcp-range=.*,12h$/m, "a page that dies is not in anybody's lease for long");
+  }
+});
+
+test("tg_captive.h: a process gives up the page only while it is its own", () => {
+  const run = join(TMP, "captive-run"), bin = join(TMP, "captive"), held = join(run, "network/captive");
+  mkdirSync(dirname(held), { recursive: true });
+  execFileSync("cc", ["-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", SDK, "-o", bin, "-x", "c", "-"], { input: `#include "tg_captive.h"
+int main(int argc, char **argv) {
+    char p[512];
+    if (tg_captive_path(p, sizeof p) || tg_captive_hold() || !tg_captive_held(p)) return 1;
+    if (argc > 1) tg_status_store(p, argv[1]);
+    tg_captive_release();
+    return 0;
+}
+` });
+  const env = { ...process.env, TG_RUN_ROOT: run };
+  execFileSync(bin, [], { env });
+  assert.equal(existsSync(held), false);
+  execFileSync(bin, ["pid=1\nstart=1\n"], { env });
+  assert.equal(readFileSync(held, "utf8"), "pid=1\nstart=1\n", "another mod's stays");
+});
+
 test("AP: an automatic channel is the least disturbed one", () => {
   const start = (scan: string, conf = "", module = "stopped") => {
     const e = fakeRoot({ conf: `mode=hotspot\n${conf}` });

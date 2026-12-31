@@ -89,6 +89,7 @@ static int reassoc_ms(void) {
 /* ap needs dnsmasq as well: without it no client gets an address; join needs its DHCP lease */
 int wifi_alive(const net_cfg_t *c, char *why, size_t n) {
     static long long lost_at, blind_at;
+    if (c->mode == NET_AP && g_if[0]) ap_keep(g_if);
     if (!wifi_dry_run()) {
         const char *gone = c->mode == NET_AP ? (!daemon_alive("hostapd") ? "hostapd" : !daemon_alive("dnsmasq") ? "dnsmasq" : NULL)
                                              : !daemon_alive("wpa_supplicant") ? "wpa_supplicant" : NULL;

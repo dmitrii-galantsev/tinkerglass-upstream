@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "net_internal.h"
+#include "tg_captive.h"
 #include "tg_contract.h"
 #include "tg_network_contract.h"
 
@@ -160,15 +161,25 @@ static int set_address(const char *ifname, char *err, size_t n) {
     return iface_flush(ifname, err, n) || iface_add(ifname, cidr, err, n) || iface_up(ifname, err, n) ? -1 : 0;
 }
 
+static int g_captive;                   /* the running dnsmasq names the goggles as gateway and DNS */
+
+static int captive_held(void) {
+    char p[NET_PATH_MAX];
+    sys_run_path(p, sizeof p, TG_NETWORK_CAPTIVE);
+    return tg_captive_held(p);
+}
+
 static int start_dnsmasq(const char *ifname, char *err, size_t n) {
     char conf[NET_PATH_MAX], leases[NET_PATH_MAX], pid[NET_PATH_MAX], text[NET_CONF_MAX];
     sys_run_path(conf, sizeof conf, "dnsmasq.conf");
     sys_run_path(leases, sizeof leases, "dnsmasq.leases");
     daemon_pidfile(pid, sizeof pid, "dnsmasq");
+    g_captive = captive_held();
+    const char *self = g_captive ? "," TG_WIFI_AP_ADDRESS : "";
     int len = snprintf(text, sizeof text,
                        "interface=%s\nbind-interfaces\nport=0\nuser=root\ndhcp-authoritative\nno-resolv\nno-hosts\n"
-                       "dhcp-range=%s,%s,%s,%s\ndhcp-option=3\ndhcp-option=6\ndhcp-leasefile=%s\npid-file=%s\n",
-                       ifname, TG_WIFI_DHCP_FIRST, TG_WIFI_DHCP_LAST, TG_WIFI_AP_NETMASK, TG_WIFI_DHCP_LEASE, leases, pid);
+                       "dhcp-range=%s,%s,%s,%s\ndhcp-option=3%s\ndhcp-option=6%s\ndhcp-leasefile=%s\npid-file=%s\n",
+                       ifname, TG_WIFI_DHCP_FIRST, TG_WIFI_DHCP_LAST, TG_WIFI_AP_NETMASK, g_captive ? TG_WIFI_DHCP_LEASE_PAGE : TG_WIFI_DHCP_LEASE, self, self, leases, pid);
     if (sys_write_conf(conf, text, len, 0, err, n)) return -1;
     const char *argv[] = { TG_WIFI_DNSMASQ, "-C", conf, NULL };
     return daemon_start("dnsmasq", argv, err, n);
@@ -186,6 +197,15 @@ static int check_running(const char *ifname, char *err, size_t n) {
     if (iface_addr(ifname, got, sizeof got) < 0 || strcmp(got, TG_WIFI_AP_ADDRESS))
         return net_fail(err, n, "%s does not have %s after setup", ifname, TG_WIFI_AP_ADDRESS);
     return 0;
+}
+
+/* A welcome page came or went (tg_captive.h): new leases say so. The lease file stays, so nobody's address changes. */
+void ap_keep(const char *ifname) {
+    if (captive_held() == g_captive) return;
+    char err[160];
+    daemon_stop("dnsmasq", TG_WIFI_DOWN_MS);
+    if (start_dnsmasq(ifname, err, sizeof err) || (!wifi_dry_run() && check_running(ifname, err, sizeof err))) net_log("wifi hotspot: dnsmasq: %s", err);
+    else net_log("wifi hotspot: %s", g_captive ? "a mod has a welcome page, new leases lead to it" : "no welcome page any more");
 }
 
 int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n) {

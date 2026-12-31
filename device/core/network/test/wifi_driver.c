@@ -2,8 +2,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "net_internal.h"
+#include "tg_contract.h"
 
 static void up(const net_cfg_t *c) {
     char err[512];
@@ -58,6 +60,15 @@ int main(int argc, char **argv) {
             wifi_down();
             wifi_down();
         }
+    } else if (!strcmp(cmd, "captive") && argc == 3) {
+        /* captive <new content of the file, empty: none>: up, then the holder's next check after the change */
+        char why[160], p[NET_PATH_MAX];
+        net_config(&c);
+        up(&c);
+        sys_run_path(p, sizeof p, TG_NETWORK_CAPTIVE);
+        unlink(p);
+        if (*argv[2] && sys_write(p, 0644, argv[2], strlen(argv[2])) < 0) return 2;
+        printf("alive=%d\n", wifi_alive(&c, why, sizeof why));
     } else if (!strcmp(cmd, "cfg") && (argc == 6 || argc == 8)) {
         /* cfg <mode> <ssid> <psk> <channel> [<band> <country>] */
         memset(&c, 0, sizeof c);

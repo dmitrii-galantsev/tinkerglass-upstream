@@ -70,6 +70,8 @@
     "dhcp_first": "192.168.4.50",
     "dhcp_last": "192.168.4.150",
     "dhcp_lease": "12h",
+    "$dhcp_lease_page": "while a mod holds a welcome page: a device renews at half of it, and so soon learns when the page is gone",
+    "dhcp_lease_page": "10m",
     "iface_wait_ms": 10000,
     "ap_wait_ms": 5000,
     "join_assoc_ms": 20000,

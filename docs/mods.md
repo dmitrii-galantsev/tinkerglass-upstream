@@ -952,6 +952,12 @@ removes the file of a writer that is gone. `tg_mdns_publish_dns_txt` takes a TXT
 carries it. The format of the files, what the responder answers and its limits (no probing) are in
 `device/core/network/README.md`. `tg_mdns_ensure` and `tg_mdns_release` wait or leave requests: not on a UI thread.
 
+## A welcome page on the hotspot
+
+A phone that joins a network without internet opens a page by itself, if the network has a gateway and its DNS leads the phone's
+probe to it. [`device/sdk/tg_captive.h`](../device/sdk/tg_captive.h) (`"requires": { "core.network": "^1.1.0" }`) makes
+`core.network` say so in its leases while the mod's process holds it; the mod answers DNS and port 80 itself.
+
 ## Test
 
 ```sh

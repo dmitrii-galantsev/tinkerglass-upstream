@@ -126,6 +126,7 @@ int daemon_alive(const char *comm);
 int daemon_start(const char *comm, const char *const argv[], char *err, size_t n);
 void daemon_pidfile(char *out, size_t n, const char *comm);
 /* stops our daemons (by pidfile, proved by name, start time and config); how many were ours */
+int daemon_stop(const char *comm, int ms);
 int daemons_stop(int ms);
 
 /* wifi_iface.c */
@@ -152,6 +153,7 @@ void wifi_adopt(const char *ifname);
 int ap_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);
 int join_up(const net_cfg_t *c, net_addr_t *a, char *err, size_t n);
 int join_keep(void);
+void ap_keep(const char *ifname);
 /* wpa_supplicant reports wpa_state=COMPLETED */
 int join_associated(const char *ifname);
 /* the frequency (MHz) wpa_supplicant reports the join on, 0 when it reports none; lo and hi: the channel it

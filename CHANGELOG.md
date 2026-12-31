@@ -108,6 +108,7 @@ Newest first.
 
 ### SDK 1.11.0
 
+- [tg_captive.h](device/sdk/tg_captive.h): a welcome page on the hotspot (core.network 1.1.0).
 - `TG_STYLE_PANELS` in [tg_palette.h](device/sdk/tg_palette.h): a theme can draw the console as two panels,
   the rail with icons over its labels and the page under a low, centered title, with a wide ring as the focus,
   pill switches and values with up/down arrows. A program built with an older SDK ignores the flag and draws the
@@ -148,6 +149,11 @@ Newest first.
   against its `platforms` and `sdk` without a host.
 - An install built with an older SDK of the same major still commits and rolls back; a newer SDK
   or another major is refused. A bundle's index names the bundle's SDK, not the host's.
+
+### core.network 1.1.0
+
+- A mod can put a welcome page on the hotspot, the page a phone opens by itself ([tg_captive.h](device/sdk/tg_captive.h)): while it
+  holds that, the leases name the goggles as gateway and DNS and last 10 minutes. Without one they name neither, as before.
 
 ### core.network 1.0.0
 

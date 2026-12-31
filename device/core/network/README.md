@@ -9,7 +9,10 @@ Two modes, `hotspot` and `join`, shown on the goggles and in the app as **Hotspo
 - **hotspot** (the default): the goggles host a WPA2 hotspot `ap_ssid` (default `tinkerglass`, password `ap_psk`, default
   `tinkerglass`) on 2.4 GHz (the least disturbed channel) by default, or 5 GHz channel 36 when **5 GHz hotspot** is on;
   address `192.168.4.1/24`, DHCP 192.168.4.50 to .150 from
-  dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route.
+  dnsmasq. No gateway or DNS is handed out, so a PC keeps its own internet route;
+  only while a mod holds a welcome page (`tg_captive.h`) are the goggles both, with leases of 10 minutes instead of 12 hours.
+  A page that comes or goes while the hotspot is up restarts dnsmasq: no address changes, a device learns of it when it
+  joins again or renews its lease.
 - **join**, Join: the goggles join the Wi-Fi network `ssid` (2.4 GHz by default, kept to `band`) with `psk`
   (empty: open) and take an address by DHCP (busybox udhcpc, no default route is added).
 - **DJI's Wi-Fi comes first**: `dji_network` owns the radio while the goggles' own Wi-Fi is on.
