@@ -3,7 +3,8 @@
   import { asset } from "$app/paths";
   import { dataPath } from "#core/goggles.ts";
   import { sha256Hex } from "#core/bundle.ts";
-  import { device } from "#core/contract.ts";
+  import { device, devPath } from "#core/contract.ts";
+  import { Code } from "#core/link.ts";
   import { installedPath, installedProgram, type InstalledMod, type InstalledMods } from "#core/mod/installed.ts";
   import { app } from "#web/app.svelte.ts";
   import { installedPanelAsset, PanelHost, PanelPreferences, type PanelOperations } from "#web/panel-host.ts";
@@ -189,12 +190,16 @@
         if (app.error) throw new Error(app.error);
         return true;
       },
-      launch: async (index, args) => {
+      writeRunFile: async (name, bytes) => {
+        const goggles = current(); idle();
+        await goggles.writeFile(devPath("run", `${mod.id}/${name}`), bytes);
+      },
+      launch: async (index, args, replace) => {
         const goggles = current(); idle();
         const token = request;
         if (destroyed || token !== request) throw new Error("panel closed");
-        const { pid } = await goggles.link.launch({ entry: `${mod.id}.${index}`, args, replace: true, readyTimeoutMs: device.limits.link_ready_max_ms });
-        return { pid };
+        const r = await goggles.link.launch({ entry: `${mod.id}.${index}`, args, replace, readyTimeoutMs: device.limits.link_ready_max_ms });
+        return { pid: r.pid, alreadyRunning: r.code === Code.ALREADY_RUNNING };
       },
       openStream: async (pid) => {
         const goggles = current(); idle();

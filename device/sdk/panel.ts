@@ -43,12 +43,15 @@ export interface PanelClient {
   writeData(slot: string, bytes: Uint8Array): Promise<void>;
   removeData(slot: string): Promise<void>;
   readFile(path: string): Promise<Uint8Array>;
+  /** Write a small file into the mod's own run directory (`run/<mod>/<name>`), atomically. */
+  writeRunFile(name: string, bytes: Uint8Array): Promise<void>;
   getPreference(key: string): Promise<string | null>;
   setPreference(key: string, value: string): Promise<void>;
   restart(): Promise<void>;
   requestRestart(): Promise<boolean>;
-  /** The started app's pid: pass it to `stream.open` to reach that instance only. */
-  launch(index: number, args?: string[]): Promise<{ pid: number }>;
+  /** Start one of the mod's menu entries. replace defaults to true; false starts nothing when it already runs.
+   *  The pid (the started app's, or the one already running): pass it to `stream.open` to reach that instance only. */
+  launch(index: number, args?: string[], options?: { replace?: boolean }): Promise<{ pid: number; alreadyRunning: boolean }>;
   stream: {
     /** `pid`: only the process a `launch` returned may answer (not an older instance). */
     open(opts?: { pid?: number }): Promise<void>;
@@ -261,6 +264,7 @@ export function connectPanel(): Promise<PanelClient> {
         writeData: (slot, data) => sendBytes("data.set", data, { slot }),
         removeData: (slot) => done("data.remove", { slot }),
         readFile: (path) => bytes("file.get", { path }),
+        writeRunFile: (name, data) => sendBytes("runfile.set", data, { name }),
         getPreference: async (key) => {
           const value = await request("preference.get", { key });
           if (value !== null && typeof value !== "string") throw new Error("invalid panel preference response");
@@ -273,10 +277,11 @@ export function connectPanel(): Promise<PanelClient> {
           if (typeof value !== "boolean") throw new Error("app does not report restart confirmation; update the app");
           return value;
         },
-        launch: async (index, args = []) => {
-          const value = await request("launch", { index, args });
-          // an app before this answer has none: 0, as a stream without a pid
-          return { pid: record(value) && typeof value.pid === "number" ? value.pid : 0 };
+        launch: async (index, args = [], options = {}) => {
+          const value = await request("launch", { index, args, replace: options.replace ?? true });
+          if (!record(value)) throw new Error("invalid panel launch response");
+          // an app before this answer has no pid: 0, as a stream without a pid
+          return { pid: typeof value.pid === "number" ? value.pid : 0, alreadyRunning: value.alreadyRunning === true };
         },
         stream: {
           open: (opts = {}) => done("stream.open", opts.pid ? { pid: opts.pid } : {}),

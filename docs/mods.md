@@ -272,7 +272,7 @@ tg dev pack --dir=../tinkerglass-mod-my_mod --panel="$PWD/out/panels/my_mod"
 
 The client exposes `manifest`, `asset(path)`, `status()`, `getConfig()`,
 `setConfig(values)`, `readData(slot)`, `writeData(slot, bytes)`, `removeData(slot)`, `readFile(path)`,
-`restart()`, `requestRestart()`, `launch(menuIndex, args)` (answers the started app's `pid`) and
+`writeRunFile(name, bytes)`, `restart()`, `requestRestart()`, `launch(menuIndex, args, { replace })` (answers the app's `pid`) and
 `stream.open({ pid })/send/recv/close`, `capture.start({ fps, width, height })` and, in the desktop app,
 [`launchHost(args)`](#programs-for-the-pc). All operations are
 asynchronous. `asset` reads panel files and indexed `assets/` files from the installed mod.
@@ -282,6 +282,8 @@ Builds flatten source asset globs, so use `assets/<basename>` for installed asse
 data slots and menu entries are limited to the mod's manifest;
 data and stream payloads have size limits; a panel has one stream at a time, to its own mod. Close
 the client when finished. See [panel.ts](../device/sdk/panel.ts) for types.
+With `replace: false`, `launch` starts nothing when the entry already runs and answers `alreadyRunning`; the running program
+can be asked for work through a small file that `writeRunFile` puts into the mod's own run directory.
 Any panel can call `readFile(path)` to read an absolute device path, bounded by the platform's archive
 limit (`limits.archive_bytes`, 32 MiB). This exposes device files to panel code without confirmation; install panels you trust.
 `panelPaths.stockBackground` names the stock JPEG path.
