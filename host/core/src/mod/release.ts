@@ -256,6 +256,9 @@ export class IncompatibleModError extends Error {}
 const incompatible = (error: unknown) =>
   new IncompatibleModError(error instanceof Error ? error.message : String(error), { cause: error });
 
+/** Which mod it is, from a manifest that is not validated yet. */
+const modName = (m: unknown) => object(m) && typeof m.id === "string" ? `${m.id} ${String(m.version)}` : "the mod";
+
 /** Unpack untrusted release data with bounded sizes before validating every listed file. */
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
   const maxBytes = device.limits.archive_bytes;
@@ -266,7 +269,7 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   try { validateReleaseSchema(value); }
   catch (error) { throw incompatible(error); }
   if (!sdkCompatible(value.sdk))
-    throw new IncompatibleModError(`release.json: SDK ${value.sdk} is not compatible with ${device.sdk} (same major, not newer)`);
+    throw new IncompatibleModError(`release.json: ${modName(value.manifest)} was built with SDK ${value.sdk}, which is not compatible with ${device.sdk} (same major, not newer)`);
   let manifest: Manifest;
   try { manifest = validateManifest(value.manifest, "release manifest"); }
   catch (error) { throw incompatible(error); }

@@ -60,10 +60,10 @@ jobs:
       # attested on main, so without objects from the experimental build above
       - name: Build the core-only bundles (Goggles 3, Goggles N3)
         run: pnpm tg dev build --core-only --no-cache && pnpm tg dev build --core-only --no-cache --platform=zv300
-      - name: Committed generated contract header is current
+      - name: Committed generated contract headers are current
         run: |
-          git diff --exit-code device/sdk/tg_contract.h
-          test -z "$(git status --porcelain -- device/sdk/tg_contract.h)"
+          git diff --exit-code device/sdk/tg_contract.h ':(glob)device/core/*/gen/**'
+          test -z "$(git status --porcelain -- device/sdk/tg_contract.h ':(glob)device/core/*/gen/**')"
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
         working-directory: host/web
         run: |

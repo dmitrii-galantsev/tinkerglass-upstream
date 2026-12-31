@@ -187,7 +187,7 @@ test("release schema and semantic archive checks both apply", async () => {
   await assert.rejects(read(invalidMode), /release\.json.*\/files\/0/);
   const wrongSdk = { ...meta, sdk: "99.0.0" };
   assert.equal(validateRelease(wrongSdk), true);
-  await assert.rejects(read(wrongSdk), /release\.json: SDK 99\.0\.0 is not compatible/);
+  await assert.rejects(read(wrongSdk), /release\.json: \S+ \S+ was built with SDK 99\.0\.0, which is not compatible/);
   const missingEntry = { ...meta, panel: { ...meta.panel!, entry: "missing.html" } };
   assert.equal(validateRelease(missingEntry), true);
   await assert.rejects(read(missingEntry), /panel entry missing/);

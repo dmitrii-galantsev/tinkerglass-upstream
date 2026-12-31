@@ -22,6 +22,7 @@ import type { ModReleaseIdentity } from "../../core/src/mod/identity.ts";
 import { flatInstallWarning, installedProgram, readInstalledLocalMod, readInstalledMods, type InstalledMod, type InstalledMods, type ModProgram } from "../../core/src/mod/installed.ts";
 import { planLocalMods, planMarketplace, planMarketplaceUpdates, type LocalPlan, type MarketplacePlan } from "../../core/src/mod/plan.ts";
 import { readLocalModRelease } from "../../core/src/mod/compose.ts";
+import { IncompatibleModError } from "../../core/src/mod/release.ts";
 import { modSource, type ModSource } from "../../core/src/mod/source.ts";
 import { hiddenSettings, isCore, type Manifest } from "../../core/src/mod/manifest.ts";
 import { encodePng } from "../../core/src/png.ts";
@@ -546,6 +547,15 @@ async function modZips(paths: string[]): Promise<Awaited<ReturnType<typeof readL
   return zips;
 }
 
+/** Reads an installed mod that is to stay; one this tinkerglass cannot load stops the install, so the error says how to go on. */
+export async function keepInstalled<T>(id: string | undefined, reading: Promise<T>): Promise<T> {
+  try { return await reading; }
+  catch (e) {
+    if (!id || !(e instanceof IncompatibleModError)) throw e;
+    throw new Error(`${e.message}; --remove=${id} installs without it`, { cause: e });
+  }
+}
+
 /** How an install reads the mods it keeps, updates or adds. */
 function modReaders(opts: ModSourceOpts, g: LinkGoggles, snapshot: InstalledMods | null, compatibility: { platform: string; firmware: string | null; sdk: string }) {
   const read = modReader(opts), { readLatest, untrusted } = updateReader(opts, snapshot?.mods ?? []);
@@ -553,12 +563,13 @@ function modReaders(opts: ModSourceOpts, g: LinkGoggles, snapshot: InstalledMods
     untrusted,
     // only for the releases that are installed: they stay, whatever their trust
     readExact: (source: ModSource, identity: ModReleaseIdentity) =>
-      read(source, identity.tag, { sha256: identity.sha256, allowUntrusted: true }),
+      keepInstalled(snapshot?.mods.find((m) => m.release?.identity.sha256 === identity.sha256)?.id,
+        read(source, identity.tag, { sha256: identity.sha256, allowUntrusted: true })),
     readLatest: (source: ModSource, selection?: { id: string; tag?: string; sha256?: string; installed?: { tag: string; sha256: string } }) =>
       readLatest(source, { ...selection, compatibility }),
     readLocal: (mod: InstalledMod) => {
       if (!snapshot) throw new Error("installed snapshot unavailable");
-      return readInstalledLocalMod(snapshot, mod, (path, limit) => g.link.readWhole(path, limit + 1));
+      return keepInstalled(mod.id, readInstalledLocalMod(snapshot, mod, (path, limit) => g.link.readWhole(path, limit + 1)));
     },
   };
 }

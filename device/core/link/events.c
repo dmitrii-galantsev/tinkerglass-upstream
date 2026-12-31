@@ -172,7 +172,12 @@ void *event_thread(void *arg) {
                 if (j < nwas && was[j].stamp == now[i].stamp) continue;
                 memset(&ev, 0, sizeof ev);
                 ev.which_body = tinkerglass_control_v1_Event_config_tag;
-                snprintf(ev.body.config.mod, sizeof ev.body.config.mod, "%s", conf_mod(now[i].mod));
+                const char *mod = conf_mod(now[i].mod);
+                snprintf(ev.body.config.mod, sizeof ev.body.config.mod, "%s", mod);
+                send_event(f, &ev);
+                if (!strcmp(mod, now[i].mod)) continue;
+                /* a client from before core.network waits for the old name */
+                snprintf(ev.body.config.mod, sizeof ev.body.config.mod, "%s", now[i].mod);
                 send_event(f, &ev);
             }
         }

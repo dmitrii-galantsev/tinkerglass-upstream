@@ -460,8 +460,8 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.setConfig("core.network", { ap_psk: "battery staple" }, true);
     assert.equal(readFileSync(conf, "utf8"), "ap_psk=battery staple\n");
     assert.deepEqual(readdirSync(dirname(conf)).filter((f) => f.endsWith(".conf")), ["network.conf"]);
-    await until(() => seen.length > 0, 3000, "the config event");
-    assert.deepEqual([...new Set(seen)], ["core.network"]);
+    await until(() => seen.length > 1, 3000, "the config events");
+    assert.deepEqual([...new Set(seen)], ["core.network", "network"], "a client from before core.network knows only the second");
     writeFileSync(join(r.version, "settings"), [...NET("core.network", "network"), `enum\tcore.network\tchannel\tauto\tChannel\t${network.config.channel.options.join("|")}`].join("\n") + "\n");
     for (const [stored, read] of [["0", "auto"], ["7", "7"]]) {
       writeFileSync(conf, `ap_psk=battery staple\nchannel=${stored}\n`);
