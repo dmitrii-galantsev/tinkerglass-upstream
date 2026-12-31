@@ -32,8 +32,9 @@ test("tg network turns flags into checked settings", () => {
   assert.throws(() => networkChanges(flags({ mode: "ap" })), /--mode must be hotspot or join/);
   assert.throws(() => networkChanges(flags({ psk: "short" })), /--psk must be empty .* or 8 to 63/);
   assert.throws(() => networkChanges(flags({ ssid: "a".repeat(33) })), /--ssid must be 1 to 32 bytes/);
-  assert.throws(() => networkChanges(flags({ channel: "14" })), /--channel must be 1 to 13/);
-  assert.throws(() => networkChanges(flags({ channel: "36" })), /--channel must be 1 to 13/);
+  assert.throws(() => networkChanges(flags({ channel: "14" })), /--channel must be auto, or 1 to 13/);
+  assert.throws(() => networkChanges(flags({ channel: "36" })), /--channel must be auto, or 1 to 13/);
+  assert.deepEqual(networkChanges(flags({ channel: "auto" })), { channel: "auto" });
   assert.deepEqual(networkChanges(flags({ channel_5g: "36", band: "5low", country: "DE" })), { hotspot_5g: true, channel_5g: "36", band: "5low", country: "DE" });
   assert.deepEqual(networkChanges(flags({channel_5g: "off"})), {hotspot_5g: false});
   assert.throws(() => networkChanges(flags({ channel_5g: "52" })), /--channel_5g must be 36, 40, 44, 48/);
@@ -62,7 +63,8 @@ test("the join band and default hotspot country show", () => {
   assert.match(text, /band: {6}5low: 5 GHz channels 36 to 48 only/);
   assert.match(text, /country: +US \(5 GHz hotspot/);
   assert.doesNotMatch(networkText({ ...n, country: "US" }, false), /warning/);
-  assert.match(networkText({ ...n, hotspot_5g: false }, false), /channel: {3}6 \(2\.4 GHz, --channel, hotspot only\)/);
+  assert.match(networkText({ ...n, hotspot_5g: false }, false), /channel: {3}auto \(2\.4 GHz, --channel, hotspot only\)/);
+  assert.match(networkText({ ...n, hotspot_5g: false, channel: 6 }, false), /channel: {3}6 \(2\.4 GHz, --channel, hotspot only\)/);
   assert.doesNotMatch(networkText({ ...n, country: "US", band: "24" }, false), /refuses/);
 });
 

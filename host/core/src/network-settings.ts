@@ -33,7 +33,8 @@ export interface Network {
   ap_ssid: string;
   ap_psk: string;
   hotspot_5g: boolean;
-  channel: number;
+  /** on 2.4 GHz; auto: each start of the hotspot takes the least disturbed one (src/wifi_ap.c) */
+  channel: number | "auto";
   channel_5g: string;
   band: Band;
   country: string;
@@ -45,7 +46,7 @@ const c = manifest.config;
 export const CHANNELS_5G: readonly string[] = c.channel_5g.options;
 export const DEFAULTS: Network = {
   hotspot_5g: c.hotspot_5g.default,
-  mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default,
+  mode: c.mode.default as Mode, ssid: c.ssid.default, psk: c.psk.default, ap_ssid: c.ap_ssid.default, ap_psk: c.ap_psk.default, channel: c.channel.default as "auto",
   channel_5g: c.channel_5g.default, band: c.band.default as Band, country: c.country.default, hostname: c.hostname.default,
 };
 /** The goggles' address on their own hotspot. */
@@ -57,8 +58,8 @@ export const LIMITS = {
   channelMin: contract.wifi.channel_min, channelMax: contract.wifi.channel_max, hostnameMax: contract.mdns.hostname_max,
 };
 
-/** The channel the hotspot runs on, as the program picks it. */
-export const apChannel = (n: Pick<Network, "hotspot_5g" | "channel" | "channel_5g">): number => (n.hotspot_5g ? Number(n.channel_5g) : n.channel);
+/** The channel the settings give the hotspot. */
+export const apChannel = (n: Pick<Network, "hotspot_5g" | "channel" | "channel_5g">): number | "auto" => (n.hotspot_5g ? Number(n.channel_5g) : n.channel);
 
 /** The channels band allows, as the program's band_freqs (null: any). */
 export function bandChannels(band: Band): number[] | null {
@@ -101,8 +102,8 @@ export function invalid(field: Field, value: string): string | null {
       return value.length && (value.length < LIMITS.pskMin || value.length > LIMITS.pskMax)
         ? `must be empty (an open network) or ${LIMITS.pskMin} to ${LIMITS.pskMax} characters (this is ${value.length})` : null;
     case "channel":
-      return /^\d{1,3}$/.test(value) && Number(value) >= LIMITS.channelMin && Number(value) <= LIMITS.channelMax
-        ? null : `must be ${LIMITS.channelMin} to ${LIMITS.channelMax}`;
+      return value === "auto" || /^\d{1,3}$/.test(value) && Number(value) >= LIMITS.channelMin && Number(value) <= LIMITS.channelMax
+        ? null : `must be auto, or ${LIMITS.channelMin} to ${LIMITS.channelMax}`;
     case "channel_5g":
       return CHANNELS_5G.includes(value) ? null : `must be ${CHANNELS_5G.join(", ")}`;
     case "hotspot_5g":
@@ -119,7 +120,7 @@ export function invalid(field: Field, value: string): string | null {
 
 /** The settings as the program uses them: a missing or unusable value is its default, a channel out of range the nearest one. */
 export function fromConfig(cfg: Record<string, string>): Network {
-  const ch = /^\d+$/.test(cfg.channel ?? "") ? Number(cfg.channel) : DEFAULTS.channel;
+  const ch = /^\d+$/.test(cfg.channel ?? "") ? Math.min(Math.max(Number(cfg.channel), LIMITS.channelMin), LIMITS.channelMax) : DEFAULTS.channel;
   return {
     hotspot_5g: ["1", "true", "on"].includes(cfg.hotspot_5g ?? ""),
     mode: MODES.includes(cfg.mode as Mode) ? (cfg.mode as Mode) : DEFAULTS.mode,
@@ -127,7 +128,7 @@ export function fromConfig(cfg: Record<string, string>): Network {
     psk: cfg.psk ?? DEFAULTS.psk,
     ap_ssid: cfg.ap_ssid ?? DEFAULTS.ap_ssid,
     ap_psk: cfg.ap_psk ?? DEFAULTS.ap_psk,
-    channel: Math.min(Math.max(ch, LIMITS.channelMin), LIMITS.channelMax),
+    channel: ch,
     channel_5g: CHANNELS_5G.includes(cfg.channel_5g ?? "") ? cfg.channel_5g! : DEFAULTS.channel_5g,
     band: bandOf(cfg.band ?? "") ?? DEFAULTS.band,
     country: cfg.country || FALLBACK_COUNTRY,

@@ -16,7 +16,7 @@ const FIELD_HELP: Record<Field, string> = {
   ap_ssid: "name of the goggles' hotspot",
   ap_psk: "password of the hotspot (empty: an open network)",
   hotspot_5g: "on or off",
-  channel: `hotspot channel on 2.4 GHz, ${LIMITS.channelMin}..${LIMITS.channelMax}`,
+  channel: `hotspot channel on 2.4 GHz: auto (the least disturbed), or ${LIMITS.channelMin}..${LIMITS.channelMax}`,
   channel_5g: `hotspot channel on 5 GHz, ${CHANNELS_5G.join(", ")}, or off`,
   band: BANDS.join(", "),
   country: "two-letter country code of the 5 GHz hotspot",
@@ -48,7 +48,7 @@ export function networkChanges(flags: NetworkFlags): Partial<Network> {
     switch (field) {
       case "mode": out.mode = v as Mode; break;
       case "band": out.band = bandOf(v)!; break;
-      case "channel": out.channel = Number(v); break;
+      case "channel": out.channel = v === "auto" ? v : Number(v); break;
       case "hotspot_5g": out.hotspot_5g = ["1", "on", "true"].includes(v); break;
       case "channel_5g": out.channel_5g = v; out.hotspot_5g ??= true; break;
       default: out[field] = v;

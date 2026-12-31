@@ -33,10 +33,10 @@ test("a password is empty (open) or 8 to 63 printable ASCII characters", () => {
   assert.match(invalid("psk", "pässwört")!, /non-ASCII/);
 });
 
-test("the hotspot channel is 1 to 13 (default 6), channel_5g off or 36 to 48; the mode hotspot or join", () => {
-  assert.equal(DEFAULTS.channel, 6);
-  for (const ok of ["1", "6", "13"]) assert.equal(invalid("channel", ok), null, ok);
-  for (const bad of ["0", "14", "36", "6.5", ""]) assert.match(invalid("channel", bad)!, /must be 1 to 13/, bad);
+test("the hotspot channel is auto (the default) or 1 to 13, channel_5g off or 36 to 48; the mode hotspot or join", () => {
+  assert.equal(DEFAULTS.channel, "auto");
+  for (const ok of ["auto", "1", "6", "13"]) assert.equal(invalid("channel", ok), null, ok);
+  for (const bad of ["0", "14", "36", "6.5", "", "Auto"]) assert.match(invalid("channel", bad)!, /must be auto, or 1 to 13/, bad);
   assert.deepEqual([CHANNELS_5G, DEFAULTS.channel_5g, DEFAULTS.hotspot_5g], [["36", "40", "44", "48"], "36", false]);
   for (const ok of CHANNELS_5G) assert.equal(invalid("channel_5g", ok), null, ok);
   for (const bad of ["52", "149", "6", ""]) assert.match(invalid("channel_5g", bad)!, /must be 36, 40, 44, 48/, bad);
@@ -79,7 +79,7 @@ test("stored values read as the program reads them", () => {
   assert.equal(fromConfig({ mode: "off" }).mode, "hotspot", "off was a mode until 0.3.0");
   assert.equal(fromConfig({ band: "auto" }).band, "both", "auto was the name of both");
   assert.equal(fromConfig({ channel: "x" }).channel, DEFAULTS.channel);
-  assert.equal(fromConfig({ channel: "11" }).channel, 11);
+  assert.deepEqual(["11", "auto", "0"].map((channel) => fromConfig({ channel }).channel), [11, "auto", 1]);
   assert.deepEqual([fromConfig({ channel_5g: "52" }).channel_5g, fromConfig({ band: "x" }).band, fromConfig({ country: "jp" }).country], ["36", "24", "jp"]);
   assert.equal(fromConfig({channel_5g: "36"}).hotspot_5g, false);
   for (const on of ["1", "true", "on"]) assert.equal(fromConfig({channel_5g: "off", hotspot_5g: on}).hotspot_5g, true, on);
@@ -109,7 +109,8 @@ test("the password state", () => {
 
 test("the web form sends a good edit as the goggles store it and holds back one the program would refuse", () => {
   assert.deepEqual(checkedEdit("hotspot_5g", true), { send: { hotspot_5g: "1" } });
-  assert.deepEqual(checkedEdit("channel", 11), { send: { channel: "11" } });
+  assert.deepEqual(checkedEdit("channel", "11"), { send: { channel: "11" } });
+  assert.deepEqual(checkedEdit("channel", "auto"), { send: { channel: "auto" } });
   assert.deepEqual(checkedEdit("ap_psk", ""), { send: { ap_psk: "" } });
   assert.match((checkedEdit("ap_psk", "short") as { refused: string }).refused, /8 to 63/);
   assert.match((checkedEdit("hostname", "-x") as { refused: string }).refused, /hyphen/);

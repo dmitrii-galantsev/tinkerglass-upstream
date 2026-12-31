@@ -159,6 +159,8 @@ Newest first.
   settings of `network` are answered as `core.network`. A new mod lists `core.network` in `requires`; one that requires `network`
   (0.3.0 up to 1.0.0) goes on working: the programs are at that mod's paths too (`mods/network/bin/`). An install takes the Network mod's place with it; the review says "Now built in". Until that install, the app shows a Network mod from before the marketplace (0.3.0 or older) with plain setting rows: the panel built into the site is gone. The control protocol's `Status.network` tells what it is doing (the link, the IP addresses, the mDNS name, the devices on the hotspot); the web app's More tab shows it, has its two switches and its settings, and `tg network` and `tg config network` still work.
 - `network toggle up|down` and `network_mdns toggle up|down` set a switch instead of flipping it; a launch request for the entry with that argument (`device.network.entry`, `mdns_entry`) is how the web app presses them.
+- The hotspot's 2.4 GHz channel is `auto` by default (it was 6): each start scans once and takes the least disturbed channel
+  from 1 to 11 ([its README](device/core/network/README.md#automatic-channel)). A channel you have set stays and is not scanned for.
 - core.link reports core.network's state in the control protocol's `Status.network` (the link, the mDNS name, the IPv4 addresses that are up, the hotspot's devices, why the last press failed), read from the module's run folder; a status event follows a change of it.
 - A core module may name its `platforms` (schema 3, with a `core.` id); the install leaves it out where they do not match.
 
