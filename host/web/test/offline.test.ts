@@ -110,3 +110,11 @@ test("a waiting worker takes over only when the page asks", async () => {
   await w.message(SKIP_WAITING);
   assert.equal(w.state.skipped, 1);
 });
+
+test("Screen Cast's page and the site's own mods beside the app go to the network", async () => {
+  const { files, build } = site("8");
+  const w = worker(build, { ...files, "cast/": "<html>cast</html>", "market/repos": "{}" });
+  await w.install();
+  for (const [path, mode] of [["cast/", "navigate"], ["cast", "navigate"], ["cast/sw.js", "no-cors"], ["market/repos", "cors"]] as const)
+    assert.equal(await w.fetch(`${BASE}${path}`, mode), undefined, path);
+});

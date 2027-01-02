@@ -1,7 +1,8 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import Icon, { type IconName } from "#web/components/Icon.svelte";
-  import { DISCORD_URL, REPO_URL, RUN_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { DISCORD_URL, REPO_URL, RUN_URL, SITE_URL, SOURCE, VERSION } from "#web/site.ts";
+  import { SITE_LABEL } from "#web/site-trust.ts";
   import firmware from "../../../../contract/firmware.json";
 
   const n3Firmware = Object.entries(firmware.platforms.zv300.firmware)
@@ -116,6 +117,8 @@
     </div>
     <p class="small muted">The app is not signed yet. macOS: after the first try, allow it in System Settings → Privacy & Security → Open Anyway.
       Windows: More info → Run anyway. <a href={release}>All files and release notes</a></p>
+  {:else if SITE_LABEL}
+    <p>It is <a href={SITE_URL}>tinkerglass.org</a>'s, with the mods from there: <a href={release}>the latest release</a>.</p>
   {:else}
     <p>The desktop apps of this development build ({VERSION}) are artifacts of {#if RUN_URL}<a href={RUN_URL}>its CI run</a>{:else}its CI run{/if};
       GitHub asks you to sign in to download them. <a href={release}>The latest release</a></p>

@@ -2,7 +2,8 @@ import type { InstalledMod } from "#core/mod/installed.ts";
 import { isCore, isExperimental, type Manifest } from "#core/mod/manifest.ts";
 import { localAction, releaseAction, type MarketplaceChange, type MarketplacePlan } from "#core/mod/plan.ts";
 import type { KnownMod } from "#core/mod/proxy.ts";
-import { isTrusted, summaryTrust } from "#core/mod/trust.ts";
+import { isTrusted } from "#core/mod/trust.ts";
+import { claimedTrust } from "#web/site-trust.ts";
 import { formatKb } from "#core/sysinfo.ts";
 import { modSelectionKey, modVariantKey, type LocalCheckout } from "./mod-catalog.ts";
 import { changeAction, platformAction, reviewWarnings, type ModWarnings, type NamedMod, type PlatformAction } from "./mod-review.ts";
@@ -180,7 +181,7 @@ export function pendingWarnings(
   { installed, selectedMods, selectedLocal, locals, remove, builtIn }: PendingInput, listed: readonly KnownMod[],
 ): ModWarnings {
   const experimental: NamedMod[] = [], untrusted: NamedMod[] = [];
-  const claimsTrust = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag));
+  const claimsTrust = (mod: KnownMod) => isTrusted(claimedTrust(mod));
   const add = (id: string, manifest: Manifest | undefined, trusted: boolean) => {
     const mod = { id, name: manifest?.name ?? id };
     if (manifest && isExperimental(manifest)) experimental.push(mod);

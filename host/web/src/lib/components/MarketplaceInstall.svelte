@@ -6,7 +6,8 @@
   import { app, localMods, type MarketplacePreview } from "#web/app.svelte.ts";
   import type { KnownMod } from "#core/mod/proxy.ts";
   import { installedFrom, type InstalledMods } from "#core/mod/installed.ts";
-  import { isTrusted, summaryTrust } from "#core/mod/trust.ts";
+  import { isTrusted } from "#core/mod/trust.ts";
+  import { claimedTrust, SITE_LABEL } from "#web/site-trust.ts";
   import { targetPlatform } from "#core/contract.ts";
   import { platformDowngradeFor } from "#core/plan.ts";
   import { backendOf } from "#core/backend.ts";
@@ -118,7 +119,7 @@
       // the setting may have been turned off since: what it hides cannot stay chosen
       if (!app.allowUntrusted) {
         draft.files = [];
-        const shown = (mod: KnownMod) => isTrusted(summaryTrust(mod.attestations ?? [], mod.source, mod.tag)) ||
+        const shown = (mod: KnownMod) => isTrusted(claimedTrust(mod)) ||
           installedFrom(read?.mods, mod.source.url, mod.id);
         draft.selectedMods = draft.selectedMods.filter(shown);
         draft.preselected = draft.preselected.filter(shown);
@@ -408,7 +409,7 @@
         {/if}
       </div>
 
-      {#if app.allowUntrusted}
+      {#if app.allowUntrusted && !SITE_LABEL}
         <AddRepository
           {sources}
           disabled={busy || !!app.busy || snapshotLoading || !!snapshotError}

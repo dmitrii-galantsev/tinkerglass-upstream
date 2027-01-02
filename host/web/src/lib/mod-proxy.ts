@@ -5,7 +5,8 @@ import {
 import { modSource, type ModSource } from "#core/mod/source.ts";
 import { device, targetPlatform } from "#core/contract.ts";
 import { compatibleManifest } from "#web/mod-catalog.ts";
-import { assessTrust, isTrusted, NO_TRUST, summaryTrust, untrustedError, type AttestationSummary, type ModTrust } from "#core/mod/trust.ts";
+import { assessTrust, isTrusted, NO_TRUST, untrustedError, type AttestationSummary, type ModTrust } from "#core/mod/trust.ts";
+import { claimedTrust, SITE_MODS, withSite } from "./site-trust.ts";
 import { cachedAttestations, clearAttestationMemory, forgetAttestations } from "./attestation-cache.ts";
 
 const MAX_TRUST_CACHE = 500;
@@ -19,6 +20,12 @@ export function clearTrustCache(): void {
 
 /** What the marketplace's attestations of an archive prove, verified here and not taken from the marketplace. */
 export async function trustOf(
+  source: ModSource, tag: string, id: string, digest: string, listed?: AttestationSummary[], site = SITE_MODS,
+): Promise<ModTrust> {
+  return withSite(await attestedTrust(source, tag, id, digest, listed), digest, site);
+}
+
+async function attestedTrust(
   source: ModSource, tag: string, id: string, digest: string, listed?: AttestationSummary[],
 ): Promise<ModTrust> {
   let partial = false;
@@ -77,7 +84,7 @@ export type CatalogMod = KnownMod & { trust: ModTrust; trusted: boolean };
  *  attestations claim, for filtering. The details page and installs verify. */
 export const listKnownMods = async (only?: ModSource): Promise<CatalogMod[]> =>
   (await marketplaceRequest(() => listMods(proxyUrl(), true, only))).map((mod) => {
-    const trust = summaryTrust(mod.attestations ?? [], mod.source, mod.tag);
+    const trust = claimedTrust(mod);
     return { ...mod, trust, trusted: isTrusted(trust) };
   });
 export const proxiedArchiveUrl = (source: ModSource, tag: string, id: string, digest: string) =>
@@ -99,12 +106,13 @@ export const downloadBrowserMod = async (
   source: ModSource, tag?: string, allowUntrusted = false,
   variant: Partial<Pick<ModVariantSelection, "id" | "sha256">> & Pick<ProxiedDownloadOptions, "compatibility" | "installed"> = {},
 ) => {
+  const allowed = allowUntrusted || !!variant.sha256 && SITE_MODS.has(variant.sha256);
   const release = await marketplaceRequest(() => downloadProxiedMod(proxyUrl(), source, tag, {
-    allowUntrusted, ...(variant.id ? { modId: variant.id } : {}), ...(variant.sha256 ? { sha256: variant.sha256 } : {}),
+    allowUntrusted: allowed, ...(variant.id ? { modId: variant.id } : {}), ...(variant.sha256 ? { sha256: variant.sha256 } : {}),
     ...(variant.installed ? { installed: variant.installed } : {}),
     ...(variant.compatibility ? { compatibility: variant.compatibility } : {}),
   }));
-  if (!allowUntrusted) {
+  if (!allowed) {
     const { trust, reasons } = await assessTrust(
       await loadAttestations(source, release.tag, release.mod.meta.manifest.id, release.digest), source, release.tag, release.digest);
     if (!isTrusted(trust)) throw untrustedError(source, release.tag, reasons);

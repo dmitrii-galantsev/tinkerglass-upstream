@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { SITE_LABEL } from "#web/site-trust.ts";
   import VerifiedBadge from "./VerifiedBadge.svelte";
   import { isTrusted, trustReason, type ModTrust } from "#core/mod/trust.ts";
   let { stars = null, downloads = null, attestations = null, trust, plain = false }: {
@@ -15,12 +16,13 @@
     <span class="star"><Icon name="star" size={plain ? 15 : 14} /></span>{stars.toLocaleString("en-US")}
   </span>
 {/if}
-{#if downloads !== null}
+<!-- a site with mods of its own counts no downloads, and vouches for its builds without attestations -->
+{#if downloads !== null && !SITE_LABEL}
   <span class="stat" class:plain role="img" aria-label={`${downloads} ${downloads === 1 ? "download" : "downloads"} served by this marketplace`} title="Downloads served by this marketplace">
     <Icon name="download" size={plain ? 15 : 14} />{downloads.toLocaleString("en-US")}
   </span>
 {/if}
-{#if attestations !== null}
+{#if attestations !== null && !(SITE_LABEL && !attestations)}
   <span class="stat" class:plain role="img" aria-label={`${attestations} ${attestations === 1 ? "attestation" : "attestations"}. ${reason}`} title={reason}>
     <span class="trust" class:ok={trusted}>{#if plain}<Icon name="shield" size={15} />{:else}<VerifiedBadge size={16} />{/if}</span>{attestations}
   </span>

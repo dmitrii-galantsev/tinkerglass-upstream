@@ -13,6 +13,8 @@ export interface ModTrust {
   provenance: boolean;
   org: boolean;
   maintainer: boolean;
+  /** published by the site that offers it, which was built with its digest */
+  site?: boolean;
 }
 
 export type TrustFilter = "all" | "provenance" | "org" | "maintainer";
@@ -59,7 +61,7 @@ export const NO_TRUST: ModTrust = { provenance: false, org: false, maintainer: f
 const SLSA_PROVENANCE = "https://slsa.dev/provenance/v1";
 
 /** Mods shown and installed by default: built in the organization or trusted by maintainers. */
-export const isTrusted = (trust: ModTrust): boolean => trust.org || trust.maintainer;
+export const isTrusted = (trust: ModTrust): boolean => trust.org || trust.maintainer || !!trust.site;
 
 export const matchesTrust = (trust: ModTrust, filter: TrustFilter): boolean =>
   filter === "all" || trust[filter];
@@ -80,6 +82,7 @@ export function trustReason(trust: ModTrust, attestations: number | null = null)
   const reasons: string[] = [];
   if (trust.org) reasons.push(`built by GitHub Actions in the ${TRUST_POLICY.org} organization`);
   if (trust.maintainer) reasons.push("attested by a tinkerglass maintainer");
+  if (trust.site) reasons.push("published by this site");
   if (isTrusted(trust)) return `Trusted: ${reasons.join("; ")}`;
   const found = attestations ? `${attestations} ${attestations === 1 ? "attestation" : "attestations"}, but none` : "no attestation";
   const built = trust.provenance ? "; it was built by GitHub Actions from its own repository" : "";

@@ -2,7 +2,8 @@
   import { onMount, tick, untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { app } from "#web/app.svelte.ts";
-  import { PREVIEW_PR } from "#web/site.ts";
+  import { PREVIEW_PR, SITE_URL } from "#web/site.ts";
+  import { SITE_LABEL } from "#web/site-trust.ts";
   import { device, KNOWN_PLATFORMS, platformName, targetPlatform } from "#core/contract.ts";
   import type { Manifest, ModMaturity } from "#core/mod/manifest.ts";
   import { installedFrom, type InstalledMod } from "#core/mod/installed.ts";
@@ -168,7 +169,7 @@
       firmwareVersion,
       browseAllWhenDisconnected,
       sdk,
-      app.devMode || PREVIEW_PR !== undefined,
+      app.devMode || PREVIEW_PR !== undefined || SITE_LABEL !== undefined,
     ),
   );
   // the platform filter narrows each card's releases, not just the cards
@@ -632,8 +633,9 @@
 
 {#snippet origins()}
   <p class="small muted">
-    Each mod lives in its own repository. Only mods from the {TRUST_POLICY.org} organization
-    or trusted by maintainers are shown by default.
+    {#if SITE_LABEL}This site's own builds, and releases of others that go with them. All mods are on <a href="{SITE_URL}/mods/">tinkerglass.org</a>.
+    {:else}Each mod lives in its own repository. Only mods from the {TRUST_POLICY.org} organization
+    or trusted by maintainers are shown by default.{/if}
   </p>
 {/snippet}
 {#if !onselect}{@render origins()}{/if}
@@ -658,7 +660,7 @@
     bind:selected={status}
     options={[
       { value: "stable", label: "Stable" },
-      ...(app.devMode || PREVIEW_PR !== undefined ? [{ value: "alpha" as const, label: "Alpha" }] : []),
+      ...(app.devMode || PREVIEW_PR !== undefined || SITE_LABEL !== undefined ? [{ value: "alpha" as const, label: "Alpha" }] : []),
       { value: "beta", label: "Beta" },
       { value: "eol", label: "End of life" },
     ]}

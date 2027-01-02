@@ -18,6 +18,7 @@
   import { nextThemeMode, themeColorFor, themeLabel } from "#web/theme.ts";
   import { theme } from "#web/theme.svelte.ts";
   import { trayLines } from "#web/tray.ts";
+  import { SITE_LABEL } from "#web/site-trust.ts";
   import { updates } from "#web/update.svelte.ts";
   import firmware from "../../../../contract/firmware.json";
   let { children } = $props();
@@ -113,7 +114,7 @@
   {#snippet unreviewed()}
     <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change.</span>
   {/snippet}
-  {#if SOURCE === "preview"}
+  {#if SOURCE === "preview" && !SITE_LABEL}
     <Banner id={IS_DEV ? "dev-build" : noticeId("preview-pr", PREVIEW_PR ?? "unknown")} tone="warn" more="More..."
       children={IS_DEV ? undefined : unreviewed}>
       {#snippet title(why)}
@@ -151,6 +152,7 @@
       <!-- the two-lens mark of docs/images/mark.svg, in the theme's colours -->
       <svg viewBox="66 132 380 248" width="46" height="30" aria-hidden="true"><defs><linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent-2)"/></linearGradient></defs><circle cx="190" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40"/><circle cx="190" cy="256" r="38" fill="var(--accent)"/><circle cx="322" cy="256" r="104" fill="none" stroke="url(#brand)" stroke-width="40" opacity="0.45"/></svg>
       tinkerglass
+      {#if SITE_LABEL}<small class="label">{SITE_LABEL}</small>{/if}
     </a>
     {#if tabs}<nav aria-label="App"><AppTabs {running} /></nav>{:else}
     <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
@@ -188,6 +190,7 @@
         <h3>Source</h3>
         <ul>
           <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
+          {#if SITE_LABEL}<li><a href="{resolve("/")}files/" rel="external">This site <span class="muted">· Files, hashes and source code</span></a></li>{/if}
           <li><a href="https://codeberg.org/tinkerglass">Codeberg <span class="muted">· Mirror</span></a></li>
         </ul>
       </div>
@@ -224,6 +227,7 @@
   .top { border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(10px) saturate(1.4); }
   /* brand left, the app in the middle, the rest right: three columns, so nothing moves between pages */
   .top-in { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding-block: 12px; }
+  .label { padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; white-space: nowrap; }
   .brand { display: inline-flex; gap: 10px; align-items: center; font-weight: 760; font-size: 19px; color: var(--ink); text-decoration: none; letter-spacing: -0.02em; justify-self: start; }
   nav.row { gap: 4px; justify-self: end; flex-wrap: nowrap; }
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }

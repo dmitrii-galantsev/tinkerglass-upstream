@@ -401,8 +401,8 @@ export function filterMods(
 export const maturityLabel = (maturity: ModMaturity) =>
   maturity === "eol" ? "End of Life" : maturity[0].toUpperCase() + maturity.slice(1);
 
-/** Repositories of the mods preselected on the first installation. */
-export const DEFAULT_MODS = [
+/** Repositories of the mods preselected on the first installation; a site with mods of its own names them itself. */
+export const DEFAULT_MODS: string[] = import.meta.env?.VITE_TG_DEFAULT_MODS ? JSON.parse(import.meta.env.VITE_TG_DEFAULT_MODS) as string[] : [
   "https://github.com/tinkerglass-org/tinkerglass-mod-analog",
   "https://github.com/tinkerglass-org/tinkerglass-mod-osd-fonts",
   "https://github.com/tinkerglass-org/tinkerglass-mod-background",
