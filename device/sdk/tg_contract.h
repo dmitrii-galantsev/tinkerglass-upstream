@@ -5,9 +5,9 @@
 #define TG_NAME "tinkerglass"
 #define TG_PLATFORM "zv902"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 11
+#define TG_SDK_MINOR 16
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.11.0"
+#define TG_SDK_VERSION "1.16.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_MOD_PROXY "https://api.tinkerglass.org"
@@ -340,6 +340,7 @@
 #define TG_NETWORK_MDNS_DIR "mdns.d"
 #define TG_NETWORK_MDNS_ENTRY "core.network.1"
 #define TG_NETWORK_MDNS_STATE "mdns.state"
+#define TG_NETWORK_CAPTIVE "captive"
 #define TG_TEMPERATURE_LOG_LOG_TAIL 262144
 #define TG_TEMPERATURE_LOG_VALUE_WINDOW 200
 #define TG_TEMPERATURE_LOG_MAX_C 150

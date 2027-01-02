@@ -157,7 +157,7 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   const phone = "phone          device usb:5-1.2 product:raven model:Pixel_6_Pro device:raven transport_id:1";
   const one = "G1             device usb:5-1.1 product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:2";
   const n3 = "N3             device usb:5-1.3 product:e3t_zv300 model:E3T device:e3t_zv300 transport_id:3";
-  const same = (port: string) => `987654321ABCDEF device usb:${port} product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:4`;
+  const same = (port: string) => `0123456789ABCDE device usb:${port} product:e3t_zv902 model:E3T device:e3t_zv902 transport_id:4`;
   const among = (lines: string[], ...args: (string | null | undefined)[]) => connectAmong(lines, args);
   assert.equal(among([phone, one]), "connected G1");
   assert.equal(among(["tablet unauthorized usb:5-4 transport_id:9", one]), "connected G1");
@@ -182,7 +182,7 @@ test("the goggles are picked among ADB devices, never a phone; two pairs need a 
   assert.equal(among([n3], undefined, undefined, null), "connected N3");
   assert.equal(among([phone, n3], "N3", undefined, null), "connected N3");
   assert.match(among([phone], undefined, undefined, null), /^no goggles among the ADB devices/);
-  assert.match(among([same("5-1.1"), same("5-1.3")], "987654321ABCDEF"), /several goggles on ADB .*usb:5-1\.1.*usb:5-1\.3/);
+  assert.match(among([same("5-1.1"), same("5-1.3")], "0123456789ABCDE"), /several goggles on ADB .*usb:5-1\.1.*usb:5-1\.3/);
   assert.equal(among([same("5-1.1"), same("5-1.3")], undefined, undefined, "boot-usb:5-1.3"), "connected usb:5-1.3", "two pairs with one serial");
   assert.equal(among([same("5-1.1"), same("5-1.3")], "usb:5-1.3"), "connected usb:5-1.3");
   assert.equal(connectAmong([one, n3], [], { ANDROID_SERIAL: "N3" }), "connected N3");

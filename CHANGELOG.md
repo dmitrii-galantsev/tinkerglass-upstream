@@ -4,6 +4,39 @@ What each tinkerglass release changes, and what it adds to the mod SDK and the c
 mod can require them in its manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)).
 Newest first.
 
+## This stack, on top of upstream
+
+What this branch adds to upstream's `main` ([docs/stack.md](docs/stack.md)), in one place, so that upstream's entries below
+change without a conflict here. The mods it pins keep their history in their own repositories.
+
+### SDK 1.16.0
+
+Upstream's SDK 1.11.0 with everything below. Upstream's own later versions will mean other things: a mod that needs an entry of
+this list asks for `^1.16.0`. Gone since this stack's SDK 1.15.0, as no mod used them: `tg_ui_open_overlay`, `tg_ui_present_rects`,
+`tg_ui_present_stats`, `tg_ui_frames_shown`, `tg_ui_key_repeat`, `tg_ui_report_*`, `tg_popup_write_px`, `tg_popup_write_area`.
+
+- `core.settings` 1.13.0: pages for a mod's `sections` (with `glyph`, `hint` and `count`), changes from outside shown at once
+  with a toast, `pin` settings with a keypad, temperatures on Home, a held joystick scrolls, and the glyphs `film`, `saturation`,
+  `contrast`, `brightness`, `gamma`, `calm`, `hud`, `filter`.
+- `core.display` 1.6.0 is upstream's 1.2.0; the number stays for VR 0.5.0, which asks for it.
+- [panel.ts](device/sdk/panel.ts): `writeRunFile` and `launch(..., { replace })`, which answers `alreadyRunning`.
+- A `mod.json` may be up to 16 KiB (`limits.mod_manifest_max`, was 12), a control frame 20 KiB (was 16). An older `tg` or app
+  refuses a larger mod. An install refuses settings over 65,535 bytes in all instead of losing the last ones.
+
+### Tooling
+
+- `tg mcp` serves `tg ui`, `snap`, `status`, `logs` and `config` to an agent. `tg ui go` presses OK only on rows that open a page.
+- `tg config --unset=key[,key]` deletes keys, through `tgd config unset`; a change that is not live says it restarts the mods.
+- `tg dev key`, `tg mcp` and `tg ui` press keys by shell builtins in one shell; `--gap` sets the pause between two presses.
+- `tg dev viewer` and `tg dev gui` bundle a mod's web page into one committed file.
+- The review of an install that repeats the installed build warns about the versions `tg rollback` could lose.
+- `tg dev stack` keeps this branch and its pins ([docs/stack.md](docs/stack.md)).
+- A site built with `VITE_TG_SITE`, `VITE_TG_SITE_MODS` and `VITE_TG_MOD_PROXY` offers mods of its own from static files, trusted by their digest.
+
+### Fixed
+
+- Local installs leave a mod's screenshots out: a version on `/vendor` is about half the size.
+
 ## Unreleased
 
 ### Desktop app

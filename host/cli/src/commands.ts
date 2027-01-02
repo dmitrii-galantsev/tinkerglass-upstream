@@ -32,6 +32,7 @@ import { collectReport } from "../../core/src/report.ts";
 import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, adbKillServer, connectDevice, type AdbDevice } from "./adb.ts";
+import { writeGui, writeViewer } from "./genviewer.ts";
 import { build, buildVersion, discoverMods, findNdk, localBuildModDirs, ndkMissing } from "./build.ts";
 import { Argument, Command, Option } from "commander";
 import { act, bundleOptions, oneOf, type BundleOpts, csv, dev, deviceOptions, type DeviceOpts, ghRepo, INSTALLED, int, mod, type Out, packageVersion, program, ROOT, type Run, serialOption } from "./registry.ts";
@@ -913,6 +914,20 @@ readingOptions(program.command("config").description("show or change a mod's set
     out(text.join("\n"), { ok: true, config: shown, hidden, reload: r.reload, removed: r.removed });
     return 0;
   })));
+
+/** `tg dev viewer` and `tg dev gui`: a mod checkout's page bundled into its assets (esbuild; host only). */
+function pageCommand(name: string, what: string, write: typeof writeViewer) {
+  dev.command(name).description(`bundle the ${what} page of a mod checkout into its assets/${name}.html (esbuild; host only)`)
+    .requiredOption("--dir <checkout>", "the mod checkout")
+    .action(act<{ dir: string }>(async ({ opts, out }) => {
+      const r = await write(opts.dir);
+      const words = `${r.changed ? "wrote" : "unchanged"} ${r.asset}: ${r.bytes} bytes (limit ${r.limit})`;
+      if (r.bytes > r.limit) throw new Error(`${words}: over the limit`);
+      out(words, { ok: true, changed: r.changed, bytes: r.bytes, limit: r.limit });
+    }));
+}
+pageCommand("viewer", "phone viewer", writeViewer);
+pageCommand("gui", "goggle GUI", writeGui);
 
 deviceOptions(dev.command("shell").description("run a command in the goggles' root shell, stdout and stderr together (no args: interactive root shell over the control link); options go before the command"))
   .argument("[command...]", "the command and its arguments")

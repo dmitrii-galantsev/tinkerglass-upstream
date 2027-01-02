@@ -120,3 +120,13 @@ tg start [--full] | tg stop | tg config <mod> key=value | tg boot on|off | tg de
   `users/<username>/<feature>`.
 - Code comments say what the code cannot: why, a constraint, a measured fact, a source. Don't
   restate the code, its arguments or the call sequence; a few lines at most, details in `docs/`.
+
+## This branch
+
+It is upstream's `main` plus a few commits, one per topic, and takes every mod from its own repository at the release or
+commit `stack.json` pins: [docs/stack.md](docs/stack.md).
+
+- A change to a mod is made in a sibling checkout of its repository, selected with `tg dev stack pick <id> local <checkout>`.
+  Never edit a pinned checkout in `mods/` in place.
+- `tg dev stack refresh` rebases onto upstream and moves the pins, and keeps the last good state on any failure.
+- `bump`, `undo` and `push` write to the owner's branches and fork: only when he asked for that.

@@ -17,11 +17,14 @@ import { pinHost } from "./host-build.ts";
 import { gen, genHeader, genMod, genModHeader, HEADER_PATH, MOD_CONTRACT, modContractHeader } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
 import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
+import { syncStock } from "./stock.ts";
 
 const API = 28;
 // code and assets on /vendor per version; tgd keeps the previous one too. fw 01.00.1600 has about
-// 84 MB free there, the bundled OSD font atlases are about 0.7 MB of this
-const BUDGET_BYTES = 3 * 1024 * 1024;
+// 84 MB free there, the bundled OSD font atlases are about 0.7 MB of this. The field bundle with
+// Analog, Screen Cast and Network was 3.75 MB in 2026-12: a budget below what ships only trains
+// everyone to ignore the warning
+const BUDGET_BYTES = 4.5 * 1024 * 1024;
 
 export interface BuildResult {
   version: string;
@@ -191,6 +194,7 @@ export const localModRoots = (root: string): string[] =>
   ["mods", OLD_LOCAL_MODS].map((name) => join(root, name)).filter((dir) => existsSync(dir));
 
 export function localBuildModDirs(root: string): string[] {
+  syncStock(root);   // the mods stack.json pins, unless a local checkout provides the id
   const dirs = modDirsAt(localModRoots(root), true);
   if (!toldOldLocalMods && dirs.some((dir) => !relative(join(root, OLD_LOCAL_MODS), dir).startsWith(".."))) {
     toldOldLocalMods = true;

@@ -1,0 +1,86 @@
+{
+  "upstream": {
+    "url": "https://github.com/tinkerglass-org/tinkerglass",
+    "branch": "main"
+  },
+  "fork": "https://github.com/dmitrii-galantsev/tinkerglass-upstream",
+  "verify": [
+    "node_modules/.bin/tsc -p tsconfig.json",
+    "node bin/tg.js dev build --experimental"
+  ],
+  "mods": {
+    "aircraft_list": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-aircraft-list",
+      "track": "release",
+      "ref": "v1.3.0",
+      "rev": "e9d8c15064fcd85c1ad9d4f0f023e20d4d229f5d"
+    },
+    "analog": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-analog",
+      "track": "users/dgalants/analog-next",
+      "ref": "users/dgalants/analog-next",
+      "rev": "546cd9cc7eea69af77f8661e4b284a5cae5e2455"
+    },
+    "background": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-background",
+      "track": "release",
+      "ref": "v4.8.0",
+      "rev": "7b6a8c8685c4d5c7280d329ddf20be322e43f4f0"
+    },
+    "osd_fonts": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-osd-fonts",
+      "track": "release",
+      "ref": "v0.5.0",
+      "rev": "af6fc0ac695a8585ec9e29fedc97f34f4b6e34e8",
+      "make": "make-presets.ts"
+    },
+    "pcdisplay": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-pcdisplay",
+      "track": "release",
+      "ref": "v0.9.0",
+      "rev": "dbb8918a724cf8431118202a996f48dca891c640"
+    },
+    "portal": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-portal",
+      "track": "release",
+      "ref": "v0.3.3",
+      "rev": "006e9fbd96cf97d95dd39923acc0a027ad3e8afd"
+    },
+    "qol": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-qol",
+      "track": "release",
+      "ref": "v0.4.0",
+      "rev": "18f7c17762311f9e13453c76c934d3bea4b88af4"
+    },
+    "screencast": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-screencast",
+      "track": "users/dgalants/screencast-multi",
+      "ref": "users/dgalants/screencast-multi",
+      "rev": "8173c503484200f77a81931a352a94c7d75bd146"
+    },
+    "sounds": {
+      "url": "https://github.com/tinkerglass-org/tinkerglass-mod-sounds",
+      "track": "release",
+      "ref": "v1.3.1",
+      "rev": "7763cc82fa8933df03bbaebe04cb3a4de3b63eb1"
+    },
+    "themes": {
+      "url": "https://github.com/dmitrii-galantsev/tinkerglass-mod-themes",
+      "track": "users/dgalants/themes-switch",
+      "ref": "users/dgalants/themes-switch",
+      "rev": "69c9fc38b82626b2596ffccc8c13b5fd36ef83cf"
+    }
+  },
+  "site": {
+    "also": {
+      "airdrop": {
+        "url": "https://github.com/quintin-online/tinkerglass-mod-airdrop",
+        "ref": "v1.0.0"
+      },
+      "snow": {
+        "url": "https://github.com/kalabayevaltair/tinkerglass-mod-snow",
+        "ref": "v2.0.1"
+      }
+    }
+  }
+}

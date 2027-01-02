@@ -640,12 +640,30 @@ not a substitute for trying the mod on an N3: declare `zv300` only after verifyi
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
+- `sections` declares extra pages for the mod's page in the goggles' console: each entry has a
+  `label`, an optional `glyph`, a one-line `summary`, an optional `hint` and an optional `count`.
+  A setting with `"section": "<id>"` lives on that section's page instead of the mod's main page; the
+  main page shows one row per section (glyph, label, summary and the value of the section's first
+  shown `bool` or `enum` setting, or how many settings are active: bools on and enums not `Off`, when
+  `count` is true) that opens the section's page, and Back returns to the same row. A section's
+  `hint` is a muted, non-selectable note on its page while some of its settings are hidden by `when`.
+  A setting may also give its own `"glyph"` (one of the names in Home below); on a section page each
+  row shows it left of the label. There are at most 8 sections (`contract/device.json`
+  `limits.settings_sections`). Platforms without `sections` ignore these properties and show the
+  settings flat. Section-aware platforms ignore unknown properties such as `hint` and `count`, but
+  validate glyph names against their own contract, so a new glyph name needs a platform that includes it.
 - A mod has at most 32 settings, of which at most 6 `string` ones (`contract/device.json` `limits`
   `settings_fields` and `settings_strings`: what its page on the goggles holds); validation refuses more.
 - The whole `mod.json` is at most 16 KiB as compact JSON (`limits.mod_manifest_max`): the install
   keeps it on the goggles and clients get it whole in one control-link answer (`get_manifest`).
   Older platforms allow 12 KiB: their `tg` and app refuse a larger `mod.json`, so such a mod needs
   this platform.
+- `pin` settings are fixed-length numeric secrets (`limits.settings_pin_digits`, currently 4 digits,
+  leading zeros kept; default exactly that many digits). On the goggles its row shows `****` and OK
+  opens an on-screen keypad to edit it; in the app it is a numeric password field, the settings
+  schema marks it secret, and `tg config` hides the value unless `--show-secrets`. It cannot be
+  referenced by `when`. That only masks it: the config file holds it in plain text, mode 0644,
+  readable by any process on the goggles (and over ADB).
 - `string` settings are text fields in the app; the goggles have no keyboard, so the mod's page lists them
   read-only under "Set in the web app", at the foot of the page (a `secret` one only as set, not set or the default); with
   `"secret": true` (a password) the app's field is a password field and `tg config` hides the

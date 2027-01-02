@@ -21,7 +21,7 @@ const MAC_FILE = join(TMP, "softmac.bin");
 const FLAGS = ["-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-DTG_MDNS_HOST_TEST", "-I", SDK, "-I", GEN, "-I", SRC];
 
 hostC.before(() => {
-  writeFileSync(MAC_FILE, Buffer.from("0200000013b7", "hex"));
+  writeFileSync(MAC_FILE, Buffer.from("020000002e3f", "hex"));
   ccSanitized(DRIVER, join(HERE, "mdns_driver.c"), [...FLAGS, join(SRC, "packet.c")]);
 });
 linuxC.before(() => execFileSync("cc", [...FLAGS, "-o", PROGRAM, ...["main.c", "daemon.c", "packet.c"].map((f) => join(SRC, f))]));
@@ -42,7 +42,7 @@ hostC.test("the build lists the program and its switch, and the contract has the
   assert.ok(contract.mdns.hostname_max <= 63);
 });
 
-const ID = "13b7";
+const ID = "2e3f";
 const DEFAULT = `${contract.mdns.hostname_prefix}-${ID}`;
 const INSTANCE = (host: string) => `${host}.${contract.mdns.service}.local`;
 
@@ -225,7 +225,7 @@ linuxC.test("the log is in the run dir and says what it answers on", async () =>
   p.kill("SIGTERM");
   await exited(p);
   const log = readFileSync(join(e.run, contract.mdns.log_file), "utf8");
-  assert.match(log, /lo 127\.0\.0\.1: answering for tinkerglass-13b7\.local/);
+  assert.match(log, /lo 127\.0\.0\.1: answering for tinkerglass-2e3f\.local/);
   assert.match(log, /stopping/);
 });
 
